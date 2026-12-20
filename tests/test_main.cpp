@@ -8,6 +8,7 @@
 #include "hwpimg/layout/Paginator.h"
 #include "hwpimg/render/RenderContext.h"
 #include "hwpimg/render/TableRenderer.h"
+#include "hwpimg/render/BorderPainter.h"
 #include "hwpimg/render/ShapeRenderer.h"
 #include "hwpimg/equation/EqLayout.h"
 #include "hwpimg/equation/EqParser.h"
@@ -636,6 +637,90 @@ void testEndnotes() {
     }
 }
 
+void testImageAdjust() {
+    // Watermark-like settings wash a dark blue out to a light one; grey keeps one channel value.
+    raster::Bitmap img(1, 1, raster::Bitmap::argb(255, 40, 70, 150));
+    raster::Bitmap w = render::BorderPainter::adjust(img, 80, -55, 0);
+    int32_t p = w.get(0, 0);
+    check(((p >> 16) & 0xFF) > 180 && (p & 0xFF) > 230 && (p & 0xFF) > ((p >> 16) & 0xFF), "watermark lightens");
+    raster::Bitmap g = render::BorderPainter::adjust(img, 0, 0, 1);
+    int32_t q = g.get(0, 0);
+    check(((q >> 16) & 0xFF) == (q & 0xFF), "grey effect");
+}
+
+void testObjectNumbers() {
+    // Table captions number their tables in document order; a new number restarts the count.
+    model::Document doc;
+    doc.sections.resize(1);
+    std::vector<std::shared_ptr<model::GenericControl>> nums;
+    for (int i = 0; i < 3; i++) {
+        model::Paragraph para;
+        if (i == 2) {
+            auto nn = std::make_shared<model::GenericControl>(model::ControlKind::NewNumber, 0);
+            nn->numberType = 4;
+            nn->newNumber = 10;
+            para.controls.push_back(nn);
+        }
+        auto table = std::make_shared<model::TableControl>();
+        auto an = std::make_shared<model::GenericControl>(model::ControlKind::AutoNumber, 0);
+        an->numberType = 4;
+        model::Paragraph cap;
+        cap.controls.push_back(an);
+        table->lists.push_back({cap});
+        table->caption.list = 0;
+        para.controls.push_back(table);
+        doc.sections[0].paragraphs.push_back(para);
+        nums.push_back(an);
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(render::LineLayout::fieldText(ctx, *nums[0]) == u"1" && render::LineLayout::fieldText(ctx, *nums[1]) == u"2" &&
+              render::LineLayout::fieldText(ctx, *nums[2]) == u"10",
+          "caption numbers count tables");
+}
+
+void testTextBelowGrownTable() {
+    // A table placed above and below text comes out taller than the stored layout had it;
+    // the next paragraph moves below it instead of overlapping it.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto table = std::make_shared<model::TableControl>();
+    table->placement.attr = (2 << 3) | (1LL << 21);  // relative to the paragraph, top and bottom
+    table->placement.width = 10000;
+    table->placement.height = 2000;
+    table->rows = 1;
+    table->cols = 1;
+    model::TableCell cell;
+    cell.width = 10000;
+    cell.height = 20000;  // the row is taller than the stored object height
+    table->cells.push_back(cell);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.lineSpacing = 600;
+    seg.segmentWidth = 10000;
+    model::Paragraph anchor;
+    anchor.text = std::u16string(1, model::OBJECT_CHAR);
+    anchor.controls.push_back(table);
+    anchor.lineSegs.push_back(seg);
+    model::Paragraph after;
+    after.text = u"after";
+    seg.vertPos = 3000;  // stored just below the stored table height
+    after.lineSegs.push_back(seg);
+    sec.paragraphs = {anchor, after};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = !pages.empty() && pages[0].lines.size() == 2 && pages[0].blocks.size() == 1;
+    if (ok) {
+        double tableBottom = pages[0].blocks[0].y + 20000;
+        ok = pages[0].lines[1].y >= tableBottom - 1;
+    }
+    check(ok, "text after a grown table goes below it");
+}
+
 void testSplitListPositions() {
     // A cell list whose stored positions start again at 0 where the authoring program split it
     // across pages runs on after the previous line.
@@ -759,6 +844,9 @@ int main(int argc, char** argv) {
     testMetafiles();
     testEndnotes();
     testSplitListPositions();
+    testImageAdjust();
+    testObjectNumbers();
+    testTextBelowGrownTable();
     testCrypto();
     testLineMetrics();
     testHwp3();
