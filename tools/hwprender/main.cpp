@@ -7,6 +7,8 @@
 #include "hwpimg/api/ImageExporter.h"
 #include "hwpimg/io/FileUtil.h"
 #include "hwpimg/layout/Paginator.h"
+#include "hwpimg/render/LineLayout.h"
+#include "hwpimg/render/TableRenderer.h"
 
 #include <chrono>
 #include <cstdio>
@@ -16,6 +18,18 @@
 #include <vector>
 
 using namespace hwpimg;
+
+namespace {
+/// Text for the listing; with HWPDUMP_NOTEXT set (private files) only its shape is shown.
+std::string shown(std::u16string t) {
+    if (std::getenv("HWPDUMP_NOTEXT") != nullptr) {
+        for (char16_t& c : t) {
+            if (c > 0x20 && c != 0xFFFC) c = u'#';
+        }
+    }
+    return hwpimg::io::FileUtil::utf16ToUtf8(t);
+}
+} // namespace
 
 int main(int argc, char** argv) {
     std::vector<const char*> args;
@@ -42,6 +56,36 @@ int main(int argc, char** argv) {
             render::RenderContext ctx(*doc, *fonts);
             layout::Paginator paginator(ctx);
             std::vector<layout::PageLayout> pages = paginator.paginate();
+            if (std::getenv("HWPCHECK") != nullptr) {
+                // Lines and objects that run past the body / paper bottom.
+                for (size_t i = 0; i < pages.size(); i++) {
+                    const layout::PageLayout& pg = pages[i];
+                    double bodyBottom = pg.bodyY + pg.bodyHeight;
+                    double paper = pg.pageDef.paperHeight();
+                    for (const auto& ln : pg.lines) {
+                        const auto& segs = ctx.lineSegs(*ln.para, ln.width);
+                        if (ln.seg >= static_cast<int32_t>(segs.size())) continue;
+                        bool blank = ln.para->text.find_first_not_of(u" \t\r\n") == std::u16string::npos;
+                        double bottom = ln.y + segs[static_cast<size_t>(ln.seg)].lineHeight;
+                        if (!blank && bottom > bodyBottom + 300 && ln.noteNumber == 0)
+                            std::printf("LINE_OVER page %d by %.0f\n", static_cast<int>(i + 1), bottom - bodyBottom);
+                    }
+                    for (const auto& bl : pg.blocks) {
+                        if (bl.control == nullptr) continue;
+                        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*bl.control);
+                        if (pl == nullptr) continue;
+                        double h = pl->height;
+                        if (bl.control->kind() == model::ControlKind::Table) {
+                            const auto& t = static_cast<const model::TableControl&>(*bl.control);
+                            double full = render::TableRenderer::geometry(ctx, t).rowY.back();
+                            h = bl.sliceBottom >= 0 ? bl.sliceBottom - bl.sliceTop + bl.headerHeight : full - std::max(0.0, bl.sliceTop);
+                        }
+                        if (bl.y + h > paper + 300)
+                            std::printf("BLOCK_OVER page %d kind %d by %.0f\n", static_cast<int>(i + 1), static_cast<int>(bl.control->kind()), bl.y + h - paper);
+                    }
+                }
+                return 0;
+            }
             for (size_t i = 0; i < pages.size(); i++) {
                 const layout::PageLayout& pg = pages[i];
                 std::printf("page %d (no %d): %d lines, %d blocks", static_cast<int>(i + 1), pg.pageNumber,
@@ -72,7 +116,7 @@ int main(int argc, char** argv) {
                         if (ln.seg < static_cast<int32_t>(segs.size())) from = static_cast<size_t>(segs[static_cast<size_t>(ln.seg)].textStart);
                         if (from > ln.para->text.size()) from = 0;
                     }
-                    std::printf(" \"%s\"", io::FileUtil::utf16ToUtf8(ln.para->text.substr(from, 12)).c_str());
+                    std::printf(" \"%s\"", shown(ln.para->text.substr(from, 12)).c_str());
                     break;
                 }
                 std::printf("\n");
@@ -84,7 +128,7 @@ int main(int argc, char** argv) {
                         int32_t lh = ln.seg < static_cast<int32_t>(segs.size()) ? segs[static_cast<size_t>(ln.seg)].lineHeight : -1;
                         int32_t ls = ln.seg < static_cast<int32_t>(segs.size()) ? segs[static_cast<size_t>(ln.seg)].lineSpacing : -1;
                         std::printf("    P%ld.%d y=%.0f lh=%d ls=%d \"%s\"\n", pi, ln.seg, ln.y - pg.bodyY, lh, ls,
-                                    io::FileUtil::utf16ToUtf8(ln.para->text.substr(0, 10)).c_str());
+                                    shown(ln.para->text.substr(0, 10)).c_str());
                     }
                 }
             }
