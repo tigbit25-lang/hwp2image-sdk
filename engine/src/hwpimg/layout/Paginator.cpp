@@ -534,8 +534,22 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 // text start below the ones already there instead of on top of them.
                 if (anchorOnlyPara(para)) paraTop = belowFloats(vp, 1);
                 size_t before = pages_.back().blocks.size();
+                bool hadContent = columnHasContent_;
                 placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
                 floatsPlaced = true;
+                // A picture or drawing of the paragraph that runs past the bottom moves to the
+                // next page with the paragraph (when it fits on a page).
+                if (hadContent && ownObjectOverflows(para, before)) {
+                    pages_.back().blocks.resize(before);
+                    nextColumn();
+                    overflowTop_ = true;
+                    vp = synth ? ps.spacingBefore : 0;
+                    paraTop = vp;
+                    anchorPage = pages_.size() - 1;
+                    anchorX = columnX();
+                    before = pages_.back().blocks.size();
+                    placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
+                }
                 if (pages_.back().blocks.size() > before) columnHasContent_ = true;
             }
             // A table of this paragraph that moved whole to the next page takes the paragraph along.
@@ -919,6 +933,23 @@ void Paginator::placeEndnotes(const model::NoteShape& shape) {
         }
     }
     flow_ = y;
+}
+
+bool Paginator::ownObjectOverflows(const model::Paragraph& para, size_t from) {
+    const PageLayout& page = pages_.back();
+    for (size_t i = from; i < page.blocks.size(); i++) {
+        const PageLayout::Block& b = page.blocks[i];
+        if (b.control == nullptr || b.control->kind() == model::ControlKind::Table) continue;
+        bool own = false;
+        for (const auto& c : para.controls) own = own || c.get() == b.control;
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*b.control);
+        if (!own || pl == nullptr || pl->vertRelTo() != 2) continue;
+        if (pl->textWrap() != 0 && pl->textWrap() != 1) continue;
+        double top = b.y - page.bodyY;
+        double h = blockHeight(*b.control, *pl);
+        if (top > 1 && h <= page.bodyHeight && top + h > page.bodyHeight - notesHeight_ + 1) return true;
+    }
+    return false;
 }
 
 double Paginator::blockHeight(const model::Control& c, const model::ObjectPlacement& pl) {
