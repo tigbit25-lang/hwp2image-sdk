@@ -941,7 +941,8 @@ int main(int argc, char** argv) {
         const struct { const char* file; int32_t pages; } forms[] = {
             {"public/law-form-01.hwp", 1}, {"public/law-form-02.hwp", 2}, {"public/law-form-03.hwp", 6},
             {"public/law-form-04.hwp", 2}, {"public/law-form-05.hwp", 1}, {"public/law-form-06.hwp", 1},
-            {"public/law-form-07.hwp", 2}};
+            {"public/law-form-07.hwp", 2}, {"public/law-form-08.hwp", 2}, {"public/law-form-09.hwp", 6},
+            {"public/law-form-10.hwp", 2}, {"public/law-form-11.hwp", 1}, {"public/law-form-12.hwp", 2}};
         for (const auto& f : forms) testPageCount(dir, f.file, f.pages);
     }
     std::printf("%d passed, %d failed\n", g_passed, g_failed);

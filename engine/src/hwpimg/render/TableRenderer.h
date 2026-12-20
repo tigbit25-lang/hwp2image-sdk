@@ -46,7 +46,7 @@ public:
 private:
     static std::vector<double> solve(int32_t count, const std::vector<int32_t>& starts,
                                      const std::vector<int32_t>& spans, const std::vector<int32_t>& sizes,
-                                     double total);
+                                     double total, std::vector<int32_t>* emptyRows = nullptr);
 };
 
 } // namespace render
