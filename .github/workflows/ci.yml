@@ -51,6 +51,8 @@ jobs:
           $d = "dist/HwpImageSDK"
           New-Item -ItemType Directory -Force "$d/bin/x64", "$d/bin/x86", "$d/include", "$d/lib/x64", "$d/lib/x86", "$d/licenses" | Out-Null
           Copy-Item build/win-x64/Release/hwpimg.dll "$d/bin/x64/"
+          New-Item -ItemType Directory -Force "$d/tools" | Out-Null
+          Copy-Item build/win-x64/Release/hwpdump.exe, build/win-x64/Release/hwprender.exe "$d/tools/"
           Copy-Item build/win-x86/Release/hwpimg.dll "$d/bin/x86/"
           Copy-Item build/win-x64/Release/hwpimg.lib "$d/lib/x64/"
           Copy-Item build/win-x86/Release/hwpimg.lib "$d/lib/x86/"
@@ -77,6 +79,17 @@ jobs:
           gh release create latest dist/HwpImageSDK-win.zip --prerelease --target $env:GITHUB_SHA `
             --title "최신 빌드 (main)" `
             --notes "main 브랜치 최신 커밋의 자동 빌드입니다. 압축을 풀고 TestApp\HwpImage.TestApp.exe를 실행하세요. 커밋: $env:GITHUB_SHA"
+
+      - name: Publish tools build (local-doc-fixes branch)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/local-doc-fixes'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete local-doc-fixes-tools --yes --cleanup-tag 2>$null
+          gh release create local-doc-fixes-tools dist/HwpImageSDK-win.zip --prerelease --target $env:GITHUB_SHA `
+            --title "local-doc-fixes 진단 도구" `
+            --notes "tools 폴더의 hwpdump.exe, hwprender.exe (Windows x64). 커밋: $env:GITHUB_SHA"
 
   linux:
     runs-on: ubuntu-latest

@@ -698,10 +698,12 @@ void HwpxParser::parseFill(const XmlElement& el, model::BorderFill& bf, int32_t&
     if (const XmlElement* brush = el.find("winBrush")) {
         bf.backgroundColor = parseColor(brush->attr("faceColor"), -1);
         bf.patternColor = parseColor(brush->attr("hatchColor"), 0);
+        static const char* hatches[6] = {"HORIZONTAL", "VERTICAL", "BACK_SLASH", "SLASH", "CROSS", "CROSS_DIAGONAL"};
         std::string hatch = brush->attr("hatchStyle");
-        bf.patternType = hatch.empty() ? -1 : 0;
-        if (bf.backgroundColor != -1) bf.fillType |= 0x1;
+        bf.patternType = hatch.empty() || hatch == "NONE" ? -1 : indexOf(hatch, hatches, 6, -1);
+        if (bf.backgroundColor != -1 || bf.patternType >= 0) bf.fillType |= 0x1;
         alpha = brush->attrInt("alpha", 0);
+        bf.alpha = alpha;
     }
     if (const XmlElement* grad = el.find("gradation")) {
         static const char* types[4] = {"LINEAR", "RADIAL", "CONICAL", "SQUARE"};

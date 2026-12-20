@@ -245,6 +245,12 @@ void ShapeRenderer::draw(RenderContext& ctx, Device& dev, const model::ShapeGeom
         if ((f.fillType & 0x1) != 0 && f.backgroundColor != -1) {
             dev.fillPath(path, withAlpha(RenderContext::colorRef(f.backgroundColor), g.fillAlpha));
         }
+        if ((f.fillType & 0x1) != 0 && f.patternType >= 0 && f.patternType <= 5 && f.patternColor != -1 && axisRect) {
+            double box[4];
+            bounds(g, m, box);
+            BorderPainter::hatch(dev, f.patternType, withAlpha(RenderContext::colorRef(f.patternColor), g.fillAlpha), box[0],
+                                 box[1], box[2], box[3]);
+        }
         if ((f.fillType & 0x6) != 0) {
             if (axisRect) {
                 double box[4];

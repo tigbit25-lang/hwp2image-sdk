@@ -245,6 +245,7 @@ void HwpParser::parseDocInfo() {
                 if (r.remaining() >= 4) {
                     int32_t alpha = 0;
                     readFill(r, bf, alpha);
+                    bf.alpha = alpha;
                 }
             } catch (const HwpException&) {
                 // Truncated record: keep defaults so later ids stay aligned.
