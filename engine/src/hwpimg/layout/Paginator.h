@@ -35,6 +35,7 @@ private:
     void startSection(int32_t index, const model::Section& section);
     void newPage();
     void nextColumn();
+    void startColumnRegion(const model::Paragraph& para);
     void finishPage();
     void addPage();
     void placeParagraph(const model::Paragraph& para);
@@ -53,7 +54,13 @@ private:
     /// do not fit below `contentBottom` (body-relative) continue on the next page, as Hancom
     /// prints them.
     void tableNotes(const model::TableControl& table, double from, double to, double contentBottom);
-    std::vector<PageLayout::Note> carriedNotes_;  // footnotes (or their rest) continued on the next page
+    std::vector<PageLayout::Note> carriedNotes_;
+    struct PendingObject {
+        const model::Control* control = nullptr;
+        double x = 0;
+        int32_t zOrder = 0;
+    };
+    std::vector<PendingObject> pendingObjects_;  // objects that go to the top of the next page
     // Master pages in force: every page, even pages, odd pages (kept from earlier sections
     // until a section defines its own).
     const std::vector<model::Paragraph>* masterPages_[3] = {nullptr, nullptr, nullptr};  // footnotes continued on the next page
@@ -97,10 +104,12 @@ private:
     bool hideFirstEmptyLine_ = false;  // the section hides an empty line at the top of a page
     bool overflowTop_ = false;         // the column was just opened by text running past the last one
     bool flowAll_ = false;   // the section's stored positions are unusable: lines follow each other
-    const model::Paragraph* flowFrom_ = nullptr;  // flowing starts at this paragraph
+    const model::Paragraph* flowFrom_ = nullptr;
+    const std::vector<model::Paragraph>* sectionParas_ = nullptr;  // top-level paragraphs of the section  // flowing starts at this paragraph
     double nextLineY_ = 0;   // where the next line of a flowed paragraph starts
     bool runOn_ = false;     // the section's stored positions never restart at page tops
     double notesHeight_ = 0; // footnotes collected on the current page, with their separator
+    double regionTop_ = 0;   // top of the columns of the column definition in force on this page
     double shift_ = 0;       // added to stored positions on this page (they ran past the previous page)
     const model::Control* headers_[3] = {nullptr, nullptr, nullptr};  // both, even, odd
     const model::Control* footers_[3] = {nullptr, nullptr, nullptr};

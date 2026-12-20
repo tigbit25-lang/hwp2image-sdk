@@ -38,8 +38,10 @@ public:
     /// Marks the stored lines of a list stale when they run over a table above and below text;
     /// true when it did.
     static bool discardStaleLines(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
+    /// Top of each line of a list; `columns`, when given, receives each line's column (lists laid
+    /// out in columns start a column where their stored positions start again).
     static std::vector<std::vector<double>> lineTops(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
-                                                     double width);
+                                                     double width, std::vector<int32_t>* columns = nullptr);
     static double listHeight(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
     /// Where the floating objects of each paragraph of a list are placed from (relative to the
     /// list's top), given lineTops(): the first line's top, or where the paragraph began when the
