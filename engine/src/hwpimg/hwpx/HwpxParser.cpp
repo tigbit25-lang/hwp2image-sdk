@@ -651,6 +651,10 @@ void HwpxParser::parseFill(const XmlElement& el, model::BorderFill& bf, int32_t&
                                         "RIGHT_BOTTOM", "ZOOM"};
         bf.imageMode = indexOf(img->attr("mode"), modes, 16, 5);
         if (const XmlElement* i = img->find("img")) {
+            bf.imageBrightness = i->attrInt("bright", 0);
+            bf.imageContrast = i->attrInt("contrast", 0);
+            static const char* effects[3] = {"REAL_PIC", "GRAY_SCALE", "BLACK_WHITE"};
+            bf.imageEffect = indexOf(i->attr("effect"), effects, 3, 0);
             auto it = binDataIds_.find(i->attr("binaryItemIDRef"));
             if (it != binDataIds_.end()) {
                 bf.imageBinDataId = it->second;

@@ -115,6 +115,10 @@ struct BorderFill {
     // (centre, centre top, centre bottom, left centre, left top, left bottom, right centre,
     // right top, right bottom), 15 zoom keeping the aspect ratio.
     int32_t imageMode = 5;
+    // Picture adjustments in percent (-100..100) and effect (0 none, 1 grey, 2 black and white).
+    int32_t imageBrightness = 0;
+    int32_t imageContrast = 0;
+    int32_t imageEffect = 0;
     // Gradient (fillType bit 2): 1 linear, 2 radial, 3 conical, 4 square; angle in degrees,
     // centre in percent of the box; colours COLORREF from the centre outwards.
     int32_t gradientType = 1;

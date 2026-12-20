@@ -919,9 +919,11 @@ void HwpParser::readFill(ByteReader& r, model::BorderFill& fill, int32_t& alpha)
     }
     if ((fill.fillType & 0x2) != 0 && r.remaining() >= 6) {
         fill.imageMode = r.readU8();
-        r.readU8();  // brightness
-        r.readU8();  // contrast
-        r.readU8();  // effect
+        // The specification lists brightness before contrast; Hancom writes contrast first
+        // (its watermark preset, brightness 70 and contrast -50, is stored as CE 46).
+        fill.imageContrast = static_cast<int8_t>(r.readU8());
+        fill.imageBrightness = static_cast<int8_t>(r.readU8());
+        fill.imageEffect = r.readU8();
         fill.imageBinDataId = r.readU16();
     }
     if (r.remaining() < 4) return;

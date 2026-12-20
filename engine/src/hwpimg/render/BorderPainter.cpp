@@ -24,8 +24,37 @@ void BorderPainter::fill(RenderContext& ctx, Device& dev, const model::BorderFil
     }
     if ((bf.fillType & 0x2) != 0 && bf.imageBinDataId > 0) {
         std::shared_ptr<const raster::Bitmap> img = ctx.image(bf.imageBinDataId);
-        if (img) drawImageFill(dev, *img, bf.imageMode, x, y, w, h);
+        if (img && (bf.imageBrightness != 0 || bf.imageContrast != 0 || bf.imageEffect != 0)) {
+            raster::Bitmap adjusted = adjust(*img, bf.imageBrightness, bf.imageContrast, bf.imageEffect);
+            drawImageFill(dev, adjusted, bf.imageMode, x, y, w, h);
+        } else if (img) {
+            drawImageFill(dev, *img, bf.imageMode, x, y, w, h);
+        }
     }
+}
+
+raster::Bitmap BorderPainter::adjust(const raster::Bitmap& img, int32_t brightness, int32_t contrast,
+                                     int32_t effect) {
+    raster::Bitmap out(img.width(), img.height(), 0);
+    double scale = (100.0 + std::max(-100, std::min(100, contrast))) / 100.0;
+    double shift = std::max(-100, std::min(100, brightness)) * 1.28;
+    auto clamp = [](double v) { return static_cast<int32_t>(std::max(0.0, std::min(255.0, std::round(v)))); };
+    const std::vector<int32_t>& src = img.pixels();
+    std::vector<int32_t>& dst = out.pixels();
+    for (size_t i = 0; i < src.size(); i++) {
+        int32_t p = src[i];
+        int32_t a = (p >> 24) & 0xFF;
+        double c[3] = {static_cast<double>((p >> 16) & 0xFF), static_cast<double>((p >> 8) & 0xFF),
+                       static_cast<double>(p & 0xFF)};
+        if (effect == 1 || effect == 2) {
+            double grey = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+            if (effect == 2) grey = grey >= 128 ? 255 : 0;
+            c[0] = c[1] = c[2] = grey;
+        }
+        for (double& v : c) v = (v - 128) * scale + 128 + shift;
+        dst[i] = raster::Bitmap::argb(a, clamp(c[0]), clamp(c[1]), clamp(c[2]));
+    }
+    return out;
 }
 
 void BorderPainter::drawImageFill(Device& dev, const raster::Bitmap& img, int32_t mode, double x, double y, double w,
