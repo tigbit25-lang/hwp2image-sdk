@@ -41,6 +41,13 @@ public:
     static std::vector<std::vector<double>> lineTops(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
                                                      double width);
     static double listHeight(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
+    /// Where the floating objects of each paragraph of a list are placed from (relative to the
+    /// list's top), given lineTops(): the first line's top, or where the paragraph began when the
+    /// stored layout put its first line below a table placed above and below text anchored in it.
+    static std::vector<double> floatTops(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
+                                         double width, const std::vector<std::vector<double>>& tops);
+    /// floatTops() for one paragraph whose first line is at `top` and whose predecessor ends at `prevEnd`.
+    static double floatAnchorTop(RenderContext& ctx, const model::Paragraph& para, double top, double prevEnd);
 
     /// Offset of the line holding `control`'s anchor from the paragraph's first line.
     static double anchorOffset(RenderContext& ctx, const model::Paragraph& para, const model::Control& control,

@@ -22,7 +22,34 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x27E8, 0x3008},  // MATHEMATICAL ANGLE BRACKETS -> CJK ANGLE BRACKETS
     {0x27E9, 0x3009},
     {0x22F1, 0x2026},  // DOWN RIGHT DIAGONAL ELLIPSIS -> ELLIPSIS
+    {0x274D, 0x25CB},  // SHADOWED WHITE CIRCLE -> WHITE CIRCLE
+    {0x274F, 0x25A1},  // SHADOWED WHITE SQUARES -> WHITE SQUARE
+    {0x2750, 0x25A1},
+    {0x2751, 0x25A1},
+    {0x2752, 0x25A1},
+    {0x274E, 0x25A0},  // NEGATIVE SQUARED CROSS / shadowed black square -> BLACK SQUARE
+    {0x2756, 0x25C6},  // BLACK DIAMOND MINUS WHITE X -> BLACK DIAMOND
+    {0x27A2, 0x25B6},  // arrowheads -> BLACK RIGHT-POINTING TRIANGLE
+    {0x27A4, 0x25B6},
+    {0x2611, 0x25A1},  // BALLOT BOX WITH CHECK -> WHITE SQUARE
 };
+}
+
+int32_t FontSet::symbolLookAlike(int32_t codePoint) {
+    if (codePoint < 0xF000 || codePoint > 0xF0FF) return 0;
+    switch (codePoint & 0xFF) {
+        case 0x6C: return 0x25CF;  // black circle
+        case 0x6D: case 0xA1: return 0x25CB;  // white circle
+        case 0x6E: return 0x25A0;  // black square
+        case 0x6F: case 0x70: case 0x71: case 0x72: case 0xA8: return 0x25A1;  // white square
+        case 0x75: case 0x76: case 0x77: return 0x25C6;  // black diamond
+        case 0x9F: return 0x2022;  // bullet
+        case 0xA7: return 0x25AA;  // small black square
+        case 0xD8: case 0xE0: case 0xE8: return 0x25B6;  // arrow heads
+        case 0xFC: return 0x2713;  // check mark
+        case 0xFE: return 0x2611;  // ballot box with check
+        default: return 0;
+    }
 }
 
 int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {
@@ -36,6 +63,7 @@ int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {
     for (const auto& pair : LOOK_ALIKES) {
         if (pair[0] == codePoint) return find(pair[1], glyph);
     }
+    if (int32_t alike = symbolLookAlike(codePoint)) return find(alike, glyph);
     glyph = 0;
     return 0;
 }

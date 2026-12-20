@@ -1,4 +1,5 @@
-// Java mapping: hwpimg.model.{FaceName, CharShape, ParaShape, TabStop, TabDef, BinDataItem, BorderFill, Style, DocInfo}
+// Java mapping: hwpimg.model.{FaceName, CharShape, ParaShape, TabStop, TabDef, BinDataItem, BorderFill, Style,
+//                             ParaHead, Numbering, Bullet, DocInfo}
 //
 // Document-wide formatting tables shared by HWP 5.0 and HWPX. Units:
 //   * lengths are HWPUNIT (1/7200 inch) unless noted,
@@ -89,7 +90,36 @@ struct ParaShape {
     int32_t nonLatinBreakUnit() const { return static_cast<int32_t>((attr1 >> 7) & 0x1); }
     // Minimum space, percent (0..75) a space may shrink by to keep a line.
     int32_t minSpace() const { return std::min(75, static_cast<int32_t>((attr1 >> 9) & 0x7F)); }
+    /// Paragraph head: 0 none, 1 outline (the section's numbering), 2 numbering, 3 bullet.
     int32_t headingType() const { return static_cast<int32_t>((attr1 >> 23) & 0x3); }
+    /// Level of an outline or numbered paragraph, 0..9.
+    int32_t headingLevel() const { return static_cast<int32_t>((attr1 >> 25) & 0x7); }
+};
+
+/// Look of one level of a paragraph number, or of a bullet (HWP "문단 머리").
+struct ParaHead {
+    int32_t align = 0;            // 0 left, 1 centre, 2 right (inside the number's width)
+    bool useInstWidth = true;     // the number is as wide as its text
+    bool autoIndent = true;
+    int32_t widthAdjust = 0;      // HWPUNIT added to the number's width
+    bool textOffsetPercent = true;
+    int32_t textOffset = 50;      // gap before the text: percent of the font size, or HWPUNIT
+    int32_t charShapeId = -1;     // -1: the paragraph's first character's shape
+    int32_t numberFormat = 0;     // RenderContext::formatNumber format of this level's counter
+    std::u16string format;        // "^1." : ^n is the counter of level n
+    int32_t start = 1;
+};
+
+struct Numbering {
+    static const int32_t LEVELS = 10;
+    ParaHead levels[LEVELS];
+};
+
+struct Bullet {
+    ParaHead head;
+    char16_t bulletChar = 0x25CF;
+    bool image = false;
+    int32_t imageBinDataId = 0;
 };
 
 struct BorderLine {
@@ -168,6 +198,8 @@ struct DocInfo {
     std::vector<Style> styles;
     std::vector<TabDef> tabDefs;
     std::vector<BinDataItem> binData;
+    std::vector<Numbering> numberings;  // ParaShape::numberingId - 1
+    std::vector<Bullet> bullets;        // ParaShape::numberingId - 1
 };
 
 } // namespace model

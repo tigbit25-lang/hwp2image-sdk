@@ -24,6 +24,10 @@ public:
     /// `glyph` receives the glyph index.
     int32_t find(int32_t codePoint, int32_t& glyph) const;
 
+    /// Unicode look-alike of a symbol-font character (Wingdings layout at U+F000-F0FF) used as
+    /// a bullet, or 0 when it is not one of the common bullet shapes.
+    static int32_t symbolLookAlike(int32_t codePoint);
+
 private:
     std::vector<FontFace> faces_;
 };

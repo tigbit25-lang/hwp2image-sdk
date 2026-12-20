@@ -74,6 +74,23 @@ public:
     /// Number shown by an AutoNumber control of a picture, table or equation caption (types 3-5):
     /// counted in document order, restarted by NewNumber controls.
     int32_t objectNumber(const model::Control& control);
+    /// Number or bullet shown before the first line of a paragraph (outline, numbering or
+    /// bullet paragraph head), or null. Numbers are counted in document order.
+    struct ParaHeadText {
+        std::u16string text;
+        const model::ParaHead* head = nullptr;
+    };
+    const ParaHeadText* paraHead(const model::Paragraph& para);
+    /// Style the paragraph head is drawn in.
+    const CharStyle& paraHeadStyle(const model::Paragraph& para, const ParaHeadText& head);
+    /// Width the paragraph head takes before the text (number, its width adjustment and the gap).
+    double paraHeadWidth(const model::Paragraph& para, const ParaHeadText& head);
+    /// Unicode look of a bullet character (symbol-font code points are mapped).
+    static char16_t bulletChar(char16_t c);
+    /// Number or bullet of a paragraph head given the counters of all levels (index 0 = level 1).
+    static std::u16string formatParaHead(const model::ParaHead* levels, int32_t levelCount, int32_t level,
+                                         const int32_t* counters);
+
     /// Number of the note whose text is being drawn (for its own AutoNumber).
     int32_t currentNote = 1;
     /// True while drawing endnote text (selects the endnote number decoration).
@@ -100,6 +117,11 @@ private:
     std::map<const model::Control*, int32_t> objectNumbers_;
     bool objectNumbersReady_ = false;
     void countObjectNumbers(const std::vector<model::Paragraph>& paras, int32_t* next);
+    std::map<const model::Paragraph*, ParaHeadText> paraHeads_;
+    bool paraHeadsReady_ = false;
+    // Counters by numbering id (levels 1..10, 0 = not started at that level).
+    std::map<int32_t, std::vector<int32_t>> headCounters_;
+    void countParaHeads(const std::vector<model::Paragraph>& paras, int32_t outlineId);
     std::map<int32_t, std::shared_ptr<const raster::Bitmap>> images_;
     std::map<int32_t, std::shared_ptr<const std::vector<uint8_t>>> metafiles_;
     int64_t imagePixels_ = 0;

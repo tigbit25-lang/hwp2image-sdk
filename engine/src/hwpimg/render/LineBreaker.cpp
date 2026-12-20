@@ -141,9 +141,14 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     const double condense = ps.minSpace() / 100.0;
     const int32_t latinUnit = ps.latinBreakUnit();
     const int32_t otherUnit = ps.nonLatinBreakUnit();
+    const RenderContext::ParaHeadText* head = ctx.paraHead(para);
+    double headWidth = head != nullptr ? ctx.paraHeadWidth(para, *head) : 0.0;
     while (true) {
         double indentOff = first ? std::max(0, ps.indent) : std::max(0, -ps.indent);
-        double avail = segWidth - indentOff;
+        if (!first && head != nullptr && head->head != nullptr && head->head->autoIndent) {
+            indentOff = std::max(indentOff, std::max(0, ps.indent) + headWidth);
+        }
+        double avail = segWidth - indentOff - (first ? headWidth : 0.0);
         double w = 0;          // width of the line so far
         double shrink = 0;     // how much its inner spaces may shrink
         bool hasText = false;  // spaces before the first character never shrink
