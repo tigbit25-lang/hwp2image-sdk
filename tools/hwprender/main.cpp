@@ -66,7 +66,13 @@ int main(int argc, char** argv) {
                 }
                 for (const auto& ln : pg.lines) {
                     if (ln.para->text.find_first_not_of(u" \t\uFFFC") == std::u16string::npos) continue;
-                    std::printf(" \"%s\"", io::FileUtil::utf16ToUtf8(ln.para->text.substr(0, 12)).c_str());
+                    size_t from = 0;
+                    if (std::getenv("HWPLIST_LINESTART") != nullptr) {
+                        const auto& segs = ctx.lineSegs(*ln.para, ln.width);
+                        if (ln.seg < static_cast<int32_t>(segs.size())) from = static_cast<size_t>(segs[static_cast<size_t>(ln.seg)].textStart);
+                        if (from > ln.para->text.size()) from = 0;
+                    }
+                    std::printf(" \"%s\"", io::FileUtil::utf16ToUtf8(ln.para->text.substr(from, 12)).c_str());
                     break;
                 }
                 std::printf("\n");

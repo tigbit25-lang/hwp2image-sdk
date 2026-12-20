@@ -207,18 +207,27 @@ raster::Bitmap PageRenderer::render(RenderContext& ctx, const layout::PageLayout
     drawBlocks(ctx, dev, page, 3);
 
     if (!page.notes.empty()) {
+        // Height of each note's part on this page (a long note may continue on the next).
+        auto partHeight = [&](const layout::PageLayout::Note& n) {
+            if (n.control->lists.empty()) return 0.0;
+            double full = ParagraphRenderer::listHeight(ctx, n.control->lists[0], page.bodyWidth);
+            double bottom = n.sliceBottom >= 0 ? std::min(full, n.sliceBottom) : full;
+            return std::max(0.0, bottom - n.sliceTop);
+        };
         double total = 0;
-        for (const layout::PageLayout::Note& n : page.notes) {
-            if (!n.control->lists.empty()) total += ParagraphRenderer::listHeight(ctx, n.control->lists[0], page.bodyWidth);
-        }
+        for (const layout::PageLayout::Note& n : page.notes) total += partHeight(n);
         double y = page.bodyY + page.bodyHeight - total;
         dev.drawLine(page.bodyX, y - NOTE_SEPARATOR_GAP / 2, page.bodyX + page.bodyWidth / 3, y - NOTE_SEPARATOR_GAP / 2,
                      34, raster::Bitmap::argb(255, 0, 0, 0), Device::LINE_SOLID);
         for (const layout::PageLayout::Note& n : page.notes) {
             if (n.control->lists.empty()) continue;
             ctx.currentNote = n.number;
-            ParagraphRenderer::drawList(ctx, dev, n.control->lists[0], page.bodyX, y, page.bodyWidth);
-            y += ParagraphRenderer::listHeight(ctx, n.control->lists[0], page.bodyWidth);
+            double h = partHeight(n);
+            bool part = n.sliceTop > 0 || n.sliceBottom >= 0;
+            if (part) dev.pushClip(page.bodyX - 1000, y, page.bodyWidth + 2000, h);
+            ParagraphRenderer::drawList(ctx, dev, n.control->lists[0], page.bodyX, y - n.sliceTop, page.bodyWidth);
+            if (part) dev.popClip();
+            y += h;
         }
     }
     drawPageNumber(ctx, dev, page);

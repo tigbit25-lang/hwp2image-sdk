@@ -37,7 +37,10 @@ void EquationRenderer::draw(RenderContext& ctx, Device& dev, const model::Equati
             const font::FontSet& set = it.style == equation::EqNode::STYLE_ITALIC ? *italic
                                        : it.style == equation::EqNode::STYLE_BOLD ? *bold
                                                                                    : *roman;
-            dev.drawChar(set, it.codePoint, left + it.x * sx, baseline + it.y * s, it.size * s, sx / s, color);
+            // A vertically stretched glyph is drawn larger and narrowed back to its width.
+            double stretch = it.scaleY > 0 ? it.scaleY : 1.0;
+            dev.drawChar(set, it.codePoint, left + it.x * sx, baseline + it.y * s, it.size * s * stretch,
+                         sx / s / stretch, color);
         } else {
             dev.drawLine(left + it.x * sx, baseline + it.y * s, left + it.x2 * sx, baseline + it.y2 * s,
                          it.width * s, color, Device::LINE_SOLID);
