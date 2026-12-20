@@ -97,6 +97,26 @@ void putAt(std::vector<T>& v, int32_t index, const T& item) {
     v[index] = item;
 }
 
+// <hh:paraHead> of a numbering level or bullet.
+void readParaHead(const XmlElement& h, model::ParaHead& head) {
+    static const char* aligns[3] = {"LEFT", "CENTER", "RIGHT"};
+    static const char* formats[17] = {"DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL", "LATIN_CAPITAL",
+                                      "LATIN_SMALL", "CIRCLED_LATIN_CAPITAL", "CIRCLED_LATIN_SMALL",
+                                      "HANGUL_SYLLABLE", "CIRCLED_HANGUL_SYLLABLE", "HANGUL_JAMO",
+                                      "CIRCLED_HANGUL_JAMO", "HANGUL_PHONETIC", "IDEOGRAPH", "CIRCLED_IDEOGRAPH",
+                                      "DECAGON_CIRCLE", "DECAGON_CIRCLE_HANJA"};
+    head.align = indexOf(h.attr("align"), aligns, 3, 0);
+    head.useInstWidth = h.attr("useInstWidth") != "0";
+    head.autoIndent = h.attr("autoIndent") != "0";
+    head.widthAdjust = h.attrInt("widthAdjust", 0);
+    head.textOffsetPercent = h.attr("textOffsetType") != "HWPUNIT";
+    head.textOffset = h.attrInt("textOffset", 50);
+    int64_t cs = h.attrLong("charPrIDRef", -1);
+    head.charShapeId = cs < 0 || cs >= 0xFFFFFFFFLL ? -1 : static_cast<int32_t>(cs);
+    head.numberFormat = indexOf(h.attr("numFormat"), formats, 17, 0);
+    head.start = h.attrInt("start", 1);
+}
+
 } // namespace
 
 bool HwpxParser::isHwpx(const std::vector<uint8_t>& data) {
@@ -349,9 +369,35 @@ void HwpxParser::parseHeader(const XmlElement& head) {
                 ps.borderSpacing[3] = b->attrInt("offsetBottom", 0);
             }
             if (const XmlElement* h = p->child("heading")) {
+                static const char* headings[4] = {"NONE", "OUTLINE", "NUMBER", "BULLET"};
+                int64_t type = indexOf(h->attr("type"), headings, 4, 0);
+                int64_t level = std::max(0, std::min(7, h->attrInt("level", 0)));
+                ps.attr1 |= (type << 23) | (level << 25);
                 ps.numberingId = h->attrInt("idRef", 0);
             }
             putAt(info.paraShapes, p->attrInt("id", 0), ps);
+        }
+    }
+
+    if (const XmlElement* nbs = refList->child("numberings")) {
+        for (const XmlElement* n : nbs->childrenNamed("numbering")) {
+            model::Numbering nb;
+            for (const XmlElement* h : n->childrenNamed("paraHead")) {
+                int32_t level = h->attrInt("level", 1) - 1;
+                if (level < 0 || level >= model::Numbering::LEVELS) continue;
+                readParaHead(*h, nb.levels[level]);
+                nb.levels[level].format = toU16(h->allText());
+            }
+            putAt(info.numberings, n->attrInt("id", 1) - 1, nb);
+        }
+    }
+    if (const XmlElement* bls = refList->child("bullets")) {
+        for (const XmlElement* b : bls->childrenNamed("bullet")) {
+            model::Bullet bl;
+            if (const XmlElement* h = b->child("paraHead")) readParaHead(*h, bl.head);
+            std::u16string ch = toU16(b->attr("char"));
+            if (!ch.empty()) bl.bulletChar = ch[0];
+            putAt(info.bullets, b->attrInt("id", 1) - 1, bl);
         }
     }
 
@@ -377,6 +423,8 @@ void HwpxParser::parseSection(const XmlElement& sec, model::Section& section) {
             if (c->kind() == ControlKind::SectionDef) {
                 section.pageDef = static_cast<const model::SectionDefControl&>(*c).pageDef;
                 section.hideFirstEmptyLine = static_cast<const model::SectionDefControl&>(*c).hideFirstEmptyLine;
+                section.outlineNumberingId = static_cast<const model::SectionDefControl&>(*c).outlineNumberingId;
+                section.sectionDef = std::static_pointer_cast<const model::SectionDefControl>(c);
                 section.pageBorder = static_cast<const model::SectionDefControl&>(*c).pageBorder;
                 section.endnoteShape = static_cast<const model::SectionDefControl&>(*c).endnoteShape;
                 section.footnoteShape = static_cast<const model::SectionDefControl&>(*c).footnoteShape;
@@ -520,7 +568,29 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
     if (el.is("secPr")) {
         auto sec = std::make_shared<model::SectionDefControl>();
         sec->columnGap = el.attrInt("spaceColumns", 0);
-        if (const XmlElement* vis = el.child("visibility")) sec->hideFirstEmptyLine = vis->attr("hideFirstEmptyLine") == "1";
+        if (const XmlElement* vis = el.child("visibility")) {
+            sec->hideFirstEmptyLine = vis->attr("hideFirstEmptyLine") == "1";
+            if (vis->attr("hideFirstHeader") == "1") sec->firstPageHide |= 1;
+            if (vis->attr("hideFirstFooter") == "1") sec->firstPageHide |= 2;
+            if (vis->attr("hideFirstMasterPage") == "1") sec->firstPageHide |= 4;
+            if (vis->attr("border") == "HIDE_FIRST") sec->firstPageHide |= 8;
+            if (vis->attr("fill") == "HIDE_FIRST") sec->firstPageHide |= 16;
+            if (vis->attr("hideFirstPageNum") == "1") sec->firstPageHide |= 32;
+        }
+        sec->outlineNumberingId = el.attrInt("outlineShapeIDRef", 0);
+        // Master pages live in their own parts (Contents/masterpageN.xml).
+        for (const XmlElement* mp : el.childrenNamed("masterPage")) {
+            std::string id = mp->attr("idRef");
+            auto it = manifest_.find(id);
+            std::string path = it != manifest_.end() ? it->second : "Contents/" + id + ".xml";
+            if (!zip_.has(path)) continue;
+            std::shared_ptr<XmlElement> root = xml::XmlParser::parse(zip_.read(path));
+            static const char* types[5] = {"BOTH", "EVEN", "ODD", "LAST_PAGE", "OPTIONAL_PAGE"};
+            const XmlElement* list = root->is("subList") ? root.get() : root->find("subList");
+            if (list == nullptr) continue;
+            sec->masterPageTypes.push_back(indexOf(root->attr("type"), types, 5, 0));
+            sec->lists.push_back(parseParagraphs(*list));
+        }
         if (const XmlElement* pp = el.child("pagePr")) {
             model::PageDef& pd = sec->pageDef;
             pd.width = pp->attrInt("width", pd.width);

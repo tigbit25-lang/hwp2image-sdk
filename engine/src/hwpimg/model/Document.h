@@ -188,9 +188,16 @@ public:
     PageDef pageDef;
     int32_t columnGap = 0;
     bool hideFirstEmptyLine = false;
+    /// What the section's first page leaves out, as PageHide flags: 1 header, 2 footer,
+    /// 4 master page, 8 border, 16 background, 32 page number.
+    int32_t firstPageHide = 0;
+    int32_t outlineNumberingId = 0;  // numbering of outline paragraphs (1-based, 0 none)
     NoteShape footnoteShape;
     NoteShape endnoteShape;
     PageBorder pageBorder;
+    /// Master pages (바탕쪽): lists[i] is drawn behind the body of the pages masterPageTypes[i]
+    /// names: 0 every page, 1 even pages, 2 odd pages, 3 the last page, 4 optional.
+    std::vector<int32_t> masterPageTypes;
 };
 
 struct TableCell {
@@ -349,9 +356,12 @@ struct Section {
     PageDef pageDef;
     /// An empty line that lands at the top of a page (not after a page break) is not shown.
     bool hideFirstEmptyLine = false;
+    int32_t outlineNumberingId = 0;  // numbering of outline paragraphs (1-based, 0 none)
     NoteShape footnoteShape;
     NoteShape endnoteShape;
     PageBorder pageBorder;
+    /// The section's definition (master pages among others); null for HWP 3 documents.
+    std::shared_ptr<const SectionDefControl> sectionDef;
     std::vector<Paragraph> paragraphs;
 };
 

@@ -193,6 +193,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
         double contentTop = top + pad[2];
         const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
         std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, list, innerW, tops);
         for (size_t k = 0; k < list.size(); k++) {
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
             for (size_t i = 0; i < segs.size(); i++) {
@@ -204,7 +205,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 if (a < cutAt && b > cutAt - pad[3] && a > from + 1) cutAt = a;
             }
             // Floating objects that would cross the cut start the next part, unless taller than a page.
-            double paraTop = contentTop + (tops[k].empty() ? 0 : tops[k][0]);
+            double paraTop = contentTop + anchors[k];
             for (const ParagraphRenderer::FloatSpot& s :
                  ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
                 if (!s.stacked && s.y <= top + pad[2] + 1) continue;

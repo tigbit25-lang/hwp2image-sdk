@@ -179,6 +179,10 @@ raster::Bitmap PageRenderer::render(RenderContext& ctx, const layout::PageLayout
     ctx.depth = 0;
 
     drawPageBorder(ctx, dev, page);
+    if (page.masterPage != nullptr && (page.hideFlags & 4) == 0) {
+        // The master page lies behind everything on the page, laid out in the body area.
+        ParagraphRenderer::drawList(ctx, dev, *page.masterPage, page.bodyX, page.bodyY, page.bodyWidth);
+    }
     drawBlocks(ctx, dev, page, 2);
     if (page.header != nullptr && !page.header->lists.empty() && (page.hideFlags & 1) == 0) {
         ParagraphRenderer::drawList(ctx, dev, page.header->lists[0], page.bodyX, pd.marginTop, page.bodyWidth);

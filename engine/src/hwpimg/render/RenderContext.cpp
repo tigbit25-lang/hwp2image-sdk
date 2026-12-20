@@ -1,5 +1,6 @@
 #include "hwpimg/render/RenderContext.h"
 
+#include "hwpimg/font/FontSet.h"
 #include "hwpimg/font/HancomMetrics.h"
 
 #include "hwpimg/metafile/EmfPlayer.h"
@@ -208,6 +209,109 @@ bool RenderContext::synthesized(const model::Paragraph& para) const {
     return !storedLinesUsable(para, doc_.docInfo);
 }
 
+const RenderContext::ParaHeadText* RenderContext::paraHead(const model::Paragraph& para) {
+    if (!paraHeadsReady_) {
+        paraHeadsReady_ = true;
+        for (const model::Section& sec : doc_.sections) {
+            int32_t outline = sec.outlineNumberingId;
+            if (outline <= 0 && !doc_.docInfo.numberings.empty()) outline = 1;
+            countParaHeads(sec.paragraphs, outline);
+        }
+        headCounters_.clear();
+    }
+    auto it = paraHeads_.find(&para);
+    return it != paraHeads_.end() ? &it->second : nullptr;
+}
+
+void RenderContext::countParaHeads(const std::vector<model::Paragraph>& paras, int32_t outlineId) {
+    const model::DocInfo& info = doc_.docInfo;
+    for (const model::Paragraph& para : paras) {
+        const model::ParaShape& ps = paraShape(para.paraShapeId);
+        int32_t type = ps.headingType();
+        if (type == 3) {
+            int32_t id = ps.numberingId;
+            if (id >= 1 && id <= static_cast<int32_t>(info.bullets.size())) {
+                const model::Bullet& b = info.bullets[static_cast<size_t>(id) - 1];
+                ParaHeadText& h = paraHeads_[&para];
+                h.text = std::u16string(1, bulletChar(b.bulletChar));
+                h.head = &b.head;
+            }
+        } else if (type == 1 || type == 2) {
+            int32_t id = type == 1 ? outlineId : ps.numberingId;
+            if (id >= 1 && id <= static_cast<int32_t>(info.numberings.size())) {
+                const model::Numbering& nb = info.numberings[static_cast<size_t>(id) - 1];
+                int32_t level = std::min(ps.headingLevel(), model::Numbering::LEVELS - 1);
+                std::vector<int32_t>& counters = headCounters_[id];
+                if (counters.empty()) counters.assign(model::Numbering::LEVELS, 0);
+                counters[static_cast<size_t>(level)] = counters[static_cast<size_t>(level)] == 0
+                                                           ? nb.levels[level].start
+                                                           : counters[static_cast<size_t>(level)] + 1;
+                for (int32_t l = level + 1; l < model::Numbering::LEVELS; l++) counters[static_cast<size_t>(l)] = 0;
+                ParaHeadText& h = paraHeads_[&para];
+                h.text = formatParaHead(nb.levels, model::Numbering::LEVELS, level, counters.data());
+                h.head = &nb.levels[level];
+            }
+        }
+        for (const auto& c : para.controls) {
+            for (const auto& list : c->lists) countParaHeads(list, outlineId);
+            for (const auto& child : c->children) {
+                for (const auto& list : child->lists) countParaHeads(list, outlineId);
+            }
+        }
+    }
+}
+
+std::u16string RenderContext::formatParaHead(const model::ParaHead* levels, int32_t levelCount, int32_t level,
+                                             const int32_t* counters) {
+    const std::u16string& f = levels[level].format;
+    std::u16string out;
+    for (size_t i = 0; i < f.size(); i++) {
+        char16_t c = f[i];
+        if (c == u'^' && i + 1 < f.size()) {
+            char16_t d = f[i + 1];
+            int32_t l = -1;
+            if (d == u'N' || d == u'n') l = level;
+            else if (d >= u'1' && d <= u'9') l = d - u'1';
+            if (l >= 0 && l < levelCount) {
+                int32_t value = counters[l] > 0 ? counters[l] : levels[l].start;
+                out += formatNumber(value, levels[l].numberFormat);
+                i++;
+                continue;
+            }
+        }
+        out.push_back(c);
+    }
+    return out;
+}
+
+const CharStyle& RenderContext::paraHeadStyle(const model::Paragraph& para, const ParaHeadText& head) {
+    int32_t shape = head.head != nullptr && head.head->charShapeId >= 0 &&
+                            head.head->charShapeId < static_cast<int32_t>(doc_.docInfo.charShapes.size())
+                        ? head.head->charShapeId
+                        : para.charShapeAt(0);
+    return style(shape, head.text.empty() ? static_cast<int32_t>(model::LANG_LATIN) : langOf(head.text[0]));
+}
+
+double RenderContext::paraHeadWidth(const model::Paragraph& para, const ParaHeadText& head) {
+    const CharStyle& st = paraHeadStyle(para, head);
+    double w = 0;
+    for (char16_t c : head.text) w += LineLayout::advance(st, c, st.size);
+    if (head.head == nullptr) return w;
+    w += head.head->widthAdjust;
+    w += head.head->textOffsetPercent ? st.size * head.head->textOffset / 100.0 : head.head->textOffset;
+    return std::max(0.0, w);
+}
+
+char16_t RenderContext::bulletChar(char16_t c) {
+    // Bullets from a symbol font (Wingdings layout in the private use area).
+    if (c >= 0xF000 && c <= 0xF0FF) {
+        int32_t alike = font::FontSet::symbolLookAlike(c);
+        return static_cast<char16_t>(alike != 0 ? alike : 0x2022);
+    }
+    if (c == 0xAD) return u'-';  // soft hyphen used as a dash bullet
+    return c;
+}
+
 std::u16string RenderContext::formatNumber(int32_t value, int32_t format) {
     std::u16string out;
     if (value < 1) value = 1;
@@ -227,6 +331,42 @@ std::u16string RenderContext::formatNumber(int32_t value, int32_t format) {
                 v -= values[i];
             }
         }
+        return out;
+    }
+    if (format == 6 || format == 7) {
+        if (value <= 26) {
+            out.push_back(static_cast<char16_t>((format == 6 ? 0x24B6 : 0x24D0) + value - 1));
+            return out;
+        }
+        format -= 2;
+    }
+    if (format == 8 || format == 9 || format == 10 || format == 11) {
+        static const char16_t syllables[14] = {u'\uAC00', u'\uB098', u'\uB2E4', u'\uB77C', u'\uB9C8', u'\uBC14', u'\uC0AC',
+                                               u'\uC544', u'\uC790', u'\uCC28', u'\uCE74', u'\uD0C0', u'\uD30C', u'\uD558'};
+        static const char16_t jamo[14] = {u'\u3131', u'\u3134', u'\u3137', u'\u3139', u'\u3141', u'\u3142', u'\u3145',
+                                          u'\u3147', u'\u3148', u'\u314A', u'\u314B', u'\u314C', u'\u314D', u'\u314E'};
+        int32_t k = (value - 1) % 14;
+        if (format == 9) out.push_back(static_cast<char16_t>(0x326E + k));       // circled syllable
+        else if (format == 11) out.push_back(static_cast<char16_t>(0x3260 + k)); // circled jamo
+        else out.push_back(format == 8 ? syllables[k] : jamo[k]);
+        return out;
+    }
+    if ((format == 12 || format == 13 || format == 14 || format == 16) && value < 100) {
+        static const char16_t hangul[10] = {0, u'\uC77C', u'\uC774', u'\uC0BC', u'\uC0AC', u'\uC624', u'\uC721', u'\uCE60', u'\uD314', u'\uAD6C'};
+        static const char16_t hanja[10] = {0, u'\u4E00', u'\u4E8C', u'\u4E09', u'\u56DB', u'\u4E94', u'\u516D', u'\u4E03', u'\u516B', u'\u4E5D'};
+        if ((format == 14 || format == 16) && value <= 10) {
+            out.push_back(static_cast<char16_t>(0x3280 + value - 1));  // circled ideograph
+            return out;
+        }
+        const char16_t* digits = format == 12 ? hangul : hanja;
+        char16_t ten = format == 12 ? u'\uC2ED' : u'\u5341';
+        if (value >= 20) out.push_back(digits[value / 10]);
+        if (value >= 10) out.push_back(ten);
+        if (value % 10 != 0) out.push_back(digits[value % 10]);
+        return out;
+    }
+    if (format == 15 && value <= 20) {
+        out.push_back(static_cast<char16_t>(0x2460 + value - 1));
         return out;
     }
     if (format == 4 || format == 5) {

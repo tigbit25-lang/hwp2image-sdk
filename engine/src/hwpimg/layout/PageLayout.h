@@ -70,6 +70,8 @@ public:
     std::vector<Block> blocks;
     std::vector<Note> notes;
     std::vector<Rule> rules;
+    /// Master page drawn behind the body (a list of the section definition), or null.
+    const std::vector<model::Paragraph>* masterPage = nullptr;
     const model::Control* header = nullptr;
     const model::Control* footer = nullptr;
     const model::GenericControl* pageNumberPos = nullptr;

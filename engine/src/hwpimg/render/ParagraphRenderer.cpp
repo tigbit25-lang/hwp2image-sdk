@@ -221,26 +221,71 @@ double ParagraphRenderer::inlineOverflow(RenderContext& ctx, const model::Paragr
     return std::max(0.0, tallest - segs[line].lineHeight);
 }
 
+double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragraph& para, double top,
+                                         double prevEnd) {
+    if (ctx.synthesized(para) || para.lineSegs.empty()) return top;
+    double extent = 0;  // room the stored layout left above the first line for such objects
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
+        if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() != 1) continue;
+        extent = std::max(extent, static_cast<double>(pl->vertOffset + pl->outerMargin[2] + pl->height +
+                                                      pl->outerMargin[3]));
+    }
+    if (extent <= 0) return top;
+    double start = prevEnd + ctx.paraShape(para.paraShapeId).spacingBefore;
+    // Only when the gap is the room for these objects (not for an earlier object beside the text).
+    double gap = top - start;
+    return gap >= extent - 100 && gap <= extent + 1000 ? start : top;
+}
+
+std::vector<double> ParagraphRenderer::floatTops(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
+                                                 double width, const std::vector<std::vector<double>>& tops) {
+    std::vector<double> out;
+    out.reserve(paras.size());
+    double flow = 0;
+    for (size_t k = 0; k < paras.size(); k++) {
+        const std::vector<model::LineSeg>& segs = ctx.lineSegs(paras[k], width);
+        out.push_back(segs.empty() ? flow : floatAnchorTop(ctx, paras[k], tops[k][0], flow));
+        if (!segs.empty()) {
+            const model::LineSeg& last = segs.back();
+            flow = tops[k].back() + last.lineHeight + std::max(0, last.lineSpacing) +
+                   ctx.paraShape(paras[k].paraShapeId).spacingAfter;
+        }
+    }
+    return out;
+}
+
 bool ParagraphRenderer::discardStaleLines(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
                                           double width) {
     // Stored lines that run over a table placed above and below text in an earlier paragraph
     // were laid out for other cell sizes (written by another program): the list is laid out
     // again here, as Hancom does.
     double floatBottom = 0;
+    double prevEnd = 0;
+    double lastVp = -1e18;
     bool stale = false;
     for (const model::Paragraph& para : paras) {
         if (ctx.synthesized(para) || para.lineSegs.empty()) continue;
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(para, width);
-        if (segs[0].vertPos + 1 < floatBottom) {
+        if (segs[0].vertPos + 1 < lastVp) {
+            // Positions start again where the authoring program split the list across pages.
+            floatBottom = 0;
+            prevEnd = 0;
+        } else if (segs[0].vertPos + 1 < floatBottom) {
             stale = true;
             break;
         }
+        lastVp = segs.back().vertPos;
+        double anchor = floatAnchorTop(ctx, para, segs[0].vertPos, prevEnd);
+        prevEnd = segs.back().vertPos + segs.back().lineHeight + std::max(0, segs.back().lineSpacing) +
+                  ctx.paraShape(para.paraShapeId).spacingAfter;
         for (const auto& c : para.controls) {
             if (c->kind() != model::ControlKind::Table) continue;
             const auto& table = static_cast<const model::TableControl&>(*c);
             const model::ObjectPlacement& pl = table.placement;
             if (pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
-            floatBottom = std::max(floatBottom, segs[0].vertPos + anchorOffset(ctx, para, table, width) +
+            floatBottom = std::max(floatBottom, anchor + anchorOffset(ctx, para, table, width) +
                                                     pl.vertOffset + pl.outerMargin[2] +
                                                     TableRenderer::geometry(ctx, table).rowY.back() +
                                                     pl.outerMargin[3]);
@@ -263,6 +308,7 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
     double lastVp = -1e18; // previous stored position
     double lastEnd = 0;    // where the line after the previous one starts
     double floatBottom = 0; // bottom of tables placed above and below text in earlier paragraphs
+    double prevFlow = 0;    // bottom of the previous paragraph
     for (const model::Paragraph& para : paras) {
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(para, width);
         std::vector<double> t;
@@ -287,17 +333,19 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
             lastEnd = top + seg.lineHeight + extra + std::max(0, seg.lineSpacing);
             t.push_back(top);
         }
+        double anchor = t.empty() ? flow : floatAnchorTop(ctx, para, t[0], prevFlow);
         if (!segs.empty()) {
             const model::LineSeg& last = segs.back();
             flow = t.back() + last.lineHeight + std::max(0, last.lineSpacing) + ctx.paraShape(para.paraShapeId).spacingAfter;
         }
+        prevFlow = flow;
         if (!t.empty()) {
             for (const auto& c : para.controls) {
                 if (c->kind() != model::ControlKind::Table) continue;
                 const auto& table = static_cast<const model::TableControl&>(*c);
                 const model::ObjectPlacement& pl = table.placement;
                 if (pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
-                floatBottom = std::max(floatBottom, t[0] + anchorOffset(ctx, para, table, width) +
+                floatBottom = std::max(floatBottom, anchor + anchorOffset(ctx, para, table, width) +
                                                         pl.vertOffset + pl.outerMargin[2] +
                                                         TableRenderer::geometry(ctx, table).rowY.back() +
                                                         pl.outerMargin[3]);
@@ -311,34 +359,30 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
 void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                                  double x, double y, double width) {
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
-    double flow = 0;
+    std::vector<double> anchors = floatTops(ctx, paras, width, tops);
     for (size_t k = 0; k < paras.size(); k++) {
         const model::Paragraph& para = paras[k];
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(para, width);
         const std::vector<double>& t = tops[k];
-        double paraTop = segs.empty() ? y + flow : y + t[0];
+        double paraTop = y + anchors[k];
         drawFloats(ctx, dev, para, paraTop, x, width, 2);
         for (int32_t i = 0; i < static_cast<int32_t>(segs.size()); i++) {
             drawLine(ctx, dev, para, segs, i, x, y + t[static_cast<size_t>(i)], width);
         }
         drawFloats(ctx, dev, para, paraTop, x, width, 0);
         drawFloats(ctx, dev, para, paraTop, x, width, 3);
-        if (!segs.empty()) {
-            const model::LineSeg& last = segs.back();
-            flow = t.back() + last.lineHeight + std::max(0, last.lineSpacing) + ctx.paraShape(para.paraShapeId).spacingAfter;
-        }
     }
 }
 
 double ParagraphRenderer::listHeight(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
+    std::vector<double> anchors = floatTops(ctx, paras, width, tops);
     double bottom = 0;
-    double flow = 0;
     for (size_t k = 0; k < paras.size(); k++) {
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(paras[k], width);
         for (size_t i = 0; i < segs.size(); i++) bottom = std::max(bottom, tops[k][i] + segs[i].lineHeight);
         // Tables floating in the list above and below its text make the list as tall as they reach.
-        double paraTop = segs.empty() ? flow : tops[k][0];
+        double paraTop = anchors[k];
         for (const auto& c : paras[k].controls) {
             if (c->kind() != model::ControlKind::Table) continue;
             const auto& table = static_cast<const model::TableControl&>(*c);
@@ -360,11 +404,6 @@ double ParagraphRenderer::listHeight(RenderContext& ctx, const std::vector<model
                 if (pl->vertRelTo() != 2 || !pl->flowWithText()) continue;
                 bottom = std::max(bottom, s.y + s.height + pl->outerMargin[3]);
             }
-        }
-        if (!segs.empty()) {
-            const model::LineSeg& last = segs.back();
-            flow = tops[k].back() + last.lineHeight + std::max(0, last.lineSpacing) +
-                   ctx.paraShape(paras[k].paraShapeId).spacingAfter;
         }
     }
     return bottom;
