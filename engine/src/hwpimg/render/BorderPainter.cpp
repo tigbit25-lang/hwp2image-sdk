@@ -9,12 +9,48 @@ namespace render {
 namespace {
 const double HWPUNIT_PER_PIXEL = 75.0;  // images without a size of their own: 96 dpi
 const int32_t MAX_TILES = 400;           // per direction
+const double HATCH_GAP = 425;            // HWPUNIT between hatch lines (about 1.5 mm)
+const int32_t MAX_HATCH_LINES = 2000;
+
+int32_t withOpacity(int32_t argb, int32_t opacity) {
+    return raster::Bitmap::argb(opacity, (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
+}
+}
+
+void BorderPainter::hatch(Device& dev, int32_t type, int32_t argb, double x, double y, double w, double h) {
+    if (w <= 0 || h <= 0) return;
+    double lineWidth = 1.0 / dev.scale();  // one device pixel
+    dev.pushClip(x, y, w, h);
+    auto lines = [&](double dx, double dy) {
+        // Lines along (dx, dy) spaced HATCH_GAP apart across the box.
+        double nx = -dy;
+        double ny = dx;
+        double lo = std::min({0.0, w * nx, h * ny, w * nx + h * ny});
+        double hi = std::max({0.0, w * nx, h * ny, w * nx + h * ny});
+        double len = w + h;
+        int32_t count = 0;
+        for (double d = std::ceil(lo / HATCH_GAP) * HATCH_GAP; d <= hi && count < MAX_HATCH_LINES; d += HATCH_GAP, count++) {
+            double cx = x + nx * d;
+            double cy = y + ny * d;
+            dev.drawLine(cx - dx * len, cy - dy * len, cx + dx * len, cy + dy * len, lineWidth, argb, Device::LINE_SOLID);
+        }
+    };
+    const double r = std::sqrt(0.5);
+    if (type == 0 || type == 4) lines(1, 0);
+    if (type == 1 || type == 4) lines(0, 1);
+    if (type == 2 || type == 5) lines(r, r);
+    if (type == 3 || type == 5) lines(r, -r);
+    dev.popClip();
 }
 
 void BorderPainter::fill(RenderContext& ctx, Device& dev, const model::BorderFill& bf, double x, double y, double w,
                          double h) {
-    if ((bf.fillType & 0x1) != 0 && bf.backgroundColor != -1) {
-        dev.fillRect(x, y, w, h, RenderContext::colorRef(bf.backgroundColor));
+    if ((bf.fillType & 0x1) != 0) {
+        int32_t opacity = 255 - std::max(0, std::min(255, bf.alpha));
+        if (bf.backgroundColor != -1) dev.fillRect(x, y, w, h, withOpacity(RenderContext::colorRef(bf.backgroundColor), opacity));
+        if (bf.patternType >= 0 && bf.patternType <= 5 && bf.patternColor != -1) {
+            hatch(dev, bf.patternType, withOpacity(RenderContext::colorRef(bf.patternColor), opacity), x, y, w, h);
+        }
     }
     if ((bf.fillType & 0x4) != 0 && bf.gradientColors.size() >= 2) {
         std::vector<int32_t> colors;

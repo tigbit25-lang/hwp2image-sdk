@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 using namespace hwpimg;
 
@@ -62,8 +64,10 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
     for (size_t pi = 0; pi < paras.size(); pi++) {
         const model::Paragraph& p = paras[pi];
         std::u16string t = p.text.substr(0, 24);
+        bool noText = std::getenv("HWPDUMP_NOTEXT") != nullptr;  // structure only, for private files
         for (char16_t& c : t) {
             if (c < 0x20) c = u'^';
+            else if (noText && c != model::OBJECT_CHAR && c != u' ') c = u'#';
         }
         std::printf("%*sP%d ps=%d bt=%d len=%d \"%s\"\n", depth * 2, "", static_cast<int>(pi), p.paraShapeId,
                     p.breakType, static_cast<int>(p.text.size()), io::FileUtil::utf16ToUtf8(t).c_str());
@@ -103,6 +107,14 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
                         std::printf("\n%*s    cell r%d c%d span%dx%d %dx%d pad=%d,%d,%d,%d bf=%d va=%d", depth * 2, "", tc.row,
                                     tc.col, tc.rowSpan, tc.colSpan, tc.width, tc.height, tc.padding[0], tc.padding[1],
                                     tc.padding[2], tc.padding[3], tc.borderFillId, tc.vertAlign);
+                        if (gInfo != nullptr && tc.borderFillId > 0 &&
+                            tc.borderFillId <= static_cast<int>(gInfo->borderFills.size())) {
+                            const model::BorderFill& bf = gInfo->borderFills[static_cast<size_t>(tc.borderFillId) - 1];
+                            std::printf(" fill=%llx bg=%08x pat=%d/%08x img=%d grad=%d",
+                                        static_cast<unsigned long long>(bf.fillType), static_cast<unsigned>(bf.backgroundColor),
+                                        bf.patternType, static_cast<unsigned>(bf.patternColor), bf.imageBinDataId,
+                                        static_cast<int>(bf.gradientColors.size()));
+                        }
                     }
                 }
             } else if (c->kind() == model::ControlKind::Picture) {
@@ -118,7 +130,7 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
             }
             if (auto* eq = dynamic_cast<const model::EquationControl*>(c.get())) {
                 std::printf(" eq size=%d base=%d \"%s\"", eq->fontSize, eq->baseline,
-                            io::FileUtil::utf16ToUtf8(eq->script).c_str());
+                            std::getenv("HWPDUMP_NOTEXT") != nullptr ? "-" : io::FileUtil::utf16ToUtf8(eq->script).c_str());
             }
             std::printf("\n");
             dumpGeometry(*c, depth);
@@ -133,7 +145,7 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
+int utf8Main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: hwpdump <file.hwp|file.hwpx> [--info | --records <stream>]\n");
         return 2;
@@ -184,3 +196,22 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+
+// Arguments in UTF-8 on every platform: Windows passes them in the ANSI code page to main(),
+// so a path with Korean in it would not open; wmain() gets them as UTF-16.
+#ifdef _WIN32
+int wmain(int argc, wchar_t** wargv) {
+    std::vector<std::string> args;
+    for (int i = 0; i < argc; i++) {
+        std::u16string w;
+        for (const wchar_t* p = wargv[i]; *p != 0; p++) w.push_back(static_cast<char16_t>(*p));
+        args.push_back(hwpimg::io::FileUtil::utf16ToUtf8(w));
+    }
+    std::vector<char*> argv;
+    for (std::string& a : args) argv.push_back(&a[0]);
+    argv.push_back(nullptr);
+    return utf8Main(argc, argv.data());
+}
+#else
+int main(int argc, char** argv) { return utf8Main(argc, argv); }
+#endif

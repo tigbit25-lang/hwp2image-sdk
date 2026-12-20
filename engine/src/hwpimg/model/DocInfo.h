@@ -138,7 +138,10 @@ struct BorderFill {
     int64_t fillType = 0;          // bit0 solid colour, bit1 image, bit2 gradient
     int32_t backgroundColor = -1;  // 0xFFFFFFFF = none
     int32_t patternColor = 0;
+    // Hatch drawn over the background colour in patternColor: -1 none, 0 horizontal, 1 vertical,
+    // 2 back slash, 3 slash, 4 cross, 5 diagonal cross.
     int32_t patternType = -1;
+    int32_t alpha = 0;             // transparency of the fill: 0 opaque .. 255 clear
     int32_t imageBinDataId = 0;    // when fillType has the image bit
     // How the image fills the box: 0 tile, 1-4 tile along one edge (top, bottom, left, right),
     // 5 stretch to the box, 6-14 original size placed at the centre / an edge / a corner

@@ -296,9 +296,26 @@ bool ParagraphRenderer::discardStaleLines(RenderContext& ctx, const std::vector<
     return true;
 }
 
+namespace {
+/// Columns set by a column definition at the start of a list (e.g. a text box laid out in two
+/// columns): count and gap, 1 when there is none.
+void listColumns(const std::vector<model::Paragraph>& paras, int32_t& count, double& gap) {
+    count = 1;
+    gap = 0;
+    if (paras.empty()) return;
+    for (const auto& c : paras[0].controls) {
+        const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+        if (g != nullptr && g->kind() == model::ControlKind::ColumnDef && g->columnCount > 1) {
+            count = std::min<int32_t>(g->columnCount, 255);
+            gap = g->columnGap;
+        }
+    }
+}
+} // namespace
+
 std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                                                               const std::vector<model::Paragraph>& paras,
-                                                              double width) {
+                                                              double width, std::vector<int32_t>* columnsOut) {
     // Lines laid out again go below the tables placed above and below text before them.
     const bool relaid = discardStaleLines(ctx, paras, width);
     std::vector<std::vector<double>> tops;
@@ -309,6 +326,11 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
     double lastEnd = 0;    // where the line after the previous one starts
     double floatBottom = 0; // bottom of tables placed above and below text in earlier paragraphs
     double prevFlow = 0;    // bottom of the previous paragraph
+    int32_t columns = 1;
+    double columnGap = 0;
+    listColumns(paras, columns, columnGap);
+    int32_t column = 0;
+    if (columnsOut != nullptr) columnsOut->clear();
     for (const model::Paragraph& para : paras) {
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(para, width);
         std::vector<double> t;
@@ -319,11 +341,22 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
             if (synth) {
                 if (relaid && t.empty() && flow < floatBottom) flow = floatBottom;
                 top = flow + seg.vertPos;
+                if (columnsOut != nullptr) columnsOut->push_back(column);
             } else {
                 // Stored positions start again at 0 where the authoring program split the list
                 // across pages (e.g. a table cell continued on the next page): run them on.
                 // A restart below a table placed above and below text goes below that table.
-                if (seg.vertPos + 1 < lastVp) base = std::max(lastEnd, t.empty() ? floatBottom : 0.0) - seg.vertPos;
+                // In a list laid out in columns, a restart begins the next column instead.
+                // A paragraph starting at the same stored position as the one before it is a
+                // restart too there.
+                bool restart = seg.vertPos + 1 < lastVp || (columns > 1 && t.empty() && seg.vertPos <= lastVp);
+                if (restart && column + 1 < columns) {
+                    column++;
+                    base = 0;
+                } else if (seg.vertPos + 1 < lastVp) {
+                    base = std::max(lastEnd, t.empty() ? floatBottom : 0.0) - seg.vertPos;
+                }
+                if (columnsOut != nullptr) columnsOut->push_back(column);
                 top = base + seg.vertPos;
                 lastVp = seg.vertPos;
             }
@@ -358,16 +391,24 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
 
 void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                                  double x, double y, double width) {
-    std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
+    std::vector<int32_t> lineColumn;
+    std::vector<std::vector<double>> tops = lineTops(ctx, paras, width, &lineColumn);
     std::vector<double> anchors = floatTops(ctx, paras, width, tops);
+    int32_t columns = 1;
+    double columnGap = 0;
+    listColumns(paras, columns, columnGap);
+    double columnWidth = (width - columnGap * (columns - 1)) / columns;
+    size_t n = 0;
     for (size_t k = 0; k < paras.size(); k++) {
         const model::Paragraph& para = paras[k];
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(para, width);
         const std::vector<double>& t = tops[k];
         double paraTop = y + anchors[k];
         drawFloats(ctx, dev, para, paraTop, x, width, 2);
-        for (int32_t i = 0; i < static_cast<int32_t>(segs.size()); i++) {
-            drawLine(ctx, dev, para, segs, i, x, y + t[static_cast<size_t>(i)], width);
+        for (int32_t i = 0; i < static_cast<int32_t>(segs.size()); i++, n++) {
+            double cx = x;
+            if (columns > 1 && n < lineColumn.size()) cx += lineColumn[n] * (columnWidth + columnGap);
+            drawLine(ctx, dev, para, segs, i, cx, y + t[static_cast<size_t>(i)], columns > 1 ? columnWidth : width);
         }
         drawFloats(ctx, dev, para, paraTop, x, width, 0);
         drawFloats(ctx, dev, para, paraTop, x, width, 3);

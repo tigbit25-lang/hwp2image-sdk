@@ -17,6 +17,8 @@ public:
                      double h);
     /// A copy of a picture with brightness and contrast (percent) and an effect (1 grey,
     /// 2 black and white) applied.
+    /// Hatch lines of a pattern fill (BorderFill::patternType) over the box.
+    static void hatch(Device& dev, int32_t type, int32_t argb, double x, double y, double w, double h);
     static raster::Bitmap adjust(const raster::Bitmap& img, int32_t brightness, int32_t contrast, int32_t effect);
     /// Draws a picture into a box the way a fill places it (BorderFill::imageMode).
     static void drawImageFill(Device& dev, const raster::Bitmap& img, int32_t mode, double x, double y, double w,
