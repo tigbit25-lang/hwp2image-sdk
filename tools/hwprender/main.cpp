@@ -53,7 +53,17 @@ int main(int argc, char** argv) {
                     std::printf(" P%ld.%d y=%.0f .. P%ld.%d y=%.0f", a, pg.lines.front().seg, pg.lines.front().y - pg.bodyY,
                                 b, pg.lines.back().seg, pg.lines.back().y - pg.bodyY);
                 }
-                for (const auto& bl : pg.blocks) std::printf(" [blk %.0f-%.0f y=%.0f]", bl.sliceTop, bl.sliceBottom, bl.y - pg.bodyY);
+                for (const auto& bl : pg.blocks) {
+                    // Owning top-level paragraph, when there is one.
+                    long owner = -1;
+                    const auto& paras = doc->sections[static_cast<size_t>(pg.sectionIndex)].paragraphs;
+                    for (size_t k = 0; k < paras.size() && owner < 0; k++) {
+                        for (const auto& c : paras[k].controls) {
+                            if (c.get() == bl.control) owner = static_cast<long>(k);
+                        }
+                    }
+                    std::printf(" [blk P%ld %.0f-%.0f x=%.0f y=%.0f]", owner, bl.sliceTop, bl.sliceBottom, bl.x - pg.bodyX, bl.y - pg.bodyY);
+                }
                 for (const auto& ln : pg.lines) {
                     if (ln.para->text.find_first_not_of(u" \t\uFFFC") == std::u16string::npos) continue;
                     std::printf(" \"%s\"", io::FileUtil::utf16ToUtf8(ln.para->text.substr(0, 12)).c_str());

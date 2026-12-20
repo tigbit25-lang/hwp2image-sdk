@@ -3,6 +3,7 @@
 #include "hwpimg/font/TextPainter.h"
 #include "hwpimg/render/LineLayout.h"
 #include "hwpimg/render/RenderContext.h"
+#include "hwpimg/render/ParagraphRenderer.h"
 #include "hwpimg/render/TableRenderer.h"
 
 #include <algorithm>
@@ -110,6 +111,13 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                         // Rows grow to fit their text.
                         const auto& table = static_cast<const model::TableControl&>(*objects[objIdx]);
                         objH = std::max(objH, TableRenderer::geometry(ctx, table).rowY.back());
+                    }
+                    const model::Caption& cap = objects[objIdx]->caption;
+                    if (cap.list >= 0 && cap.list < static_cast<int32_t>(objects[objIdx]->lists.size()) &&
+                        (cap.side == 2 || cap.side == 3)) {
+                        objH += ParagraphRenderer::listHeight(
+                                    ctx, objects[objIdx]->lists[static_cast<size_t>(cap.list)], pl->width) +
+                                cap.gap;
                     }
                     heights[k] = objH + pl->outerMargin[2] + pl->outerMargin[3];
                     isObject[k] = true;
