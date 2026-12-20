@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
                             if (c.get() == bl.control) owner = static_cast<long>(k);
                         }
                     }
-                    std::printf(" [blk P%ld %.0f-%.0f y=%.0f]", owner, bl.sliceTop, bl.sliceBottom, bl.y - pg.bodyY);
+                    std::printf(" [blk P%ld %.0f-%.0f x=%.0f y=%.0f]", owner, bl.sliceTop, bl.sliceBottom, bl.x - pg.bodyX, bl.y - pg.bodyY);
                 }
                 for (const auto& ln : pg.lines) {
                     if (ln.para->text.find_first_not_of(u" \t\uFFFC") == std::u16string::npos) continue;
