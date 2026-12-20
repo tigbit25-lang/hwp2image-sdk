@@ -44,6 +44,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -937,12 +938,19 @@ int main(int argc, char** argv) {
         testSample(dir, "sample.hwpx", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");  // "가나다라"
         testRenderSample(dir, "sample.hwp", 3);
         testRenderSample(dir, "sample.hwpx", 3);
-        // Public statute forms: same page count as the reference print next to each.
-        const struct { const char* file; int32_t pages; } forms[] = {
-            {"public/law-form-01.hwp", 1}, {"public/law-form-02.hwp", 2}, {"public/law-form-03.hwp", 6},
-            {"public/law-form-04.hwp", 2}, {"public/law-form-05.hwp", 1}, {"public/law-form-06.hwp", 1},
-            {"public/law-form-07.hwp", 2}};
-        for (const auto& f : forms) testPageCount(dir, f.file, f.pages);
+        // Public statute forms: same page count as the reference print next to each
+        // (public/pages.tsv: file, tab, pages).
+        std::ifstream list(dir + "/public/pages.tsv");
+        check(list.good(), "public/pages.tsv");
+        std::string row;
+        int32_t forms = 0;
+        while (std::getline(list, row)) {
+            size_t tab = row.find('\t');
+            if (tab == std::string::npos) continue;
+            testPageCount(dir, ("public/" + row.substr(0, tab)).c_str(), std::atoi(row.c_str() + tab + 1));
+            forms++;
+        }
+        check(forms > 0, "public forms listed");
     }
     std::printf("%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

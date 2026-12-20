@@ -91,6 +91,7 @@ private:
     double flow_ = 0;        // where the next paragraph starts (body-relative)
     std::set<const model::LineSeg*> overflowing_;  // stored lines to move below the page
     bool afterSlice_ = false;  // the last rows of a split table were just placed on this page
+    const model::Paragraph* lastPara_ = nullptr;     // last paragraph of the document
     const model::Paragraph* splitAnchor_ = nullptr;  // anchor of a table continuing on the next page
     double splitTop_ = 0;  // its top on this page
     bool hideFirstEmptyLine_ = false;  // the section hides an empty line at the top of a page

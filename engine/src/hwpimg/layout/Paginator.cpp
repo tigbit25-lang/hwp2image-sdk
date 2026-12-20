@@ -23,6 +23,7 @@ std::vector<PageLayout> Paginator::paginate() {
     const model::Document& doc = ctx_.document();
     for (size_t s = 0; s < doc.sections.size(); s++) {
         startSection(static_cast<int32_t>(s), doc.sections[s]);
+        if (s + 1 == doc.sections.size() && !doc.sections[s].paragraphs.empty()) lastPara_ = &doc.sections[s].paragraphs.back();
         for (const model::Paragraph& para : doc.sections[s].paragraphs) {
             placeParagraph(para);
             if (pages_.size() > static_cast<size_t>(MAX_PAGES)) break;
@@ -481,7 +482,15 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         }
     }
     bool hasContent = columnHasContent_ || !pages_.back().lines.empty() || !pages_.back().blocks.empty();
-    if ((para.breakType & 5) != 0 && hasContent) newPage();
+    // The empty paragraph that ends the document opens no page of its own when the last page
+    // has no room left for it (Hancom prints none).
+    bool emptyEnd = &para == lastPara_ && para.controls.empty() && columnHasContent_;
+    for (char16_t c : para.text) emptyEnd = emptyEnd && c <= 32;
+    if (emptyEnd) {
+        const std::vector<model::LineSeg>& endSegs = ctx_.lineSegs(para, columnWidth());
+        emptyEnd = endSegs.size() == 1 && nextLineY_ + endSegs[0].lineHeight > pages_.back().bodyHeight - notesHeight_;
+    }
+    if ((para.breakType & 5) != 0 && hasContent && !emptyEnd) newPage();
     else if ((para.breakType & 8) != 0 && columnHasContent_) nextColumn();
 
     const model::ParaShape& ps = ctx_.paraShape(para.paraShapeId);
@@ -623,6 +632,19 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 }
                 prevBottom_ = othersBottom;
             };
+            // The empty paragraph that ends the document, stored at the top of a page of its
+            // own because the last page had no room left for it, stays at the end of that page
+            // (Hancom prints no page for it).
+            if (&para == lastPara_ && segs.size() == 1 && para.controls.empty() &&
+                columnHasContent_ && vp + BACKWARD_TOLERANCE < prevBottom_ &&
+                nextLineY_ + seg.lineHeight > pages_.back().bodyHeight - notesHeight_) {
+                bool empty = true;
+                for (char16_t c : para.text) empty = empty && c <= 32;
+                if (empty) {
+                    stacked = true;
+                    vp = prevBottom_;
+                }
+            }
             int32_t guard = 0;
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
@@ -703,6 +725,37 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 if (below > paraTop) paraTop = std::max(paraTop, std::min(below, vp));
             }
             placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
+            // A table set in the line as a character goes below the paragraph's own object
+            // placed above and below text (the stored line may sit on top of it); when it no
+            // longer fits there it moves to the next page (on pages of one column).
+            bool inlineTable = false;
+            for (const auto& c : para.controls) {
+                const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
+                inlineTable = inlineTable || (c->kind() == model::ControlKind::Table && pl != nullptr && pl->treatAsChar());
+            }
+            if (!flowed && !synth && inlineTable && columnCount_ == 1 && anchorPage == pages_.size() - 1) {
+                double pushed = belowFloats(vp, advance);
+                if (pushed > vp + 1) {
+                    PageLayout::Line moved = pages_.back().lines.back();
+                    if (pushed + advance > pages_.back().bodyHeight - notesHeight_) {
+                        pages_.back().lines.pop_back();
+                        nextColumn();
+                        pushed = belowFloats(0, advance);
+                        moved.x = columnX();
+                        moved.width = columnWidth();
+                        pages_.back().lines.push_back(moved);
+                        columnHasContent_ = true;
+                        shift_ = pushed - seg.vertPos;
+                    } else {
+                        shift_ += pushed - vp;
+                    }
+                    pages_.back().lines.back().y = pages_.back().bodyY + pushed;
+                    vp = pushed;
+                    prevTop_ = vp;
+                    prevBottom_ = vp + advance + std::min(0, seg.lineSpacing);
+                    nextLineY_ = prevBottom_ + std::max(0, seg.lineSpacing);
+                }
+            }
         }
         if (j > 0) placeFloats(para, pages_.size() - 1, pages_.back().bodyY + vp, columnX(), static_cast<int32_t>(j));
     }
