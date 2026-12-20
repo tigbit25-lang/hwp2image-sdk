@@ -918,7 +918,7 @@ void HwpParser::readFill(ByteReader& r, model::BorderFill& fill, int32_t& alpha)
         }
     }
     if ((fill.fillType & 0x2) != 0 && r.remaining() >= 6) {
-        r.readU8();  // fill mode
+        fill.imageMode = r.readU8();
         r.readU8();  // brightness
         r.readU8();  // contrast
         r.readU8();  // effect

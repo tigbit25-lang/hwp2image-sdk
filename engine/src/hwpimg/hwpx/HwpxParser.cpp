@@ -645,6 +645,11 @@ void HwpxParser::parseFill(const XmlElement& el, model::BorderFill& bf, int32_t&
         if (bf.gradientColors.size() >= 2) bf.fillType |= 0x4;
     }
     if (const XmlElement* img = el.find("imgBrush")) {
+        static const char* modes[16] = {"TILE", "TILE_HORZ_TOP", "TILE_HORZ_BOTTOM", "TILE_VERT_LEFT",
+                                        "TILE_VERT_RIGHT", "TOTAL", "CENTER", "CENTER_TOP", "CENTER_BOTTOM",
+                                        "LEFT_CENTER", "LEFT_TOP", "LEFT_BOTTOM", "RIGHT_CENTER", "RIGHT_TOP",
+                                        "RIGHT_BOTTOM", "ZOOM"};
+        bf.imageMode = indexOf(img->attr("mode"), modes, 16, 5);
         if (const XmlElement* i = img->find("img")) {
             auto it = binDataIds_.find(i->attr("binaryItemIDRef"));
             if (it != binDataIds_.end()) {

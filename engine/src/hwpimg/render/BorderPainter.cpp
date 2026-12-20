@@ -1,7 +1,15 @@
 #include "hwpimg/render/BorderPainter.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace hwpimg {
 namespace render {
+
+namespace {
+const double HWPUNIT_PER_PIXEL = 75.0;  // images without a size of their own: 96 dpi
+const int32_t MAX_TILES = 400;           // per direction
+}
 
 void BorderPainter::fill(RenderContext& ctx, Device& dev, const model::BorderFill& bf, double x, double y, double w,
                          double h) {
@@ -16,8 +24,42 @@ void BorderPainter::fill(RenderContext& ctx, Device& dev, const model::BorderFil
     }
     if ((bf.fillType & 0x2) != 0 && bf.imageBinDataId > 0) {
         std::shared_ptr<const raster::Bitmap> img = ctx.image(bf.imageBinDataId);
-        if (img) dev.drawImage(*img, 0, 0, img->width(), img->height(), x, y, w, h);
+        if (img) drawImageFill(dev, *img, bf.imageMode, x, y, w, h);
     }
+}
+
+void BorderPainter::drawImageFill(Device& dev, const raster::Bitmap& img, int32_t mode, double x, double y, double w,
+                                  double h) {
+    double iw = img.width() * HWPUNIT_PER_PIXEL;
+    double ih = img.height() * HWPUNIT_PER_PIXEL;
+    if (mode == 5 || iw <= 0 || ih <= 0 || mode < 0 || mode > 15) {
+        dev.drawImage(img, 0, 0, img.width(), img.height(), x, y, w, h);
+        return;
+    }
+    dev.pushClip(x, y, w, h);
+    if (mode == 15) {
+        double s = std::min(w / iw, h / ih);
+        dev.drawImage(img, 0, 0, img.width(), img.height(), x + (w - iw * s) / 2, y + (h - ih * s) / 2, iw * s, ih * s);
+    } else if (mode <= 4) {
+        // Tiles from the top-left corner, over the whole box or along one edge.
+        double y0 = mode == 2 ? y + h - ih : y;
+        double x0 = mode == 4 ? x + w - iw : x;
+        int32_t nx = mode == 3 || mode == 4 ? 1 : static_cast<int32_t>(std::ceil(w / iw));
+        int32_t ny = mode == 1 || mode == 2 ? 1 : static_cast<int32_t>(std::ceil(h / ih));
+        for (int32_t j = 0; j < ny && j < MAX_TILES; j++) {
+            for (int32_t i = 0; i < nx && i < MAX_TILES; i++) {
+                dev.drawImage(img, 0, 0, img.width(), img.height(), x0 + i * iw, y0 + j * ih, iw, ih);
+            }
+        }
+    } else {
+        // Original size: 6-8 centred horizontally, 9-11 left, 12-14 right; centre, top, bottom.
+        int32_t col = mode <= 8 ? 1 : (mode <= 11 ? 0 : 2);
+        int32_t row = (mode - 6) % 3;  // 0 centre, 1 top, 2 bottom
+        double px = col == 0 ? x : (col == 1 ? x + (w - iw) / 2 : x + w - iw);
+        double py = row == 1 ? y : (row == 0 ? y + (h - ih) / 2 : y + h - ih);
+        dev.drawImage(img, 0, 0, img.width(), img.height(), px, py, iw, ih);
+    }
+    dev.popClip();
 }
 
 void BorderPainter::line(Device& dev, const model::BorderLine& line, double x1, double y1, double x2, double y2) {
