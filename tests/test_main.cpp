@@ -690,6 +690,50 @@ void testObjectNumbers() {
           "caption numbers count tables");
 }
 
+void testParaHeads() {
+    // Outline numbers count per level and restart deeper levels; bullets show their character.
+    model::Document doc;
+    doc.sections.resize(1);
+    doc.sections[0].outlineNumberingId = 1;
+    model::Numbering nb;
+    nb.levels[0].format = u"^1.";
+    nb.levels[1].format = u"^2.";
+    nb.levels[1].numberFormat = 8;  // Hangul syllables
+    nb.levels[2].format = u"(^N)";
+    nb.levels[2].numberFormat = 1;  // circled digits
+    doc.docInfo.numberings.push_back(nb);
+    model::Bullet bullet;
+    bullet.bulletChar = 0xF06C;  // symbol-font black circle
+    doc.docInfo.bullets.push_back(bullet);
+    const int32_t levels[6] = {0, 1, 1, 2, 0, 1};
+    for (int32_t level : levels) {
+        model::ParaShape ps;
+        ps.attr1 = (1LL << 23) | (static_cast<int64_t>(level) << 25);
+        doc.docInfo.paraShapes.push_back(ps);
+    }
+    model::ParaShape bulletShape;
+    bulletShape.attr1 = 3LL << 23;
+    bulletShape.numberingId = 1;
+    doc.docInfo.paraShapes.push_back(bulletShape);
+    for (int32_t i = 0; i < 7; i++) {
+        model::Paragraph para;
+        para.text = u"x";
+        para.paraShapeId = i;
+        doc.sections[0].paragraphs.push_back(para);
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const char16_t* want[7] = {u"1.", u"\uAC00.", u"\uB098.", u"(\u2460)", u"2.", u"\uAC00.", u"\u25CF"};
+    bool ok = true;
+    for (int32_t i = 0; i < 7; i++) {
+        const render::RenderContext::ParaHeadText* h = ctx.paraHead(doc.sections[0].paragraphs[static_cast<size_t>(i)]);
+        if (h == nullptr || h->text != want[i]) ok = false;
+    }
+    check(ok, "outline numbers and bullets");
+    check(render::RenderContext::formatNumber(3, 12) == u"\uC0BC" && render::RenderContext::formatNumber(12, 13) == u"\u5341\u4E8C",
+          "Hangul and ideograph number words");
+}
+
 void testTextBelowGrownTable() {
     // A table placed above and below text comes out taller than the stored layout had it;
     // the next paragraph moves below it instead of overlapping it.
@@ -857,6 +901,7 @@ int main(int argc, char** argv) {
     testSplitListPositions();
     testImageAdjust();
     testObjectNumbers();
+    testParaHeads();
     testTextBelowGrownTable();
     testCrypto();
     testLineMetrics();

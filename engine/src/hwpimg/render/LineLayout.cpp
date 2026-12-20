@@ -89,6 +89,11 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
     bool firstLine = segIndex == 0;
     bool lastLine = segIndex + 1 == static_cast<int32_t>(segs.size());
     double indentOff = firstLine ? std::max(0, ps.indent) : std::max(0, -ps.indent);
+    const RenderContext::ParaHeadText* head = ctx.paraHead(para);
+    if (!firstLine && head != nullptr && head->head != nullptr && head->head->autoIndent) {
+        // Automatic hanging indent: later lines start under the text after the number.
+        indentOff = std::max(indentOff, std::max(0, ps.indent) + ctx.paraHeadWidth(para, *head));
+    }
     double width = seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth;
     double avail = std::max(0.0, width - indentOff);
 
@@ -148,6 +153,19 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         }
         items.push_back(std::move(it));
         k += units;
+    }
+
+    // Paragraph number or bullet before the first line.
+    if (firstLine && head != nullptr) {
+        {
+            Item it;
+            it.kind = FIELD;
+            it.index = start;
+            it.style = &ctx.paraHeadStyle(para, *head);
+            it.fieldText = head->text;
+            it.width = ctx.paraHeadWidth(para, *head);
+            items.insert(items.begin(), std::move(it));
+        }
     }
 
     // 2. Pen positions with tab stops (measured from the segment's left edge).

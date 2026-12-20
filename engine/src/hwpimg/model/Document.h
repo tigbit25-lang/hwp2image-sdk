@@ -188,6 +188,7 @@ public:
     PageDef pageDef;
     int32_t columnGap = 0;
     bool hideFirstEmptyLine = false;
+    int32_t outlineNumberingId = 0;  // numbering of outline paragraphs (1-based, 0 none)
     NoteShape footnoteShape;
     NoteShape endnoteShape;
     PageBorder pageBorder;
@@ -349,6 +350,7 @@ struct Section {
     PageDef pageDef;
     /// An empty line that lands at the top of a page (not after a page break) is not shown.
     bool hideFirstEmptyLine = false;
+    int32_t outlineNumberingId = 0;  // numbering of outline paragraphs (1-based, 0 none)
     NoteShape footnoteShape;
     NoteShape endnoteShape;
     PageBorder pageBorder;

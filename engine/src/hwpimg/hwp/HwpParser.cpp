@@ -139,6 +139,22 @@ std::vector<uint8_t> HwpParser::readStream(const std::string& path) {
 
 // ---------------------------------------------------------------- DocInfo
 
+namespace {
+// Paragraph head of a numbering level or bullet: attribute, width adjustment, gap, char shape.
+void readParaHead(ByteReader& r, model::ParaHead& h) {
+    int64_t attr = r.readU32();
+    h.align = static_cast<int32_t>(attr & 0x3);
+    h.useInstWidth = (attr & 0x4) != 0;
+    h.autoIndent = (attr & 0x8) != 0;
+    h.textOffsetPercent = (attr & 0x10) == 0;
+    h.numberFormat = static_cast<int32_t>((attr >> 5) & 0xF);
+    h.widthAdjust = r.readI16();
+    h.textOffset = r.readU16();
+    int64_t cs = r.readU32();
+    h.charShapeId = cs == 0xFFFFFFFFLL ? -1 : static_cast<int32_t>(cs);
+}
+} // namespace
+
 void HwpParser::parseDocInfo() {
     buf_ = readStream("DocInfo");
     // DocInfo nests most tables under ID_MAPPINGS; walk the tree depth-first in file order.
@@ -316,6 +332,44 @@ void HwpParser::parseDocInfo() {
             info.paraShapes.push_back(ps);
             break;
         }
+        case HwpTag::NUMBERING: {
+            model::Numbering nb;
+            try {
+                for (int32_t i = 0; i < 7; i++) {
+                    readParaHead(r, nb.levels[i]);
+                    int32_t len = r.readU16();
+                    for (int32_t k = 0; k < len; k++) nb.levels[i].format.push_back(static_cast<char16_t>(r.readU16()));
+                }
+                r.readU16();  // start number of the whole numbering
+                for (int32_t i = 0; i < 7 && r.remaining() >= 4; i++) nb.levels[i].start = static_cast<int32_t>(r.readU32());
+                // HWP 2018+: levels 8-10 follow with their start numbers.
+                for (int32_t i = 7; i < model::Numbering::LEVELS && r.remaining() >= 14; i++) {
+                    readParaHead(r, nb.levels[i]);
+                    int32_t len = r.readU16();
+                    for (int32_t k = 0; k < len && r.remaining() >= 2; k++) {
+                        nb.levels[i].format.push_back(static_cast<char16_t>(r.readU16()));
+                    }
+                }
+                for (int32_t i = 7; i < model::Numbering::LEVELS && r.remaining() >= 4; i++) {
+                    nb.levels[i].start = static_cast<int32_t>(r.readU32());
+                }
+            } catch (const HwpException&) {
+                // keep what was read
+            }
+            info.numberings.push_back(nb);
+            break;
+        }
+        case HwpTag::BULLET: {
+            model::Bullet b;
+            try {
+                readParaHead(r, b.head);
+                b.bulletChar = static_cast<char16_t>(r.readU16());
+            } catch (const HwpException&) {
+                // keep what was read
+            }
+            info.bullets.push_back(b);
+            break;
+        }
         case HwpTag::STYLE: {
             model::Style st;
             try {
@@ -381,6 +435,7 @@ void HwpParser::parseSection(const std::vector<uint8_t>& stream, model::Section&
             if (c->kind() == ControlKind::SectionDef) {
                 section.pageDef = static_cast<const model::SectionDefControl&>(*c).pageDef;
                 section.hideFirstEmptyLine = static_cast<const model::SectionDefControl&>(*c).hideFirstEmptyLine;
+                section.outlineNumberingId = static_cast<const model::SectionDefControl&>(*c).outlineNumberingId;
                 section.pageBorder = static_cast<const model::SectionDefControl&>(*c).pageBorder;
                 section.endnoteShape = static_cast<const model::SectionDefControl&>(*c).endnoteShape;
                 section.footnoteShape = static_cast<const model::SectionDefControl&>(*c).footnoteShape;
@@ -540,6 +595,10 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                 int64_t attr = r.readU32();
                 sec->hideFirstEmptyLine = (attr & (1LL << 19)) != 0;
                 sec->columnGap = r.readI16();
+                if (r.remaining() >= 10) {
+                    r.skip(8);  // grids, default tab
+                    sec->outlineNumberingId = r.readU16();
+                }
             }
         }
         int32_t noteShapes = 0;
