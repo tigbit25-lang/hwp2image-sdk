@@ -55,6 +55,10 @@ public:
     public:
         const model::Control* control = nullptr;
         int32_t number = 1;
+        // Part of the note's text on this page, in its list's coordinates (a long note
+        // continues on the next page); sliceBottom < 0 = to the end.
+        double sliceTop = 0;
+        double sliceBottom = -1;
     };
 
     int32_t sectionIndex = 0;

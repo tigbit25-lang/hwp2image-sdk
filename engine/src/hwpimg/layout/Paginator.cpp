@@ -188,9 +188,9 @@ void Paginator::addPage() {
     shift_ = 0;
     notesHeight_ = 0;
     // Footnotes that did not fit on the previous page come first.
-    std::vector<const model::Control*> carried;
+    std::vector<PageLayout::Note> carried;
     carried.swap(carriedNotes_);
-    for (const model::Control* c : carried) addCarriedNote(c);
+    for (const PageLayout::Note& n : carried) addCarriedNote(n);
     afterSlice_ = false;
     splitAnchor_ = nullptr;
 
@@ -311,14 +311,15 @@ void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
     }
 }
 
-void Paginator::addCarriedNote(const model::Control* c) {
-    int32_t num = ctx_.noteNumbers[c];
+double Paginator::noteHeight(const model::Control& c, double from) {
+    if (c.lists.empty()) return 0;
+    return std::max(0.0, render::ParagraphRenderer::listHeight(ctx_, c.lists[0], pages_.back().bodyWidth) - from);
+}
+
+void Paginator::addCarriedNote(const PageLayout::Note& note) {
     const model::NoteShape& ns = ctx_.document().sections[static_cast<size_t>(sectionIndex_)].footnoteShape;
-    PageLayout::Note note;
-    note.control = c;
-    note.number = num;
     notesHeight_ += pages_.back().notes.empty() ? ns.aboveLine + ns.belowLine : ns.betweenNotes;
-    if (!c->lists.empty()) notesHeight_ += render::ParagraphRenderer::listHeight(ctx_, c->lists[0], pages_.back().bodyWidth);
+    notesHeight_ += noteHeight(*note.control, note.sliceTop);
     pages_.back().notes.push_back(note);
 }
 
@@ -392,20 +393,55 @@ void Paginator::placeNote(const model::Control* c, double contentBottom) {
     double room = pages_.back().bodyHeight - contentBottom;
     if (c->kind() == model::ControlKind::Footnote && !carriedNotes_.empty()) {
         // Numbered here, printed on the next page after the ones already waiting.
-        ctx_.noteNumbers[c] = ++footnoteCount_;
-        carriedNotes_.push_back(c);
+        PageLayout::Note n;
+        n.control = c;
+        n.number = ctx_.noteNumbers[c] = ++footnoteCount_;
+        carriedNotes_.push_back(n);
         return;
     }
     double before = notesHeight_;
     size_t count = pages_.back().notes.size();
     addNote(c);
-    if (c->kind() == model::ControlKind::Footnote && notesHeight_ > room + 1 && pages_.back().notes.size() > count &&
-        notesHeight_ - before < pages_.back().bodyHeight / 4) {
-        // It does not fit below the text that refers to it: it goes to the next page. (Hancom
-        // splits a long note across the pages instead; such notes stay here.)
-        pages_.back().notes.pop_back();
-        notesHeight_ = before;
-        carriedNotes_.push_back(c);
+    if (c->kind() != model::ControlKind::Footnote || notesHeight_ <= room + 1 || pages_.back().notes.size() <= count) {
+        return;
+    }
+    // It does not fit below the text that refers to it. A short note goes to the next page;
+    // a long one is split: the lines that fit stay here and the rest continues there.
+    PageLayout::Note n = pages_.back().notes.back();
+    double full = notesHeight_ - before;
+    double text = noteHeight(*c, 0);
+    double avail = room - before - (full - text);  // room for the note's own lines
+    double cut = 0;
+    if (full >= pages_.back().bodyHeight / 4 && !c->lists.empty() && avail > 0) {
+        const std::vector<model::Paragraph>& list = c->lists[0];
+        double width = pages_.back().bodyWidth;
+        std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx_, list, width);
+        for (size_t k = 0; k < list.size(); k++) {
+            const std::vector<model::LineSeg>& segs = ctx_.lineSegs(list[k], width);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                if (tops[k][i] + segs[i].lineHeight <= avail) cut = std::max(cut, tops[k][i] + segs[i].lineHeight +
+                                                                                       std::max(0, segs[i].lineSpacing));
+            }
+        }
+        if (cut >= text - 1) cut = 0;
+    }
+    pages_.back().notes.pop_back();
+    notesHeight_ = before;
+    if (cut > 0) {
+        n.sliceBottom = cut;
+        PageLayout::Note rest = n;
+        rest.sliceTop = cut;
+        rest.sliceBottom = -1;
+        const model::NoteShape& ns = ctx_.document().sections[static_cast<size_t>(sectionIndex_)].footnoteShape;
+        notesHeight_ += pages_.back().notes.empty() ? ns.aboveLine + ns.belowLine : ns.betweenNotes;
+        notesHeight_ += cut;
+        pages_.back().notes.push_back(n);
+        carriedNotes_.push_back(rest);
+    } else if (full < pages_.back().bodyHeight / 4) {
+        carriedNotes_.push_back(n);
+    } else {
+        // Nothing of a long note fits: it stays whole here, as before.
+        addCarriedNote(n);
     }
 }
 
@@ -560,10 +596,39 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 vp = prevBottom_;
             }
             afterSlice_ = false;
+            // A page that so far holds only tables carried over from the previous page: a line of
+            // the paragraph that owns one of them, stored below the others, starts there as stored
+            // and its own table moves below it.
+            auto ownTablesMove = [&]() {
+                PageLayout& pg = pages_.back();
+                if (stacked || column_ != 0 || !pg.lines.empty() || vp + BACKWARD_TOLERANCE >= prevBottom_) return;
+                double othersBottom = 0;
+                bool ownAny = false;
+                for (const PageLayout::Block& b : pg.blocks) {
+                    bool own = false;
+                    for (const auto& c : para.controls) own = own || c.get() == b.control;
+                    if (own && b.sliceTop <= 0) {
+                        ownAny = true;
+                        continue;
+                    }
+                    double h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight : prevBottom_;
+                    othersBottom = std::max(othersBottom, b.y - pg.bodyY + h);
+                }
+                if (!ownAny || othersBottom > vp + BACKWARD_TOLERANCE) return;
+                double lineBottom = vp + seg.lineHeight + std::max(0, seg.lineSpacing);
+                for (PageLayout::Block& b : pg.blocks) {
+                    bool own = false;
+                    for (const auto& c : para.controls) own = own || c.get() == b.control;
+                    if (own && b.sliceTop <= 0 && b.y - pg.bodyY < lineBottom) b.y = pg.bodyY + lineBottom;
+                }
+                prevBottom_ = othersBottom;
+            };
             int32_t guard = 0;
+            ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
                 nextColumn();
                 vp = seg.vertPos;
+                ownTablesMove();
                 if (j == 0) paraTop = std::max(0.0, vp - ps.spacingBefore);
                 if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + 2000 > prevBottom_) {
                     shift_ += prevBottom_ - vp;

@@ -25,6 +25,7 @@ public:
     static constexpr double ASCENT = 0.87;
     static constexpr double DESCENT = 0.15;
     static constexpr double AXIS = 0.33;
+    static constexpr double INTEGRAL_HEIGHT = 2.0;  // ink height of an integral sign, in font sizes
     static constexpr double RULE = 0.05;
 
 private:
