@@ -188,6 +188,7 @@ void Paginator::addPage() {
     prevTop_ = -1;
     flow_ = 0;
     shift_ = 0;
+    regionTop_ = 0;
     notesHeight_ = 0;
     // Footnotes that did not fit on the previous page come first.
     std::vector<PageLayout::Note> carried;
@@ -285,13 +286,45 @@ void Paginator::nextColumn() {
     if (column_ + 1 < columnCount_) {
         column_++;
         columnHasContent_ = false;
-        prevBottom_ = 0;
+        // Columns of a column definition started part way down the page begin where it started.
+        prevBottom_ = regionTop_;
         prevTop_ = -1;
-        flow_ = 0;
-        shift_ = 0;
-        } else {
+        flow_ = regionTop_;
+        shift_ = regionTop_;
+    } else {
         newPage();
     }
+}
+
+void Paginator::startColumnRegion(const model::Paragraph& para) {
+    // A new column definition starts below everything already on the page (in every column of
+    // the previous one); its stored positions start again at 0 there.
+    const PageLayout& pg = pages_.back();
+    double top = column_ == 0 ? nextLineY_ : 0;
+    if (!columnHasContent_) top = 0;
+    for (const PageLayout::Line& l : pg.lines) {
+        if (l.para == nullptr || l.noteNumber > 0) continue;
+        const std::vector<model::LineSeg>& ls = ctx_.lineSegs(*l.para, l.width);
+        if (l.seg < 0 || static_cast<size_t>(l.seg) >= ls.size()) continue;
+        const model::LineSeg& s = ls[static_cast<size_t>(l.seg)];
+        int32_t advance = s.textHeight > 0 ? std::min(s.textHeight, s.lineHeight) : s.lineHeight;
+        top = std::max(top, l.y - pg.bodyY + advance + std::max(0, s.lineSpacing));
+    }
+    top = std::max(top, nextLineY_ * (columnHasContent_ ? 1 : 0));
+    const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, columnWidth());
+    double first = segs.empty() ? 0 : segs[0].lineHeight;
+    if (top + first > pg.bodyHeight - notesHeight_) {
+        newPage();
+        return;
+    }
+    column_ = 0;
+    regionTop_ = top;
+    prevTop_ = -1;
+    prevBottom_ = top;
+    nextLineY_ = top;
+    flow_ = top;
+    // Stored positions that start again above the content go below it.
+    if (!segs.empty() && !ctx_.synthesized(para) && segs[0].vertPos + shift_ + BACKWARD_TOLERANCE < top) shift_ = top - segs[0].vertPos;
 }
 
 void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
@@ -512,6 +545,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
     }
     if ((para.breakType & 5) != 0 && hasContent && !emptyEnd) newPage();
     else if ((para.breakType & 8) != 0 && columnHasContent_) nextColumn();
+    else if ((para.breakType & 2) != 0 && hasContent) startColumnRegion(para);
 
     const model::ParaShape& ps = ctx_.paraShape(para.paraShapeId);
     double width = columnWidth();
@@ -545,7 +579,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 if (vp + fit > (pages_.back().bodyHeight - notesHeight_) && columnHasContent_ && !stays) {
                     nextColumn();
                     overflowTop_ = true;
-                    vp = synth ? ps.spacingBefore : 0;
+                    vp = regionTop_ + (synth ? ps.spacingBefore : 0);
                 }
                 paraTop = vp;
                 anchorPage = pages_.size() - 1;
@@ -572,8 +606,8 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 if (movedWhole && columnHasContent_) {
                     nextColumn();
                     overflowTop_ = true;
-                    vp = 0;
-                    paraTop = 0;
+                    vp = regionTop_;
+                    paraTop = regionTop_;
                     anchorPage = pages_.size() - 1;
                     anchorX = columnX();
                 }
@@ -593,7 +627,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             if (vp + fit > (pages_.back().bodyHeight - notesHeight_) && columnHasContent_ && !keepBlank) {
                 nextColumn();
                 overflowTop_ = true;
-                vp = belowFloats(0, adv);
+                vp = belowFloats(regionTop_, adv);
             }
             if (synth) synthBase = vp - seg.vertPos;
             // "Hide the first empty line": an empty paragraph pushed to the top of a page by
@@ -615,8 +649,8 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             // Text stored below a table that continues on the next page is stored on that page.
             if (splitAnchor_ != nullptr && &para != splitAnchor_ && vp >= splitTop_ && !stacked && columnHasContent_) {
                 nextColumn();
-                vp = seg.vertPos;
-                if (j == 0) paraTop = std::max(0.0, vp - ps.spacingBefore);
+                vp = seg.vertPos + regionTop_;
+                if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore);
             }
             // Text stored just below the last rows of a table continued here: the rows came out
             // a little taller than stored, so the text moves down instead of to another page.
@@ -669,9 +703,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
                 nextColumn();
-                vp = seg.vertPos;
+                vp = seg.vertPos + regionTop_;
                 ownTablesMove();
-                if (j == 0) paraTop = std::max(0.0, vp - ps.spacingBefore);
+                if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore);
                 if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + 2000 > prevBottom_) {
                     shift_ += prevBottom_ - vp;
                     vp = prevBottom_;
@@ -692,7 +726,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     if (j == 0) paraTop = std::max(paraTop, vp - ps.spacingBefore);
                     if (vp + adv > pages_.back().bodyHeight - notesHeight_) {
                         nextColumn();
-                        vp = belowFloats(0, adv, &para, true);
+                        vp = belowFloats(regionTop_, adv, &para, true);
                         shift_ = vp - seg.vertPos;
                         if (j == 0) paraTop = vp;
                     }
@@ -704,9 +738,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                                 : vp >= pages_.back().bodyHeight && overflowing_.count(&seg) != 0;
             if (below && columnHasContent_ && !stacked) {
                 nextColumn();
-                shift_ = -seg.vertPos + (j == 0 ? ps.spacingBefore : 0);
+                shift_ = regionTop_ - seg.vertPos + (j == 0 ? ps.spacingBefore : 0);
                 vp = seg.vertPos + shift_;
-                if (j == 0) paraTop = 0;
+                if (j == 0) paraTop = regionTop_;
             }
         }
         if (j == 0) {
