@@ -966,8 +966,10 @@ void HwpParser::readFill(ByteReader& r, model::BorderFill& fill, int32_t& alpha)
     fill.fillType = r.readU32();
     if (fill.fillType == 0) return;
     if ((fill.fillType & 0x1) != 0 && r.remaining() >= 12) {
-        fill.backgroundColor = static_cast<int32_t>(r.readU32());
-        fill.patternColor = static_cast<int32_t>(r.readU32());
+        // A colour whose top byte is 0xFF is no colour (Hancom leaves such a fill transparent).
+        auto colour = [](int64_t c) { return (c >> 24) == 0xFF ? -1 : static_cast<int32_t>(c); };
+        fill.backgroundColor = colour(r.readU32());
+        fill.patternColor = colour(r.readU32());
         fill.patternType = r.readI32();
     }
     if ((fill.fillType & 0x4) != 0 && r.remaining() >= 21) {

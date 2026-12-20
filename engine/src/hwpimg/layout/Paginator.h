@@ -53,7 +53,13 @@ private:
     /// do not fit below `contentBottom` (body-relative) continue on the next page, as Hancom
     /// prints them.
     void tableNotes(const model::TableControl& table, double from, double to, double contentBottom);
-    std::vector<PageLayout::Note> carriedNotes_;  // footnotes (or their rest) continued on the next page
+    std::vector<PageLayout::Note> carriedNotes_;
+    struct PendingObject {
+        const model::Control* control = nullptr;
+        double x = 0;
+        int32_t zOrder = 0;
+    };
+    std::vector<PendingObject> pendingObjects_;  // objects that go to the top of the next page
     // Master pages in force: every page, even pages, odd pages (kept from earlier sections
     // until a section defines its own).
     const std::vector<model::Paragraph>* masterPages_[3] = {nullptr, nullptr, nullptr};  // footnotes continued on the next page
@@ -69,8 +75,6 @@ private:
     /// First position at or below `vp` where a line of `height` clears the floating objects
     /// on the current page that text does not run beside.
     double blockHeight(const model::Control& c, const model::ObjectPlacement& pl);
-    /// Whether an object of `para` placed from block `from` on runs past the bottom of the page.
-    bool ownObjectOverflows(const model::Paragraph& para, size_t from);
     /// Moves a line at `vp` below the objects placed above and below text on this page
     /// (except those of `owner`; with `placedOnly`, only those that fit on the page).
     double belowFloats(double vp, double height, const model::Paragraph* owner = nullptr,
@@ -99,7 +103,8 @@ private:
     bool hideFirstEmptyLine_ = false;  // the section hides an empty line at the top of a page
     bool overflowTop_ = false;         // the column was just opened by text running past the last one
     bool flowAll_ = false;   // the section's stored positions are unusable: lines follow each other
-    const model::Paragraph* flowFrom_ = nullptr;  // flowing starts at this paragraph
+    const model::Paragraph* flowFrom_ = nullptr;
+    const std::vector<model::Paragraph>* sectionParas_ = nullptr;  // top-level paragraphs of the section  // flowing starts at this paragraph
     double nextLineY_ = 0;   // where the next line of a flowed paragraph starts
     bool runOn_ = false;     // the section's stored positions never restart at page tops
     double notesHeight_ = 0; // footnotes collected on the current page, with their separator

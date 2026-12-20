@@ -38,7 +38,7 @@ std::vector<PageLayout> Paginator::paginate() {
         addPage();
     }
     finishPage();
-    while (!pending_.empty() || !carriedNotes_.empty()) {
+    while (!pending_.empty() || !carriedNotes_.empty() || !pendingObjects_.empty()) {
         addPage();
         finishPage();
     }
@@ -55,6 +55,7 @@ double Paginator::columnX() const {
 }
 
 void Paginator::startSection(int32_t index, const model::Section& section) {
+    sectionParas_ = &section.paragraphs;
     sectionIndex_ = index;
     if (section.sectionDef != nullptr) {
         const model::SectionDefControl& def = *section.sectionDef;
@@ -237,6 +238,25 @@ void Paginator::addPage() {
             break;
         }
         used = prevBottom_ + p.table->placement.outerMargin[3];
+    }
+    // Pictures and drawings that did not fit on the previous page come next.
+    std::vector<PendingObject> objects;
+    objects.swap(pendingObjects_);
+    for (const PendingObject& o : objects) {
+        PageLayout& pg = pages_.back();
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*o.control);
+        if (pl == nullptr) continue;
+        double top = used > 0 ? used + pl->outerMargin[2] : 0;
+        PageLayout::Block b;
+        b.control = o.control;
+        b.x = o.x;
+        b.y = pg.bodyY + top;
+        b.zOrder = o.zOrder;
+        pg.blocks.push_back(b);
+        columnHasContent_ = true;
+        prevBottom_ = top + blockHeight(*o.control, *pl);
+        prevTop_ = 0;
+        used = prevBottom_ + pl->outerMargin[3];
     }
 }
 
@@ -534,22 +554,8 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 // text start below the ones already there instead of on top of them.
                 if (anchorOnlyPara(para)) paraTop = belowFloats(vp, 1);
                 size_t before = pages_.back().blocks.size();
-                bool hadContent = columnHasContent_;
                 placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
                 floatsPlaced = true;
-                // A picture or drawing of the paragraph that runs past the bottom moves to the
-                // next page with the paragraph (when it fits on a page).
-                if (hadContent && ownObjectOverflows(para, before)) {
-                    pages_.back().blocks.resize(before);
-                    nextColumn();
-                    overflowTop_ = true;
-                    vp = synth ? ps.spacingBefore : 0;
-                    paraTop = vp;
-                    anchorPage = pages_.size() - 1;
-                    anchorX = columnX();
-                    before = pages_.back().blocks.size();
-                    placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
-                }
                 if (pages_.back().blocks.size() > before) columnHasContent_ = true;
             }
             // A table of this paragraph that moved whole to the next page takes the paragraph along.
@@ -935,23 +941,6 @@ void Paginator::placeEndnotes(const model::NoteShape& shape) {
     flow_ = y;
 }
 
-bool Paginator::ownObjectOverflows(const model::Paragraph& para, size_t from) {
-    const PageLayout& page = pages_.back();
-    for (size_t i = from; i < page.blocks.size(); i++) {
-        const PageLayout::Block& b = page.blocks[i];
-        if (b.control == nullptr || b.control->kind() == model::ControlKind::Table) continue;
-        bool own = false;
-        for (const auto& c : para.controls) own = own || c.get() == b.control;
-        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*b.control);
-        if (!own || pl == nullptr || pl->vertRelTo() != 2) continue;
-        if (pl->textWrap() != 0 && pl->textWrap() != 1) continue;
-        double top = b.y - page.bodyY;
-        double h = blockHeight(*b.control, *pl);
-        if (top > 1 && h <= page.bodyHeight && top + h > page.bodyHeight - notesHeight_ + 1) return true;
-    }
-    return false;
-}
-
 double Paginator::blockHeight(const model::Control& c, const model::ObjectPlacement& pl) {
     if (c.kind() == model::ControlKind::Table) {
         return render::TableRenderer::geometry(ctx_, static_cast<const model::TableControl&>(c)).rowY.back();
@@ -1085,6 +1074,33 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
             }
             bool part = b.sliceBottom >= 0 && b.sliceBottom < height - 1;
             tableNotes(table, 0, part ? b.sliceBottom : 1e18, y - page.bodyY + (part ? b.sliceBottom : height));
+        } else if ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && columnCount_ == 1 && pageIndex + 1 == pages_.size()) {
+            // A picture or drawing that runs past the bottom goes to the top of the next page
+            // (when it fits on a page); its paragraph stays.
+            double h = blockHeight(*c, *pl);
+            // A stored layout shows it: the next paragraph starts again on the next page just
+            // below where the object went.
+            bool moves = true;
+            if (!flowAll_ && !ctx_.synthesized(para) && !para.lineSegs.empty()) {
+                moves = false;
+                const std::vector<model::Paragraph>& ps = *sectionParas_;
+                if (sectionParas_ != nullptr && &para >= ps.data() && &para + 1 < ps.data() + ps.size()) {
+                    const model::Paragraph& next = *(&para + 1);
+                    if (!next.lineSegs.empty()) {
+                        double v = next.lineSegs[0].vertPos;
+                        double extent = h + pl->outerMargin[2] + pl->outerMargin[3];
+                        moves = v + BACKWARD_TOLERANCE < para.lineSegs.back().vertPos && v >= extent - 100 && v <= extent + 3000;
+                    }
+                }
+            }
+            if (moves && y + h > bottom + 1 && h <= page.bodyHeight && y > page.bodyY + 1) {
+                PendingObject o;
+                o.control = c.get();
+                o.x = x;
+                o.zOrder = b.zOrder;
+                pendingObjects_.push_back(o);
+                continue;
+            }
         }
         page.blocks.push_back(b);
     }

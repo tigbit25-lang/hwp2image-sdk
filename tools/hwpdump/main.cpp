@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 using namespace hwpimg;
 
@@ -143,7 +145,7 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
+int utf8Main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: hwpdump <file.hwp|file.hwpx> [--info | --records <stream>]\n");
         return 2;
@@ -194,3 +196,22 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+
+// Arguments in UTF-8 on every platform: Windows passes them in the ANSI code page to main(),
+// so a path with Korean in it would not open; wmain() gets them as UTF-16.
+#ifdef _WIN32
+int wmain(int argc, wchar_t** wargv) {
+    std::vector<std::string> args;
+    for (int i = 0; i < argc; i++) {
+        std::u16string w;
+        for (const wchar_t* p = wargv[i]; *p != 0; p++) w.push_back(static_cast<char16_t>(*p));
+        args.push_back(hwpimg::io::FileUtil::utf16ToUtf8(w));
+    }
+    std::vector<char*> argv;
+    for (std::string& a : args) argv.push_back(&a[0]);
+    argv.push_back(nullptr);
+    return utf8Main(argc, argv.data());
+}
+#else
+int main(int argc, char** argv) { return utf8Main(argc, argv); }
+#endif
