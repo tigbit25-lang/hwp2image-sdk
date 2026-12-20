@@ -39,10 +39,26 @@ private:
     void addPage();
     void placeParagraph(const model::Paragraph& para);
     void applyPageControls(const model::Paragraph& para, int32_t depth);
-    void placeFloats(const model::Paragraph& para, size_t pageIndex, double paraTop, double colX);
+    /// Places the floating objects of `para` whose anchor is in line `line` (-1: all of them).
+    /// Objects above and below text anchored after the first line go with their own line;
+    /// the others go with the first.
+    void placeFloats(const model::Paragraph& para, size_t pageIndex, double paraTop, double colX, int32_t line);
+    /// Line whose objects placeFloats() places `control` with.
+    int32_t floatLine(const model::Paragraph& para, const model::Control& control);
     void collectNotes(const model::Paragraph& para, int32_t from, int32_t to);
     void collectNestedNotes(const model::Control& object, int32_t depth);
+    void gatherNotes(const model::Control& object, int32_t depth, std::vector<const model::Control*>& out);
+    /// Adds the notes in the cells of a floating table whose first row starts in [from, to) (the
+    /// caption's with the first part): they go on the page that shows those rows. Footnotes that
+    /// do not fit below `contentBottom` (body-relative) continue on the next page, as Hancom
+    /// prints them.
+    void tableNotes(const model::TableControl& table, double from, double to, double contentBottom);
+    std::vector<const model::Control*> carriedNotes_;  // footnotes continued on the next page
     void addNote(const model::Control* c);
+    void addCarriedNote(const model::Control* c);  // a footnote numbered on an earlier page
+    /// Adds a note referred to by content ending at `contentBottom` (body-relative): a footnote
+    /// that does not fit below it continues on the next page, as Hancom prints it.
+    void placeNote(const model::Control* c, double contentBottom);
     /// Flows the endnotes collected so far after the body text, below a separator.
     void placeEndnotes(const model::NoteShape& shape);
     /// First position at or below `vp` where a line of `height` clears the floating objects

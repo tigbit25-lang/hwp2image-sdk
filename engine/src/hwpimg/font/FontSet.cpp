@@ -35,6 +35,23 @@ const int32_t LOOK_ALIKES[][2] = {
 };
 }
 
+int32_t FontSet::symbolLookAlike(int32_t codePoint) {
+    if (codePoint < 0xF000 || codePoint > 0xF0FF) return 0;
+    switch (codePoint & 0xFF) {
+        case 0x6C: return 0x25CF;  // black circle
+        case 0x6D: case 0xA1: return 0x25CB;  // white circle
+        case 0x6E: return 0x25A0;  // black square
+        case 0x6F: case 0x70: case 0x71: case 0x72: case 0xA8: return 0x25A1;  // white square
+        case 0x75: case 0x76: case 0x77: return 0x25C6;  // black diamond
+        case 0x9F: return 0x2022;  // bullet
+        case 0xA7: return 0x25AA;  // small black square
+        case 0xD8: case 0xE0: case 0xE8: return 0x25B6;  // arrow heads
+        case 0xFC: return 0x2713;  // check mark
+        case 0xFE: return 0x2611;  // ballot box with check
+        default: return 0;
+    }
+}
+
 int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {
     for (size_t i = 0; i < faces_.size(); i++) {
         int32_t g = faces_[i].font().glyphIndex(codePoint);
@@ -46,6 +63,7 @@ int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {
     for (const auto& pair : LOOK_ALIKES) {
         if (pair[0] == codePoint) return find(pair[1], glyph);
     }
+    if (int32_t alike = symbolLookAlike(codePoint)) return find(alike, glyph);
     glyph = 0;
     return 0;
 }

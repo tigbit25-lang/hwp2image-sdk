@@ -37,7 +37,7 @@ std::vector<PageLayout> Paginator::paginate() {
         addPage();
     }
     finishPage();
-    while (!pending_.empty()) {
+    while (!pending_.empty() || !carriedNotes_.empty()) {
         addPage();
         finishPage();
     }
@@ -179,6 +179,10 @@ void Paginator::addPage() {
     flow_ = 0;
     shift_ = 0;
     notesHeight_ = 0;
+    // Footnotes that did not fit on the previous page come first.
+    std::vector<const model::Control*> carried;
+    carried.swap(carriedNotes_);
+    for (const model::Control* c : carried) addCarriedNote(c);
     afterSlice_ = false;
     splitAnchor_ = nullptr;
 
@@ -197,10 +201,12 @@ void Paginator::addPage() {
         // Title rows repeat above the continued rows when the table asks and they leave room.
         double header = render::TableRenderer::headerHeight(ctx_, *p.table);
         if (header > pg.bodyHeight / 2 || p.sliceTop < header) header = 0;
-        double space = pg.bodyHeight - used - gap - header;
+        // Footnotes carried over from the previous page keep their place at the bottom.
+        double space = pg.bodyHeight - used - gap - header - notesHeight_;
         double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
         if (used > 0 && end <= p.sliceTop + 1) break;
         pending_.erase(pending_.begin());
+        tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop + header);
         PageLayout::Block b;
         b.control = p.table;
         b.x = p.x;
@@ -296,6 +302,17 @@ void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
     }
 }
 
+void Paginator::addCarriedNote(const model::Control* c) {
+    int32_t num = ctx_.noteNumbers[c];
+    const model::NoteShape& ns = ctx_.document().sections[static_cast<size_t>(sectionIndex_)].footnoteShape;
+    PageLayout::Note note;
+    note.control = c;
+    note.number = num;
+    notesHeight_ += pages_.back().notes.empty() ? ns.aboveLine + ns.belowLine : ns.betweenNotes;
+    if (!c->lists.empty()) notesHeight_ += render::ParagraphRenderer::listHeight(ctx_, c->lists[0], pages_.back().bodyWidth);
+    pages_.back().notes.push_back(note);
+}
+
 void Paginator::addNote(const model::Control* c) {
     if (c->kind() == model::ControlKind::Footnote) {
         int32_t num = ++footnoteCount_;
@@ -327,6 +344,60 @@ void Paginator::collectNestedNotes(const model::Control& object, int32_t depth) 
     for (const auto& child : object.children) collectNestedNotes(*child, depth + 1);
 }
 
+void Paginator::gatherNotes(const model::Control& object, int32_t depth, std::vector<const model::Control*>& out) {
+    if (depth > 8) return;
+    for (const auto& list : object.lists) {
+        for (const model::Paragraph& p : list) {
+            for (const auto& c : p.controls) {
+                if (c->kind() == model::ControlKind::Footnote || c->kind() == model::ControlKind::Endnote) out.push_back(c.get());
+                else if (model::isObjectKind(c->kind())) gatherNotes(*c, depth + 1, out);
+            }
+        }
+    }
+    for (const auto& child : object.children) gatherNotes(*child, depth + 1, out);
+}
+
+void Paginator::tableNotes(const model::TableControl& table, double from, double to, double contentBottom) {
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx_, table);
+    int32_t rows = static_cast<int32_t>(g.rowY.size()) - 1;
+    std::vector<const model::Control*> notes;
+    auto gatherList = [&](int32_t index) {
+        if (index < 0 || index >= static_cast<int32_t>(table.lists.size())) return;
+        for (const model::Paragraph& p : table.lists[static_cast<size_t>(index)]) {
+            for (const auto& c : p.controls) {
+                if (c->kind() == model::ControlKind::Footnote || c->kind() == model::ControlKind::Endnote) notes.push_back(c.get());
+                else if (model::isObjectKind(c->kind())) gatherNotes(*c, 1, notes);
+            }
+        }
+    };
+    if (from <= 0) gatherList(table.caption.list);
+    for (const model::TableCell& cell : table.cells) {
+        double top = g.rowY[static_cast<size_t>(std::max(0, std::min(cell.row, rows)))];
+        if (top + 1 < from || top + 1 >= to) continue;
+        gatherList(cell.listIndex);
+    }
+    for (const model::Control* c : notes) placeNote(c, contentBottom);
+}
+
+void Paginator::placeNote(const model::Control* c, double contentBottom) {
+    double room = pages_.back().bodyHeight - contentBottom;
+    if (c->kind() == model::ControlKind::Footnote && !carriedNotes_.empty()) {
+        // Numbered here, printed on the next page after the ones already waiting.
+        ctx_.noteNumbers[c] = ++footnoteCount_;
+        carriedNotes_.push_back(c);
+        return;
+    }
+    double before = notesHeight_;
+    size_t count = pages_.back().notes.size();
+    addNote(c);
+    if (c->kind() == model::ControlKind::Footnote && notesHeight_ > room + 1 && pages_.back().notes.size() > count) {
+        // It does not fit below the text that refers to it: it goes to the next page.
+        pages_.back().notes.pop_back();
+        notesHeight_ = before;
+        carriedNotes_.push_back(c);
+    }
+}
+
 void Paginator::collectNotes(const model::Paragraph& para, int32_t from, int32_t to) {
     std::vector<const model::Control*> objects;
     std::vector<const model::Control*> fields;
@@ -337,13 +408,18 @@ void Paginator::collectNotes(const model::Paragraph& para, int32_t from, int32_t
     for (int32_t i = 0; i < std::min(to, n); i++) {
         char16_t ch = para.text[static_cast<size_t>(i)];
         if (ch == model::OBJECT_CHAR) {
-            // Notes inside tables and text boxes count where their object stands.
-            if (o < objects.size() && i >= from) collectNestedNotes(*objects[o], 0);
+            // Notes inside tables and text boxes count where their object stands; those of a
+            // floating table go with the page showing their rows (placeFloats()).
+            if (o < objects.size() && i >= from) {
+                const model::ObjectPlacement* pl = render::LineLayout::placementOf(*objects[o]);
+                bool floatingTable = objects[o]->kind() == model::ControlKind::Table && pl != nullptr && !pl->treatAsChar();
+                if (!floatingTable) collectNestedNotes(*objects[o], 0);
+            }
             o++;
             continue;
         }
         if (ch != model::FIELD_CHAR) continue;
-        if (f < fields.size() && i >= from) addNote(fields[f]);
+        if (f < fields.size() && i >= from) placeNote(fields[f], prevBottom_);
         f++;
     }
 }
@@ -402,7 +478,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 // text start below the ones already there instead of on top of them.
                 if (anchorOnlyPara(para)) paraTop = belowFloats(vp, 1);
                 size_t before = pages_.back().blocks.size();
-                placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+                placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
                 floatsPlaced = true;
                 if (pages_.back().blocks.size() > before) columnHasContent_ = true;
             }
@@ -550,14 +626,15 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 double below = belowFloats(paraTop, 1);
                 if (below > paraTop) paraTop = std::max(paraTop, std::min(below, vp));
             }
-            placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+            placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
         }
+        if (j > 0) placeFloats(para, pages_.size() - 1, pages_.back().bodyY + vp, columnX(), static_cast<int32_t>(j));
     }
     if (!controlsApplied) applyPageControls(para, 0);
     if (!segs.empty()) {
         flow_ = prevBottom_ + std::max(0, segs.back().lineSpacing) + ps.spacingAfter;  // prevBottom_ has any negative spacing
     }
-    if (segs.empty()) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+    if (segs.empty()) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, -1);
 }
 
 namespace {
@@ -706,7 +783,7 @@ void Paginator::placeEndnotes(const model::NoteShape& shape) {
                 prevBottom_ = vp + advance + std::min(0, seg.lineSpacing);
                 y = prevBottom_ + std::max(0, seg.lineSpacing);
                 lastVp = seg.vertPos;
-                if (j == 0) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+                if (j == 0) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, -1);
                 if (pages_.size() > static_cast<size_t>(MAX_PAGES)) return;
             }
             if (synth) y += ps.spacingAfter;
@@ -722,12 +799,38 @@ double Paginator::blockHeight(const model::Control& c, const model::ObjectPlacem
     return pl.height;
 }
 
-void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, double paraTop, double colX) {
+int32_t Paginator::floatLine(const model::Paragraph& para, const model::Control& control) {
+    const model::ObjectPlacement* pl = render::LineLayout::placementOf(control);
+    if (pl == nullptr || pl->textWrap() != 1 || pl->vertRelTo() != 2) return 0;
+    const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, columnWidth());
+    if (segs.size() < 2) return 0;
+    std::vector<const model::Control*> objects;
+    std::vector<const model::Control*> fields;
+    render::LineLayout::inlineControls(para, objects, fields);
+    size_t idx = 0;
+    for (size_t k = 0; k < para.text.size(); k++) {
+        if (para.text[k] != model::OBJECT_CHAR) continue;
+        if (idx < objects.size() && objects[idx] == &control) {
+            int32_t line = 0;
+            while (line + 1 < static_cast<int32_t>(segs.size()) &&
+                   segs[static_cast<size_t>(line) + 1].textStart <= static_cast<int32_t>(k)) {
+                line++;
+            }
+            return line;
+        }
+        idx++;
+    }
+    return 0;
+}
+
+void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, double paraTop, double colX,
+                            int32_t line) {
     size_t firstOwn = pages_[pageIndex].blocks.size();
     for (const auto& c : para.controls) {
         if (!model::isObjectKind(c->kind())) continue;
         const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
         if (pl == nullptr || pl->treatAsChar()) continue;
+        if (line >= 0 && floatLine(para, *c) != line) continue;
         PageLayout& page = pages_[pageIndex];
         ctx_.paperWidth = page.pageDef.paperWidth();
         ctx_.paperHeight = page.pageDef.paperHeight();
@@ -820,6 +923,8 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     }
                 }
             }
+            bool part = b.sliceBottom >= 0 && b.sliceBottom < height - 1;
+            tableNotes(table, 0, part ? b.sliceBottom : 1e18, y - page.bodyY + (part ? b.sliceBottom : height));
         }
         page.blocks.push_back(b);
     }

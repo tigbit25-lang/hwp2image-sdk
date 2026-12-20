@@ -1,5 +1,6 @@
 #include "hwpimg/render/RenderContext.h"
 
+#include "hwpimg/font/FontSet.h"
 #include "hwpimg/font/HancomMetrics.h"
 
 #include "hwpimg/metafile/EmfPlayer.h"
@@ -304,20 +305,8 @@ double RenderContext::paraHeadWidth(const model::Paragraph& para, const ParaHead
 char16_t RenderContext::bulletChar(char16_t c) {
     // Bullets from a symbol font (Wingdings layout in the private use area).
     if (c >= 0xF000 && c <= 0xF0FF) {
-        switch (c & 0xFF) {
-            case 0x6C: return 0x25CF;  // black circle
-            case 0x6D: return 0x25CB;  // white circle
-            case 0x6E: return 0x25A0;  // black square
-            case 0x6F: case 0x70: case 0x71: case 0x72: case 0xA8: return 0x25A1;  // white square
-            case 0x75: case 0x76: case 0x77: return 0x25C6;  // black diamond
-            case 0x9F: return 0x2022;  // bullet
-            case 0xA1: return 0x25CB;  // white circle
-            case 0xA7: return 0x25AA;  // small black square
-            case 0xD8: case 0xE0: case 0xE8: return 0x25B6;  // arrow heads
-            case 0xFC: return 0x2713;  // check mark
-            case 0xFE: return 0x2611;
-            default: return 0x2022;
-        }
+        int32_t alike = font::FontSet::symbolLookAlike(c);
+        return static_cast<char16_t>(alike != 0 ? alike : 0x2022);
     }
     if (c == 0xAD) return u'-';  // soft hyphen used as a dash bullet
     return c;
