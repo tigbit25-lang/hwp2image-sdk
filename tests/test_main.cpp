@@ -184,6 +184,17 @@ void testSample(const std::string& dir, const char* file, const char* expect) {
 
 } // namespace
 
+void testPageCount(const std::string& dir, const char* file, int32_t pages) {
+    try {
+        std::shared_ptr<const model::Document> doc(api::DocumentLoader::loadFile(dir + "/" + file, "").release());
+        auto fonts = std::make_shared<font::FontManager>();
+        api::DocumentRenderer renderer(doc, fonts);
+        check(renderer.pageCount() == pages, (std::string(file) + " page count").c_str());
+    } catch (const HwpException& e) {
+        check(false, (std::string(file) + ": " + e.what()).c_str());
+    }
+}
+
 void testRasterizer() {
     // Half-pixel offset square: interior fully covered, edges half, corners a quarter.
     raster::Path p;
@@ -856,6 +867,12 @@ int main(int argc, char** argv) {
         testSample(dir, "sample.hwpx", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");  // "가나다라"
         testRenderSample(dir, "sample.hwp", 3);
         testRenderSample(dir, "sample.hwpx", 3);
+        // Public statute forms: same page count as the reference print next to each.
+        const struct { const char* file; int32_t pages; } forms[] = {
+            {"public/law-form-01.hwp", 1}, {"public/law-form-02.hwp", 2}, {"public/law-form-03.hwp", 6},
+            {"public/law-form-04.hwp", 2}, {"public/law-form-05.hwp", 1}, {"public/law-form-06.hwp", 1},
+            {"public/law-form-07.hwp", 2}};
+        for (const auto& f : forms) testPageCount(dir, f.file, f.pages);
     }
     std::printf("%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
