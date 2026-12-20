@@ -53,7 +53,10 @@ private:
     /// do not fit below `contentBottom` (body-relative) continue on the next page, as Hancom
     /// prints them.
     void tableNotes(const model::TableControl& table, double from, double to, double contentBottom);
-    std::vector<const model::Control*> carriedNotes_;  // footnotes continued on the next page
+    std::vector<const model::Control*> carriedNotes_;
+    // Master pages in force: every page, even pages, odd pages (kept from earlier sections
+    // until a section defines its own).
+    const std::vector<model::Paragraph>* masterPages_[3] = {nullptr, nullptr, nullptr};  // footnotes continued on the next page
     void addNote(const model::Control* c);
     void addCarriedNote(const model::Control* c);  // a footnote numbered on an earlier page
     /// Adds a note referred to by content ending at `contentBottom` (body-relative): a footnote

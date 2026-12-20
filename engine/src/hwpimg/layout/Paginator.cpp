@@ -55,6 +55,13 @@ double Paginator::columnX() const {
 
 void Paginator::startSection(int32_t index, const model::Section& section) {
     sectionIndex_ = index;
+    if (section.sectionDef != nullptr) {
+        const model::SectionDefControl& def = *section.sectionDef;
+        for (size_t i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
+            int32_t type = def.masterPageTypes[i];
+            if (type >= 0 && type < 3) masterPages_[type] = &def.lists[i];
+        }
+    }
     pageDef_ = section.pageDef;
     hideFirstEmptyLine_ = section.hideFirstEmptyLine;
     overflowTop_ = false;
@@ -158,6 +165,7 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
     }
     if (pages_.empty()) addPage();
     else newPage();
+    if (section.sectionDef != nullptr) pages_.back().hideFlags |= section.sectionDef->firstPageHide;
 }
 
 void Paginator::addPage() {
@@ -237,6 +245,7 @@ void Paginator::finishPage() {
     int32_t parity = p.pageNumber % 2 == 0 ? 1 : 2;
     p.header = headers_[parity] != nullptr ? headers_[parity] : headers_[0];
     p.footer = footers_[parity] != nullptr ? footers_[parity] : footers_[0];
+    p.masterPage = masterPages_[parity] != nullptr ? masterPages_[parity] : masterPages_[0];
     p.pageNumberPos = pageNumberPos_;
 }
 
@@ -390,8 +399,10 @@ void Paginator::placeNote(const model::Control* c, double contentBottom) {
     double before = notesHeight_;
     size_t count = pages_.back().notes.size();
     addNote(c);
-    if (c->kind() == model::ControlKind::Footnote && notesHeight_ > room + 1 && pages_.back().notes.size() > count) {
-        // It does not fit below the text that refers to it: it goes to the next page.
+    if (c->kind() == model::ControlKind::Footnote && notesHeight_ > room + 1 && pages_.back().notes.size() > count &&
+        notesHeight_ - before < pages_.back().bodyHeight / 4) {
+        // It does not fit below the text that refers to it: it goes to the next page. (Hancom
+        // splits a long note across the pages instead; such notes stay here.)
         pages_.back().notes.pop_back();
         notesHeight_ = before;
         carriedNotes_.push_back(c);

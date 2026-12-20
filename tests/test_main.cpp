@@ -734,6 +734,30 @@ void testParaHeads() {
           "Hangul and ideograph number words");
 }
 
+void testMasterPages() {
+    // Odd pages take the odd master page, even pages fall back to the one for every page;
+    // a later section without master pages keeps them.
+    model::Document doc;
+    doc.sections.resize(2);
+    auto def = std::make_shared<model::SectionDefControl>();
+    def->lists.resize(2);
+    def->masterPageTypes = {0, 2};
+    doc.sections[0].sectionDef = def;
+    model::Paragraph first;
+    first.text = u"a";
+    model::Paragraph second = first;
+    second.breakType = 4;  // new page
+    doc.sections[0].paragraphs = {first, second};
+    doc.sections[1].paragraphs = {second};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 3 && pages[0].masterPage == &def->lists[1] && pages[1].masterPage == &def->lists[0] &&
+              pages[2].masterPage == &def->lists[1],
+          "master pages by page parity, kept across sections");
+}
+
 void testTextBelowGrownTable() {
     // A table placed above and below text comes out taller than the stored layout had it;
     // the next paragraph moves below it instead of overlapping it.
@@ -902,6 +926,7 @@ int main(int argc, char** argv) {
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();
+    testMasterPages();
     testTextBelowGrownTable();
     testCrypto();
     testLineMetrics();

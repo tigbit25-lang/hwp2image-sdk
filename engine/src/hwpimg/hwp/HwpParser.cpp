@@ -436,6 +436,7 @@ void HwpParser::parseSection(const std::vector<uint8_t>& stream, model::Section&
                 section.pageDef = static_cast<const model::SectionDefControl&>(*c).pageDef;
                 section.hideFirstEmptyLine = static_cast<const model::SectionDefControl&>(*c).hideFirstEmptyLine;
                 section.outlineNumberingId = static_cast<const model::SectionDefControl&>(*c).outlineNumberingId;
+                section.sectionDef = std::static_pointer_cast<const model::SectionDefControl>(c);
                 section.pageBorder = static_cast<const model::SectionDefControl&>(*c).pageBorder;
                 section.endnoteShape = static_cast<const model::SectionDefControl&>(*c).endnoteShape;
                 section.footnoteShape = static_cast<const model::SectionDefControl&>(*c).footnoteShape;
@@ -594,6 +595,11 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
             if (r.remaining() >= 6) {
                 int64_t attr = r.readU32();
                 sec->hideFirstEmptyLine = (attr & (1LL << 19)) != 0;
+                sec->firstPageHide = static_cast<int32_t>(attr & 0x3F);
+                // Master pages present, stored in this order: every page, even, odd.
+                for (int32_t t = 0; t < 3; t++) {
+                    if ((attr & (1LL << (29 + t))) != 0) sec->masterPageTypes.push_back(t);
+                }
                 sec->columnGap = r.readI16();
                 if (r.remaining() >= 10) {
                     r.skip(8);  // grids, default tab
@@ -654,6 +660,8 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
             }
         }
         collectLists(ctrl.children, *sec); // master pages
+        // Lists the attribute does not name (later Hancom versions: last page, optional page).
+        while (sec->masterPageTypes.size() < sec->lists.size()) sec->masterPageTypes.push_back(4);
         return sec;
     }
 

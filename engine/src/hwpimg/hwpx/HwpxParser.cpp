@@ -424,6 +424,7 @@ void HwpxParser::parseSection(const XmlElement& sec, model::Section& section) {
                 section.pageDef = static_cast<const model::SectionDefControl&>(*c).pageDef;
                 section.hideFirstEmptyLine = static_cast<const model::SectionDefControl&>(*c).hideFirstEmptyLine;
                 section.outlineNumberingId = static_cast<const model::SectionDefControl&>(*c).outlineNumberingId;
+                section.sectionDef = std::static_pointer_cast<const model::SectionDefControl>(c);
                 section.pageBorder = static_cast<const model::SectionDefControl&>(*c).pageBorder;
                 section.endnoteShape = static_cast<const model::SectionDefControl&>(*c).endnoteShape;
                 section.footnoteShape = static_cast<const model::SectionDefControl&>(*c).footnoteShape;
@@ -567,8 +568,29 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
     if (el.is("secPr")) {
         auto sec = std::make_shared<model::SectionDefControl>();
         sec->columnGap = el.attrInt("spaceColumns", 0);
-        if (const XmlElement* vis = el.child("visibility")) sec->hideFirstEmptyLine = vis->attr("hideFirstEmptyLine") == "1";
+        if (const XmlElement* vis = el.child("visibility")) {
+            sec->hideFirstEmptyLine = vis->attr("hideFirstEmptyLine") == "1";
+            if (vis->attr("hideFirstHeader") == "1") sec->firstPageHide |= 1;
+            if (vis->attr("hideFirstFooter") == "1") sec->firstPageHide |= 2;
+            if (vis->attr("hideFirstMasterPage") == "1") sec->firstPageHide |= 4;
+            if (vis->attr("border") == "HIDE_FIRST") sec->firstPageHide |= 8;
+            if (vis->attr("fill") == "HIDE_FIRST") sec->firstPageHide |= 16;
+            if (vis->attr("hideFirstPageNum") == "1") sec->firstPageHide |= 32;
+        }
         sec->outlineNumberingId = el.attrInt("outlineShapeIDRef", 0);
+        // Master pages live in their own parts (Contents/masterpageN.xml).
+        for (const XmlElement* mp : el.childrenNamed("masterPage")) {
+            std::string id = mp->attr("idRef");
+            auto it = manifest_.find(id);
+            std::string path = it != manifest_.end() ? it->second : "Contents/" + id + ".xml";
+            if (!zip_.has(path)) continue;
+            std::shared_ptr<XmlElement> root = xml::XmlParser::parse(zip_.read(path));
+            static const char* types[5] = {"BOTH", "EVEN", "ODD", "LAST_PAGE", "OPTIONAL_PAGE"};
+            const XmlElement* list = root->is("subList") ? root.get() : root->find("subList");
+            if (list == nullptr) continue;
+            sec->masterPageTypes.push_back(indexOf(root->attr("type"), types, 5, 0));
+            sec->lists.push_back(parseParagraphs(*list));
+        }
         if (const XmlElement* pp = el.child("pagePr")) {
             model::PageDef& pd = sec->pageDef;
             pd.width = pp->attrInt("width", pd.width);
