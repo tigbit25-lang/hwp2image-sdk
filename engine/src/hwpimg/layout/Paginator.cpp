@@ -398,6 +398,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 paraTop = vp;
                 anchorPage = pages_.size() - 1;
                 anchorX = columnX();
+                // Objects of a paragraph that holds nothing but objects placed above and below
+                // text start below the ones already there instead of on top of them.
+                if (anchorOnlyPara(para)) paraTop = belowFloats(vp, 1);
                 size_t before = pages_.back().blocks.size();
                 placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
                 floatsPlaced = true;
@@ -425,12 +428,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
             // A paragraph holding nothing but objects keeps its line beside its own objects
             // placed above and below text; the text after it goes below them.
-            bool anchorOnly = false;
-            for (const auto& c : para.controls) {
-                const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
-                if (pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 1) anchorOnly = true;
-            }
-            for (char16_t c : para.text) anchorOnly = anchorOnly && (c <= 32 || c == model::OBJECT_CHAR);
+            bool anchorOnly = anchorOnlyPara(para);
             // Not when one of them continues on the next page: the line goes after it.
             for (const Pending& w : pending_) {
                 for (const auto& c : para.controls) anchorOnly = anchorOnly && c.get() != w.table;
@@ -525,13 +523,31 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         collectNotes(para, from, to);
         // Floating objects go with the first line, before later lines can move to another page
         // (a table split from here must continue on the very next page).
-        if (j == 0 && !floatsPlaced) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+        if (j == 0 && !floatsPlaced) {
+            // A paragraph that starts beside an earlier object placed above and below text
+            // starts below it (its stored line shows where), so its own objects go there too.
+            if (anchorPage == pages_.size() - 1) {
+                double below = belowFloats(paraTop, 1);
+                if (below > paraTop) paraTop = std::max(paraTop, std::min(below, vp));
+            }
+            placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+        }
     }
     if (!controlsApplied) applyPageControls(para, 0);
     if (!segs.empty()) {
         flow_ = prevBottom_ + std::max(0, segs.back().lineSpacing) + ps.spacingAfter;  // prevBottom_ has any negative spacing
     }
     if (segs.empty()) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+}
+
+bool Paginator::anchorOnlyPara(const model::Paragraph& para) {
+    bool anchorOnly = false;
+    for (const auto& c : para.controls) {
+        const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
+        if (pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 1) anchorOnly = true;
+    }
+    for (char16_t c : para.text) anchorOnly = anchorOnly && (c <= 32 || c == model::OBJECT_CHAR);
+    return anchorOnly;
 }
 
 double Paginator::belowFloats(double vp, double height) const {
@@ -550,6 +566,18 @@ double Paginator::belowFloats(double vp, double height) const {
             }
             double top = b.y - page.bodyY - pl->outerMargin[2];
             double bottom = b.y - page.bodyY + h + pl->outerMargin[3];
+            // A caption above or below the object takes room too (on the slice it is drawn with).
+            const model::Caption& cap = b.control->caption;
+            if (cap.list >= 0 && cap.list < static_cast<int32_t>(b.control->lists.size()) &&
+                (cap.side == 2 || cap.side == 3)) {
+                double capH = render::ParagraphRenderer::listHeight(
+                                  ctx_, b.control->lists[static_cast<size_t>(cap.list)], pl->width) + cap.gap;
+                bool last = b.sliceBottom < 0 || b.control->kind() != model::ControlKind::Table ||
+                            b.sliceBottom >= render::TableRenderer::geometry(
+                                                 ctx_, static_cast<const model::TableControl&>(*b.control)).rowY.back();
+                if (cap.side == 3 && last) bottom += capH;
+                if (cap.side == 2 && b.sliceTop <= 0) top -= capH;
+            }
             if (vp < bottom && vp + height > top) {
                 vp = bottom;
                 moved = true;

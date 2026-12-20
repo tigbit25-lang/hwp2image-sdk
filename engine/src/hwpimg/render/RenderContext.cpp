@@ -19,6 +19,35 @@ namespace {
 const int64_t MAX_CACHED_PIXELS = 64LL * 1024 * 1024;
 }
 
+int32_t RenderContext::objectNumber(const model::Control& control) {
+    if (!objectNumbersReady_) {
+        objectNumbersReady_ = true;
+        int32_t next[3] = {1, 1, 1};  // picture, table, equation
+        for (const model::Section& sec : doc_.sections) countObjectNumbers(sec.paragraphs, next);
+    }
+    auto it = objectNumbers_.find(&control);
+    return it != objectNumbers_.end() ? it->second : 1;
+}
+
+void RenderContext::countObjectNumbers(const std::vector<model::Paragraph>& paras, int32_t* next) {
+    for (const model::Paragraph& para : paras) {
+        for (const auto& c : para.controls) {
+            const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+            if (g != nullptr && g->numberType >= 3 && g->numberType <= 5) {
+                if (c->kind() == model::ControlKind::AutoNumber) {
+                    objectNumbers_[c.get()] = next[g->numberType - 3]++;
+                } else if (c->kind() == model::ControlKind::NewNumber) {
+                    next[g->numberType - 3] = g->newNumber;
+                }
+            }
+            for (const auto& list : c->lists) countObjectNumbers(list, next);
+            for (const auto& child : c->children) {
+                for (const auto& list : child->lists) countObjectNumbers(list, next);
+            }
+        }
+    }
+}
+
 RenderContext::RenderContext(const model::Document& doc, font::FontManager& fonts) : doc_(doc), fonts_(fonts) {
     if (!doc.sections.empty()) {
         footnoteShape = doc.sections[0].footnoteShape;

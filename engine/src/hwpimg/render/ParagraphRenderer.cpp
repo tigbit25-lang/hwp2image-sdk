@@ -96,9 +96,19 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                 const model::ObjectPlacement* pl = LineLayout::placementOf(*it.control);
                 if (pl == nullptr || !pl->treatAsChar()) break;
                 double boxH = pl->height + pl->outerMargin[2] + pl->outerMargin[3];
+                // A caption above or below the object is part of the character box.
+                double capAbove = 0;
+                const model::Caption& cap = it.control->caption;
+                if (cap.list >= 0 && cap.list < static_cast<int32_t>(it.control->lists.size()) &&
+                    (cap.side == 2 || cap.side == 3)) {
+                    double capH = listHeight(ctx, it.control->lists[static_cast<size_t>(cap.list)], pl->width) +
+                                  cap.gap;
+                    boxH += capH;
+                    if (cap.side == 2) capAbove = capH;
+                }
                 // An object taller than the text ascent starts at the line top (the line was
                 // made tall enough for it).
-                double top = std::max(lineTop, baseline - boxH * OBJECT_ASCENT) + pl->outerMargin[2];
+                double top = std::max(lineTop, baseline - boxH * OBJECT_ASCENT) + pl->outerMargin[2] + capAbove;
                 ObjectRenderer::draw(ctx, dev, *it.control, x + pl->outerMargin[0], top);
                 break;
             }

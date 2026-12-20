@@ -49,6 +49,8 @@ private:
     /// on the current page that text does not run beside.
     double blockHeight(const model::Control& c, const model::ObjectPlacement& pl);
     double belowFloats(double vp, double height) const;
+    /// The paragraph holds only objects placed above and below text (and blanks).
+    static bool anchorOnlyPara(const model::Paragraph& para);
     double columnWidth() const;
     double columnX() const;
 
