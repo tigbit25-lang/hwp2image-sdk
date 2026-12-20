@@ -398,6 +398,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 paraTop = vp;
                 anchorPage = pages_.size() - 1;
                 anchorX = columnX();
+                // Objects of a paragraph that holds nothing but objects placed above and below
+                // text start below the ones already there instead of on top of them.
+                if (anchorOnlyPara(para)) paraTop = belowFloats(vp, 1);
                 size_t before = pages_.back().blocks.size();
                 placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
                 floatsPlaced = true;
@@ -425,12 +428,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
             // A paragraph holding nothing but objects keeps its line beside its own objects
             // placed above and below text; the text after it goes below them.
-            bool anchorOnly = false;
-            for (const auto& c : para.controls) {
-                const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
-                if (pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 1) anchorOnly = true;
-            }
-            for (char16_t c : para.text) anchorOnly = anchorOnly && (c <= 32 || c == model::OBJECT_CHAR);
+            bool anchorOnly = anchorOnlyPara(para);
             // Not when one of them continues on the next page: the line goes after it.
             for (const Pending& w : pending_) {
                 for (const auto& c : para.controls) anchorOnly = anchorOnly && c.get() != w.table;
@@ -486,6 +484,26 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 }
                 afterSlice_ = false;
             }
+            // A line stored where an earlier object placed above and below text ended up (its rows
+            // came out taller than stored) goes below the object, and the text after it follows.
+            bool blankPara = para.controls.empty();
+            for (char16_t c : para.text) blankPara = blankPara && c <= 32;
+            // (An empty paragraph only leaves room; moving it could open a blank page.)
+            if (!stacked && columnHasContent_ && !blankPara) {
+                int32_t adv = seg.textHeight > 0 ? std::min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
+                double pushed = belowFloats(vp, adv, &para, true);
+                if (pushed > vp + 1) {
+                    shift_ += pushed - vp;
+                    vp = pushed;
+                    if (j == 0) paraTop = std::max(paraTop, vp - ps.spacingBefore);
+                    if (vp + adv > pages_.back().bodyHeight - notesHeight_) {
+                        nextColumn();
+                        vp = belowFloats(0, adv, &para, true);
+                        shift_ = vp - seg.vertPos;
+                        if (j == 0) paraTop = vp;
+                    }
+                }
+            }
             // Stored positions that run on past the bottom of the page (the stored layout never
             // restarted them) continue at the top of the next page.
             bool below = runOn_ ? vp > pages_.back().bodyHeight + BACKWARD_TOLERANCE
@@ -525,7 +543,15 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         collectNotes(para, from, to);
         // Floating objects go with the first line, before later lines can move to another page
         // (a table split from here must continue on the very next page).
-        if (j == 0 && !floatsPlaced) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+        if (j == 0 && !floatsPlaced) {
+            // A paragraph that starts beside an earlier object placed above and below text
+            // starts below it (its stored line shows where), so its own objects go there too.
+            if (anchorPage == pages_.size() - 1) {
+                double below = belowFloats(paraTop, 1);
+                if (below > paraTop) paraTop = std::max(paraTop, std::min(below, vp));
+            }
+            placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+        }
     }
     if (!controlsApplied) applyPageControls(para, 0);
     if (!segs.empty()) {
@@ -534,14 +560,43 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
     if (segs.empty()) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
 }
 
-double Paginator::belowFloats(double vp, double height) const {
+namespace {
+const double FULL_WIDTH_SLACK = 3000;  // narrower room beside an object holds no text
+}
+
+bool Paginator::anchorOnlyPara(const model::Paragraph& para) {
+    bool anchorOnly = false;
+    for (const auto& c : para.controls) {
+        const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
+        if (pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 1) anchorOnly = true;
+    }
+    for (char16_t c : para.text) anchorOnly = anchorOnly && (c <= 32 || c == model::OBJECT_CHAR);
+    return anchorOnly;
+}
+
+double Paginator::belowFloats(double vp, double height, const model::Paragraph* owner, bool placedOnly) const {
     const PageLayout& page = pages_.back();
     for (int32_t pass = 0; pass < 8; pass++) {
         bool moved = false;
         for (const PageLayout::Block& b : page.blocks) {
             if (b.layer != 0 || b.control == nullptr) continue;
+            bool own = false;
+            if (owner != nullptr) {
+                for (const auto& c : owner->controls) own = own || c.get() == b.control;
+            }
+            if (own) continue;
             const model::ObjectPlacement* pl = render::LineLayout::placementOf(*b.control);
-            if (pl == nullptr || pl->treatAsChar() || pl->textWrap() != 1) continue;
+            if (pl == nullptr || pl->treatAsChar()) continue;
+            // Square wrapping with no room left beside the object blocks the lines like
+            // top-and-bottom wrapping.
+            bool blocks = pl->textWrap() == 1 ||
+                          (pl->textWrap() == 0 &&
+                           pl->width + pl->outerMargin[0] + pl->outerMargin[1] > columnWidth() - FULL_WIDTH_SLACK);
+            if (!blocks) continue;
+            // Only objects over the current column move its lines.
+            double colLeft = columnX();
+            double colRight = colLeft + columnWidth();
+            if (b.x + pl->width <= colLeft + 1 || b.x >= colRight - 1) continue;
             double h = pl->height;
             if (b.control->kind() == model::ControlKind::Table) {
                 const auto& table = static_cast<const model::TableControl&>(*b.control);
@@ -550,6 +605,21 @@ double Paginator::belowFloats(double vp, double height) const {
             }
             double top = b.y - page.bodyY - pl->outerMargin[2];
             double bottom = b.y - page.bodyY + h + pl->outerMargin[3];
+            // A caption above or below the object takes room too (on the slice it is drawn with).
+            const model::Caption& cap = b.control->caption;
+            if (cap.list >= 0 && cap.list < static_cast<int32_t>(b.control->lists.size()) &&
+                (cap.side == 2 || cap.side == 3)) {
+                double capH = render::ParagraphRenderer::listHeight(
+                                  ctx_, b.control->lists[static_cast<size_t>(cap.list)], pl->width) + cap.gap;
+                bool last = b.sliceBottom < 0 || b.control->kind() != model::ControlKind::Table ||
+                            b.sliceBottom >= render::TableRenderer::geometry(
+                                                 ctx_, static_cast<const model::TableControl&>(*b.control)).rowY.back();
+                if (cap.side == 3 && last) bottom += capH;
+                if (cap.side == 2 && b.sliceTop <= 0) top -= capH;
+            }
+            // Objects running past the bottom of the page were not placed where the stored
+            // layout had them; the stored lines do not account for them.
+            if (placedOnly && b.sliceBottom < 0 && bottom > page.bodyHeight + 1) continue;
             if (vp < bottom && vp + height > top) {
                 vp = bottom;
                 moved = true;

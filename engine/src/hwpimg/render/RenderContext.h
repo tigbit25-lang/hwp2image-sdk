@@ -71,6 +71,9 @@ public:
     int32_t pageNumberFormat = 0;
     /// Footnote/endnote numbers by control.
     std::map<const model::Control*, int32_t> noteNumbers;
+    /// Number shown by an AutoNumber control of a picture, table or equation caption (types 3-5):
+    /// counted in document order, restarted by NewNumber controls.
+    int32_t objectNumber(const model::Control& control);
     /// Number of the note whose text is being drawn (for its own AutoNumber).
     int32_t currentNote = 1;
     /// True while drawing endnote text (selects the endnote number decoration).
@@ -94,6 +97,9 @@ private:
     const model::Document& doc_;
     font::FontManager& fonts_;
     std::map<int64_t, CharStyle> styles_;
+    std::map<const model::Control*, int32_t> objectNumbers_;
+    bool objectNumbersReady_ = false;
+    void countObjectNumbers(const std::vector<model::Paragraph>& paras, int32_t* next);
     std::map<int32_t, std::shared_ptr<const raster::Bitmap>> images_;
     std::map<int32_t, std::shared_ptr<const std::vector<uint8_t>>> metafiles_;
     int64_t imagePixels_ = 0;

@@ -48,7 +48,12 @@ private:
     /// First position at or below `vp` where a line of `height` clears the floating objects
     /// on the current page that text does not run beside.
     double blockHeight(const model::Control& c, const model::ObjectPlacement& pl);
-    double belowFloats(double vp, double height) const;
+    /// Moves a line at `vp` below the objects placed above and below text on this page
+    /// (except those of `owner`; with `placedOnly`, only those that fit on the page).
+    double belowFloats(double vp, double height, const model::Paragraph* owner = nullptr,
+                       bool placedOnly = false) const;
+    /// The paragraph holds only objects placed above and below text (and blanks).
+    static bool anchorOnlyPara(const model::Paragraph& para);
     double columnWidth() const;
     double columnX() const;
 

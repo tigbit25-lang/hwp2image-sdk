@@ -50,6 +50,9 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
     if (g == nullptr) return u"";
     if (g->numberType == 0) return RenderContext::formatNumber(ctx.pageNumber, g->numberFormat);
     if (g->numberType == 6) return RenderContext::formatNumber(ctx.totalPages, g->numberFormat);
+    if (g->numberType >= 3 && g->numberType <= 5 && control.kind() == model::ControlKind::AutoNumber) {
+        return RenderContext::formatNumber(ctx.objectNumber(control), g->numberFormat);
+    }
     if (g->numberType == 1 || g->numberType == 2) {
         const model::NoteShape& ns = g->numberType == 2 || ctx.inEndnote ? ctx.endnoteShape : ctx.footnoteShape;
         std::u16string s;

@@ -1,2 +1,5 @@
 *.ttf binary
 *.ttc binary
+*.hwp binary
+*.hwpx binary
+*.pdf binary

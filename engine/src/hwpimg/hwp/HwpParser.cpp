@@ -918,10 +918,12 @@ void HwpParser::readFill(ByteReader& r, model::BorderFill& fill, int32_t& alpha)
         }
     }
     if ((fill.fillType & 0x2) != 0 && r.remaining() >= 6) {
-        r.readU8();  // fill mode
-        r.readU8();  // brightness
-        r.readU8();  // contrast
-        r.readU8();  // effect
+        fill.imageMode = r.readU8();
+        // The specification lists brightness before contrast; Hancom writes contrast first
+        // (its watermark preset, brightness 70 and contrast -50, is stored as CE 46).
+        fill.imageContrast = static_cast<int8_t>(r.readU8());
+        fill.imageBrightness = static_cast<int8_t>(r.readU8());
+        fill.imageEffect = r.readU8();
         fill.imageBinDataId = r.readU16();
     }
     if (r.remaining() < 4) return;
@@ -1008,6 +1010,15 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
             cell.height = static_cast<int32_t>(r.readU32());
             for (int32_t k = 0; k < 4; k++) cell.padding[k] = r.readI16();
             cell.borderFillId = r.readU16();
+            // Some files carry garbage cell margins (negative, or larger than the cell). Hancom
+            // lays such cells out with the table's own inner margins.
+            bool bad = false;
+            for (int32_t k = 0; k < 4; k++) bad = bad || cell.padding[k] < 0;
+            if (cell.width > 0 && cell.padding[0] + cell.padding[1] >= cell.width) bad = true;
+            if (cell.height > 0 && cell.padding[2] + cell.padding[3] >= cell.height) bad = true;
+            if (bad) {
+                for (int32_t k = 0; k < 4; k++) cell.padding[k] = table.padding[k];
+            }
         }
         i++;
         cell.listIndex = static_cast<int32_t>(table.lists.size());

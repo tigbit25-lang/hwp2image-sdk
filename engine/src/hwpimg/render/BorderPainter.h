@@ -15,6 +15,12 @@ class BorderPainter {
 public:
     static void fill(RenderContext& ctx, Device& dev, const model::BorderFill& bf, double x, double y, double w,
                      double h);
+    /// A copy of a picture with brightness and contrast (percent) and an effect (1 grey,
+    /// 2 black and white) applied.
+    static raster::Bitmap adjust(const raster::Bitmap& img, int32_t brightness, int32_t contrast, int32_t effect);
+    /// Draws a picture into a box the way a fill places it (BorderFill::imageMode).
+    static void drawImageFill(Device& dev, const raster::Bitmap& img, int32_t mode, double x, double y, double w,
+                              double h);
     /// Draws one border line from (x1, y1) to (x2, y2).
     static void line(Device& dev, const model::BorderLine& line, double x1, double y1, double x2, double y2);
     /// Draws all four borders of a box.
