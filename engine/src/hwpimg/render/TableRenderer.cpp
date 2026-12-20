@@ -11,7 +11,7 @@ namespace render {
 
 std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_t>& starts,
                                          const std::vector<int32_t>& spans, const std::vector<int32_t>& sizes,
-                                         double total) {
+                                         double total, std::vector<int32_t>* emptyRows) {
     // Boundaries 0..count; each cell fixes the distance between two of them.
     std::vector<double> b(static_cast<size_t>(count) + 1, 0.0);
     std::vector<bool> known(static_cast<size_t>(count) + 1, false);
@@ -45,6 +45,37 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
     propagate();
     bool none = true;  // no cell from the top stores a height
     for (int32_t i = 1; i <= count; i++) none = none && !known[static_cast<size_t>(i)];
+    // A row whose cells all store no height stops the boundaries from the top. It is taken as
+    // empty so that the rows below follow on (when they then all have their place); its content
+    // and what the table's height leaves give it its height later.
+    if (!none && emptyRows != nullptr) {
+        std::vector<double> saved = b;
+        std::vector<bool> savedKnown = known;
+        for (int32_t i = 1; i <= count; i++) {
+            if (known[static_cast<size_t>(i)]) continue;
+            if (!known[static_cast<size_t>(i) - 1]) break;
+            bool any = false;
+            bool zero = true;
+            for (size_t k = 0; k < starts.size(); k++) {
+                if (starts[k] != i - 1) continue;
+                any = true;
+                zero = zero && sizes[k] <= 0 && spans[k] == 1;
+            }
+            if (!any || !zero) break;
+            b[static_cast<size_t>(i)] = b[static_cast<size_t>(i) - 1];
+            known[static_cast<size_t>(i)] = true;
+            emptyRows->push_back(i - 1);
+            propagate();
+        }
+        bool all = true;
+        for (bool k : known) all = all && k;
+        // Only for a few such rows, with the stored rows inside the table's height.
+        if (!all || emptyRows->size() * 3 > static_cast<size_t>(count) || b[static_cast<size_t>(count)] > total + 1) {
+            b = saved;
+            known = savedKnown;
+            emptyRows->clear();
+        }
+    }
     if (!known[static_cast<size_t>(count)]) {
         b[static_cast<size_t>(count)] = total;
         known[static_cast<size_t>(count)] = true;
@@ -92,7 +123,8 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     }
     TableGeometry g;
     g.colX = solve(std::max(1, cols), cs, csp, cw, table.placement.width);
-    g.rowY = solve(std::max(1, rows), rs, rsp, rh, table.placement.height);
+    std::vector<int32_t> emptyRows;
+    g.rowY = solve(std::max(1, rows), rs, rsp, rh, table.placement.height, &emptyRows);
     // Grow rows whose text does not fit (stored heights can be stale); single-row cells first.
     int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
     int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
@@ -115,6 +147,16 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 for (int32_t r = r1; r <= nRows; r++) g.rowY[static_cast<size_t>(r)] += extra;
             }
         }
+    }
+    // Rows that store no height share what the table's height leaves.
+    double left = table.placement.height - g.rowY.back();
+    if (!emptyRows.empty() && left > 1) {
+        double each = left / static_cast<double>(emptyRows.size());
+        std::vector<double> add(g.rowY.size(), 0.0);
+        for (int32_t r : emptyRows) {
+            for (size_t i = static_cast<size_t>(r) + 1; i < add.size(); i++) add[i] += each;
+        }
+        for (size_t i = 0; i < add.size(); i++) g.rowY[i] += add[i];
     }
     return ctx.tableGeometries.emplace(&table, std::move(g)).first->second;
 }
