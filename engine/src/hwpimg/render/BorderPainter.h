@@ -1,0 +1,25 @@
+// Java mapping: hwpimg.render.BorderPainter
+//
+// Paints a BorderFill: background (solid colour or picture) and the four
+// border lines of a box.
+#pragma once
+
+#include "hwpimg/model/DocInfo.h"
+#include "hwpimg/render/Device.h"
+#include "hwpimg/render/RenderContext.h"
+
+namespace hwpimg {
+namespace render {
+
+class BorderPainter {
+public:
+    static void fill(RenderContext& ctx, Device& dev, const model::BorderFill& bf, double x, double y, double w,
+                     double h);
+    /// Draws one border line from (x1, y1) to (x2, y2).
+    static void line(Device& dev, const model::BorderLine& line, double x1, double y1, double x2, double y2);
+    /// Draws all four borders of a box.
+    static void borders(Device& dev, const model::BorderFill& bf, double x, double y, double w, double h);
+};
+
+} // namespace render
+} // namespace hwpimg

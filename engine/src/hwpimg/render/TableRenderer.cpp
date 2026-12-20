@@ -1,0 +1,292 @@
+#include "hwpimg/render/TableRenderer.h"
+
+#include "hwpimg/render/BorderPainter.h"
+#include "hwpimg/render/ParagraphRenderer.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace hwpimg {
+namespace render {
+
+std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_t>& starts,
+                                         const std::vector<int32_t>& spans, const std::vector<int32_t>& sizes,
+                                         double total) {
+    // Boundaries 0..count; each cell fixes the distance between two of them.
+    std::vector<double> b(static_cast<size_t>(count) + 1, 0.0);
+    std::vector<bool> known(static_cast<size_t>(count) + 1, false);
+    b[0] = 0;
+    known[0] = true;
+    // Single-span cells first: they give the most direct constraints.
+    std::vector<size_t> order(starts.size());
+    for (size_t i = 0; i < order.size(); i++) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&spans](size_t a, size_t b) { return spans[a] < spans[b]; });
+    auto propagate = [&]() {
+        bool changed = true;
+        for (int32_t pass = 0; changed && pass <= count + 1; pass++) {
+            changed = false;
+            for (size_t i : order) {
+                if (sizes[i] <= 0) continue;
+                int32_t a = starts[i];
+                int32_t e = starts[i] + spans[i];
+                if (a < 0 || e > count) continue;
+                if (known[static_cast<size_t>(a)] && !known[static_cast<size_t>(e)]) {
+                    b[static_cast<size_t>(e)] = b[static_cast<size_t>(a)] + sizes[i];
+                    known[static_cast<size_t>(e)] = true;
+                    changed = true;
+                } else if (!known[static_cast<size_t>(a)] && known[static_cast<size_t>(e)]) {
+                    b[static_cast<size_t>(a)] = b[static_cast<size_t>(e)] - sizes[i];
+                    known[static_cast<size_t>(a)] = true;
+                    changed = true;
+                }
+            }
+        }
+    };
+    propagate();
+    bool none = true;  // no cell from the top stores a height
+    for (int32_t i = 1; i <= count; i++) none = none && !known[static_cast<size_t>(i)];
+    if (!known[static_cast<size_t>(count)]) {
+        b[static_cast<size_t>(count)] = total;
+        known[static_cast<size_t>(count)] = true;
+        // When the top rows store no height at all, the cells at the bottom fix the boundaries
+        // above them and the rows that store none share what is left.
+        if (none) propagate();
+    }
+    // Unknown boundaries: interpolate between known neighbours.
+    for (int32_t i = 1; i < count; i++) {
+        if (known[static_cast<size_t>(i)]) continue;
+        int32_t lo = i - 1;
+        int32_t hi = i + 1;
+        while (!known[static_cast<size_t>(hi)]) hi++;
+        b[static_cast<size_t>(i)] = b[static_cast<size_t>(lo)] +
+                                    (b[static_cast<size_t>(hi)] - b[static_cast<size_t>(lo)]) / (hi - lo);
+        known[static_cast<size_t>(i)] = true;
+    }
+    for (int32_t i = 1; i <= count; i++) {
+        if (b[static_cast<size_t>(i)] < b[static_cast<size_t>(i) - 1]) b[static_cast<size_t>(i)] = b[static_cast<size_t>(i) - 1];
+    }
+    return b;
+}
+
+const int32_t* TableRenderer::padding(const model::TableControl& table, const model::TableCell& cell) {
+    const int32_t* pad = cell.padding;
+    if (pad[0] == 0 && pad[1] == 0 && pad[2] == 0 && pad[3] == 0) pad = table.padding;
+    return pad;
+}
+
+const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::TableControl& table) {
+    auto cached = ctx.tableGeometries.find(&table);
+    if (cached != ctx.tableGeometries.end()) return cached->second;
+    std::vector<int32_t> cs, csp, cw, rs, rsp, rh;
+    int32_t cols = table.cols;
+    int32_t rows = table.rows;
+    for (const model::TableCell& c : table.cells) {
+        cols = std::max(cols, c.col + c.colSpan);
+        rows = std::max(rows, c.row + c.rowSpan);
+        cs.push_back(c.col);
+        csp.push_back(c.colSpan);
+        cw.push_back(c.width);
+        rs.push_back(c.row);
+        rsp.push_back(c.rowSpan);
+        rh.push_back(c.height);
+    }
+    TableGeometry g;
+    g.colX = solve(std::max(1, cols), cs, csp, cw, table.placement.width);
+    g.rowY = solve(std::max(1, rows), rs, rsp, rh, table.placement.height);
+    // Grow rows whose text does not fit (stored heights can be stale); single-row cells first.
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    for (int32_t pass = 0; pass < 2; pass++) {
+        for (const model::TableCell& c : table.cells) {
+            if ((pass == 0) != (c.rowSpan == 1)) continue;
+            if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+            int32_t r0 = std::min(c.row, nRows);
+            int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+            int32_t c0 = std::min(c.col, nCols);
+            int32_t c1 = std::min(c.col + c.colSpan, nCols);
+            if (r1 <= r0) continue;
+            const int32_t* pad = padding(table, c);
+            double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+            double need = ParagraphRenderer::listHeight(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
+                          pad[2] + pad[3];
+            double have = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
+            if (need > have + 1) {
+                double extra = need - have;
+                for (int32_t r = r1; r <= nRows; r++) g.rowY[static_cast<size_t>(r)] += extra;
+            }
+        }
+    }
+    return ctx.tableGeometries.emplace(&table, std::move(g)).first->second;
+}
+
+void TableRenderer::draw(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y) {
+    drawSlice(ctx, dev, table, x, y, 0, geometry(ctx, table).rowY.back());
+}
+
+double TableRenderer::headerHeight(RenderContext& ctx, const model::TableControl& table) {
+    if (!table.repeatHeader) return 0;
+    const TableGeometry& g = geometry(ctx, table);
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    int32_t rows = 0;
+    int32_t end = 0;
+    for (int32_t r = 0; r < nRows; r++) {
+        bool any = false;
+        bool all = true;
+        for (const model::TableCell& c : table.cells) {
+            if (c.row != r) continue;
+            any = true;
+            all = all && c.header;
+            end = std::max(end, c.row + c.rowSpan);
+        }
+        if (!any || !all) break;
+        if (end == r + 1) rows = r + 1;
+    }
+    if (rows <= 0 || rows >= nRows) return 0;
+    return g.rowY[static_cast<size_t>(rows)];
+}
+
+double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, double from, double space,
+                          double pageHeight) {
+    const TableGeometry& g = geometry(ctx, table);
+    double limit = from + space;
+    double total = g.rowY.back();
+    if (limit >= total) return total;
+    double best = from;
+    for (double b : g.rowY) {
+        if (b > from + 1 && b <= limit) best = b;
+    }
+    // Tables that split inside rows continue from the first text line that does not fit.
+    // A row taller than a whole page must split anyway, so it starts filling this page.
+    bool hugeNext = false;
+    if (pageHeight > 0) {
+        auto next = std::upper_bound(g.rowY.begin(), g.rowY.end(), best);
+        hugeNext = next != g.rowY.end() && *next - best > pageHeight;
+    }
+    if (best > from && table.pageBreak != 2 && !hugeNext) return best;
+    // One row taller than the space: cut between text lines of the cells crossing the limit.
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    // A part that continues inside a row starts with the cells' top padding again.
+    if (std::find(g.rowY.begin(), g.rowY.end(), from) == g.rowY.end()) {
+        double topPad = 0;
+        for (const model::TableCell& c : table.cells) {
+            int32_t r0 = std::min(c.row, nRows);
+            int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+            if (g.rowY[static_cast<size_t>(r0)] < from && g.rowY[static_cast<size_t>(r1)] > from) {
+                topPad = std::max(topPad, static_cast<double>(padding(table, c)[2]));
+            }
+        }
+        limit -= topPad;
+    }
+    double cutAt = limit;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        double top = g.rowY[static_cast<size_t>(r0)];
+        double bottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(top < cutAt && bottom > cutAt)) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const int32_t* pad = padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        double contentTop = top + pad[2];
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        for (size_t k = 0; k < list.size(); k++) {
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size(); i++) {
+                double a = contentTop + tops[k][i];
+                double b = a + segs[i].lineHeight;
+                // The cell keeps its bottom padding below the last line on the page.
+                // A line taller than a page is cut through instead.
+                if (pageHeight > 0 && b - a > pageHeight) continue;
+                if (a < cutAt && b > cutAt - pad[3] && a > from + 1) cutAt = a;
+            }
+            // Floating objects that would cross the cut start the next part, unless taller than a page.
+            double paraTop = contentTop + (tops[k].empty() ? 0 : tops[k][0]);
+            for (const ParagraphRenderer::FloatSpot& s :
+                 ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
+                if (!s.stacked && s.y <= top + pad[2] + 1) continue;
+                if (pageHeight > 0 && s.height > pageHeight) continue;
+                if (s.y < cutAt && s.y + s.height > cutAt && s.y > from + 1) cutAt = s.y;
+            }
+        }
+    }
+    return cutAt > from + 1 ? cutAt : limit;
+}
+
+void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y,
+                              double sliceTop, double sliceBottom) {
+    const TableGeometry& g = geometry(ctx, table);
+    int32_t rows = static_cast<int32_t>(g.rowY.size()) - 1;
+    double total = g.rowY.back();
+    sliceTop = std::max(0.0, sliceTop);
+    if (sliceBottom < 0 || sliceBottom > total) sliceBottom = total;
+    if (sliceBottom <= sliceTop) return;
+    bool partial = sliceTop > 0 || sliceBottom < total;
+    double dy = y - sliceTop;
+    double sliceH = sliceBottom - sliceTop;
+    double width = g.colX.back();
+    const double borderSlack = 60;  // keep border lines on the table's outer edges visible
+    if (partial) {
+        double top = sliceTop > 0 ? y : y - borderSlack;
+        double bottom = sliceBottom < total ? y + sliceH : y + sliceH + borderSlack;
+        dev.pushClip(x - borderSlack, top, width + 2 * borderSlack, bottom - top);
+    }
+
+    std::vector<const model::TableCell*> visible;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, rows);
+        int32_t r1 = std::min(c.row + c.rowSpan, rows);
+        if (g.rowY[static_cast<size_t>(r1)] <= sliceTop || g.rowY[static_cast<size_t>(r0)] >= sliceBottom) continue;
+        visible.push_back(&c);
+    }
+    auto box = [&](const model::TableCell& c, double& cx, double& cy, double& cw, double& ch) {
+        int32_t c0 = std::min(c.col, static_cast<int32_t>(g.colX.size()) - 1);
+        int32_t c1 = std::min(c.col + c.colSpan, static_cast<int32_t>(g.colX.size()) - 1);
+        int32_t r0 = std::min(c.row, rows);
+        int32_t r1 = std::min(c.row + c.rowSpan, rows);
+        cx = x + g.colX[static_cast<size_t>(c0)];
+        cw = g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)];
+        cy = dy + g.rowY[static_cast<size_t>(r0)];
+        ch = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
+    };
+
+    for (const model::TableCell* c : visible) {
+        const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
+        if (bf == nullptr) continue;
+        double cx, cy, cw, ch;
+        box(*c, cx, cy, cw, ch);
+        BorderPainter::fill(ctx, dev, *bf, cx, cy, cw, ch);
+    }
+    for (const model::TableCell* c : visible) {
+        if (c->listIndex < 0 || c->listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c->listIndex)];
+        double cx, cy, cw, ch;
+        box(*c, cx, cy, cw, ch);
+        const int32_t* pad = padding(table, *c);
+        double innerW = std::max(0.0, cw - pad[0] - pad[1]);
+        double innerH = ch - pad[2] - pad[3];
+        double contentH = ParagraphRenderer::listHeight(ctx, list, innerW);
+        double top = cy + pad[2];
+        if (contentH < innerH) {
+            if (c->vertAlign == 1) top += (innerH - contentH) / 2;
+            else if (c->vertAlign == 2) top += innerH - contentH;
+        }
+        dev.pushClip(cx, cy, cw, ch);
+        ParagraphRenderer::drawList(ctx, dev, list, cx + pad[0], top, innerW);
+        dev.popClip();
+    }
+    for (const model::TableCell* c : visible) {
+        const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
+        if (bf == nullptr) continue;
+        double cx, cy, cw, ch;
+        box(*c, cx, cy, cw, ch);
+        BorderPainter::borders(dev, *bf, cx, cy, cw, ch);
+    }
+    if (partial) dev.popClip();
+}
+
+} // namespace render
+} // namespace hwpimg

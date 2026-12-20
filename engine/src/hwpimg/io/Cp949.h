@@ -1,0 +1,27 @@
+// Java mapping: hwpimg.io.Cp949
+//
+// Decodes code page 949 (Korean Windows ANSI, a superset of EUC-KR) to UTF-16.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace hwpimg {
+namespace io {
+
+class Cp949 {
+public:
+    static constexpr int32_t TABLE_SIZE = 126 * 190;
+
+    /// Decodes `length` bytes. Unmapped pairs become U+FFFD; a NUL ends the text.
+    static std::u16string decode(const uint8_t* data, size_t length);
+    /// One double-byte code (lead, trail) to its UTF-16 unit, 0 when unmapped.
+    static char16_t map(int32_t lead, int32_t trail);
+
+private:
+    static const uint16_t TABLE[TABLE_SIZE];
+};
+
+} // namespace io
+} // namespace hwpimg

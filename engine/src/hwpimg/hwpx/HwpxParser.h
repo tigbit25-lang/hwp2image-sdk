@@ -1,0 +1,54 @@
+// Java mapping: hwpimg.hwpx.HwpxParser
+//
+// Reads an HWPX package (OWPML, KS X 6101) into the same document model as HWP 5.0.
+#pragma once
+
+#include "hwpimg/model/Document.h"
+#include "hwpimg/xml/XmlElement.h"
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace hwpimg {
+namespace io {
+class ZipReader;
+}
+
+namespace hwpx {
+
+class HwpxParser {
+public:
+    static bool isHwpx(const std::vector<uint8_t>& data);
+    /// `password` (UTF-8) opens password-protected packages.
+    static std::unique_ptr<model::Document> parse(const std::vector<uint8_t>& data, const std::string& password = "");
+
+private:
+    HwpxParser(io::ZipReader& zip, model::Document& doc) : zip_(zip), doc_(doc) {}
+
+    std::vector<std::string> readManifest();
+    void parseHeader(const xml::XmlElement& head);
+    void parseSection(const xml::XmlElement& sec, model::Section& section);
+
+    std::vector<model::Paragraph> parseParagraphs(const xml::XmlElement& container);
+    model::Paragraph parseParagraph(const xml::XmlElement& p);
+    std::shared_ptr<model::Control> parseObject(const xml::XmlElement& el);
+    std::shared_ptr<model::Control> parseCtrl(const xml::XmlElement& el);
+    void parseTable(const xml::XmlElement& tbl, model::TableControl& table);
+    void parsePlacement(const xml::XmlElement& el, model::ObjectPlacement& p);
+    void parseShape(const xml::XmlElement& el, model::ShapeGeometry& g);
+    void parseFill(const xml::XmlElement& el, model::BorderFill& bf, int32_t& alpha);
+    /// Caption attributes; the caption list is the next list collected into the control.
+    void readCaption(const xml::XmlElement& cap, model::Control& control);
+    void collectSubLists(const xml::XmlElement& el, model::Control& control, int32_t depth);
+
+    io::ZipReader& zip_;
+    model::Document& doc_;
+    std::map<std::string, int32_t> binDataIds_; // manifest item id -> BinDataItem::id
+    std::map<std::string, std::string> manifest_; // item id -> href
+};
+
+} // namespace hwpx
+} // namespace hwpimg

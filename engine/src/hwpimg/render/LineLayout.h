@@ -1,0 +1,65 @@
+// Java mapping: hwpimg.render.LineLayout (Item -> hwpimg.render.LineLayout.Item)
+//
+// Places the characters of one stored line segment: advances from the
+// fonts, tab stops, inline objects and fields, then alignment (justify,
+// centre, right, distribute). When the text measures wider than the
+// segment (our fonts differ from the authoring program's), positions are
+// compressed to fit.
+#pragma once
+
+#include "hwpimg/model/Document.h"
+#include "hwpimg/render/CharStyle.h"
+#include "hwpimg/render/RenderContext.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace hwpimg {
+namespace render {
+
+class LineLayout {
+public:
+    static constexpr int32_t CHAR = 0;
+    static constexpr int32_t TAB = 1;
+    static constexpr int32_t OBJECT = 2;   // inline (treat-as-char) object, or anchor of a floating one
+    static constexpr int32_t FIELD = 3;    // footnote mark, page number ...
+    static constexpr int32_t BREAK = 4;    // line/paragraph break, zero width
+
+    class Item {
+    public:
+        int32_t kind = CHAR;
+        int32_t index = 0;          // into Paragraph::text
+        int32_t codePoint = 0;
+        double x = 0;               // HWPUNIT from the segment's left edge (columnStart)
+        double width = 0;
+        const CharStyle* style = nullptr;
+        const model::Control* control = nullptr;  // OBJECT and FIELD
+        std::u16string fieldText;   // FIELD
+        int32_t leader = 0;         // TAB: leader line type
+        double squeeze = 1.0;       // horizontal glyph scale when the line had to be compressed
+    };
+
+    /// Lays out line `segIndex` of `para`. `segs` are the paragraph's segments (stored or synthesized);
+    /// `areaWidth` is used when the segment has no width.
+    static std::vector<Item> layout(RenderContext& ctx, const model::Paragraph& para,
+                                    const std::vector<model::LineSeg>& segs, int32_t segIndex, double areaWidth);
+
+    /// Object and field controls of a paragraph in text order (the k-th OBJECT_CHAR / FIELD_CHAR).
+    static void inlineControls(const model::Paragraph& para, std::vector<const model::Control*>& objects,
+                               std::vector<const model::Control*>& fields);
+
+    /// Placement of an object control, or null when it has none.
+    static const model::ObjectPlacement* placementOf(const model::Control& control);
+
+    /// Text shown for a field control.
+    static std::u16string fieldText(RenderContext& ctx, const model::Control& control);
+
+    /// Width of a character in HWPUNIT (advance plus letter spacing).
+    static double charWidth(const CharStyle& style, int32_t codePoint);
+    // Advance without letter spacing: Hancom widths when known, else the font's own.
+    static double advance(const CharStyle& style, int32_t codePoint, double size);
+};
+
+} // namespace render
+} // namespace hwpimg

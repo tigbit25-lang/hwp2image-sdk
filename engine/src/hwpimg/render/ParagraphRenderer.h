@@ -1,0 +1,66 @@
+// Java mapping: hwpimg.render.ParagraphRenderer
+//
+// Draws paragraphs: one stored line at a time for the page body, or whole
+// paragraph lists for table cells, headers, footers, text boxes and notes.
+// Coordinates are HWPUNIT on the page.
+#pragma once
+
+#include "hwpimg/model/Document.h"
+#include "hwpimg/render/Device.h"
+#include "hwpimg/render/RenderContext.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace hwpimg {
+namespace render {
+
+class ParagraphRenderer {
+public:
+    /// Draws line `segIndex` of `para`. `areaX` is the left edge of the column or cell
+    /// (the segment's columnStart is added), `lineTop` the top of the line.
+    static void drawLine(RenderContext& ctx, Device& dev, const model::Paragraph& para,
+                         const std::vector<model::LineSeg>& segs, int32_t segIndex, double areaX, double lineTop,
+                         double areaWidth);
+
+    /// Draws a paragraph list with its top-left corner at (x, y), including the floating
+    /// objects anchored in it.
+    static void drawList(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras, double x,
+                         double y, double width);
+
+    /// Height of a paragraph list's content (bottom of its last line).
+    /// Top of every line of a list relative to its top, per paragraph (stored positions, run on
+    /// past split points; flowed positions for paragraphs without stored lines).
+    /// How far tables placed like characters in stored line `line` reach below the stored line
+    /// height (they grew since the layout was stored); 0 when they fit.
+    static double inlineOverflow(RenderContext& ctx, const model::Paragraph& para,
+                                 const std::vector<model::LineSeg>& segs, size_t line);
+    /// Marks the stored lines of a list stale when they run over a table above and below text;
+    /// true when it did.
+    static bool discardStaleLines(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
+    static std::vector<std::vector<double>> lineTops(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
+                                                     double width);
+    static double listHeight(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
+
+    /// Offset of the line holding `control`'s anchor from the paragraph's first line.
+    static double anchorOffset(RenderContext& ctx, const model::Paragraph& para, const model::Control& control,
+                               double width);
+    /// A floating object of a list and where it goes.
+    struct FloatSpot {
+        const model::Control* control;
+        double x, y, height;
+        bool stacked;  // moved below another object it may not overlap
+    };
+    /// Positions of the floating objects anchored in `para`. Objects kept with the text that may
+    /// not overlap stack below each other, as Hancom places them.
+    static std::vector<FloatSpot> floatSpots(RenderContext& ctx, const model::Paragraph& para, double paraTop,
+                                             double areaX, double areaWidth);
+
+    /// Draws the floating (not treat-as-char) objects anchored in `para` whose layer matches:
+    /// -1 any, otherwise the object's text wrap (2 behind text, 3 in front, 0/1 with text).
+    static void drawFloats(RenderContext& ctx, Device& dev, const model::Paragraph& para, double paraTop,
+                           double areaX, double areaWidth, int32_t layer);
+};
+
+} // namespace render
+} // namespace hwpimg

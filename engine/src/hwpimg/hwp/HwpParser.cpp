@@ -1,0 +1,1020 @@
+#include "hwpimg/hwp/HwpParser.h"
+
+#include "hwpimg/model/ShapeMath.h"
+
+#include "hwpimg/HwpException.h"
+#include "hwpimg/io/ByteReader.h"
+#include "hwpimg/io/CfbReader.h"
+#include "hwpimg/io/Inflate.h"
+#include "hwpimg/crypto/HwpCrypto.h"
+
+#include <cstdio>
+#include <cstring>
+
+namespace hwpimg {
+namespace hwp {
+
+using io::ByteReader;
+using model::Control;
+using model::ControlKind;
+using model::ctrlId;
+
+namespace {
+
+const char SIGNATURE[] = "HWP Document File";
+
+std::string toLowerAscii(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+std::string u16ToAscii(const std::u16string& s) {
+    std::string out;
+    for (char16_t c : s) out.push_back(c < 0x80 ? static_cast<char>(c) : '_');
+    return out;
+}
+
+/// Character controls take one code unit; inline and extended controls take eight.
+bool isCharControl(int32_t ch) {
+    return ch == 0 || ch == 10 || ch == 13 || (ch >= 24 && ch <= 31);
+}
+
+bool isExtendedControl(int32_t ch) {
+    return ch == 1 || ch == 2 || ch == 3 || ch == 11 || ch == 12 || (ch >= 14 && ch <= 18) || (ch >= 21 && ch <= 23);
+}
+
+bool isObjectControl(const Control& c) {
+    return model::isObjectKind(c.kind());
+}
+
+} // namespace
+
+bool HwpParser::isHwp5(const std::vector<uint8_t>& data) {
+    if (!io::CfbReader::isCfb(data)) return false;
+    try {
+        io::CfbReader cfb(data);
+        return cfb.hasStream("FileHeader");
+    } catch (const HwpException&) {
+        return false;
+    }
+}
+
+std::unique_ptr<model::Document> HwpParser::parse(const std::vector<uint8_t>& data, const std::string& password) {
+    io::CfbReader cfb(data);
+    auto doc = std::unique_ptr<model::Document>(new model::Document());
+    doc->format = model::SourceFormat::Hwp5;
+    HwpParser p(cfb, *doc);
+    p.readFileHeader(password);
+    p.parseDocInfo();
+    p.parseBinDataStreams();
+    for (int32_t i = 0;; i++) {
+        // Distribution documents keep the visible text in ViewText; BodyText holds a stub.
+        std::string name = std::string(p.distribution_ ? "ViewText" : "BodyText") + "/Section" + std::to_string(i);
+        if (!cfb.hasStream(name)) break;
+        model::Section section;
+        p.parseSection(p.readStream(name), section);
+        doc->sections.push_back(std::move(section));
+    }
+    if (doc->sections.empty()) {
+        throw HwpException(ErrorCode::CorruptFile, "No BodyText sections");
+    }
+    return doc;
+}
+
+void HwpParser::readFileHeader(const std::string& password) {
+    std::vector<uint8_t> h = cfb_.readStream("FileHeader");
+    if (h.size() < 40 || std::memcmp(h.data(), SIGNATURE, sizeof(SIGNATURE) - 1) != 0) {
+        throw HwpException(ErrorCode::UnsupportedFormat, "Not an HWP 5.0 document");
+    }
+    ByteReader r(h);
+    r.seek(32);
+    int64_t version = r.readU32();
+    int64_t flags = r.readU32();
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%d.%d.%d.%d", static_cast<int32_t>((version >> 24) & 0xFF),
+                  static_cast<int32_t>((version >> 16) & 0xFF), static_cast<int32_t>((version >> 8) & 0xFF),
+                  static_cast<int32_t>(version & 0xFF));
+    doc_.version = buf;
+    compressed_ = (flags & 0x1) != 0;
+    distribution_ = (flags & 0x4) != 0;
+    if ((flags & 0x2) != 0) {
+        r.readU32(); // license flags
+        int64_t encryptVersion = r.readU32();
+        if (encryptVersion != 4) {
+            throw HwpException(ErrorCode::Unsupported,
+                               "This HWP password scheme is not supported (EncryptVersion " +
+                                   std::to_string(encryptVersion) + "; documents saved by Hangul 7.0 or later use 4)");
+        }
+        if (password.empty()) throw HwpException(ErrorCode::Encrypted, "This HWP document needs a password");
+        passwordKey_ = crypto::HwpCrypto::hwp5PasswordKey(password);
+    }
+}
+
+std::vector<uint8_t> HwpParser::readStream(const std::string& path) {
+    std::vector<uint8_t> raw = cfb_.readStream(path);
+    if (!passwordKey_.empty()) {
+        raw = crypto::HwpCrypto::decryptHwp5Stream(raw, passwordKey_);
+        if (path == "DocInfo") {
+            // A wrong key yields noise: DEFLATE fails or the first record is not DOCUMENT_PROPERTIES.
+            std::vector<uint8_t> plain;
+            try {
+                plain = compressed_ ? io::Inflate::inflateRaw(raw) : raw;
+            } catch (const HwpException&) {
+                throw HwpException(ErrorCode::WrongPassword, "The password is not correct");
+            }
+            if (plain.size() < 4 || (plain[0] | ((plain[1] & 0x3) << 8)) != HwpTag::DOCUMENT_PROPERTIES) {
+                throw HwpException(ErrorCode::WrongPassword, "The password is not correct");
+            }
+            return plain;
+        }
+    } else if (distribution_ && path.compare(0, 9, "ViewText/") == 0) {
+        raw = crypto::HwpCrypto::decryptDistributionStream(raw);
+    }
+    if (!compressed_) return raw;
+    return io::Inflate::inflateRaw(raw);
+}
+
+// ---------------------------------------------------------------- DocInfo
+
+void HwpParser::parseDocInfo() {
+    buf_ = readStream("DocInfo");
+    // DocInfo nests most tables under ID_MAPPINGS; walk the tree depth-first in file order.
+    std::vector<std::shared_ptr<Record>> records;
+    std::vector<std::shared_ptr<Record>> pending = Record::readTree(buf_);
+    std::vector<std::shared_ptr<Record>> stack(pending.rbegin(), pending.rend());
+    while (!stack.empty()) {
+        std::shared_ptr<Record> rec = stack.back();
+        stack.pop_back();
+        records.push_back(rec);
+        for (auto it = rec->children.rbegin(); it != rec->children.rend(); ++it) stack.push_back(*it);
+    }
+    int32_t faceCounts[model::LANG_COUNT] = {0, 0, 0, 0, 0, 0, 0};
+    bool haveMappings = false;
+    int32_t faceIndex = 0;
+    model::DocInfo& info = doc_.docInfo;
+
+    for (const auto& rec : records) {
+        ByteReader r(buf_, rec->offset, rec->size);
+        switch (rec->tag) {
+        case HwpTag::ID_MAPPINGS: {
+            r.readI32(); // bin data count
+            for (int32_t i = 0; i < model::LANG_COUNT; i++) {
+                faceCounts[i] = r.readI32();
+            }
+            haveMappings = true;
+            break;
+        }
+        case HwpTag::BIN_DATA: {
+            model::BinDataItem b;
+            // Pictures refer to the record order; the stored number names the stream.
+            b.id = static_cast<int32_t>(info.binData.size()) + 1;
+            try {
+                int32_t attr = r.readU16();
+                b.type = static_cast<model::BinDataType>(attr & 0xF);
+                b.compression = (attr >> 4) & 0x3;
+                if (b.type == model::BinDataType::Link) {
+                    b.linkPath = r.readHwpString();
+                    r.readHwpString();
+                } else {
+                    b.storageId = r.readU16();
+                    b.extension = r.readHwpString();
+                }
+            } catch (const HwpException&) {
+                // Truncated record: keep defaults so later ids stay aligned.
+            }
+            info.binData.push_back(b);
+            break;
+        }
+        case HwpTag::FACE_NAME: {
+            model::FaceName f;
+            try {
+                int32_t attr = r.readU8();
+                f.name = r.readHwpString();
+                if ((attr & 0x80) != 0 && r.hasRemaining()) {
+                    f.substituteType = r.readU8();
+                    f.substituteName = r.readHwpString();
+                }
+            } catch (const HwpException&) {
+                // Truncated record: keep defaults so later ids stay aligned.
+            }
+            // Distribute faces over the 7 language tables using the ID_MAPPINGS counts.
+            int32_t lang = 0;
+            int32_t acc = 0;
+            if (haveMappings) {
+                while (lang < model::LANG_COUNT - 1 && faceIndex >= acc + faceCounts[lang]) {
+                    acc += faceCounts[lang];
+                    lang++;
+                }
+            }
+            info.faceNames[lang].push_back(f);
+            faceIndex++;
+            break;
+        }
+        case HwpTag::BORDER_FILL: {
+            model::BorderFill bf;
+            try {
+                bf.attr = r.readU16();
+                model::BorderLine* lines[4] = {&bf.left, &bf.right, &bf.top, &bf.bottom};
+                for (int32_t i = 0; i < 4; i++) {
+                    lines[i]->type = r.readU8();
+                    lines[i]->width = r.readU8();
+                    lines[i]->color = static_cast<int32_t>(r.readU32());
+                }
+                bf.diagonal.type = r.readU8();
+                bf.diagonal.width = r.readU8();
+                bf.diagonal.color = static_cast<int32_t>(r.readU32());
+                if (r.remaining() >= 4) {
+                    int32_t alpha = 0;
+                    readFill(r, bf, alpha);
+                }
+            } catch (const HwpException&) {
+                // Truncated record: keep defaults so later ids stay aligned.
+            }
+            info.borderFills.push_back(bf);
+            break;
+        }
+        case HwpTag::TAB_DEF: {
+            model::TabDef td;
+            try {
+                int32_t attr = static_cast<int32_t>(r.readU32());
+                td.autoTabLeft = (attr & 1) != 0;
+                td.autoTabRight = (attr & 2) != 0;
+                int64_t count = r.readU32();
+                for (int64_t i = 0; i < count && r.remaining() >= 8; i++) {
+                    model::TabStop t;
+                    t.position = static_cast<int32_t>(r.readU32()) / 2;  // stored doubled like ParaShape margins
+                    t.type = r.readU8();
+                    t.leader = r.readU8();
+                    r.readU16();
+                    td.stops.push_back(t);
+                }
+            } catch (const HwpException&) {
+                // keep what was read
+            }
+            info.tabDefs.push_back(td);
+            break;
+        }
+        case HwpTag::CHAR_SHAPE: {
+            model::CharShape cs;
+            try {
+                for (int32_t i = 0; i < model::LANG_COUNT; i++) cs.faceIds[i] = r.readU16();
+                for (int32_t i = 0; i < model::LANG_COUNT; i++) cs.ratios[i] = r.readU8();
+                for (int32_t i = 0; i < model::LANG_COUNT; i++) cs.spacings[i] = r.readI8();
+                for (int32_t i = 0; i < model::LANG_COUNT; i++) cs.relSizes[i] = r.readU8();
+                for (int32_t i = 0; i < model::LANG_COUNT; i++) cs.offsets[i] = r.readI8();
+                cs.baseSize = r.readI32();
+                cs.attr = r.readU32();
+                r.readI8();
+                r.readI8();
+                cs.textColor = static_cast<int32_t>(r.readU32());
+                cs.underlineColor = static_cast<int32_t>(r.readU32());
+                cs.shadeColor = static_cast<int32_t>(r.readU32());
+                cs.shadowColor = static_cast<int32_t>(r.readU32());
+                if (r.remaining() >= 2) cs.borderFillId = r.readU16();
+                if (r.remaining() >= 4) cs.strikeColor = static_cast<int32_t>(r.readU32());
+            } catch (const HwpException&) {
+                // Truncated record: keep defaults so later ids stay aligned.
+            }
+            info.charShapes.push_back(cs);
+            break;
+        }
+        case HwpTag::PARA_SHAPE: {
+            model::ParaShape ps;
+            try {
+                ps.attr1 = r.readU32();
+                ps.leftMargin = r.readI32();
+                ps.rightMargin = r.readI32();
+                ps.indent = r.readI32();
+                ps.spacingBefore = r.readI32();
+                ps.spacingAfter = r.readI32();
+                ps.lineSpacing = r.readI32();
+                ps.lineSpacingType = static_cast<model::LineSpacingType>(ps.attr1 & 0x3);
+                ps.tabDefId = r.readU16();
+                ps.numberingId = r.readU16();
+                ps.borderFillId = r.readU16();
+                for (int32_t i = 0; i < 4; i++) ps.borderSpacing[i] = r.readI16();
+                if (r.remaining() >= 4) ps.attr2 = r.readU32();
+                if (r.remaining() >= 8) {
+                    ps.attr3 = r.readU32();
+                    ps.lineSpacing = static_cast<int32_t>(r.readU32());
+                    ps.lineSpacingType = static_cast<model::LineSpacingType>(ps.attr3 & 0x1F);
+                }
+            } catch (const HwpException&) {
+                // Truncated record: keep defaults so later ids stay aligned.
+            }
+            // HWP 5.0 stores paragraph margins, indent and spacing at twice their HWPUNIT
+            // value (HWPX keeps both: the HwpUnitChar <hp:case> branch holds the real values).
+            ps.leftMargin /= 2;
+            ps.rightMargin /= 2;
+            ps.indent /= 2;
+            ps.spacingBefore /= 2;
+            ps.spacingAfter /= 2;
+            if (ps.lineSpacingType != model::LineSpacingType::Percent) ps.lineSpacing /= 2;
+            info.paraShapes.push_back(ps);
+            break;
+        }
+        case HwpTag::STYLE: {
+            model::Style st;
+            try {
+                st.name = r.readHwpString();
+                st.englishName = r.readHwpString();
+                st.type = r.readU8();
+                r.readU8();  // next style
+                r.readI16(); // language
+                st.paraShapeId = r.readU16();
+                st.charShapeId = r.readU16();
+            } catch (const HwpException&) {
+                // Truncated record: keep defaults so later ids stay aligned.
+            }
+            info.styles.push_back(st);
+            break;
+        }
+        default:
+            break;
+        }
+    }
+}
+
+void HwpParser::parseBinDataStreams() {
+    std::vector<std::string> paths = cfb_.streamPaths();
+    for (model::BinDataItem& b : doc_.docInfo.binData) {
+        if (b.type == model::BinDataType::Link) continue;
+        char name[32];
+        std::snprintf(name, sizeof(name), "BIN%04X.", b.storageId);
+        std::string wanted = toLowerAscii(std::string("BinData/") + name + u16ToAscii(b.extension));
+        std::string found;
+        for (const std::string& p : paths) {
+            if (toLowerAscii(p) == wanted) {
+                found = p;
+                break;
+            }
+        }
+        if (found.empty()) continue;
+        std::vector<uint8_t> raw = cfb_.readStream(found);
+        if (!passwordKey_.empty()) raw = crypto::HwpCrypto::decryptHwp5Stream(raw, passwordKey_);
+        bool comp = b.compression == 1 || (b.compression == 0 && compressed_);
+        if (comp) {
+            try {
+                b.data = io::Inflate::inflateRaw(raw);
+            } catch (const HwpException&) {
+                b.data = raw; // some writers store uncompressed data despite the flag
+            }
+        } else {
+            b.data = raw;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- BodyText
+
+void HwpParser::parseSection(const std::vector<uint8_t>& stream, model::Section& section) {
+    buf_ = stream;
+    std::vector<std::shared_ptr<Record>> records = Record::readTree(buf_);
+    size_t index = 0;
+    section.paragraphs = parseParagraphRun(records, index, -1);
+    // The first section definition sets the page size of this section.
+    for (const model::Paragraph& p : section.paragraphs) {
+        for (const auto& c : p.controls) {
+            if (c->kind() == ControlKind::SectionDef) {
+                section.pageDef = static_cast<const model::SectionDefControl&>(*c).pageDef;
+                section.hideFirstEmptyLine = static_cast<const model::SectionDefControl&>(*c).hideFirstEmptyLine;
+                section.pageBorder = static_cast<const model::SectionDefControl&>(*c).pageBorder;
+                section.endnoteShape = static_cast<const model::SectionDefControl&>(*c).endnoteShape;
+                section.footnoteShape = static_cast<const model::SectionDefControl&>(*c).footnoteShape;
+                return;
+            }
+        }
+    }
+}
+
+std::vector<model::Paragraph> HwpParser::parseParagraphRun(const std::vector<std::shared_ptr<Record>>& siblings,
+                                                           size_t& index, int32_t maxCount) {
+    std::vector<model::Paragraph> out;
+    while (index < siblings.size() && siblings[index]->tag == HwpTag::PARA_HEADER) {
+        if (maxCount >= 0 && static_cast<int32_t>(out.size()) >= maxCount) break;
+        out.push_back(parseParagraph(*siblings[index]));
+        index++;
+    }
+    return out;
+}
+
+model::Paragraph HwpParser::parseParagraph(const Record& header) {
+    model::Paragraph para;
+    if (header.size >= 12) {
+        ByteReader r(buf_, header.offset, header.size);
+        r.readU32(); // char count
+        r.readU32(); // control mask
+        para.paraShapeId = r.readU16();
+        para.styleId = r.readU8();
+        para.breakType = r.readU8();
+    }
+
+    // Controls first: the k-th extended control character in the text maps to the k-th CTRL_HEADER.
+    std::vector<std::shared_ptr<Control>> ctrls;
+    for (const auto& child : header.children) {
+        if (child->tag == HwpTag::CTRL_HEADER) {
+            try {
+                ctrls.push_back(parseControl(*child));
+            } catch (const HwpException&) {
+                // Damaged control: keep a placeholder so text/control pairing stays in step.
+                ctrls.push_back(std::make_shared<model::GenericControl>(ControlKind::Other, 0));
+            }
+        }
+    }
+
+    std::vector<int32_t> rawPos; // raw code-unit position of each text character
+    size_t nextCtrl = 0;
+    for (const auto& child : header.children) {
+        if (child->tag != HwpTag::PARA_TEXT) continue;
+        ByteReader r(buf_, child->offset, child->size);
+        int32_t units = child->size / 2;
+        int32_t pos = 0;
+        while (pos < units) {
+            int32_t ch = r.readU16();
+            if (ch >= 32) {
+                para.text.push_back(static_cast<char16_t>(ch));
+                rawPos.push_back(pos);
+                pos++;
+                continue;
+            }
+            if (isCharControl(ch)) {
+                char16_t mapped = 0;
+                if (ch == 10) mapped = u'\n';
+                else if (ch == 24) mapped = u'-';
+                else if (ch == 30) mapped = 0x00A0;
+                else if (ch == 31) mapped = 0x2007;
+                if (mapped != 0) {
+                    para.text.push_back(mapped);
+                    rawPos.push_back(pos);
+                }
+                pos++;
+                if (ch == 13) break; // paragraph end
+                continue;
+            }
+            // Inline or extended control: 8 code units.
+            if (ch == 9) {
+                para.text.push_back(u'\t');
+                rawPos.push_back(pos);
+            } else if (isExtendedControl(ch) && nextCtrl < ctrls.size()) {
+                const std::shared_ptr<Control>& c = ctrls[nextCtrl++];
+                if (isObjectControl(*c)) {
+                    para.text.push_back(model::OBJECT_CHAR);
+                    rawPos.push_back(pos);
+                } else if (model::isFieldControl(c->kind())) {
+                    para.text.push_back(model::FIELD_CHAR);
+                    rawPos.push_back(pos);
+                }
+            }
+            int32_t skip = units - pos < 8 ? units - pos : 8;
+            r.skip((skip - 1) * 2);
+            pos += skip;
+        }
+    }
+    para.controls = ctrls;
+
+    auto toIndex = [&rawPos](int64_t raw) -> int32_t {
+        int32_t i = 0;
+        while (i < static_cast<int32_t>(rawPos.size()) && rawPos[i] < raw) i++;
+        return i;
+    };
+
+    for (const auto& child : header.children) {
+        ByteReader r(buf_, child->offset, child->size);
+        if (child->tag == HwpTag::PARA_CHAR_SHAPE) {
+            while (r.remaining() >= 8) {
+                model::CharShapeRun run;
+                run.start = toIndex(r.readU32());
+                run.charShapeId = static_cast<int32_t>(r.readU32());
+                para.charShapeRuns.push_back(run);
+            }
+        } else if (child->tag == HwpTag::PARA_LINE_SEG) {
+            while (r.remaining() >= 36) {
+                model::LineSeg ls;
+                ls.textStart = toIndex(r.readU32());
+                ls.vertPos = r.readI32();
+                ls.lineHeight = r.readI32();
+                ls.textHeight = r.readI32();
+                ls.baselineGap = r.readI32();
+                ls.lineSpacing = r.readI32();
+                ls.columnStart = r.readI32();
+                ls.segmentWidth = r.readI32();
+                ls.flags = r.readU32();
+                para.lineSegs.push_back(ls);
+            }
+        }
+    }
+    return para;
+}
+
+void HwpParser::parsePlacement(const Record& ctrl, model::ObjectPlacement& p) {
+    ByteReader r(buf_, ctrl.offset, ctrl.size);
+    if (r.remaining() < 4 + 24) return;
+    r.readU32(); // ctrl id
+    p.attr = r.readU32();
+    p.vertOffset = r.readI32();
+    p.horzOffset = r.readI32();
+    p.width = static_cast<int32_t>(r.readU32());
+    p.height = static_cast<int32_t>(r.readU32());
+    p.zOrder = r.readI32();
+    if (r.remaining() >= 8) {
+        for (int32_t i = 0; i < 4; i++) p.outerMargin[i] = r.readI16();
+    }
+}
+
+std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
+    int64_t id = 0;
+    {
+        ByteReader r(buf_, ctrl.offset, ctrl.size);
+        if (r.remaining() >= 4) id = r.readU32();
+    }
+
+    if (id == ctrlId('s', 'e', 'c', 'd')) {
+        auto sec = std::make_shared<model::SectionDefControl>();
+        {
+            ByteReader r(buf_, ctrl.offset, ctrl.size);
+            r.skip(4);
+            if (r.remaining() >= 6) {
+                int64_t attr = r.readU32();
+                sec->hideFirstEmptyLine = (attr & (1LL << 19)) != 0;
+                sec->columnGap = r.readI16();
+            }
+        }
+        int32_t noteShapes = 0;
+        bool pageBorderRead = false;
+        for (const auto& c : ctrl.children) {
+            if (c->tag == HwpTag::FOOTNOTE_SHAPE && c->size >= 26 && noteShapes < 2) {
+                // attr, user symbol, prefix, suffix, start number, separator length (i32),
+                // above, below, between (u16), line type, line width (u8), colour.
+                model::NoteShape& ns = noteShapes == 0 ? sec->footnoteShape : sec->endnoteShape;
+                noteShapes++;
+                ByteReader r(buf_, c->offset, c->size);
+                int64_t attr = r.readU32();
+                ns.placement = static_cast<int32_t>((attr >> 8) & 0x3);
+                ns.numberFormat = static_cast<int32_t>(attr & 0xFF);
+                r.readU16();  // user symbol
+                ns.prefix = static_cast<char16_t>(r.readU16());
+                ns.suffix = static_cast<char16_t>(r.readU16());
+                r.readU16();  // start number
+                ns.lineLength = r.readI32();
+                ns.aboveLine = r.readU16();
+                ns.belowLine = r.readU16();
+                ns.betweenNotes = r.readU16();
+                ns.lineType = r.readU8();
+                ns.lineWidth = r.readU8();
+                ns.lineColor = static_cast<int32_t>(r.readU32() & 0xFFFFFF);
+            }
+            if (c->tag == HwpTag::PAGE_BORDER_FILL && c->size >= 14 && !pageBorderRead) {
+                // The first record holds both pages: attr (bit 0 paper, 1/2 header/footer
+                // inside), offsets left, right, top, bottom, border fill id.
+                pageBorderRead = true;
+                ByteReader r(buf_, c->offset, c->size);
+                int64_t attr = r.readU32();
+                model::PageBorder& pb = sec->pageBorder;
+                pb.paper = (attr & 1) != 0;
+                pb.headerInside = (attr & 2) != 0;
+                pb.footerInside = (attr & 4) != 0;
+                for (int32_t k = 0; k < 4; k++) pb.offset[k] = r.readI16();
+                pb.borderFillId = r.readU16();
+            }
+            if (c->tag == HwpTag::PAGE_DEF && c->size >= 40) {
+                ByteReader r(buf_, c->offset, c->size);
+                model::PageDef& pd = sec->pageDef;
+                pd.width = static_cast<int32_t>(r.readU32());
+                pd.height = static_cast<int32_t>(r.readU32());
+                pd.marginLeft = static_cast<int32_t>(r.readU32());
+                pd.marginRight = static_cast<int32_t>(r.readU32());
+                pd.marginTop = static_cast<int32_t>(r.readU32());
+                pd.marginBottom = static_cast<int32_t>(r.readU32());
+                pd.marginHeader = static_cast<int32_t>(r.readU32());
+                pd.marginFooter = static_cast<int32_t>(r.readU32());
+                pd.marginGutter = static_cast<int32_t>(r.readU32());
+                pd.attr = r.readU32();
+            }
+        }
+        collectLists(ctrl.children, *sec); // master pages
+        return sec;
+    }
+
+    if (id == ctrlId('t', 'b', 'l', ' ')) {
+        auto table = std::make_shared<model::TableControl>();
+        parsePlacement(ctrl, table->placement);
+        parseTable(ctrl, *table);
+        return table;
+    }
+
+    if (id == ctrlId('g', 's', 'o', ' ')) {
+        std::shared_ptr<Control> shape;
+        for (const auto& c : ctrl.children) {
+            if (c->tag == HwpTag::SHAPE_COMPONENT) {
+                shape = parseShapeComponent(*c, 0);
+                break;
+            }
+        }
+        if (!shape) shape = std::make_shared<model::GenericControl>(ControlKind::Shape, id);
+        // Caption: LIST_HEADER + paragraphs directly under the CTRL_HEADER.
+        const std::vector<std::shared_ptr<Record>>& ch = ctrl.children;
+        for (size_t i = 0; i < ch.size();) {
+            if (ch[i]->tag == HwpTag::LIST_HEADER) {
+                readCaption(*ch[i], *shape, static_cast<int32_t>(shape->lists.size()));
+                i++;
+                shape->lists.push_back(parseParagraphRun(ch, i, -1));
+            } else {
+                i++;
+            }
+        }
+        // The object placement (position on the page) lives in the CTRL_HEADER.
+        if (shape->kind() == ControlKind::Picture) {
+            parsePlacement(ctrl, static_cast<model::PictureControl&>(*shape).placement);
+        } else {
+            auto& g = static_cast<model::GenericControl&>(*shape);
+            parsePlacement(ctrl, g.placement);
+            g.hasPlacement = true;
+        }
+        return shape;
+    }
+
+    if (id == ctrlId('e', 'q', 'e', 'd')) {
+        auto eq = std::make_shared<model::EquationControl>();
+        parsePlacement(ctrl, eq->placement);
+        for (const auto& c : ctrl.children) {
+            if (c->tag != HwpTag::EQEDIT) continue;
+            try {
+                ByteReader r(buf_, c->offset, c->size);
+                r.readU32();  // attributes
+                eq->script = r.readHwpString();
+                eq->fontSize = static_cast<int32_t>(r.readU32());
+                eq->color = static_cast<int32_t>(r.readU32());
+                eq->baseline = r.readI16();
+                if (r.remaining() >= 4) {
+                    r.readU16();
+                    r.readHwpString();  // version
+                    if (r.remaining() >= 2) eq->fontName = r.readHwpString();
+                }
+            } catch (const HwpException&) {
+                // keep what was read
+            }
+        }
+        collectLists(ctrl.children, *eq);  // caption
+        return eq;
+    }
+
+    ControlKind kind = ControlKind::Other;
+    if (id == ctrlId('c', 'o', 'l', 'd')) kind = ControlKind::ColumnDef;
+    else if (id == ctrlId('h', 'e', 'a', 'd')) kind = ControlKind::Header;
+    else if (id == ctrlId('f', 'o', 'o', 't')) kind = ControlKind::Footer;
+    else if (id == ctrlId('f', 'n', ' ', ' ')) kind = ControlKind::Footnote;
+    else if (id == ctrlId('e', 'n', ' ', ' ')) kind = ControlKind::Endnote;
+    else if (id == ctrlId('a', 't', 'n', 'o')) kind = ControlKind::AutoNumber;
+    else if (id == ctrlId('p', 'g', 'n', 'p')) kind = ControlKind::PageNumberPos;
+    else if (id == ctrlId('p', 'g', 'h', 'd')) kind = ControlKind::PageHide;
+    else if (id == ctrlId('n', 'w', 'n', 'o')) kind = ControlKind::NewNumber;
+    auto generic = std::make_shared<model::GenericControl>(kind, id);
+    try {
+        ByteReader r(buf_, ctrl.offset, ctrl.size);
+        r.skip(4);
+        if (kind == ControlKind::Header || kind == ControlKind::Footer) {
+            if (r.remaining() >= 4) generic->applyPage = static_cast<int32_t>(r.readU32() & 0x3);
+        } else if (kind == ControlKind::AutoNumber) {
+            if (r.remaining() >= 4) {
+                int64_t attr = r.readU32();
+                generic->numberType = static_cast<int32_t>(attr & 0xF);
+                generic->numberFormat = static_cast<int32_t>((attr >> 4) & 0xFF);
+            }
+        } else if (kind == ControlKind::ColumnDef) {
+            if (r.remaining() >= 4) {
+                int32_t attr = r.readU16();
+                generic->columnCount = (attr >> 2) & 0xFF;
+                if (generic->columnCount < 1) generic->columnCount = 1;
+                generic->columnGap = r.readI16();
+            }
+        } else if (kind == ControlKind::PageHide) {
+            if (r.remaining() >= 4) generic->hideFlags = static_cast<int32_t>(r.readU32() & 0x3F);
+        } else if (kind == ControlKind::NewNumber) {
+            if (r.remaining() >= 6) {
+                generic->numberType = static_cast<int32_t>(r.readU32() & 0xF);
+                generic->newNumber = r.readU16();
+            }
+        } else if (kind == ControlKind::PageNumberPos) {
+            if (r.remaining() >= 12) {
+                int64_t attr = r.readU32();
+                generic->numberFormat = static_cast<int32_t>(attr & 0xFF);
+                generic->pageNumberPosition = static_cast<int32_t>((attr >> 8) & 0xF);
+                r.readU16();                         // user symbol
+                r.readU16();                         // prefix
+                r.readU16();                         // suffix
+                if (r.remaining() >= 2) generic->sideChar = static_cast<char16_t>(r.readU16());
+            }
+        }
+    } catch (const HwpException&) {
+        // Short record: keep defaults.
+    }
+    collectLists(ctrl.children, *generic);
+    return generic;
+}
+
+std::shared_ptr<Control> HwpParser::parseShapeComponent(const Record& component, int32_t depth) {
+    for (const auto& c : component.children) {
+        if (c->tag == HwpTag::SHAPE_COMPONENT_PICTURE) {
+            auto p = std::make_shared<model::PictureControl>();
+            parseShapeHeader(component, p->geometry, depth);
+            ByteReader r(buf_, c->offset, c->size);
+            if (r.remaining() >= 12) {
+                p->geometry.lineColor = static_cast<int32_t>(r.readU32());
+                p->geometry.lineWidth = r.readI32();
+                p->geometry.lineType = static_cast<int32_t>(r.readU32() & 0x3F);
+                r.seek(0);
+            }
+            if (r.remaining() >= 73) {
+                r.seek(44);
+                p->cropLeft = r.readI32();
+                p->cropTop = r.readI32();
+                p->cropRight = r.readI32();
+                p->cropBottom = r.readI32();
+                r.seek(71);
+                p->binDataId = r.readU16();
+            }
+            return p;
+        }
+        if (c->tag == HwpTag::SHAPE_COMPONENT_OLE) {
+            // Embedded object (chart, spreadsheet ...): drawn from the preview kept in its BinData.
+            auto p = std::make_shared<model::PictureControl>();
+            p->ole = true;
+            parseShapeHeader(component, p->geometry, depth);
+            ByteReader r(buf_, c->offset, c->size);
+            if (r.remaining() >= 14) {
+                r.readU32();  // property
+                r.readI32();  // extent x
+                r.readI32();  // extent y
+                if (c->size == 26) {
+                    p->binDataId = r.readU16();
+                    p->geometry.lineColor = static_cast<int32_t>(r.readU32());
+                    p->geometry.lineWidth = r.readI32();
+                    p->geometry.lineType = static_cast<int32_t>(r.readU32() & 0x3F);
+                } else if (r.remaining() >= 4) {
+                    p->binDataId = static_cast<int32_t>(r.readU32() & 0xFFFF);
+                } else {
+                    p->binDataId = r.readU16();
+                }
+            }
+            return p;
+        }
+    }
+    auto shape = std::make_shared<model::GenericControl>(ControlKind::Shape, 0);
+    parseShapeHeader(component, shape->geometry, depth);
+    size_t i = 0;
+    const std::vector<std::shared_ptr<Record>>& ch = component.children;
+    while (i < ch.size()) {
+        const Record& rec = *ch[i];
+        if (rec.tag == HwpTag::SHAPE_COMPONENT) {
+            if (depth < 32) shape->children.push_back(parseShapeComponent(rec, depth + 1)); // grouped member
+            i++;
+        } else if (rec.tag == HwpTag::LIST_HEADER) {
+            ByteReader r(buf_, rec.offset, rec.size);
+            int32_t count = r.remaining() >= 2 ? r.readU16() : -1;
+            if (r.remaining() >= 14) {
+                r.seek(4);
+                shape->textVertAlign = static_cast<int32_t>((r.readU32() >> 5) & 0x3);
+                for (int32_t k = 0; k < 4; k++) shape->textMargin[k] = r.readI16();
+            }
+            i++;
+            shape->lists.push_back(parseParagraphRun(ch, i, count > 0 ? count : -1)); // text box
+        } else {
+            if (rec.tag >= HwpTag::SHAPE_COMPONENT_LINE && rec.tag <= HwpTag::SHAPE_COMPONENT_CURVE) {
+                parseShapeData(rec, shape->geometry);
+            }
+            i++;
+        }
+    }
+    return shape;
+}
+
+void HwpParser::parseShapeHeader(const Record& component, model::ShapeGeometry& g, int32_t depth) {
+    g.inGroup = depth > 0;
+    try {
+        ByteReader r(buf_, component.offset, component.size);
+        if (r.remaining() < 8) return;
+        int64_t id1 = r.readU32();
+        int64_t id2 = r.readU32();
+        if (id1 != id2) r.seek(4);  // group members carry the id once
+        r.readI32();                // offset x within the group
+        r.readI32();                // offset y
+        r.readU16();                // group level
+        r.readU16();                // local version
+        g.originalWidth = static_cast<int32_t>(r.readU32());
+        g.originalHeight = static_cast<int32_t>(r.readU32());
+        r.readU32();                // current width
+        r.readU32();                // current height
+        r.readU32();                // flip
+        r.readI16();                // rotation angle
+        r.readI32();                // rotation centre
+        r.readI32();
+        // Rendering matrices: a translation, then (scale, rotation) pairs; composed in order.
+        int32_t count = r.readU16();
+        double m[6];
+        for (int32_t k = 0; k < 6; k++) m[k] = r.readF64();
+        for (int32_t n = 0; n < count && n < 64; n++) {
+            double scale[6];
+            double rot[6];
+            for (int32_t k = 0; k < 6; k++) scale[k] = r.readF64();
+            for (int32_t k = 0; k < 6; k++) rot[k] = r.readF64();
+            model::ShapeMath::compose(m, rot);
+            model::ShapeMath::compose(m, scale);
+        }
+        for (int32_t k = 0; k < 6; k++) g.matrix[k] = m[k];
+        if (id1 == model::ctrlId('$', 'c', 'o', 'n')) return;  // groups have no outline or fill
+        if (r.remaining() >= 13) {
+            g.lineColor = static_cast<int32_t>(r.readU32());
+            g.lineWidth = r.readI32();
+            int64_t lineAttr = r.readU32();
+            g.lineType = static_cast<int32_t>(lineAttr & 0x3F);
+            g.setLineEnds(lineAttr);
+            r.readU8();  // outline style
+        }
+        if (r.remaining() >= 4) readFill(r, g.fill, g.fillAlpha);
+        if (r.remaining() >= 16) {
+            g.shadowType = static_cast<int32_t>(r.readU32() & 0xFF);
+            g.shadowColor = static_cast<int32_t>(r.readU32() & 0xFFFFFF);
+            g.shadowOffsetX = r.readI32();
+            g.shadowOffsetY = r.readI32();
+            if (r.remaining() >= 6) {
+                r.readU32();  // instance id
+                r.readU8();   // outline alpha
+                g.shadowAlpha = r.readU8();
+            }
+        }
+    } catch (const HwpException&) {
+        // Short record: keep what was read.
+    }
+}
+
+void HwpParser::parseShapeData(const Record& data, model::ShapeGeometry& g) {
+    try {
+        ByteReader r(buf_, data.offset, data.size);
+        switch (data.tag) {
+            case HwpTag::SHAPE_COMPONENT_LINE:
+                g.type = model::ShapeGeometry::LINE;
+                for (int32_t k = 0; k < 4; k++) g.points.push_back(r.readI32());
+                break;
+            case HwpTag::SHAPE_COMPONENT_RECTANGLE:
+                g.type = model::ShapeGeometry::RECT;
+                g.roundRate = r.readU8();
+                break;
+            case HwpTag::SHAPE_COMPONENT_ELLIPSE:
+                g.type = model::ShapeGeometry::ELLIPSE;
+                break;
+            case HwpTag::SHAPE_COMPONENT_ARC:
+                g.type = model::ShapeGeometry::ARC;
+                g.arcType = r.readU8();
+                for (int32_t k = 0; k < 6; k++) g.points.push_back(r.readI32());
+                break;
+            case HwpTag::SHAPE_COMPONENT_POLYGON:
+            case HwpTag::SHAPE_COMPONENT_CURVE: {
+                g.type = data.tag == HwpTag::SHAPE_COMPONENT_POLYGON ? model::ShapeGeometry::POLYGON
+                                                                     : model::ShapeGeometry::CURVE;
+                int32_t count = r.readI32();
+                if (count < 0) count = 0;
+                count = std::min(count, r.remaining() / 8);
+                for (int32_t k = 0; k < count; k++) {
+                    g.points.push_back(r.readI32());
+                    g.points.push_back(r.readI32());
+                }
+                if (g.type == model::ShapeGeometry::CURVE) {
+                    for (int32_t k = 0; k + 1 < count && r.remaining() > 0; k++) g.segmentTypes.push_back(r.readU8());
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    } catch (const HwpException&) {
+        // keep what was read
+    }
+}
+
+void HwpParser::readFill(ByteReader& r, model::BorderFill& fill, int32_t& alpha) {
+    fill.fillType = r.readU32();
+    if (fill.fillType == 0) return;
+    if ((fill.fillType & 0x1) != 0 && r.remaining() >= 12) {
+        fill.backgroundColor = static_cast<int32_t>(r.readU32());
+        fill.patternColor = static_cast<int32_t>(r.readU32());
+        fill.patternType = r.readI32();
+    }
+    if ((fill.fillType & 0x4) != 0 && r.remaining() >= 21) {
+        // The specification lists INT16 fields; files use a byte and UINT32s.
+        fill.gradientType = r.readU8();
+        fill.gradientAngle = static_cast<int16_t>(r.readU32() & 0xFFFF);
+        fill.gradientCenterX = static_cast<int16_t>(r.readU32() & 0xFFFF);
+        fill.gradientCenterY = static_cast<int16_t>(r.readU32() & 0xFFFF);
+        r.readU32();  // blur
+        int64_t count = std::min<int64_t>(r.readU32(), 64);
+        if (count > 2) {
+            for (int64_t i = 0; i < count && r.remaining() >= 4; i++) r.readI32();  // stop positions
+        }
+        for (int64_t i = 0; i < count && r.remaining() >= 4; i++) {
+            fill.gradientColors.push_back(static_cast<int32_t>(r.readU32()));
+        }
+    }
+    if ((fill.fillType & 0x2) != 0 && r.remaining() >= 6) {
+        r.readU8();  // fill mode
+        r.readU8();  // brightness
+        r.readU8();  // contrast
+        r.readU8();  // effect
+        fill.imageBinDataId = r.readU16();
+    }
+    if (r.remaining() < 4) return;
+    int64_t extra = r.readU32();  // additional properties (gradient blur centre)
+    if (extra > 0) r.skip(static_cast<int32_t>(std::min<int64_t>(extra, r.remaining())));
+    if (r.remaining() >= 1) alpha = r.readU8();
+}
+
+void HwpParser::readCaption(const Record& header, Control& control, int32_t listIndex) {
+    // Caption list header: paragraph count, list attributes, then (from byte 8) the caption
+    // attributes (bits 0-1 side), width, gap and the longest line width.
+    if (header.size < 18) return;
+    ByteReader r(buf_, header.offset, header.size);
+    r.seek(8);
+    int64_t attr = r.readU32();
+    control.caption.list = listIndex;
+    control.caption.side = static_cast<int32_t>(attr & 0x3);
+    control.caption.width = static_cast<int32_t>(r.readU32());
+    control.caption.gap = r.readI16();
+}
+
+void HwpParser::collectLists(const std::vector<std::shared_ptr<Record>>& children, Control& control) {
+    size_t i = 0;
+    while (i < children.size()) {
+        const Record& rec = *children[i];
+        if (rec.tag == HwpTag::LIST_HEADER) {
+            ByteReader r(buf_, rec.offset, rec.size);
+            int32_t count = r.remaining() >= 2 ? r.readU16() : -1;
+            i++;
+            control.lists.push_back(parseParagraphRun(children, i, count > 0 ? count : -1));
+            continue;
+        }
+        i++;
+    }
+}
+
+void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
+    const std::vector<std::shared_ptr<Record>>& ch = ctrl.children;
+    size_t i = 0;
+    // Caption (LIST_HEADER before TABLE) and the table record.
+    while (i < ch.size() && ch[i]->tag != HwpTag::TABLE) {
+        if (ch[i]->tag == HwpTag::LIST_HEADER) {
+            readCaption(*ch[i], table, static_cast<int32_t>(table.lists.size()));
+            i++;
+            table.lists.push_back(parseParagraphRun(ch, i, -1));
+            continue;
+        }
+        i++;
+    }
+    if (i >= ch.size()) return;
+    {
+        ByteReader r(buf_, ch[i]->offset, ch[i]->size);
+        int64_t attr = r.readU32();
+        table.pageBreak = static_cast<int32_t>(attr & 0x3) == 2 ? 2 : static_cast<int32_t>(attr & 0x3) == 0 ? 0 : 1;
+        table.repeatHeader = (attr & 0x4) != 0;
+        table.rows = r.readU16();
+        table.cols = r.readU16();
+        table.cellSpacing = r.readI16();
+        for (int32_t k = 0; k < 4; k++) table.padding[k] = r.readI16();
+        for (int32_t k = 0; k < table.rows && r.remaining() >= 2; k++) r.readI16();
+        if (r.remaining() >= 2) table.borderFillId = r.readU16();
+    }
+    i++;
+    while (i < ch.size()) {
+        const Record& rec = *ch[i];
+        if (rec.tag != HwpTag::LIST_HEADER) {
+            i++;
+            continue;
+        }
+        model::TableCell cell;
+        ByteReader r(buf_, rec.offset, rec.size);
+        int32_t count = r.readU16();
+        int64_t listAttr = r.readU32();
+        cell.header = (r.readU16() & 0x4) != 0;
+        cell.vertAlign = static_cast<int32_t>((listAttr >> 21) & 0x3);
+        if (r.remaining() >= 26) {
+            cell.col = r.readU16();
+            cell.row = r.readU16();
+            cell.colSpan = r.readU16();
+            cell.rowSpan = r.readU16();
+            if (cell.colSpan < 1) cell.colSpan = 1;
+            if (cell.rowSpan < 1) cell.rowSpan = 1;
+            cell.width = static_cast<int32_t>(r.readU32());
+            cell.height = static_cast<int32_t>(r.readU32());
+            for (int32_t k = 0; k < 4; k++) cell.padding[k] = r.readI16();
+            cell.borderFillId = r.readU16();
+        }
+        i++;
+        cell.listIndex = static_cast<int32_t>(table.lists.size());
+        table.lists.push_back(parseParagraphRun(ch, i, count > 0 ? count : -1));
+        table.cells.push_back(cell);
+    }
+}
+
+} // namespace hwp
+} // namespace hwpimg

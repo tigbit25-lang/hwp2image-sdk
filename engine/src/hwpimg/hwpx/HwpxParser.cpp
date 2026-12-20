@@ -1,0 +1,988 @@
+#include "hwpimg/hwpx/HwpxParser.h"
+
+#include "hwpimg/model/ShapeMath.h"
+
+#include "hwpimg/HwpException.h"
+#include "hwpimg/io/FileUtil.h"
+#include "hwpimg/io/ZipReader.h"
+#include "hwpimg/crypto/OdfCrypto.h"
+
+#include <cstdlib>
+
+namespace hwpimg {
+namespace hwpx {
+
+using model::Control;
+using model::ControlKind;
+using xml::XmlElement;
+
+namespace {
+
+const char* LANG_NAMES[model::LANG_COUNT] = {"hangul", "latin", "hanja", "japanese", "other", "symbol", "user"};
+const char* FONTFACE_LANGS[model::LANG_COUNT] = {"HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER"};
+const double BORDER_WIDTHS_MM[16] = {0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5,
+                                     0.6, 0.7,  1.0,  1.5, 2.0, 3.0, 4.0, 5.0};
+
+/// "#RRGGBB" / "#AARRGGBB" -> HWP COLORREF 0x00BBGGRR; "none" -> -1.
+int32_t parseColor(const std::string& s, int32_t fallback) {
+    if (s.empty()) return fallback;
+    if (s == "none") return -1;
+    if (s[0] != '#') return fallback;
+    unsigned long v = std::strtoul(s.c_str() + 1, nullptr, 16);
+    int32_t r;
+    int32_t g;
+    int32_t b;
+    if (s.size() == 9) {
+        if ((v >> 24) == 0xFF) return -1; // fully transparent
+        r = static_cast<int32_t>((v >> 16) & 0xFF);
+        g = static_cast<int32_t>((v >> 8) & 0xFF);
+        b = static_cast<int32_t>(v & 0xFF);
+    } else {
+        r = static_cast<int32_t>((v >> 16) & 0xFF);
+        g = static_cast<int32_t>((v >> 8) & 0xFF);
+        b = static_cast<int32_t>(v & 0xFF);
+    }
+    return r | (g << 8) | (b << 16);
+}
+
+int32_t borderType(const std::string& s) {
+    static const char* names[] = {"NONE", "SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE",
+                                  "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE",
+                                  "THICK_3D", "THICK_3D_REVERS", "3D", "3D_REVERS"};
+    for (int32_t i = 0; i < 18; i++) {
+        if (s == names[i]) return i;
+    }
+    return s.empty() ? 0 : 1;
+}
+
+int32_t borderWidth(const std::string& s) {
+    double mm = std::strtod(s.c_str(), nullptr);
+    int32_t best = 0;
+    double bestDiff = 1e9;
+    for (int32_t i = 0; i < 16; i++) {
+        double d = mm > BORDER_WIDTHS_MM[i] ? mm - BORDER_WIDTHS_MM[i] : BORDER_WIDTHS_MM[i] - mm;
+        if (d < bestDiff) {
+            bestDiff = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+int32_t indexOf(const std::string& v, const char* const* names, int32_t count, int32_t fallback) {
+    for (int32_t i = 0; i < count; i++) {
+        if (v == names[i]) return i;
+    }
+    return fallback;
+}
+
+std::u16string toU16(const std::string& s) {
+    return io::FileUtil::utf8ToUtf16(s);
+}
+
+std::string dirOf(const std::string& path) {
+    size_t slash = path.rfind('/');
+    return slash == std::string::npos ? "" : path.substr(0, slash + 1);
+}
+
+std::string extensionOf(const std::string& path) {
+    size_t dot = path.rfind('.');
+    return dot == std::string::npos ? "" : path.substr(dot + 1);
+}
+
+template <typename T>
+void putAt(std::vector<T>& v, int32_t index, const T& item) {
+    if (index < 0 || index > 100000) return;
+    if (static_cast<int32_t>(v.size()) <= index) v.resize(static_cast<size_t>(index) + 1);
+    v[index] = item;
+}
+
+} // namespace
+
+bool HwpxParser::isHwpx(const std::vector<uint8_t>& data) {
+    if (!io::ZipReader::isZip(data)) return false;
+    try {
+        io::ZipReader zip(data);
+        return zip.has("Contents/header.xml") || zip.has("Contents/content.hpf");
+    } catch (const HwpException&) {
+        return false;
+    }
+}
+
+std::unique_ptr<model::Document> HwpxParser::parse(const std::vector<uint8_t>& data, const std::string& password) {
+    io::ZipReader zip(data);
+    auto doc = std::unique_ptr<model::Document>(new model::Document());
+    doc->format = model::SourceFormat::Hwpx;
+    HwpxParser p(zip, *doc);
+
+    // Password-protected packages list their encrypted parts in META-INF/manifest.xml.
+    if (zip.has("META-INF/manifest.xml")) {
+        std::vector<crypto::OdfCrypto::Entry> entries = crypto::OdfCrypto::readManifest(zip.read("META-INF/manifest.xml"));
+        if (!entries.empty() && password.empty()) {
+            throw HwpException(ErrorCode::Encrypted, "This HWPX document needs a password");
+        }
+        for (const crypto::OdfCrypto::Entry& e : entries) {
+            if (!zip.has(e.path)) continue;
+            zip.replace(e.path, crypto::OdfCrypto::decrypt(e, password, zip.read(e.path)));
+        }
+    }
+
+    if (zip.has("version.xml")) {
+        std::shared_ptr<XmlElement> v = xml::XmlParser::parse(zip.read("version.xml"));
+        doc->version = v->attr("major") + "." + v->attr("minor") + "." + v->attr("micro") + "." + v->attr("buildNumber");
+    }
+
+    std::vector<std::string> sections = p.readManifest();
+    if (!zip.has("Contents/header.xml")) {
+        throw HwpException(ErrorCode::CorruptFile, "HWPX header.xml missing");
+    }
+    p.parseHeader(*xml::XmlParser::parse(zip.read("Contents/header.xml")));
+    for (const std::string& path : sections) {
+        model::Section section;
+        p.parseSection(*xml::XmlParser::parse(zip.read(path)), section);
+        doc->sections.push_back(std::move(section));
+    }
+    if (doc->sections.empty()) {
+        throw HwpException(ErrorCode::CorruptFile, "HWPX has no sections");
+    }
+    return doc;
+}
+
+std::vector<std::string> HwpxParser::readManifest() {
+    std::vector<std::string> sections;
+    const std::string hpf = "Contents/content.hpf";
+    if (zip_.has(hpf)) {
+        std::shared_ptr<XmlElement> root = xml::XmlParser::parse(zip_.read(hpf));
+        const XmlElement* manifest = root->find("manifest");
+        const XmlElement* spine = root->find("spine");
+        if (manifest != nullptr) {
+            for (const XmlElement* item : manifest->childrenNamed("item")) {
+                std::string id = item->attr("id");
+                std::string href = item->attr("href");
+                // Hrefs are relative to the package root in practice; fall back to the hpf folder.
+                if (!zip_.has(href) && zip_.has(dirOf(hpf) + href)) href = dirOf(hpf) + href;
+                manifest_[id] = href;
+                if (href.compare(0, 8, "BinData/") == 0) {
+                    model::BinDataItem b;
+                    b.type = model::BinDataType::Embedding;
+                    b.id = static_cast<int32_t>(doc_.docInfo.binData.size()) + 1;
+                    b.extension = toU16(extensionOf(href));
+                    if (zip_.has(href)) b.data = zip_.read(href);
+                    binDataIds_[id] = b.id;
+                    doc_.docInfo.binData.push_back(b);
+                }
+            }
+        }
+        if (spine != nullptr) {
+            for (const XmlElement* ref : spine->childrenNamed("itemref")) {
+                auto it = manifest_.find(ref->attr("idref"));
+                if (it == manifest_.end()) continue;
+                const std::string& href = it->second;
+                size_t slash = href.rfind('/');
+                std::string file = slash == std::string::npos ? href : href.substr(slash + 1);
+                if (file.compare(0, 7, "section") == 0 && zip_.has(href)) sections.push_back(href);
+            }
+        }
+    }
+    if (sections.empty()) {
+        for (int32_t i = 0;; i++) {
+            std::string path = "Contents/section" + std::to_string(i) + ".xml";
+            if (!zip_.has(path)) break;
+            sections.push_back(path);
+        }
+    }
+    return sections;
+}
+
+// ----------------------------------------------------------------- header
+
+void HwpxParser::parseHeader(const XmlElement& head) {
+    model::DocInfo& info = doc_.docInfo;
+    const XmlElement* refList = head.find("refList");
+    if (refList == nullptr) return;
+
+    if (const XmlElement* faces = refList->child("fontfaces")) {
+        for (const XmlElement* ff : faces->childrenNamed("fontface")) {
+            int32_t lang = indexOf(ff->attr("lang"), FONTFACE_LANGS, model::LANG_COUNT, -1);
+            if (lang < 0) continue;
+            for (const XmlElement* f : ff->childrenNamed("font")) {
+                model::FaceName fn;
+                fn.name = toU16(f->attr("face"));
+                if (const XmlElement* sub = f->child("substFont")) fn.substituteName = toU16(sub->attr("face"));
+                putAt(info.faceNames[lang], f->attrInt("id", 0), fn);
+            }
+        }
+    }
+
+    if (const XmlElement* bfs = refList->child("borderFills")) {
+        for (const XmlElement* b : bfs->childrenNamed("borderFill")) {
+            model::BorderFill bf;
+            const char* sides[4] = {"leftBorder", "rightBorder", "topBorder", "bottomBorder"};
+            model::BorderLine* lines[4] = {&bf.left, &bf.right, &bf.top, &bf.bottom};
+            for (int32_t i = 0; i < 4; i++) {
+                if (const XmlElement* s = b->child(sides[i])) {
+                    lines[i]->type = borderType(s->attr("type"));
+                    lines[i]->width = borderWidth(s->attr("width"));
+                    lines[i]->color = parseColor(s->attr("color"), 0);
+                }
+            }
+            if (const XmlElement* sl = b->child("slash")) {
+                if (!sl->attr("type").empty() && sl->attr("type") != "NONE") bf.attr |= 2 << 2;
+            }
+            if (const XmlElement* bs = b->child("backSlash")) {
+                if (!bs->attr("type").empty() && bs->attr("type") != "NONE") bf.attr |= 2 << 5;
+            }
+            if (const XmlElement* d = b->child("diagonal")) {
+                bf.diagonal.type = borderType(d->attr("type"));
+                bf.diagonal.width = borderWidth(d->attr("width"));
+                bf.diagonal.color = parseColor(d->attr("color"), 0);
+            }
+            int32_t alpha = 0;
+            parseFill(*b, bf, alpha);
+            // HWPX borderFill ids are 1-based like HWP references; store at id - 1.
+            putAt(info.borderFills, b->attrInt("id", 1) - 1, bf);
+        }
+    }
+
+    if (const XmlElement* tps = refList->child("tabProperties")) {
+        static const char* tabTypes[4] = {"LEFT", "RIGHT", "CENTER", "DECIMAL"};
+        for (const XmlElement* t : tps->childrenNamed("tabPr")) {
+            model::TabDef td;
+            td.autoTabLeft = t->attrInt("autoTabLeft", 0) != 0;
+            td.autoTabRight = t->attrInt("autoTabRight", 0) != 0;
+            for (const auto& c : t->children) {
+                const XmlElement* item = nullptr;
+                bool doubled = false;
+                if (c->is("tabItem")) {
+                    item = c.get();
+                    doubled = item->attr("unit") != "HWPUNIT";
+                } else if (c->is("switch")) {
+                    // <hp:case> (HwpUnitChar) holds HWPUNIT, <hp:default> doubled values.
+                    if (const XmlElement* cs = c->child("case")) item = cs->child("tabItem");
+                    if (item == nullptr) {
+                        if (const XmlElement* d = c->child("default")) item = d->child("tabItem");
+                        doubled = true;
+                    }
+                }
+                if (item == nullptr) continue;
+                model::TabStop stop;
+                stop.position = item->attrInt("pos", 0) / (doubled ? 2 : 1);
+                stop.type = indexOf(item->attr("type"), tabTypes, 4, 0);
+                std::string leader = item->attr("leader");
+                // Same numbering as HWP line types; other dash patterns are drawn dotted.
+                if (leader.empty() || leader == "NONE") stop.leader = 0;
+                else if (leader == "SOLID") stop.leader = 1;
+                else if (leader == "DASH") stop.leader = 2;
+                else stop.leader = 3;
+                td.stops.push_back(stop);
+            }
+            putAt(info.tabDefs, t->attrInt("id", 0), td);
+        }
+    }
+
+    if (const XmlElement* cps = refList->child("charProperties")) {
+        for (const XmlElement* c : cps->childrenNamed("charPr")) {
+            model::CharShape cs;
+            cs.baseSize = c->attrInt("height", 1000);
+            cs.textColor = parseColor(c->attr("textColor"), 0);
+            cs.shadeColor = parseColor(c->attr("shadeColor"), -1);
+            cs.borderFillId = c->attrInt("borderFillIDRef", 0);
+            const char* tables[5] = {"fontRef", "ratio", "spacing", "relSz", "offset"};
+            int32_t* targets[5] = {cs.faceIds, cs.ratios, cs.spacings, cs.relSizes, cs.offsets};
+            int32_t defaults[5] = {0, 100, 0, 100, 0};
+            for (int32_t t = 0; t < 5; t++) {
+                const XmlElement* e = c->child(tables[t]);
+                for (int32_t l = 0; l < model::LANG_COUNT; l++) {
+                    targets[t][l] = e != nullptr ? e->attrInt(LANG_NAMES[l], defaults[t]) : defaults[t];
+                }
+            }
+            int64_t attr = 0;
+            if (c->child("italic") != nullptr) attr |= 0x1;
+            if (c->child("bold") != nullptr) attr |= 0x2;
+            if (const XmlElement* u = c->child("underline")) {
+                std::string type = u->attr("type");
+                if (type == "BOTTOM") attr |= 1LL << 2;
+                else if (type == "CENTER") attr |= 2LL << 2;
+                else if (type == "TOP") attr |= 3LL << 2;
+                cs.underlineColor = parseColor(u->attr("color"), 0);
+            }
+            if (const XmlElement* s = c->child("strikeout")) {
+                std::string shape = s->attr("shape");
+                if (!shape.empty() && shape != "NONE" && shape != "3D") attr |= 1LL << 18;
+                cs.strikeColor = parseColor(s->attr("color"), 0);
+            }
+            if (c->child("supscript") != nullptr) attr |= 1LL << 15;
+            if (c->child("subscript") != nullptr) attr |= 1LL << 16;
+            cs.attr = attr;
+            putAt(info.charShapes, c->attrInt("id", 0), cs);
+        }
+    }
+
+    if (const XmlElement* pps = refList->child("paraProperties")) {
+        static const char* aligns[6] = {"JUSTIFY", "LEFT", "RIGHT", "CENTER", "DISTRIBUTE", "DISTRIBUTE_SPACE"};
+        static const char* spacingTypes[4] = {"PERCENT", "FIXED", "BETWEEN_LINES", "AT_LEAST"};
+        for (const XmlElement* p : pps->childrenNamed("paraPr")) {
+            model::ParaShape ps;
+            int32_t align = 0;
+            if (const XmlElement* a = p->child("align")) align = indexOf(a->attr("horizontal"), aligns, 6, 0);
+            ps.attr1 = static_cast<int64_t>(align) << 2;
+            ps.tabDefId = p->attrInt("tabPrIDRef", 0);
+            // The first <margin>/<lineSpacing> found is the <hp:case> branch (HWPUNIT values).
+            if (const XmlElement* m = p->find("margin")) {
+                if (const XmlElement* e = m->child("intent")) ps.indent = e->attrInt("value", 0);
+                if (const XmlElement* e = m->child("left")) ps.leftMargin = e->attrInt("value", 0);
+                if (const XmlElement* e = m->child("right")) ps.rightMargin = e->attrInt("value", 0);
+                if (const XmlElement* e = m->child("prev")) ps.spacingBefore = e->attrInt("value", 0);
+                if (const XmlElement* e = m->child("next")) ps.spacingAfter = e->attrInt("value", 0);
+            }
+            if (const XmlElement* ls = p->find("lineSpacing")) {
+                std::string type = ls->attr("type");
+                if (type == "SPACE_ONLY" || type == "SPACEONLY") type = "BETWEEN_LINES";
+                ps.lineSpacingType = static_cast<model::LineSpacingType>(indexOf(type, spacingTypes, 4, 0));
+                ps.lineSpacing = ls->attrInt("value", 160);
+            }
+            if (const XmlElement* b = p->child("border")) {
+                ps.borderFillId = b->attrInt("borderFillIDRef", 0);
+                ps.borderSpacing[0] = b->attrInt("offsetLeft", 0);
+                ps.borderSpacing[1] = b->attrInt("offsetRight", 0);
+                ps.borderSpacing[2] = b->attrInt("offsetTop", 0);
+                ps.borderSpacing[3] = b->attrInt("offsetBottom", 0);
+            }
+            if (const XmlElement* h = p->child("heading")) {
+                ps.numberingId = h->attrInt("idRef", 0);
+            }
+            putAt(info.paraShapes, p->attrInt("id", 0), ps);
+        }
+    }
+
+    if (const XmlElement* styles = refList->child("styles")) {
+        for (const XmlElement* s : styles->childrenNamed("style")) {
+            model::Style st;
+            st.name = toU16(s->attr("name"));
+            st.englishName = toU16(s->attr("engName"));
+            st.type = s->attr("type") == "CHAR" ? 1 : 0;
+            st.paraShapeId = s->attrInt("paraPrIDRef", 0);
+            st.charShapeId = s->attrInt("charPrIDRef", 0);
+            putAt(info.styles, s->attrInt("id", 0), st);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- section
+
+void HwpxParser::parseSection(const XmlElement& sec, model::Section& section) {
+    section.paragraphs = parseParagraphs(sec);
+    for (const model::Paragraph& p : section.paragraphs) {
+        for (const auto& c : p.controls) {
+            if (c->kind() == ControlKind::SectionDef) {
+                section.pageDef = static_cast<const model::SectionDefControl&>(*c).pageDef;
+                section.hideFirstEmptyLine = static_cast<const model::SectionDefControl&>(*c).hideFirstEmptyLine;
+                section.pageBorder = static_cast<const model::SectionDefControl&>(*c).pageBorder;
+                section.endnoteShape = static_cast<const model::SectionDefControl&>(*c).endnoteShape;
+                section.footnoteShape = static_cast<const model::SectionDefControl&>(*c).footnoteShape;
+                return;
+            }
+        }
+    }
+}
+
+std::vector<model::Paragraph> HwpxParser::parseParagraphs(const XmlElement& container) {
+    std::vector<model::Paragraph> out;
+    for (const XmlElement* p : container.childrenNamed("p")) {
+        out.push_back(parseParagraph(*p));
+    }
+    return out;
+}
+
+model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
+    model::Paragraph para;
+    para.paraShapeId = p.attrInt("paraPrIDRef", 0);
+    para.styleId = p.attrInt("styleIDRef", 0);
+    if (p.attr("pageBreak") == "1") para.breakType |= 0x4;
+    if (p.attr("columnBreak") == "1") para.breakType |= 0x8;
+
+    std::vector<int32_t> rawPos; // same position units as HWP 5.0 (controls take 8)
+    int32_t raw = 0;
+    auto put = [&para, &rawPos, &raw](char16_t ch, int32_t width) {
+        para.text.push_back(ch);
+        rawPos.push_back(raw);
+        raw += width;
+    };
+
+    for (const auto& runPtr : p.children) {
+        const XmlElement& run = *runPtr;
+        if (run.isText() || !run.is("run")) continue;
+        model::CharShapeRun csr;
+        csr.start = static_cast<int32_t>(para.text.size());
+        csr.charShapeId = run.attrInt("charPrIDRef", 0);
+        if (para.charShapeRuns.empty() || para.charShapeRuns.back().charShapeId != csr.charShapeId) {
+            if (!para.charShapeRuns.empty() && para.charShapeRuns.back().start == csr.start) {
+                para.charShapeRuns.back().charShapeId = csr.charShapeId;
+            } else {
+                para.charShapeRuns.push_back(csr);
+            }
+        }
+
+        for (const auto& itemPtr : run.children) {
+            const XmlElement& item = *itemPtr;
+            if (item.isText()) continue;
+            if (item.is("t")) {
+                for (const auto& tPtr : item.children) {
+                    const XmlElement& t = *tPtr;
+                    if (t.isText()) {
+                        for (char16_t ch : toU16(t.text)) put(ch, 1);
+                    } else if (t.is("tab")) {
+                        put(u'\t', 8);
+                    } else if (t.is("lineBreak")) {
+                        put(u'\n', 1);
+                    } else if (t.is("nbSpace")) {
+                        put(0x00A0, 1);
+                    } else if (t.is("fwSpace")) {
+                        put(0x2007, 1);
+                    } else if (t.is("hyphen")) {
+                        put(u'-', 1);
+                    } else {
+                        // markpen, insertBegin, titleMark, ... : keep their text, if any
+                        for (char16_t ch : toU16(t.allText())) put(ch, 1);
+                    }
+                }
+            } else if (item.is("secPr") || item.is("ctrl")) {
+                std::shared_ptr<Control> c = parseCtrl(item);
+                if (c) {
+                    para.controls.push_back(c);
+                    raw += 8;
+                }
+                if (item.is("ctrl")) {
+                    for (const auto& sub : item.children) {
+                        if (sub->isText()) continue;
+                        std::shared_ptr<Control> c2 = parseCtrl(*sub);
+                        if (c2) {
+                            para.controls.push_back(c2);
+                            if (model::isFieldControl(c2->kind())) {
+                                put(model::FIELD_CHAR, 8);
+                            } else {
+                                raw += 8;
+                            }
+                        }
+                    }
+                }
+            } else {
+                // <hp:switch>: newer objects (hp:chart) in <hp:case> with a fallback in <hp:default>.
+                // The fallback (an OLE object with its preview) is the one we can draw.
+                const XmlElement* target = &item;
+                if (item.is("switch")) {
+                    const XmlElement* branch = item.child("default");
+                    if (branch == nullptr) branch = item.child("case");
+                    target = nullptr;
+                    if (branch != nullptr) {
+                        for (const auto& c : branch->children) {
+                            if (!c->isText()) {
+                                target = c.get();
+                                break;
+                            }
+                        }
+                    }
+                    if (target == nullptr) continue;
+                }
+                std::shared_ptr<Control> obj = parseObject(*target);
+                if (obj) {
+                    para.controls.push_back(obj);
+                    put(model::OBJECT_CHAR, 8);
+                }
+            }
+        }
+    }
+
+    auto toIndex = [&rawPos](int64_t r) -> int32_t {
+        int32_t i = 0;
+        while (i < static_cast<int32_t>(rawPos.size()) && rawPos[i] < r) i++;
+        return i;
+    };
+    if (const XmlElement* segs = p.child("linesegarray")) {
+        for (const XmlElement* s : segs->childrenNamed("lineseg")) {
+            model::LineSeg ls;
+            ls.textStart = toIndex(s->attrLong("textpos", 0));
+            ls.vertPos = s->attrInt("vertpos", 0);
+            ls.lineHeight = s->attrInt("vertsize", 0);
+            ls.textHeight = s->attrInt("textheight", 0);
+            ls.baselineGap = s->attrInt("baseline", 0);
+            ls.lineSpacing = s->attrInt("spacing", 0);
+            ls.columnStart = s->attrInt("horzpos", 0);
+            ls.segmentWidth = s->attrInt("horzsize", 0);
+            ls.flags = s->attrLong("flags", 0);
+            para.lineSegs.push_back(ls);
+        }
+    }
+    return para;
+}
+
+std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
+    if (el.is("secPr")) {
+        auto sec = std::make_shared<model::SectionDefControl>();
+        sec->columnGap = el.attrInt("spaceColumns", 0);
+        if (const XmlElement* vis = el.child("visibility")) sec->hideFirstEmptyLine = vis->attr("hideFirstEmptyLine") == "1";
+        if (const XmlElement* pp = el.child("pagePr")) {
+            model::PageDef& pd = sec->pageDef;
+            pd.width = pp->attrInt("width", pd.width);
+            pd.height = pp->attrInt("height", pd.height);
+            pd.attr = pp->attr("landscape") == "NARROWLY" ? 1 : 0;
+            if (const XmlElement* m = pp->child("margin")) {
+                pd.marginLeft = m->attrInt("left", pd.marginLeft);
+                pd.marginRight = m->attrInt("right", pd.marginRight);
+                pd.marginTop = m->attrInt("top", pd.marginTop);
+                pd.marginBottom = m->attrInt("bottom", pd.marginBottom);
+                pd.marginHeader = m->attrInt("header", pd.marginHeader);
+                pd.marginFooter = m->attrInt("footer", pd.marginFooter);
+                pd.marginGutter = m->attrInt("gutter", pd.marginGutter);
+            }
+        }
+        auto noteShape = [&](const XmlElement* pr, model::NoteShape& ns) {
+            if (pr == nullptr) return;
+            if (const XmlElement* af = pr->child("autoNumFormat")) {
+                std::u16string pre = toU16(af->attr("prefixChar"));
+                std::u16string suf = toU16(af->attr("suffixChar"));
+                ns.prefix = pre.empty() ? 0 : pre[0];
+                ns.suffix = suf.empty() ? 0 : suf[0];
+            }
+            if (const XmlElement* nl = pr->child("noteLine")) {
+                ns.lineLength = nl->attrInt("length", ns.lineLength);
+                ns.lineType = borderType(nl->attr("type"));
+                ns.lineWidth = borderWidth(nl->attr("width"));
+                ns.lineColor = parseColor(nl->attr("color"), 0);
+            }
+            if (const XmlElement* sp = pr->child("noteSpacing")) {
+                ns.betweenNotes = sp->attrInt("betweenNotes", ns.betweenNotes);
+                ns.belowLine = sp->attrInt("belowLine", ns.belowLine);
+                ns.aboveLine = sp->attrInt("aboveLine", ns.aboveLine);
+            }
+            if (const XmlElement* pl = pr->child("placement")) {
+                std::string place = pl->attr("place");
+                ns.placement = place == "END_OF_SECTION" || place == "MERGED_COLUMN" ? 1 : (place == "RIGHT_MOST_COLUMN" ? 2 : 0);
+            }
+        };
+        for (const auto& pbf : el.children) {
+            if (pbf->localName() != "pageBorderFill") continue;
+            std::string type = pbf->attr("type");
+            if (type != "BOTH" && type != "ODD") continue;
+            model::PageBorder& pb = sec->pageBorder;
+            pb.borderFillId = pbf->attrInt("borderFillIDRef", 0);
+            pb.paper = pbf->attr("textBorder") == "PAPER";
+            pb.headerInside = pbf->attr("headerInside") == "1";
+            pb.footerInside = pbf->attr("footerInside") == "1";
+            if (const XmlElement* o = pbf->child("offset")) {
+                pb.offset[0] = o->attrInt("left", 0);
+                pb.offset[1] = o->attrInt("right", 0);
+                pb.offset[2] = o->attrInt("top", 0);
+                pb.offset[3] = o->attrInt("bottom", 0);
+            }
+            if (type == "BOTH") break;
+        }
+        noteShape(el.child("footNotePr"), sec->footnoteShape);
+        noteShape(el.child("endNotePr"), sec->endnoteShape);
+        return sec;
+    }
+    ControlKind kind;
+    if (el.is("colPr")) kind = ControlKind::ColumnDef;
+    else if (el.is("header")) kind = ControlKind::Header;
+    else if (el.is("footer")) kind = ControlKind::Footer;
+    else if (el.is("footNote")) kind = ControlKind::Footnote;
+    else if (el.is("endNote")) kind = ControlKind::Endnote;
+    else if (el.is("autoNum")) kind = ControlKind::AutoNumber;
+    else if (el.is("pageNum")) kind = ControlKind::PageNumberPos;
+    else if (el.is("pageHiding")) kind = ControlKind::PageHide;
+    else if (el.is("newNum")) kind = ControlKind::NewNumber;
+    else return nullptr; // <hp:ctrl> wrapper itself and controls we ignore
+    auto c = std::make_shared<model::GenericControl>(kind, 0);
+    if (kind == ControlKind::Header || kind == ControlKind::Footer) {
+        static const char* apply[3] = {"BOTH", "EVEN", "ODD"};
+        c->applyPage = indexOf(el.attr("applyPageType"), apply, 3, 0);
+    } else if (kind == ControlKind::AutoNumber) {
+        static const char* types[7] = {"PAGE", "FOOTNOTE", "ENDNOTE", "PICTURE", "TABLE", "EQUATION", "TOTAL_PAGE"};
+        c->numberType = indexOf(el.attr("numType"), types, 7, 0);
+    } else if (kind == ControlKind::ColumnDef) {
+        c->columnCount = el.attrInt("colCount", 1);
+        if (c->columnCount < 1) c->columnCount = 1;
+        c->columnGap = el.attrInt("sameGap", 0);
+    } else if (kind == ControlKind::PageHide) {
+        static const char* flags[6] = {"hideHeader", "hideFooter", "hideMasterPage", "hideBorder", "hideFill",
+                                       "hidePageNum"};
+        for (int32_t i = 0; i < 6; i++) {
+            if (el.attrInt(flags[i], 0) != 0) c->hideFlags |= 1 << i;
+        }
+    } else if (kind == ControlKind::NewNumber) {
+        static const char* types[7] = {"PAGE", "FOOTNOTE", "ENDNOTE", "PICTURE", "TABLE", "EQUATION", "TOTAL_PAGE"};
+        c->numberType = indexOf(el.attr("numType"), types, 7, 0);
+        c->newNumber = el.attrInt("num", 1);
+    } else if (kind == ControlKind::PageNumberPos) {
+        static const char* pos[11] = {"NONE", "TOP_LEFT", "TOP_CENTER", "TOP_RIGHT", "BOTTOM_LEFT", "BOTTOM_CENTER",
+                                      "BOTTOM_RIGHT", "OUTSIDE_TOP", "OUTSIDE_BOTTOM", "INSIDE_TOP", "INSIDE_BOTTOM"};
+        c->pageNumberPosition = indexOf(el.attr("pos"), pos, 11, 0);
+        std::u16string side = toU16(el.attr("sideChar"));
+        if (!side.empty()) c->sideChar = side[0];
+    }
+    collectSubLists(el, *c, 0);
+    return c;
+}
+
+void HwpxParser::parseFill(const XmlElement& el, model::BorderFill& bf, int32_t& alpha) {
+    if (const XmlElement* brush = el.find("winBrush")) {
+        bf.backgroundColor = parseColor(brush->attr("faceColor"), -1);
+        bf.patternColor = parseColor(brush->attr("hatchColor"), 0);
+        std::string hatch = brush->attr("hatchStyle");
+        bf.patternType = hatch.empty() ? -1 : 0;
+        if (bf.backgroundColor != -1) bf.fillType |= 0x1;
+        alpha = brush->attrInt("alpha", 0);
+    }
+    if (const XmlElement* grad = el.find("gradation")) {
+        static const char* types[4] = {"LINEAR", "RADIAL", "CONICAL", "SQUARE"};
+        bf.gradientType = indexOf(grad->attr("type"), types, 4, 0) + 1;
+        bf.gradientAngle = grad->attrInt("angle", 0);
+        bf.gradientCenterX = grad->attrInt("centerX", 0);
+        bf.gradientCenterY = grad->attrInt("centerY", 0);
+        for (const XmlElement* c : grad->childrenNamed("color")) {
+            bf.gradientColors.push_back(parseColor(c->attr("value"), 0));
+        }
+        if (bf.gradientColors.size() >= 2) bf.fillType |= 0x4;
+    }
+    if (const XmlElement* img = el.find("imgBrush")) {
+        if (const XmlElement* i = img->find("img")) {
+            auto it = binDataIds_.find(i->attr("binaryItemIDRef"));
+            if (it != binDataIds_.end()) {
+                bf.imageBinDataId = it->second;
+                bf.fillType |= 0x2;
+            }
+        }
+    }
+}
+
+namespace {
+double attrDouble(const XmlElement& el, const char* name, double fallback) {
+    std::string v = el.attr(name);
+    if (v.empty()) return fallback;
+    return std::strtod(v.c_str(), nullptr);
+}
+
+void readMatrix(const XmlElement& el, double* m) {
+    static const char* names[6] = {"e1", "e2", "e3", "e4", "e5", "e6"};
+    static const double identity[6] = {1, 0, 0, 0, 1, 0};
+    for (int32_t k = 0; k < 6; k++) m[k] = attrDouble(el, names[k], identity[k]);
+}
+
+void addPoint(model::ShapeGeometry& g, const XmlElement* pt) {
+    g.points.push_back(pt != nullptr ? pt->attrInt("x", 0) : 0);
+    g.points.push_back(pt != nullptr ? pt->attrInt("y", 0) : 0);
+}
+}
+
+void HwpxParser::parseShape(const XmlElement& el, model::ShapeGeometry& g) {
+    g.inGroup = el.attrInt("groupLevel", 0) > 0;
+    if (const XmlElement* sz = el.child("orgSz")) {
+        g.originalWidth = sz->attrInt("width", 0);
+        g.originalHeight = sz->attrInt("height", 0);
+    }
+    if (const XmlElement* ri = el.child("renderingInfo")) {
+        // A translation, then (scale, rotation) pairs, composed in order.
+        double m[6] = {1, 0, 0, 0, 1, 0};
+        double scale[6] = {1, 0, 0, 0, 1, 0};
+        bool haveScale = false;
+        for (const auto& c : ri->children) {
+            if (c->isText()) continue;
+            if (c->is("transMatrix")) {
+                readMatrix(*c, m);
+            } else if (c->is("scaMatrix")) {
+                readMatrix(*c, scale);
+                haveScale = true;
+            } else if (c->is("rotMatrix")) {
+                double rot[6];
+                readMatrix(*c, rot);
+                model::ShapeMath::compose(m, rot);
+                if (haveScale) model::ShapeMath::compose(m, scale);
+                haveScale = false;
+            }
+        }
+        for (int32_t k = 0; k < 6; k++) g.matrix[k] = m[k];
+    }
+    if (const XmlElement* ls = el.child("lineShape")) {
+        g.lineColor = parseColor(ls->attr("color"), 0);
+        g.lineWidth = ls->attrInt("width", 0);
+        g.lineType = borderType(ls->attr("style"));
+        if (g.lineColor == -1) g.lineType = 0;
+        static const char* ends[7] = {"NORMAL", "ARROW", "SPEAR", "CONCAVE_ARROW", "DIAMOND", "CIRCLE", "BOX"};
+        static const char* sizes[9] = {"SMALL_SMALL", "SMALL_MEDIUM", "SMALL_LARGE", "MEDIUM_SMALL", "MEDIUM_MEDIUM",
+                                       "MEDIUM_LARGE", "LARGE_SMALL", "LARGE_MEDIUM", "LARGE_LARGE"};
+        auto endStyle = [&](const std::string& v, bool& fill) {
+            std::string name = v;
+            if (name.compare(0, 7, "FILLED_") == 0) {
+                name = name.substr(7);
+                fill = true;
+            } else if (name.compare(0, 6, "EMPTY_") == 0) {
+                name = name.substr(6);
+            }
+            return indexOf(name, ends, 7, 0);
+        };
+        auto endSize = [&](std::string v) {
+            size_t b = v.find("BIG");
+            while (b != std::string::npos) {
+                v.replace(b, 3, "LARGE");
+                b = v.find("BIG");
+            }
+            return indexOf(v, sizes, 9, 0);
+        };
+        g.headFill = ls->attr("headfill") == "1";
+        g.tailFill = ls->attr("tailfill") == "1";
+        g.headStyle = endStyle(ls->attr("headStyle"), g.headFill);
+        g.tailStyle = endStyle(ls->attr("tailStyle"), g.tailFill);
+        g.headSize = endSize(ls->attr("headSz"));
+        g.tailSize = endSize(ls->attr("tailSz"));
+    }
+    if (const XmlElement* fb = el.child("fillBrush")) parseFill(*fb, g.fill, g.fillAlpha);
+    if (const XmlElement* sh = el.child("shadow")) {
+        static const char* types[15] = {"NONE", "PARELLEL_LEFTTOP", "PARELLEL_RIGHTTOP", "PARELLEL_LEFTBOTTOM",
+                                        "PARELLEL_RIGHTBOTTOM", "SHEAR_LEFTTOP", "SHEAR_RIGHTTOP", "SHEAR_LEFTBOTTOM",
+                                        "SHEAR_RIGHTBOTTOM", "PERS_LEFTTOP", "PERS_RIGHTTOP", "PERS_LEFTBOTTOM",
+                                        "PERS_RIGHTBOTTOM", "SCALE_NARROW", "SCALE_ENLARGE"};
+        g.shadowType = indexOf(sh->attr("type"), types, 15, 0);
+        g.shadowColor = parseColor(sh->attr("color"), 0xB2B2B2);
+        g.shadowOffsetX = sh->attrInt("offsetX", 0);
+        g.shadowOffsetY = sh->attrInt("offsetY", 0);
+        double a = std::atof(sh->attr("alpha", "0").c_str());
+        g.shadowAlpha = static_cast<int32_t>(a <= 1.0 && a > 0 ? a * 255 : std::max(0.0, std::min(255.0, a)));
+    }
+
+    if (el.is("rect")) {
+        g.type = model::ShapeGeometry::RECT;
+        g.roundRate = el.attrInt("ratio", 0);
+    } else if (el.is("ellipse")) {
+        g.type = model::ShapeGeometry::ELLIPSE;
+    } else if (el.is("arc")) {
+        static const char* arcTypes[3] = {"NORMAL", "PIE", "CHORD"};
+        g.type = model::ShapeGeometry::ARC;
+        g.arcType = indexOf(el.attr("type"), arcTypes, 3, 0);
+        addPoint(g, el.child("center"));
+        addPoint(g, el.child("ax1"));
+        addPoint(g, el.child("ax2"));
+    } else if (el.is("line") || el.is("connectLine")) {
+        g.type = model::ShapeGeometry::LINE;
+        addPoint(g, el.child("startPt"));
+        addPoint(g, el.child("endPt"));
+    } else if (el.is("polygon")) {
+        g.type = model::ShapeGeometry::POLYGON;
+        for (const XmlElement* pt : el.childrenNamed("pt")) addPoint(g, pt);
+    } else if (el.is("curve")) {
+        g.type = model::ShapeGeometry::CURVE;
+        bool first = true;
+        for (const XmlElement* seg : el.childrenNamed("seg")) {
+            if (first) {
+                g.points.push_back(seg->attrInt("x1", 0));
+                g.points.push_back(seg->attrInt("y1", 0));
+                first = false;
+            }
+            g.points.push_back(seg->attrInt("x2", 0));
+            g.points.push_back(seg->attrInt("y2", 0));
+            g.segmentTypes.push_back(seg->attr("type") == "CURVE" ? 1 : 0);
+        }
+    }
+}
+
+void HwpxParser::parsePlacement(const XmlElement& el, model::ObjectPlacement& p) {
+    static const char* vertRel[3] = {"PAPER", "PAGE", "PARA"};
+    static const char* horzRel[4] = {"PAPER", "PAGE", "COLUMN", "PARA"};
+    static const char* vAlign[5] = {"TOP", "CENTER", "BOTTOM", "INSIDE", "OUTSIDE"};
+    static const char* hAlign[5] = {"LEFT", "CENTER", "RIGHT", "INSIDE", "OUTSIDE"};
+    // Same numbering as HWP 5.0 (ObjectPlacement::textWrap).
+    static const char* wraps[4] = {"SQUARE", "TOP_AND_BOTTOM", "BEHIND_TEXT", "IN_FRONT_OF_TEXT"};
+    int64_t attr = 0;
+    if (const XmlElement* sz = el.child("sz")) {
+        p.width = sz->attrInt("width", 0);
+        p.height = sz->attrInt("height", 0);
+    }
+    if (const XmlElement* pos = el.child("pos")) {
+        if (pos->attr("treatAsChar") == "1") attr |= 0x1;
+        if (pos->attr("flowWithText") == "1") attr |= 1LL << 13;
+        if (pos->attr("allowOverlap") == "1") attr |= 1LL << 14;
+        attr |= static_cast<int64_t>(indexOf(pos->attr("vertRelTo"), vertRel, 3, 2)) << 3;
+        attr |= static_cast<int64_t>(indexOf(pos->attr("vertAlign"), vAlign, 5, 0)) << 5;
+        attr |= static_cast<int64_t>(indexOf(pos->attr("horzRelTo"), horzRel, 4, 2)) << 8;
+        attr |= static_cast<int64_t>(indexOf(pos->attr("horzAlign"), hAlign, 5, 0)) << 10;
+        p.vertOffset = pos->attrInt("vertOffset", 0);
+        p.horzOffset = pos->attrInt("horzOffset", 0);
+    }
+    attr |= static_cast<int64_t>(indexOf(el.attr("textWrap"), wraps, 4, 0)) << 21;
+    p.attr = attr;
+    p.zOrder = el.attrInt("zOrder", 0);
+    if (const XmlElement* m = el.child("outMargin")) {
+        p.outerMargin[0] = m->attrInt("left", 0);
+        p.outerMargin[1] = m->attrInt("right", 0);
+        p.outerMargin[2] = m->attrInt("top", 0);
+        p.outerMargin[3] = m->attrInt("bottom", 0);
+    }
+}
+
+void HwpxParser::readCaption(const XmlElement& cap, Control& control) {
+    static const char* sides[4] = {"LEFT", "RIGHT", "TOP", "BOTTOM"};
+    control.caption.list = static_cast<int32_t>(control.lists.size());
+    control.caption.side = indexOf(cap.attr("side"), sides, 4, 3);
+    control.caption.width = cap.attrInt("width", 0);
+    control.caption.gap = cap.attrInt("gap", 850);
+}
+
+void HwpxParser::collectSubLists(const XmlElement& el, Control& control, int32_t depth) {
+    if (depth > 8) return;
+    for (const auto& c : el.children) {
+        if (c->isText()) continue;
+        if (c->is("subList")) {
+            control.lists.push_back(parseParagraphs(*c));
+        } else if (!c->is("p")) {
+            collectSubLists(*c, control, depth + 1); // drawText, caption, nested containers
+        }
+    }
+}
+
+std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
+    if (el.is("tbl")) {
+        auto t = std::make_shared<model::TableControl>();
+        parsePlacement(el, t->placement);
+        parseTable(el, *t);
+        return t;
+    }
+    if (el.is("pic")) {
+        auto p = std::make_shared<model::PictureControl>();
+        parsePlacement(el, p->placement);
+        if (const XmlElement* img = el.find("img")) {
+            auto it = binDataIds_.find(img->attr("binaryItemIDRef"));
+            if (it != binDataIds_.end()) p->binDataId = it->second;
+        }
+        if (const XmlElement* clip = el.child("imgClip")) {
+            p->cropLeft = clip->attrInt("left", 0);
+            p->cropTop = clip->attrInt("top", 0);
+            p->cropRight = clip->attrInt("right", 0);
+            p->cropBottom = clip->attrInt("bottom", 0);
+        }
+        if (const XmlElement* dim = el.child("imgDim")) {
+            p->originalWidth = dim->attrInt("dimwidth", 0);
+            p->originalHeight = dim->attrInt("dimheight", 0);
+        }
+        parseShape(el, p->geometry);
+        if (const XmlElement* cap = el.child("caption")) readCaption(*cap, *p);
+        collectSubLists(el, *p, 0); // caption
+        return p;
+    }
+    if (el.is("container")) {
+        auto g = std::make_shared<model::GenericControl>(ControlKind::Shape, 0);
+        parsePlacement(el, g->placement);
+        g->hasPlacement = true;
+        parseShape(el, g->geometry);
+        for (const auto& c : el.children) {
+            if (c->isText()) continue;
+            std::shared_ptr<Control> member = parseObject(*c);
+            if (member) g->children.push_back(member);
+        }
+        return g;
+    }
+    if (el.is("equation")) {
+        auto eq = std::make_shared<model::EquationControl>();
+        parsePlacement(el, eq->placement);
+        if (const XmlElement* sc = el.child("script")) eq->script = toU16(sc->allText());
+        eq->fontSize = el.attrInt("baseUnit", 1000);
+        eq->color = parseColor(el.attr("textColor"), 0);
+        eq->baseline = el.attrInt("baseLine", 0);
+        eq->fontName = toU16(el.attr("font"));
+        collectSubLists(el, *eq, 0);
+        return eq;
+    }
+    if (el.is("ole")) {
+        // Embedded object: drawn from the preview kept in its BinData.
+        auto p = std::make_shared<model::PictureControl>();
+        p->ole = true;
+        parsePlacement(el, p->placement);
+        auto it = binDataIds_.find(el.attr("binaryItemIDRef"));
+        if (it != binDataIds_.end()) p->binDataId = it->second;
+        parseShape(el, p->geometry);
+        collectSubLists(el, *p, 0);
+        return p;
+    }
+    static const char* shapes[] = {"rect", "ellipse", "arc", "polygon", "curve", "line", "connectLine",
+                                   "textart", "equation", "chart"};
+    for (const char* s : shapes) {
+        if (el.is(s)) {
+            auto g = std::make_shared<model::GenericControl>(ControlKind::Shape, 0);
+            parsePlacement(el, g->placement);
+            g->hasPlacement = true;
+            parseShape(el, g->geometry);
+            if (const XmlElement* dt = el.child("drawText")) {
+                static const char* vAligns[3] = {"TOP", "CENTER", "BOTTOM"};
+                if (const XmlElement* sub = dt->child("subList")) g->textVertAlign = indexOf(sub->attr("vertAlign"), vAligns, 3, 0);
+                if (const XmlElement* tm = dt->child("textMargin")) {
+                    g->textMargin[0] = tm->attrInt("left", 283);
+                    g->textMargin[1] = tm->attrInt("right", 283);
+                    g->textMargin[2] = tm->attrInt("top", 283);
+                    g->textMargin[3] = tm->attrInt("bottom", 283);
+                }
+            }
+            collectSubLists(el, *g, 0);
+            return g;
+        }
+    }
+    return nullptr;
+}
+
+void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
+    table.rows = tbl.attrInt("rowCnt", 0);
+    table.cols = tbl.attrInt("colCnt", 0);
+    table.cellSpacing = tbl.attrInt("cellSpacing", 0);
+    {
+        std::string pb = tbl.attr("pageBreak");
+        table.pageBreak = (pb == "CELL" || pb == "CELL_BREAK" || pb == "ROW" || pb == "ROW_BREAK") ? 2 : (pb == "NONE" ? 0 : 1);
+    }
+    table.borderFillId = tbl.attrInt("borderFillIDRef", 0);
+    table.repeatHeader = tbl.attr("repeatHeader") == "1" || tbl.attr("repeatHeader") == "true";
+    if (const XmlElement* m = tbl.child("inMargin")) {
+        table.padding[0] = m->attrInt("left", 0);
+        table.padding[1] = m->attrInt("right", 0);
+        table.padding[2] = m->attrInt("top", 0);
+        table.padding[3] = m->attrInt("bottom", 0);
+    }
+    if (const XmlElement* cap = tbl.child("caption")) {
+        readCaption(*cap, table);
+        collectSubLists(*cap, table, 0);
+    }
+    static const char* vAligns[3] = {"TOP", "CENTER", "BOTTOM"};
+    for (const XmlElement* tr : tbl.childrenNamed("tr")) {
+        for (const XmlElement* tc : tr->childrenNamed("tc")) {
+            model::TableCell cell;
+            cell.borderFillId = tc->attrInt("borderFillIDRef", 0);
+            cell.header = tc->attr("header") == "1" || tc->attr("header") == "true";
+            if (const XmlElement* a = tc->child("cellAddr")) {
+                cell.col = a->attrInt("colAddr", 0);
+                cell.row = a->attrInt("rowAddr", 0);
+            }
+            if (const XmlElement* s = tc->child("cellSpan")) {
+                cell.colSpan = s->attrInt("colSpan", 1);
+                cell.rowSpan = s->attrInt("rowSpan", 1);
+                if (cell.colSpan < 1) cell.colSpan = 1;
+                if (cell.rowSpan < 1) cell.rowSpan = 1;
+            }
+            if (const XmlElement* s = tc->child("cellSz")) {
+                cell.width = s->attrInt("width", 0);
+                cell.height = s->attrInt("height", 0);
+            }
+            if (const XmlElement* m = tc->child("cellMargin")) {
+                cell.padding[0] = m->attrInt("left", 0);
+                cell.padding[1] = m->attrInt("right", 0);
+                cell.padding[2] = m->attrInt("top", 0);
+                cell.padding[3] = m->attrInt("bottom", 0);
+            }
+            cell.listIndex = static_cast<int32_t>(table.lists.size());
+            if (const XmlElement* sub = tc->child("subList")) {
+                cell.vertAlign = indexOf(sub->attr("vertAlign"), vAligns, 3, 0);
+                table.lists.push_back(parseParagraphs(*sub));
+            } else {
+                table.lists.push_back(std::vector<model::Paragraph>());
+            }
+            table.cells.push_back(cell);
+        }
+    }
+}
+
+} // namespace hwpx
+} // namespace hwpimg

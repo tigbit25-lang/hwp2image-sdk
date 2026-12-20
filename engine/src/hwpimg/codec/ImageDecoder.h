@@ -1,0 +1,24 @@
+// Java mapping: hwpimg.codec.ImageDecoder
+//
+// Picks the decoder from the file signature: PNG, JPEG, GIF, TIFF, PCX or BMP/DIB.
+#pragma once
+
+#include "hwpimg/raster/Bitmap.h"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace hwpimg {
+namespace codec {
+
+class ImageDecoder {
+public:
+    /// True when the data looks like a supported raster format.
+    static bool canDecode(const std::vector<uint8_t>& data);
+    /// Throws HwpException(UnsupportedFormat) for other formats (WMF, EMF, ...).
+    static std::unique_ptr<raster::Bitmap> decode(const std::vector<uint8_t>& data);
+};
+
+} // namespace codec
+} // namespace hwpimg

@@ -1,0 +1,263 @@
+#include "hwpimg/render/ObjectRenderer.h"
+
+#include "hwpimg/metafile/EmfPlayer.h"
+#include "hwpimg/metafile/WmfPlayer.h"
+
+#include "hwpimg/render/EquationRenderer.h"
+#include "hwpimg/render/LineLayout.h"
+#include "hwpimg/render/ParagraphRenderer.h"
+#include "hwpimg/render/ShapeRenderer.h"
+#include "hwpimg/render/TableRenderer.h"
+
+#include <algorithm>
+
+namespace hwpimg {
+namespace render {
+
+namespace {
+const int32_t MAX_DEPTH = 12;
+const double HWPUNIT_PER_PIXEL = 75.0;  // 96 dpi, the usual reference for picture crops
+}
+
+void ObjectRenderer::captionShift(RenderContext& ctx, const model::Control& control, double w, double& dx,
+                                  double& dy) {
+    dx = 0;
+    dy = 0;
+    const model::Caption& cap = control.caption;
+    if (cap.list < 0 || cap.list >= static_cast<int32_t>(control.lists.size())) return;
+    if (cap.side == 2) {
+        dy = ParagraphRenderer::listHeight(ctx, control.lists[static_cast<size_t>(cap.list)], w) + cap.gap;
+    } else if (cap.side == 0) {
+        dx = (cap.width > 0 ? cap.width : w / 3) + cap.gap;
+    }
+}
+
+void ObjectRenderer::drawCaption(RenderContext& ctx, Device& dev, const model::Control& control, double x, double y,
+                                 double w, double h, bool top, bool bottom) {
+    const model::Caption& cap = control.caption;
+    if (cap.list < 0 || cap.list >= static_cast<int32_t>(control.lists.size())) return;
+    const std::vector<model::Paragraph>& list = control.lists[static_cast<size_t>(cap.list)];
+    // Captions sit outside the object's box: above or below it across its width, or beside it.
+    if (cap.side == 2 || cap.side == 3) {
+        if ((cap.side == 2 && !top) || (cap.side == 3 && !bottom)) return;
+        double ch = ParagraphRenderer::listHeight(ctx, list, w);
+        double cy = cap.side == 2 ? y - cap.gap - ch : y + h + cap.gap;
+        ParagraphRenderer::drawList(ctx, dev, list, x, cy, w);
+    } else {
+        if (!top) return;
+        double cw = cap.width > 0 ? cap.width : w / 3;
+        double cx = cap.side == 0 ? x - cap.gap - cw : x + w + cap.gap;
+        ParagraphRenderer::drawList(ctx, dev, list, cx, y, cw);
+    }
+}
+
+void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control& control, double x, double y) {
+    if (ctx.depth >= MAX_DEPTH) return;
+    if (control.caption.list >= 0) {
+        const model::ObjectPlacement* pl = LineLayout::placementOf(control);
+        if (pl != nullptr) {
+            double h = pl->height;
+            if (control.kind() == model::ControlKind::Table) {
+                h = TableRenderer::geometry(ctx, static_cast<const model::TableControl&>(control)).rowY.back();
+            }
+            drawCaption(ctx, dev, control, x, y, pl->width, h, true, true);
+        }
+    }
+    ctx.depth++;
+    switch (control.kind()) {
+        case model::ControlKind::Table: {
+            const auto& table = static_cast<const model::TableControl&>(control);
+            TableRenderer::draw(ctx, dev, table, x, y);
+            break;
+        }
+        case model::ControlKind::Picture: {
+            const auto& pic = static_cast<const model::PictureControl&>(control);
+            drawPicture(ctx, dev, pic, x, y, pic.placement.width, pic.placement.height);
+            break;
+        }
+        case model::ControlKind::Shape: {
+            const auto* g = dynamic_cast<const model::GenericControl*>(&control);
+            if (g == nullptr) break;
+            double m[6];
+            double sx = 0, sy = 0;
+            if (g->children.empty()) ShapeRenderer::shadowOrigin(g->geometry, g->placement.width, g->placement.height, sx, sy);
+            ShapeRenderer::topMatrix(g->geometry, x + sx, y + sy, g->placement.width, g->placement.height, m);
+            drawShape(ctx, dev, *g, m, x + sx, y + sy);
+            break;
+        }
+        case model::ControlKind::Equation:
+            EquationRenderer::draw(ctx, dev, static_cast<const model::EquationControl&>(control), x, y);
+            break;
+        default:
+            break;
+    }
+    ctx.depth--;
+}
+
+void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::GenericControl& g, const double* m,
+                               double groupX, double groupY) {
+    ShapeRenderer::draw(ctx, dev, g.geometry, m);
+    double box[4];
+    ShapeRenderer::bounds(g.geometry, m, box);
+    if (g.geometry.originalWidth <= 0 && g.hasPlacement) {
+        box[2] = g.placement.width;
+        box[3] = g.placement.height;
+    }
+    for (size_t li = 0; li < g.lists.size(); li++) {
+        if (static_cast<int32_t>(li) == g.caption.list) continue;  // drawn outside the box
+        const std::vector<model::Paragraph>& list = g.lists[li];
+        double inner = std::max(0.0, box[2] - g.textMargin[0] - g.textMargin[1]);
+        double top = box[1] + g.textMargin[2];
+        if (g.textVertAlign != 0) {
+            double room = box[3] - g.textMargin[2] - g.textMargin[3] - ParagraphRenderer::listHeight(ctx, list, inner);
+            if (room > 0) top += g.textVertAlign == 1 ? room / 2 : room;
+        }
+        ParagraphRenderer::drawList(ctx, dev, list, box[0] + g.textMargin[0], top, inner);
+    }
+    // Members of a group: their matrices place them in the top-level group's box.
+    for (const auto& child : g.children) {
+        if (ctx.depth >= MAX_DEPTH) break;
+        ctx.depth++;
+        if (child->kind() == model::ControlKind::Picture) {
+            const auto& pic = static_cast<const model::PictureControl&>(*child);
+            double cm[6];
+            if (pic.geometry.inGroup) {
+                ShapeRenderer::groupMatrix(pic.geometry, groupX, groupY, cm);
+            } else {
+                ShapeRenderer::boxMatrix(pic.geometry, groupX + pic.placement.horzOffset,
+                                         groupY + pic.placement.vertOffset, pic.placement.width,
+                                         pic.placement.height, cm);
+            }
+            double pb[4];
+            ShapeRenderer::bounds(pic.geometry, cm, pb);
+            if (pic.geometry.originalWidth <= 0) {
+                pb[0] = groupX;
+                pb[1] = groupY;
+                pb[2] = g.placement.width;
+                pb[3] = g.placement.height;
+            }
+            drawPicture(ctx, dev, pic, pb[0], pb[1], pb[2], pb[3]);
+        } else if (const auto* member = dynamic_cast<const model::GenericControl*>(child.get())) {
+            double cm[6];
+            if (member->geometry.inGroup) {
+                ShapeRenderer::groupMatrix(member->geometry, groupX, groupY, cm);
+            } else {
+                ShapeRenderer::boxMatrix(member->geometry, groupX + member->placement.horzOffset,
+                                         groupY + member->placement.vertOffset, member->placement.width,
+                                         member->placement.height, cm);
+            }
+            drawShape(ctx, dev, *member, cm, groupX, groupY);
+        } else {
+            draw(ctx, dev, *child, groupX, groupY);
+        }
+        ctx.depth--;
+    }
+}
+
+void ObjectRenderer::floatPosition(const RenderContext& ctx, const model::ObjectPlacement& pl, double paraTop,
+                                   double areaX, double areaWidth, double& x, double& y) {
+    double w = pl.width;
+    double h = pl.height;
+    // Horizontal reference: 0 paper, 1 page (body), 2 column, 3 paragraph.
+    double refX = areaX;
+    double refW = areaWidth;
+    bool flow = false;
+    switch (pl.horzRelTo()) {
+        case 0:
+            refX = 0;
+            refW = ctx.paperWidth;
+            break;
+        case 1:
+            refX = ctx.bodyX;
+            refW = ctx.bodyWidth;
+            break;
+        default:
+            flow = true;
+            break;
+    }
+    int32_t ha = pl.horzAlign();
+    if (ha == 1) x = refX + (refW - w) / 2 + pl.horzOffset;
+    else if (ha == 2 || ha == 4) x = refX + refW - w - pl.horzOffset;
+    else x = refX + pl.horzOffset + (flow ? pl.outerMargin[0] : 0);
+
+    // Vertical reference: 0 paper, 1 page (body), 2 paragraph.
+    int32_t va = pl.vertAlign();
+    if (pl.vertRelTo() == 2) {
+        y = paraTop + pl.vertOffset + pl.outerMargin[2];
+        return;
+    }
+    double refY = pl.vertRelTo() == 0 ? 0 : ctx.bodyY;
+    double refH = pl.vertRelTo() == 0 ? ctx.paperHeight : ctx.bodyHeight;
+    if (va == 1) y = refY + (refH - h) / 2 + pl.vertOffset;
+    else if (va == 2 || va == 4) y = refY + refH - h - pl.vertOffset;
+    else y = refY + pl.vertOffset;
+}
+
+void ObjectRenderer::drawMetafile(RenderContext& ctx, Device& dev, const model::PictureControl& pic, double x,
+                                  double y, double w, double h) {
+    std::shared_ptr<const std::vector<uint8_t>> mf = ctx.metafile(pic.binDataId);
+    if (!mf) return;
+    double fx = x, fy = y, fw = w, fh = h;
+    bool cropped = pic.cropRight > pic.cropLeft && pic.cropBottom > pic.cropTop && pic.originalWidth > 0
+        && pic.originalHeight > 0;
+    if (cropped) {
+        // Draw the whole picture so that the visible part lands in the box.
+        double kx = w / (pic.cropRight - pic.cropLeft);
+        double ky = h / (pic.cropBottom - pic.cropTop);
+        fx = x - pic.cropLeft * kx;
+        fy = y - pic.cropTop * ky;
+        fw = pic.originalWidth * kx;
+        fh = pic.originalHeight * ky;
+    }
+    dev.pushClip(x, y, w, h);
+    if (metafile::EmfPlayer::isEmf(*mf)) metafile::EmfPlayer::play(ctx, dev, *mf, fx, fy, fw, fh);
+    else metafile::WmfPlayer::play(ctx, dev, *mf, fx, fy, fw, fh);
+    dev.popClip();
+    drawPictureBorder(dev, pic, x, y, w, h);
+}
+
+void ObjectRenderer::drawPictureBorder(Device& dev, const model::PictureControl& pic, double x, double y, double w,
+                                       double h) {
+    const model::ShapeGeometry& g = pic.geometry;
+    if (g.lineType > 0 && g.lineColor != -1) {
+        double lw = g.lineWidth > 0 ? g.lineWidth : 28.0;
+        int32_t color = RenderContext::colorRef(g.lineColor);
+        dev.drawLine(x, y, x + w, y, lw, color, g.lineType);
+        dev.drawLine(x, y + h, x + w, y + h, lw, color, g.lineType);
+        dev.drawLine(x, y, x, y + h, lw, color, g.lineType);
+        dev.drawLine(x + w, y, x + w, y + h, lw, color, g.lineType);
+    }
+}
+
+void ObjectRenderer::drawPicture(RenderContext& ctx, Device& dev, const model::PictureControl& pic, double x,
+                                 double y, double w, double h) {
+    if (w <= 0 || h <= 0) return;
+    std::shared_ptr<const raster::Bitmap> img = ctx.image(pic.binDataId);
+    if (!img) {
+        drawMetafile(ctx, dev, pic, x, y, w, h);
+        return;
+    }
+    double iw = img->width();
+    double ih = img->height();
+    double sx = 0, sy = 0, sw = iw, sh = ih;
+    bool cropped = pic.cropRight > pic.cropLeft && pic.cropBottom > pic.cropTop;
+    if (cropped) {
+        // Crop coordinates are HWPUNIT of the original image size.
+        double refW = pic.originalWidth > 0 ? pic.originalWidth : std::max(iw * HWPUNIT_PER_PIXEL, 1.0 * pic.cropRight);
+        double refH = pic.originalHeight > 0 ? pic.originalHeight
+                                             : std::max(ih * HWPUNIT_PER_PIXEL, 1.0 * pic.cropBottom);
+        sx = pic.cropLeft * iw / refW;
+        sy = pic.cropTop * ih / refH;
+        sw = (pic.cropRight - pic.cropLeft) * iw / refW;
+        sh = (pic.cropBottom - pic.cropTop) * ih / refH;
+        sx = std::max(0.0, std::min(sx, iw - 1));
+        sy = std::max(0.0, std::min(sy, ih - 1));
+        sw = std::max(1.0, std::min(sw, iw - sx));
+        sh = std::max(1.0, std::min(sh, ih - sy));
+    }
+    dev.drawImage(*img, sx, sy, sw, sh, x, y, w, h);
+    drawPictureBorder(dev, pic, x, y, w, h);
+}
+
+} // namespace render
+} // namespace hwpimg

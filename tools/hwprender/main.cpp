@@ -1,0 +1,99 @@
+// hwprender: renders the pages of a document to image files. Used to check the layout.
+//   hwprender <file.hwp|file.hwpx> <output-prefix> [dpi] [first-page] [last-page] [--fonts <dir>] [--list] [--password <pw>]
+// Writes <output-prefix>-NN.png (1-based page numbers).
+#include "hwpimg/HwpException.h"
+#include "hwpimg/api/DocumentLoader.h"
+#include "hwpimg/api/DocumentRenderer.h"
+#include "hwpimg/api/ImageExporter.h"
+#include "hwpimg/io/FileUtil.h"
+#include "hwpimg/layout/Paginator.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+using namespace hwpimg;
+
+int main(int argc, char** argv) {
+    std::vector<const char*> args;
+    const char* fontDir = nullptr;
+    bool listPages = false;
+    std::string password;
+    for (int i = 1; i < argc; i++) {
+        if (std::strcmp(argv[i], "--fonts") == 0 && i + 1 < argc) fontDir = argv[++i];
+        else if (std::strcmp(argv[i], "--list") == 0) listPages = true;
+        else if (std::strcmp(argv[i], "--password") == 0 && i + 1 < argc) password = argv[++i];
+        else args.push_back(argv[i]);
+    }
+    if (args.size() < 2) {
+        std::fprintf(stderr, "usage: hwprender <file> <output-prefix> [dpi] [first] [last] [--fonts dir] [--password pw]\n");
+        return 2;
+    }
+    try {
+        auto t0 = std::chrono::steady_clock::now();
+        std::shared_ptr<const model::Document> doc(api::DocumentLoader::loadFile(args[0], password).release());
+        auto fonts = std::make_shared<font::FontManager>();
+        if (fontDir != nullptr) fonts->addFontDirectory(fontDir);
+        if (listPages) {
+            // Which paragraphs and segments land on each page.
+            render::RenderContext ctx(*doc, *fonts);
+            layout::Paginator paginator(ctx);
+            std::vector<layout::PageLayout> pages = paginator.paginate();
+            for (size_t i = 0; i < pages.size(); i++) {
+                const layout::PageLayout& pg = pages[i];
+                std::printf("page %d (no %d): %d lines, %d blocks", static_cast<int>(i + 1), pg.pageNumber,
+                            static_cast<int>(pg.lines.size()), static_cast<int>(pg.blocks.size()));
+                if (!pg.lines.empty()) {
+                    const auto& secParas = doc->sections[static_cast<size_t>(pg.sectionIndex)].paragraphs;
+                    long a = pg.lines.front().para - secParas.data();
+                    long b = pg.lines.back().para - secParas.data();
+                    std::printf(" P%ld.%d y=%.0f .. P%ld.%d y=%.0f", a, pg.lines.front().seg, pg.lines.front().y - pg.bodyY,
+                                b, pg.lines.back().seg, pg.lines.back().y - pg.bodyY);
+                }
+                for (const auto& bl : pg.blocks) std::printf(" [blk %.0f-%.0f y=%.0f]", bl.sliceTop, bl.sliceBottom, bl.y - pg.bodyY);
+                for (const auto& ln : pg.lines) {
+                    if (ln.para->text.find_first_not_of(u" \t\uFFFC") == std::u16string::npos) continue;
+                    std::printf(" \"%s\"", io::FileUtil::utf16ToUtf8(ln.para->text.substr(0, 12)).c_str());
+                    break;
+                }
+                std::printf("\n");
+                if (std::getenv("HWPLIST_LINES") != nullptr) {
+                    const auto& secParas = doc->sections[static_cast<size_t>(pg.sectionIndex)].paragraphs;
+                    for (const auto& ln : pg.lines) {
+                        long pi = ln.para - secParas.data();
+                        const auto& segs = ctx.lineSegs(*ln.para, ln.width);
+                        int32_t lh = ln.seg < static_cast<int32_t>(segs.size()) ? segs[static_cast<size_t>(ln.seg)].lineHeight : -1;
+                        int32_t ls = ln.seg < static_cast<int32_t>(segs.size()) ? segs[static_cast<size_t>(ln.seg)].lineSpacing : -1;
+                        std::printf("    P%ld.%d y=%.0f lh=%d ls=%d \"%s\"\n", pi, ln.seg, ln.y - pg.bodyY, lh, ls,
+                                    io::FileUtil::utf16ToUtf8(ln.para->text.substr(0, 10)).c_str());
+                    }
+                }
+            }
+            return 0;
+        }
+        api::DocumentRenderer renderer(doc, fonts);
+        api::RenderOptions opt;
+        opt.dpi = args.size() > 2 ? std::atoi(args[2]) : 96;
+        int32_t count = renderer.pageCount();
+        int32_t first = args.size() > 3 ? std::atoi(args[3]) : 1;
+        int32_t last = args.size() > 4 ? std::atoi(args[4]) : count;
+        auto t1 = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "%d pages, layout %.0f ms\n", count,
+                     std::chrono::duration<double, std::milli>(t1 - t0).count());
+        for (int32_t p = first; p <= last && p <= count; p++) {
+            raster::Bitmap bmp = renderer.renderPage(p - 1, opt);
+            char name[32];
+            std::snprintf(name, sizeof(name), "-%02d.png", p);
+            io::FileUtil::writeAll(std::string(args[1]) + name, api::ImageExporter::encode(bmp, opt));
+        }
+        auto t2 = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "render %.0f ms\n", std::chrono::duration<double, std::milli>(t2 - t1).count());
+        return 0;
+    } catch (const HwpException& e) {
+        std::fprintf(stderr, "error %d: %s\n", static_cast<int>(e.code()), e.what());
+        return 1;
+    }
+}

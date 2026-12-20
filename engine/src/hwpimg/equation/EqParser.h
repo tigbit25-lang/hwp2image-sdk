@@ -1,0 +1,46 @@
+// Java mapping: hwpimg.equation.EqParser
+//
+// Builds an EqNode tree from the tokens of an HWP equation script
+// (Hancom equation editor syntax: over, sqrt, root of, ^, _, left/right,
+// matrix, cases, pile, eqalign, sum/int with from/to, decorations, rm/it/bold).
+#pragma once
+
+#include "hwpimg/equation/EqNode.h"
+#include "hwpimg/equation/EqToken.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace hwpimg {
+namespace equation {
+
+class EqParser {
+public:
+    static std::shared_ptr<EqNode> parse(const std::u16string& script);
+
+private:
+    explicit EqParser(std::vector<EqToken> tokens) : tokens_(std::move(tokens)) {}
+
+    const EqToken& peek() const { return tokens_[pos_]; }
+    EqToken next();
+    bool atWord(const char16_t* upperName) const;
+
+    /// Parses items until `}`, the end, or (when `cells`) `#`/`&`; RIGHT always stops.
+    std::shared_ptr<EqNode> parseRow(bool cells, int32_t depth);
+    /// One atom (no scripts); null for tokens that only change state.
+    std::shared_ptr<EqNode> parseAtom(int32_t depth);
+    /// An argument: an atom, skipping style switches.
+    std::shared_ptr<EqNode> parseArgument(int32_t depth);
+    std::shared_ptr<EqNode> parseWord(const std::u16string& word, int32_t depth);
+    std::shared_ptr<EqNode> parseMatrix(int32_t kind, int32_t depth);
+    std::u16string parseDelimiter();
+    void attachScript(std::vector<std::shared_ptr<EqNode>>& items, int32_t slot, int32_t depth);
+
+    std::vector<EqToken> tokens_;
+    size_t pos_ = 0;
+    int32_t style_ = EqNode::STYLE_ITALIC;
+};
+
+} // namespace equation
+} // namespace hwpimg

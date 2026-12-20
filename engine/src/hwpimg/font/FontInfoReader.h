@@ -1,0 +1,32 @@
+// Java mapping: hwpimg.font.FontInfoReader
+//
+// Reads only the names and style of each face in a font file (table
+// directory, 'name', 'head', 'OS/2'), without loading the whole file, so a
+// large font folder such as C:\Windows\Fonts can be indexed quickly.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace hwpimg {
+namespace font {
+
+class FontFaceInfo {
+public:
+    int32_t faceIndex = 0;
+    std::vector<std::u16string> familyNames;
+    std::vector<std::u16string> fullNames;
+    bool bold = false;
+    bool italic = false;
+};
+
+class FontInfoReader {
+public:
+    /// Faces with TrueType outlines in the file; empty when it is not such a font.
+    /// Throws HwpException(IoError) when the file cannot be read.
+    static std::vector<FontFaceInfo> read(const std::string& path);
+};
+
+} // namespace font
+} // namespace hwpimg

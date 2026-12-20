@@ -1,0 +1,186 @@
+// hwpdump: prints document info and extracted text. Used to check the parsers.
+//   hwpdump <file.hwp|file.hwpx> [--info]
+#include "hwpimg/HwpException.h"
+#include "hwpimg/api/DocumentLoader.h"
+#include "hwpimg/api/TextExtractor.h"
+#include "hwpimg/hwp/Record.h"
+#include "hwpimg/io/CfbReader.h"
+#include "hwpimg/io/FileUtil.h"
+#include "hwpimg/io/Inflate.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+using namespace hwpimg;
+
+namespace {
+void printRecords(const std::vector<std::shared_ptr<hwp::Record>>& recs, const std::vector<uint8_t>& buf, int depth) {
+    for (const auto& r : recs) {
+        std::printf("%*s tag=0x%02X size=%d", depth * 2, "", r->tag, r->size);
+        if (r->tag == hwp::HwpTag::CTRL_HEADER && r->size >= 4) {
+            std::printf(" ctrl='%c%c%c%c'", buf[r->offset + 3], buf[r->offset + 2], buf[r->offset + 1], buf[r->offset]);
+        }
+        std::printf("\n");
+        printRecords(r->children, buf, depth + 1);
+    }
+}
+
+/// hwpdump <file.hwp> --records <stream>: prints the record tree of a stream (e.g. BodyText/Section0).
+int dumpRecords(const char* path, const char* stream) {
+    io::CfbReader cfb(io::FileUtil::readAll(path));
+    std::vector<uint8_t> header = cfb.readStream("FileHeader");
+    std::vector<uint8_t> raw = cfb.readStream(stream);
+    std::vector<uint8_t> buf = (header[36] & 1) != 0 ? io::Inflate::inflateRaw(raw) : raw;
+    printRecords(hwp::Record::readTree(buf), buf, 0);
+    return 0;
+}
+void dumpGeometry(const model::Control& c, int depth) {
+    const model::ShapeGeometry* g = nullptr;
+    if (auto* gc = dynamic_cast<const model::GenericControl*>(&c)) g = &gc->geometry;
+    else if (auto* pc = dynamic_cast<const model::PictureControl*>(&c)) g = &pc->geometry;
+    if (g == nullptr || (c.kind() != model::ControlKind::Shape && c.kind() != model::ControlKind::Picture)) return;
+    std::printf("%*s    shape type=%d group=%d org=%dx%d m=[%.3f %.3f %.0f; %.3f %.3f %.0f] line=%d/%d/%06x fill=%lld/%06x a=%d pts=%d",
+                depth * 2, "", g->type, g->inGroup ? 1 : 0, g->originalWidth, g->originalHeight, g->matrix[0],
+                g->matrix[1], g->matrix[2], g->matrix[3], g->matrix[4], g->matrix[5], g->lineType, g->lineWidth,
+                g->lineColor & 0xFFFFFF, static_cast<long long>(g->fill.fillType), g->fill.backgroundColor & 0xFFFFFF,
+                g->fillAlpha, static_cast<int>(g->points.size() / 2));
+    for (size_t k = 0; k + 1 < g->points.size() && k < 12; k += 2) std::printf(" (%d,%d)", g->points[k], g->points[k + 1]);
+    std::printf("\n");
+    for (const auto& ch : c.children) dumpGeometry(*ch, depth + 1);
+}
+
+const char* kindName(model::ControlKind k) {
+    static const char* names[] = {"unknown", "secd", "cold", "tbl", "pic", "shape", "head", "foot",
+                                  "fn", "en", "atno", "pgnp", "pghd", "nwno", "eqed", "other"};
+    return names[static_cast<int>(k)];
+}
+
+const model::DocInfo* gInfo = nullptr;
+
+void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
+    for (size_t pi = 0; pi < paras.size(); pi++) {
+        const model::Paragraph& p = paras[pi];
+        std::u16string t = p.text.substr(0, 24);
+        for (char16_t& c : t) {
+            if (c < 0x20) c = u'^';
+        }
+        std::printf("%*sP%d ps=%d bt=%d len=%d \"%s\"\n", depth * 2, "", static_cast<int>(pi), p.paraShapeId,
+                    p.breakType, static_cast<int>(p.text.size()), io::FileUtil::utf16ToUtf8(t).c_str());
+        if (gInfo != nullptr && p.paraShapeId < static_cast<int>(gInfo->paraShapes.size())) {
+            const model::ParaShape& ps = gInfo->paraShapes[static_cast<size_t>(p.paraShapeId)];
+            std::printf("%*s  shape ls=%d/%d L=%d R=%d I=%d sb=%d sa=%d align=%d attr1=%llx\n", depth * 2, "", static_cast<int>(ps.lineSpacingType),
+                        ps.lineSpacing, ps.leftMargin, ps.rightMargin, ps.indent, ps.spacingBefore, ps.spacingAfter,
+                        static_cast<int>(ps.align()), static_cast<unsigned long long>(ps.attr1));
+        }
+        if (gInfo != nullptr && !p.text.empty()) {
+            std::printf("%*s  runs", depth * 2, "");
+            for (const model::CharShapeRun& run : p.charShapeRuns) {
+                const model::CharShape& cs = gInfo->charShapes[static_cast<size_t>(run.charShapeId)];
+                int face = cs.faceIds[0];
+                std::string name = face < static_cast<int>(gInfo->faceNames[0].size())
+                    ? io::FileUtil::utf16ToUtf8(gInfo->faceNames[0][static_cast<size_t>(face)].name) : "?";
+                std::printf(" %d:cs%d(%s %d%s r%d s%d)", run.start, run.charShapeId, name.c_str(), cs.baseSize, cs.bold() ? " b" : "",
+                            cs.ratios[0], cs.spacings[0]);
+            }
+            std::printf("\n");
+        }
+        for (const model::LineSeg& l : p.lineSegs) {
+            std::printf("%*s  seg ts=%d vp=%d lh=%d th=%d bg=%d ls=%d cs=%d sw=%d f=%llx\n", depth * 2, "",
+                        l.textStart, l.vertPos, l.lineHeight, l.textHeight, l.baselineGap, l.lineSpacing,
+                        l.columnStart, l.segmentWidth, static_cast<unsigned long long>(l.flags));
+        }
+        for (const auto& c : p.controls) {
+            std::printf("%*s  ctrl %s", depth * 2, "", kindName(c->kind()));
+            const model::ObjectPlacement* pl = nullptr;
+            if (c->kind() == model::ControlKind::Table) {
+                auto* t = static_cast<const model::TableControl*>(c.get());
+                pl = &t->placement;
+                std::printf(" %dx%d cells=%d pad=%d,%d,%d,%d pb=%d", t->rows, t->cols, static_cast<int>(t->cells.size()),
+                            t->padding[0], t->padding[1], t->padding[2], t->padding[3], t->pageBreak);
+                if (std::getenv("HWPDUMP_CELLS") != nullptr) {
+                    for (const model::TableCell& tc : t->cells) {
+                        std::printf("\n%*s    cell r%d c%d span%dx%d %dx%d pad=%d,%d,%d,%d bf=%d va=%d", depth * 2, "", tc.row,
+                                    tc.col, tc.rowSpan, tc.colSpan, tc.width, tc.height, tc.padding[0], tc.padding[1],
+                                    tc.padding[2], tc.padding[3], tc.borderFillId, tc.vertAlign);
+                    }
+                }
+            } else if (c->kind() == model::ControlKind::Picture) {
+                pl = &static_cast<const model::PictureControl*>(c.get())->placement;
+            } else if (auto* g = dynamic_cast<const model::GenericControl*>(c.get())) {
+                if (g->hasPlacement) pl = &g->placement;
+            }
+            if (pl != nullptr) {
+                std::printf(" asChar=%d wrap=%d vrel=%d valign=%d hrel=%d halign=%d off=%d,%d size=%dx%d z=%d m=%d,%d,%d,%d",
+                            pl->treatAsChar(), pl->textWrap(), pl->vertRelTo(), pl->vertAlign(), pl->horzRelTo(),
+                            pl->horzAlign(), pl->horzOffset, pl->vertOffset, pl->width, pl->height, pl->zOrder,
+                            pl->outerMargin[0], pl->outerMargin[1], pl->outerMargin[2], pl->outerMargin[3]);
+            }
+            if (auto* eq = dynamic_cast<const model::EquationControl*>(c.get())) {
+                std::printf(" eq size=%d base=%d \"%s\"", eq->fontSize, eq->baseline,
+                            io::FileUtil::utf16ToUtf8(eq->script).c_str());
+            }
+            std::printf("\n");
+            dumpGeometry(*c, depth);
+            if (depth < 4) {
+                for (const auto& list : c->lists) {
+                    std::printf("%*s    list\n", depth * 2, "");
+                    dumpParagraphs(list, depth + 3);
+                }
+            }
+        }
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        std::fprintf(stderr, "usage: hwpdump <file.hwp|file.hwpx> [--info | --records <stream>]\n");
+        return 2;
+    }
+    if (argc > 3 && std::strcmp(argv[2], "--records") == 0) {
+        try {
+            return dumpRecords(argv[1], argv[3]);
+        } catch (const HwpException& e) {
+            std::fprintf(stderr, "error: %s\n", e.what());
+            return 1;
+        }
+    }
+    if (argc > 2 && std::strcmp(argv[2], "--layout") == 0) {
+        std::unique_ptr<model::Document> doc = api::DocumentLoader::loadFile(argv[1], std::getenv("HWPDUMP_PASSWORD") != nullptr ? std::getenv("HWPDUMP_PASSWORD") : "");
+        gInfo = &doc->docInfo;
+        for (const model::Section& sec : doc->sections) dumpParagraphs(sec.paragraphs, 0);
+        return 0;
+    }
+    bool infoOnly = argc > 2 && std::strcmp(argv[2], "--info") == 0;
+    try {
+        std::unique_ptr<model::Document> doc = api::DocumentLoader::loadFile(argv[1], std::getenv("HWPDUMP_PASSWORD") != nullptr ? std::getenv("HWPDUMP_PASSWORD") : "");
+        const model::DocInfo& di = doc->docInfo;
+        std::fprintf(stderr, "format=%s version=%s sections=%d charShapes=%d paraShapes=%d borderFills=%d binData=%d\n",
+                     doc->format == model::SourceFormat::Hwp5 ? "HWP5" : (doc->format == model::SourceFormat::Hwp3 ? "HWP3" : "HWPX"),
+                     doc->version.c_str(),
+                     static_cast<int>(doc->sections.size()), static_cast<int>(di.charShapes.size()),
+                     static_cast<int>(di.paraShapes.size()), static_cast<int>(di.borderFills.size()),
+                     static_cast<int>(di.binData.size()));
+        for (size_t i = 0; i < doc->sections.size(); i++) {
+            const model::PageDef& p = doc->sections[i].pageDef;
+            std::fprintf(stderr, "section %d: paper %dx%d HWPUNIT, paragraphs=%d\n", static_cast<int>(i),
+                         p.paperWidth(), p.paperHeight(), static_cast<int>(doc->sections[i].paragraphs.size()));
+        }
+        if (infoOnly) {
+            for (int32_t lang = 0; lang < model::LANG_COUNT; lang++) {
+                for (size_t k = 0; k < di.faceNames[lang].size(); k++) {
+                    std::fprintf(stderr, "face %d.%d %s\n", lang, static_cast<int>(k),
+                                 io::FileUtil::utf16ToUtf8(di.faceNames[lang][k].name).c_str());
+                }
+            }
+        } else {
+            std::string text = io::FileUtil::utf16ToUtf8(api::TextExtractor::extract(*doc));
+            std::fwrite(text.data(), 1, text.size(), stdout);
+        }
+        return 0;
+    } catch (const HwpException& e) {
+        std::fprintf(stderr, "error %d: %s\n", static_cast<int>(e.code()), e.what());
+        return 1;
+    }
+}

@@ -1,0 +1,10 @@
+build/
+out/
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# Third-party sample documents: local testing only
+samples/external/

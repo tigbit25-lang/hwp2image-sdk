@@ -1,0 +1,134 @@
+#include "hwpimg/codec/PdfWriter.h"
+
+#include "hwpimg/HwpException.h"
+#include "hwpimg/codec/JpegEncoder.h"
+#include "hwpimg/codec/PngEncoder.h"
+#include "hwpimg/io/Deflate.h"
+
+#include <cstdio>
+
+namespace hwpimg {
+namespace codec {
+
+PdfWriter::PdfWriter(int32_t dpi, int32_t jpegQuality)
+    : dpi_(dpi > 0 ? dpi : 96), jpegQuality_(jpegQuality), pagesId_(0) {
+    out_.ascii("%PDF-1.4\n");
+    // Binary marker so transfer tools treat the file as binary.
+    out_.u8('%');
+    out_.u8(0xE2);
+    out_.u8(0xE3);
+    out_.u8(0xCF);
+    out_.u8(0xD3);
+    out_.u8('\n');
+    // Reserve object 1 for /Pages; it is written in finish() once all kids are known.
+    offsets_.push_back(0);
+    pagesId_ = 1;
+}
+
+std::string PdfWriter::num(double v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.4f", v);
+    std::string s = buf;
+    while (!s.empty() && s.back() == '0') s.pop_back();
+    if (!s.empty() && s.back() == '.') s.pop_back();
+    return s;
+}
+
+int32_t PdfWriter::beginObject() {
+    offsets_.push_back(out_.size());
+    int32_t id = static_cast<int32_t>(offsets_.size());
+    out_.ascii(std::to_string(id) + " 0 obj\n");
+    return id;
+}
+
+void PdfWriter::endObject() {
+    out_.ascii("\nendobj\n");
+}
+
+void PdfWriter::addPage(const raster::Bitmap& bmp) {
+    int32_t w = bmp.width();
+    int32_t h = bmp.height();
+    double pw = w * 72.0 / dpi_;
+    double ph = h * 72.0 / dpi_;
+
+    // Image XObject
+    std::vector<uint8_t> data;
+    std::string filter;
+    if (jpegQuality_ > 0) {
+        data = JpegEncoder::encode(bmp, jpegQuality_, dpi_);
+        filter = "/Filter /DCTDecode";
+    } else {
+        raster::Bitmap opaque(w, h, -1);
+        const std::vector<int32_t>& src = bmp.pixels();
+        std::vector<int32_t>& dst = opaque.pixels();
+        for (size_t i = 0; i < src.size(); i++) {
+            int32_t p = src[i];
+            int32_t a = (p >> 24) & 0xFF;
+            if (a == 0xFF) {
+                dst[i] = p;
+            } else {
+                int32_t r = (((p >> 16) & 0xFF) * a + 255 * (255 - a) + 127) / 255;
+                int32_t g = (((p >> 8) & 0xFF) * a + 255 * (255 - a) + 127) / 255;
+                int32_t b = ((p & 0xFF) * a + 255 * (255 - a) + 127) / 255;
+                dst[i] = static_cast<int32_t>(0xFF000000u | static_cast<uint32_t>(r << 16) | static_cast<uint32_t>(g << 8)
+                                              | static_cast<uint32_t>(b));
+            }
+        }
+        data = io::Deflate::deflateZlib(PngEncoder::filterRows(opaque, false), 6);
+        filter = "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns " +
+                 std::to_string(w) + " >>";
+    }
+    int32_t imageId = beginObject();
+    out_.ascii("<< /Type /XObject /Subtype /Image /Width " + std::to_string(w) + " /Height " + std::to_string(h) +
+               " /ColorSpace /DeviceRGB /BitsPerComponent 8 " + filter + " /Length " +
+               std::to_string(data.size()) + " >>\nstream\n");
+    out_.bytes(data);
+    out_.ascii("\nendstream");
+    endObject();
+
+    // Content stream
+    std::string content = "q " + num(pw) + " 0 0 " + num(ph) + " 0 0 cm /Im0 Do Q";
+    int32_t contentId = beginObject();
+    out_.ascii("<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "\nendstream");
+    endObject();
+
+    int32_t pageId = beginObject();
+    out_.ascii("<< /Type /Page /Parent " + std::to_string(pagesId_) + " 0 R /MediaBox [0 0 " + num(pw) + " " +
+               num(ph) + "] /Resources << /XObject << /Im0 " + std::to_string(imageId) +
+               " 0 R >> >> /Contents " + std::to_string(contentId) + " 0 R >>");
+    endObject();
+    pageIds_.push_back(pageId);
+}
+
+std::vector<uint8_t> PdfWriter::finish() {
+    if (pageIds_.empty()) {
+        throw HwpException(ErrorCode::InvalidArgument, "PDF needs at least one page");
+    }
+    // Object 1: page tree
+    offsets_[0] = out_.size();
+    std::string kids;
+    for (int32_t id : pageIds_) kids += std::to_string(id) + " 0 R ";
+    out_.ascii("1 0 obj\n<< /Type /Pages /Kids [" + kids + "] /Count " + std::to_string(pageIds_.size()) + " >>");
+    endObject();
+
+    int32_t infoId = beginObject();
+    out_.ascii("<< /Producer (hwpimg) >>");
+    endObject();
+    int32_t catalogId = beginObject();
+    out_.ascii("<< /Type /Catalog /Pages 1 0 R >>");
+    endObject();
+
+    int64_t xref = out_.size();
+    out_.ascii("xref\n0 " + std::to_string(offsets_.size() + 1) + "\n0000000000 65535 f \n");
+    for (int64_t off : offsets_) {
+        char line[24];
+        std::snprintf(line, sizeof(line), "%010lld 00000 n \n", static_cast<long long>(off));
+        out_.ascii(line);
+    }
+    out_.ascii("trailer\n<< /Size " + std::to_string(offsets_.size() + 1) + " /Root " + std::to_string(catalogId) +
+               " 0 R /Info " + std::to_string(infoId) + " 0 R >>\nstartxref\n" + std::to_string(xref) + "\n%%EOF\n");
+    return out_.take();
+}
+
+} // namespace codec
+} // namespace hwpimg

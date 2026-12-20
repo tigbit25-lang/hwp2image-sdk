@@ -1,0 +1,375 @@
+// Java mapping: hwpimg.model.{Paragraph, CharShapeRun, LineSeg, Control, TableControl, TableCell,
+//                             SectionDefControl, ParagraphListControl, PictureControl, ShapeGeometry, PageDef, Section, Document}
+#pragma once
+
+#include "hwpimg/model/DocInfo.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace hwpimg {
+namespace model {
+
+/// Character placed in Paragraph::text where an object control (table, picture, ...) sits.
+const char16_t OBJECT_CHAR = 0xFFFC;
+/// Character placed where an inline field control sits: footnote/endnote reference or
+/// automatic number. Not part of the extracted text.
+const char16_t FIELD_CHAR = 0xFFF9;
+
+/// Makes a 4-character control id the way HWP stores it, e.g. ctrlId('t','b','l',' ').
+inline int64_t ctrlId(char a, char b, char c, char d) {
+    return (static_cast<int64_t>(a) << 24) | (static_cast<int64_t>(b) << 16) | (static_cast<int64_t>(c) << 8)
+        | static_cast<int64_t>(d);
+}
+
+struct CharShapeRun {
+    int32_t start = 0;      // index into Paragraph::text
+    int32_t charShapeId = 0;
+};
+
+/// Layout result stored by the authoring program (HWP PARA_LINE_SEG / HWPX linesegarray).
+struct LineSeg {
+    int32_t textStart = 0;  // index into Paragraph::text
+    int32_t vertPos = 0;
+    int32_t lineHeight = 0;
+    int32_t textHeight = 0;
+    int32_t baselineGap = 0;
+    int32_t lineSpacing = 0;
+    int32_t columnStart = 0;
+    int32_t segmentWidth = 0;
+    int64_t flags = 0;
+};
+
+class Control;
+
+struct Paragraph {
+    /// Text with control characters normalised:
+    ///   '\t' tab, '\n' line break, OBJECT_CHAR for an object control (see controls),
+    ///   U+00A0 non-breaking space, U+2007 fixed-width space, '-' soft hyphen.
+    std::u16string text;
+    int32_t paraShapeId = 0;
+    int32_t styleId = 0;
+    int32_t breakType = 0;  // bit flags: 1 section, 2 multi-column, 4 page, 8 column
+    std::vector<CharShapeRun> charShapeRuns;
+    std::vector<LineSeg> lineSegs;
+    /// Controls in the order their characters appear in the text (OBJECT_CHAR) plus
+    /// non-visual controls (section/column definitions, headers, footnotes, ...).
+    std::vector<std::shared_ptr<Control>> controls;
+
+    int32_t charShapeAt(int32_t index) const {
+        int32_t id = charShapeRuns.empty() ? 0 : charShapeRuns[0].charShapeId;
+        for (const CharShapeRun& r : charShapeRuns) {
+            if (r.start <= index) id = r.charShapeId;
+            else break;
+        }
+        return id;
+    }
+};
+
+enum class ControlKind : int32_t {
+    Unknown = 0,
+    SectionDef,
+    ColumnDef,
+    Table,
+    Picture,
+    Shape,
+    Header,
+    Footer,
+    Footnote,
+    Endnote,
+    AutoNumber,
+    PageNumberPos,
+    PageHide,
+    NewNumber,
+    Equation,
+    Other
+};
+
+/// True for controls placed like objects (tables, pictures, shapes, equations).
+inline bool isObjectKind(ControlKind k) {
+    return k == ControlKind::Table || k == ControlKind::Picture || k == ControlKind::Shape || k == ControlKind::Equation;
+}
+
+/// Position/size block shared by objects (tables, pictures, shapes): HWP "common object attributes".
+struct ObjectPlacement {
+    int64_t attr = 0;
+    int32_t vertOffset = 0;
+    int32_t horzOffset = 0;
+    int32_t width = 0;
+    int32_t height = 0;
+    int32_t zOrder = 0;
+    int32_t outerMargin[4] = {0, 0, 0, 0}; // left, right, top, bottom
+
+    bool treatAsChar() const { return (attr & 0x1) != 0; }
+    int32_t vertRelTo() const { return static_cast<int32_t>((attr >> 3) & 0x3); }  // 0 paper,1 page,2 para
+    int32_t vertAlign() const { return static_cast<int32_t>((attr >> 5) & 0x7); }
+    int32_t horzRelTo() const { return static_cast<int32_t>((attr >> 8) & 0x3); }  // 0 paper,1 page,2 column,3 para
+    int32_t horzAlign() const { return static_cast<int32_t>((attr >> 10) & 0x7); }
+    bool flowWithText() const { return (attr & (1LL << 13)) != 0; }  // kept inside the page body
+    bool allowOverlap() const { return (attr & (1LL << 14)) != 0; }
+    /// 0 square (어울림), 1 top and bottom (자리차지), 2 behind text, 3 in front of text.
+    int32_t textWrap() const { return static_cast<int32_t>((attr >> 21) & 0x7); }
+};
+
+/// Caption of a table, picture or other object: one of the control's lists.
+struct Caption {
+    int32_t list = -1;   // index into Control::lists, -1 none
+    int32_t side = 3;    // 0 left, 1 right, 2 top, 3 bottom
+    int32_t width = 0;   // left/right captions: width (HWPUNIT)
+    int32_t gap = 850;   // between the caption and the object
+};
+
+class Control {
+public:
+    explicit Control(ControlKind kind, int64_t id) : kind_(kind), id_(id) {}
+    virtual ~Control() = default;
+
+    ControlKind kind() const { return kind_; }
+    int64_t id() const { return id_; }
+
+    /// Nested paragraph lists (cells, header/footer bodies, text boxes, footnotes).
+    std::vector<std::vector<Paragraph>> lists;
+    /// Member objects of a grouped shape, in drawing order.
+    std::vector<std::shared_ptr<Control>> children;
+    Caption caption;
+
+private:
+    ControlKind kind_;
+    int64_t id_;
+};
+
+struct PageDef {
+    int32_t width = 59528;   // A4 portrait in HWPUNIT
+    int32_t height = 84188;
+    int32_t marginLeft = 8504;
+    int32_t marginRight = 8504;
+    int32_t marginTop = 5668;
+    int32_t marginBottom = 4252;
+    int32_t marginHeader = 4252;
+    int32_t marginFooter = 4252;
+    int32_t marginGutter = 0;
+    int64_t attr = 0;
+
+    bool landscape() const { return (attr & 0x1) != 0; }
+    /// Paper size as laid out (landscape swaps width and height).
+    int32_t paperWidth() const { return landscape() ? height : width; }
+    int32_t paperHeight() const { return landscape() ? width : height; }
+};
+
+/// Footnote or endnote shape: separator line and spacing (HWPUNIT).
+struct NoteShape {
+    int32_t placement = 0;     // endnotes: 0 end of document, 1 end of section
+    int32_t lineLength = -1;   // separator length; larger than the column = the column width
+    int32_t lineType = 1;      // border line type (0 none)
+    int32_t lineWidth = 1;     // border width index
+    int32_t lineColor = 0;     // COLORREF
+    int32_t aboveLine = 850;   // body to separator
+    int32_t belowLine = 567;   // separator to the first note
+    int32_t betweenNotes = 0;  // between two notes
+    int32_t numberFormat = 0;  // number shape (0 digits, ...)
+    char16_t prefix = 0;       // decoration around the number in the note (0 = none)
+    char16_t suffix = u')';
+};
+
+/// Page border and background of a section (쪽 테두리/배경), for both odd and even pages.
+struct PageBorder {
+    int32_t borderFillId = 0;   // 1-based DocInfo border fill, 0 none
+    bool paper = false;         // offsets from the paper edge, else from the body
+    bool headerInside = false;  // body-relative: the header area is inside the border
+    bool footerInside = false;
+    int32_t offset[4] = {0, 0, 0, 0};  // left, right, top, bottom (HWPUNIT)
+};
+
+class SectionDefControl : public Control {
+public:
+    SectionDefControl() : Control(ControlKind::SectionDef, ctrlId('s', 'e', 'c', 'd')) {}
+    PageDef pageDef;
+    int32_t columnGap = 0;
+    bool hideFirstEmptyLine = false;
+    NoteShape footnoteShape;
+    NoteShape endnoteShape;
+    PageBorder pageBorder;
+};
+
+struct TableCell {
+    int32_t col = 0;
+    int32_t row = 0;
+    int32_t colSpan = 1;
+    int32_t rowSpan = 1;
+    int32_t width = 0;
+    int32_t height = 0;
+    int32_t padding[4] = {0, 0, 0, 0}; // left, right, top, bottom
+    int32_t borderFillId = 0;
+    int32_t vertAlign = 0;             // 0 top, 1 center, 2 bottom
+    int32_t listIndex = -1;            // index into Control::lists
+    bool header = false;               // title cell, repeated on each page when the table asks
+};
+
+class TableControl : public Control {
+public:
+    TableControl() : Control(ControlKind::Table, ctrlId('t', 'b', 'l', ' ')) {}
+    ObjectPlacement placement;
+    int32_t rows = 0;
+    int32_t cols = 0;
+    int32_t cellSpacing = 0;
+    int32_t padding[4] = {0, 0, 0, 0};
+    int32_t borderFillId = 0;
+    // At a page boundary: 0 do not split, 1 split between rows, 2 split inside rows (between lines).
+    int32_t pageBreak = 1;
+    bool repeatHeader = false;  // title rows (leading rows of header cells) repeat on each page
+    std::vector<TableCell> cells;
+};
+
+/// Drawing data of a shape object: its outline, line and fill, and where its own
+/// coordinates land on the page.
+struct ShapeGeometry {
+    static constexpr int32_t NONE = 0;      // group, picture or unknown object
+    static constexpr int32_t LINE = 1;
+    static constexpr int32_t RECT = 2;
+    static constexpr int32_t ELLIPSE = 3;
+    static constexpr int32_t ARC = 4;
+    static constexpr int32_t POLYGON = 5;
+    static constexpr int32_t CURVE = 6;
+
+    int32_t type = NONE;
+    // Size of the shape's own coordinate space (HWPUNIT).
+    int32_t originalWidth = 0;
+    int32_t originalHeight = 0;
+    // Member of a group: `matrix` maps own coordinates to the top-level group's box.
+    bool inGroup = false;
+    // x' = m[0]*x + m[1]*y + m[2],  y' = m[3]*x + m[4]*y + m[5]
+    double matrix[6] = {1, 0, 0, 0, 1, 0};
+    // Outline: colour COLORREF, width HWPUNIT, type as border lines (0 none, 1 solid, 2 dash, ...).
+    int32_t lineColor = 0;
+    int32_t lineWidth = 0;
+    int32_t lineType = 0;
+    // Line ends (open outlines): style 0 none, 1 arrow, 2 spear, 3 concave arrow, 4 diamond, 5 circle,
+    // 6 box; size 0..8 = (length small/medium/large) * 3 + (width small/medium/large); fill for 4..6.
+    // Shadow: type 0 none, 1-4 parallel (left-top, right-top, left-bottom, right-bottom), 5-8 sheared,
+    // 9-12 perspective, 13 smaller, 14 larger; colour COLORREF; offset HWPUNIT; alpha 0 opaque .. 255 clear.
+    int32_t shadowType = 0;
+    int32_t shadowColor = 0xB2B2B2;
+    int32_t shadowOffsetX = 0;
+    int32_t shadowOffsetY = 0;
+    int32_t shadowAlpha = 0;
+    int32_t headStyle = 0;
+    int32_t tailStyle = 0;
+    int32_t headSize = 0;
+    int32_t tailSize = 0;
+    bool headFill = true;
+    bool tailFill = true;
+
+    /// Sets the line ends from an HWP outline attribute word (bits 10-15/16-21 styles,
+    /// 22-25/26-29 sizes, 30/31 fills).
+    void setLineEnds(int64_t attr) {
+        headStyle = static_cast<int32_t>((attr >> 10) & 0x3F);
+        tailStyle = static_cast<int32_t>((attr >> 16) & 0x3F);
+        headSize = static_cast<int32_t>((attr >> 22) & 0xF);
+        tailSize = static_cast<int32_t>((attr >> 26) & 0xF);
+        headFill = ((attr >> 30) & 1) != 0;
+        tailFill = ((attr >> 31) & 1) != 0;
+    }
+    // Fill (fillType, colours, gradient, picture) and its transparency (0 opaque ... 255 clear).
+    BorderFill fill;
+    int32_t fillAlpha = 0;
+    int32_t roundRate = 0;  // RECT: corner radius in percent of the shorter side
+    int32_t arcType = 0;    // ARC: 0 arc, 1 pie, 2 chord
+    // LINE: start and end; ARC: centre, axis 1, axis 2; POLYGON/CURVE: the points (x, y pairs).
+    std::vector<int32_t> points;
+    // CURVE: per segment 0 straight, 1 curved.
+    std::vector<int32_t> segmentTypes;
+};
+
+class PictureControl : public Control {
+public:
+    PictureControl() : Control(ControlKind::Picture, ctrlId('$', 'p', 'i', 'c')) {}
+    ObjectPlacement placement;
+    int32_t binDataId = 0;  // 1-based reference into DocInfo::binData
+    // Visible part of the original image, in HWPUNIT of its original size (0,0,0,0 = whole image).
+    int32_t cropLeft = 0;
+    int32_t cropTop = 0;
+    int32_t cropRight = 0;
+    int32_t cropBottom = 0;
+    // Original image size in HWPUNIT when known (HWPX imgDim), else 0.
+    int32_t originalWidth = 0;
+    int32_t originalHeight = 0;
+    ShapeGeometry geometry;  // place inside a group
+    bool ole = false;        // embedded OLE object: binDataId holds the compound file with its preview
+};
+
+/// Any control that only carries nested paragraph lists or is not rendered yet.
+class GenericControl : public Control {
+public:
+    GenericControl(ControlKind kind, int64_t id) : Control(kind, id) {}
+    ObjectPlacement placement;
+    bool hasPlacement = false;
+    // Shape objects: outline, fill and transform.
+    ShapeGeometry geometry;
+    // Text box: inner margins (left, right, top, bottom) and vertical alignment (0 top, 1 centre, 2 bottom).
+    int32_t textMargin[4] = {283, 283, 283, 283};
+    int32_t textVertAlign = 0;
+
+    // Header/Footer: pages it applies to (0 both, 1 even, 2 odd).
+    int32_t applyPage = 0;
+    // AutoNumber: 0 page, 1 footnote, 2 endnote, 3 picture, 4 table, 5 equation.
+    int32_t numberType = 0;
+    // ColumnDef: number of columns and the gap between them (HWPUNIT).
+    int32_t columnCount = 1;
+    int32_t columnGap = 0;
+    // PageNumberPos: 0 none, 1 top-left, 2 top-centre, 3 top-right, 4 bottom-left,
+    // 5 bottom-centre, 6 bottom-right, 7 outside top, 8 outside bottom, 9 inside top, 10 inside bottom.
+    int32_t pageNumberPosition = 0;
+    int32_t numberFormat = 0;      // 0 digits, 1 circled, 2 upper roman, 3 lower roman, ...
+    char16_t sideChar = 0;         // e.g. '-' for "- 1 -"
+    // PageHide: bit flags 1 header, 2 footer, 4 master page, 8 border, 16 fill, 32 page number.
+    int32_t hideFlags = 0;
+    // NewNumber: the number to restart at (numberType says which counter).
+    int32_t newNumber = 1;
+};
+
+/// Equation object: script in the HWP equation language, drawn by equation::EquationRenderer.
+class EquationControl : public GenericControl {
+public:
+    EquationControl() : GenericControl(ControlKind::Equation, ctrlId('e', 'q', 'e', 'd')) { hasPlacement = true; }
+    std::u16string script;
+    int32_t fontSize = 1000;   // HWPUNIT (1/100 pt)
+    int32_t color = 0;         // COLORREF
+    int32_t baseline = 0;      // distance of the baseline from the top, in percent of the height (0 = unknown)
+    std::u16string fontName;
+};
+
+/// True for controls that FIELD_CHAR stands for in the text.
+inline bool isFieldControl(ControlKind k) {
+    return k == ControlKind::Footnote || k == ControlKind::Endnote || k == ControlKind::AutoNumber;
+}
+
+struct Section {
+    PageDef pageDef;
+    /// An empty line that lands at the top of a page (not after a page break) is not shown.
+    bool hideFirstEmptyLine = false;
+    NoteShape footnoteShape;
+    NoteShape endnoteShape;
+    PageBorder pageBorder;
+    std::vector<Paragraph> paragraphs;
+};
+
+enum class SourceFormat : int32_t { Hwp5 = 0, Hwpx = 1, Hwp3 = 2 };
+
+struct Document {
+    SourceFormat format = SourceFormat::Hwp5;
+    std::string version;  // e.g. "5.1.0.1"
+    DocInfo docInfo;
+    std::vector<Section> sections;
+
+    const BinDataItem* findBinData(int32_t id) const {
+        for (const BinDataItem& b : docInfo.binData) {
+            if (b.id == id) return &b;
+        }
+        return nullptr;
+    }
+};
+
+} // namespace model
+} // namespace hwpimg

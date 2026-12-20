@@ -1,0 +1,41 @@
+// Java mapping: hwpimg.api.ImageExporter
+//
+// Turns rendered page bitmaps into PNG, JPEG, TIFF or PDF bytes.
+// Single images: encode(). Multi-page TIFF/PDF: begin(), addPage() per page, finish().
+#pragma once
+
+#include "hwpimg/api/RenderOptions.h"
+#include "hwpimg/raster/Bitmap.h"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace hwpimg {
+namespace codec {
+class TiffWriter;
+class PdfWriter;
+} // namespace codec
+
+namespace api {
+
+class ImageExporter {
+public:
+    explicit ImageExporter(const RenderOptions& options);
+    ~ImageExporter();
+
+    /// One page as a complete file of the configured format.
+    static std::vector<uint8_t> encode(const raster::Bitmap& bmp, const RenderOptions& options);
+
+    /// Multi-page output (TIFF or PDF only).
+    void addPage(const raster::Bitmap& bmp);
+    std::vector<uint8_t> finish();
+
+private:
+    RenderOptions options_;
+    std::unique_ptr<codec::TiffWriter> tiff_;
+    std::unique_ptr<codec::PdfWriter> pdf_;
+};
+
+} // namespace api
+} // namespace hwpimg

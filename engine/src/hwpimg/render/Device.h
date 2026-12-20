@@ -1,0 +1,88 @@
+// Java mapping: hwpimg.render.Device
+//
+// Drawing target for the page renderer. Takes coordinates in HWPUNIT
+// (1/7200 inch) and converts them to device pixels for one resolution.
+// Keeps a stack of clip rectangles.
+#pragma once
+
+#include "hwpimg/font/FontSet.h"
+#include "hwpimg/font/GlyphCache.h"
+#include "hwpimg/raster/AlphaMask.h"
+#include "hwpimg/raster/Bitmap.h"
+#include "hwpimg/raster/Canvas.h"
+#include "hwpimg/raster/Path.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace hwpimg {
+namespace render {
+
+class Device {
+public:
+    /// Line types (HWP border line numbering).
+    static constexpr int32_t LINE_NONE = 0;
+    static constexpr int32_t LINE_SOLID = 1;
+    static constexpr int32_t LINE_DASH = 2;
+    static constexpr int32_t LINE_DOT = 3;
+    static constexpr int32_t LINE_DASH_DOT = 4;
+    static constexpr int32_t LINE_DASH_DOT_DOT = 5;
+    static constexpr int32_t LINE_LONG_DASH = 6;
+    static constexpr int32_t LINE_CIRCLE = 7;
+    static constexpr int32_t LINE_DOUBLE = 8;
+    static constexpr int32_t LINE_THIN_THICK = 9;
+    static constexpr int32_t LINE_THICK_THIN = 10;
+    static constexpr int32_t LINE_THIN_THICK_THIN = 11;
+
+    Device(raster::Bitmap& target, font::GlyphCache& glyphs, double dpi);
+
+    /// Device pixels per HWPUNIT.
+    double scale() const { return scale_; }
+    double toPx(double hu) const { return hu * scale_; }
+    raster::Canvas& canvas() { return canvas_; }
+    font::GlyphCache& glyphs() { return glyphs_; }
+
+    void fillRect(double x, double y, double w, double h, int32_t argb);
+    /// Fills a box with a gradient. `colors` are ARGB from the centre outwards; type 1 linear
+    /// (angle 0 runs upwards, 90 to the right), others radial around the centre (percent of the box).
+    void fillGradient(double x, double y, double w, double h, const std::vector<int32_t>& colors, int32_t type,
+                      int32_t angle, int32_t centerX, int32_t centerY);
+    /// Like fillGradient, limited to the inside of `path` (HWPUNIT); `opacity` 0..255.
+    void fillGradientPath(const raster::Path& path, double x, double y, double w, double h,
+                          const std::vector<int32_t>& colors, int32_t type, int32_t angle, int32_t centerX,
+                          int32_t centerY, int32_t opacity);
+    /// Fills a path given in HWPUNIT.
+    void fillPath(const raster::Path& path, int32_t argb);
+    /// Same with a fill rule (raster::Rasterizer::NONZERO or EVEN_ODD).
+    void fillPath(const raster::Path& path, int32_t argb, int32_t fillRule);
+    /// Draws a line `width` HWPUNIT wide (at least one pixel) in one of the LINE_* styles.
+    void drawLine(double x1, double y1, double x2, double y2, double width, int32_t argb, int32_t type);
+    /// Draws the whole bitmap, or the source rectangle (pixels), into the destination box.
+    void drawImage(const raster::Bitmap& image, double sx, double sy, double sw, double sh,
+                   double x, double y, double w, double h);
+    /// Draws one character with its pen at (x, baseline). Size in HWPUNIT. Returns the advance in HWPUNIT.
+    double drawChar(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
+                    double scaleX, int32_t argb);
+
+    /// Intersects the clip with a rectangle; undo with popClip().
+    void pushClip(double x, double y, double w, double h);
+    void popClip();
+
+    /// Width in HWPUNIT of a border line width index (0 = 0.1 mm ... 15 = 5 mm).
+    static double borderWidth(int32_t index);
+
+private:
+    void gradient(double x, double y, double w, double h, const std::vector<int32_t>& colors, int32_t type,
+                  int32_t angle, int32_t centerX, int32_t centerY, const raster::AlphaMask* mask, int32_t opacity);
+    void solidLine(double x1, double y1, double x2, double y2, double widthPx, int32_t argb);
+    void patternLine(double x1, double y1, double x2, double y2, double widthPx, int32_t argb,
+                     const std::vector<double>& pattern);
+
+    raster::Canvas canvas_;
+    font::GlyphCache& glyphs_;
+    double scale_;
+    std::vector<int32_t> clips_;
+};
+
+} // namespace render
+} // namespace hwpimg

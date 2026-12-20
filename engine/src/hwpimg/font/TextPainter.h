@@ -1,0 +1,42 @@
+// Java mapping: hwpimg.font.TextPainter
+//
+// Measures and draws runs of text with a FontSet: one glyph per Unicode code
+// point (surrogate pairs are combined), advances from hmtx, no kerning or
+// shaping. Pen positions keep quarter-pixel precision.
+#pragma once
+
+#include "hwpimg/font/FontSet.h"
+#include "hwpimg/font/GlyphCache.h"
+#include "hwpimg/raster/Canvas.h"
+
+#include <cstdint>
+#include <string>
+
+namespace hwpimg {
+namespace font {
+
+class TextPainter {
+public:
+    /// Advance of one code point in pixels. `scaleX` is the horizontal ratio (HWP 장평, 1.0 = 100%).
+    static double advance(const FontSet& fonts, int32_t codePoint, double sizePx, double scaleX);
+
+    /// Width of a string in pixels, `spacingPx` added after every character.
+    static double measure(const FontSet& fonts, const std::u16string& text, double sizePx, double scaleX,
+                          double spacingPx);
+
+    /// Draws one code point with its pen at (x, baselineY). Returns its advance.
+    static double drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, const FontSet& fonts,
+                                int32_t codePoint, double x, double baselineY, double sizePx,
+                                double scaleX, int32_t argb);
+
+    /// Draws a string; returns the pen x after the last character.
+    static double drawText(raster::Canvas& canvas, GlyphCache& cache, const FontSet& fonts,
+                           const std::u16string& text, double x, double baselineY, double sizePx,
+                           double scaleX, double spacingPx, int32_t argb);
+
+    /// Reads the code point at `index`, combining surrogate pairs; `units` receives 1 or 2.
+    static int32_t codePointAt(const std::u16string& text, size_t index, int32_t& units);
+};
+
+} // namespace font
+} // namespace hwpimg

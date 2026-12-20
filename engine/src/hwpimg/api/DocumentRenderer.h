@@ -1,0 +1,44 @@
+// Java mapping: hwpimg.api.DocumentRenderer
+//
+// Lays a loaded document out into pages once and renders pages on demand.
+// Not thread-safe: callers serialise access to one instance.
+#pragma once
+
+#include "hwpimg/api/RenderOptions.h"
+#include "hwpimg/font/FontManager.h"
+#include "hwpimg/layout/PageLayout.h"
+#include "hwpimg/model/Document.h"
+#include "hwpimg/raster/Bitmap.h"
+#include "hwpimg/render/RenderContext.h"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace hwpimg {
+namespace api {
+
+class DocumentRenderer {
+public:
+    /// Keeps `doc` and `fonts` alive for its own lifetime.
+    DocumentRenderer(std::shared_ptr<const model::Document> doc, std::shared_ptr<font::FontManager> fonts);
+
+    int32_t pageCount();
+    /// Page size in pixels at `dpi`.
+    void pageSize(int32_t pageIndex, int32_t dpi, int32_t& width, int32_t& height);
+    /// Renders a page (0-based). Throws HwpException(InvalidArgument) for a bad index.
+    raster::Bitmap renderPage(int32_t pageIndex, const RenderOptions& options);
+
+private:
+    void ensureLayout();
+    const layout::PageLayout& page(int32_t pageIndex);
+
+    std::shared_ptr<const model::Document> doc_;
+    std::shared_ptr<font::FontManager> fonts_;
+    std::unique_ptr<render::RenderContext> ctx_;
+    std::vector<layout::PageLayout> pages_;
+    bool laidOut_ = false;
+};
+
+} // namespace api
+} // namespace hwpimg

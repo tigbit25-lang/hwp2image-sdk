@@ -1,0 +1,262 @@
+#include "hwpimg/render/LineLayout.h"
+
+#include "hwpimg/font/HancomMetrics.h"
+#include "hwpimg/font/TextPainter.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace hwpimg {
+namespace render {
+
+namespace {
+const double DEFAULT_TAB = 4000.0;  // HWPUNIT between default tab stops
+
+
+bool isSpace(int32_t cp) {
+    return cp == 0x20 || cp == 0x3000 || cp == 0xA0;
+}
+} // namespace
+
+void LineLayout::inlineControls(const model::Paragraph& para, std::vector<const model::Control*>& objects,
+                                std::vector<const model::Control*>& fields) {
+    for (const auto& c : para.controls) {
+        if (model::isObjectKind(c->kind())) objects.push_back(c.get());
+        else if (model::isFieldControl(c->kind())) fields.push_back(c.get());
+    }
+}
+
+const model::ObjectPlacement* LineLayout::placementOf(const model::Control& control) {
+    switch (control.kind()) {
+        case model::ControlKind::Table:
+            return &static_cast<const model::TableControl&>(control).placement;
+        case model::ControlKind::Picture:
+            return &static_cast<const model::PictureControl&>(control).placement;
+        default: {
+            const auto* g = dynamic_cast<const model::GenericControl*>(&control);
+            if (g != nullptr && g->hasPlacement) return &g->placement;
+            return nullptr;
+        }
+    }
+}
+
+std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& control) {
+    if (control.kind() == model::ControlKind::Footnote || control.kind() == model::ControlKind::Endnote) {
+        auto it = ctx.noteNumbers.find(&control);
+        int32_t n = it != ctx.noteNumbers.end() ? it->second : 1;
+        return RenderContext::formatNumber(n, 0) + u")";
+    }
+    const auto* g = dynamic_cast<const model::GenericControl*>(&control);
+    if (g == nullptr) return u"";
+    if (g->numberType == 0) return RenderContext::formatNumber(ctx.pageNumber, g->numberFormat);
+    if (g->numberType == 6) return RenderContext::formatNumber(ctx.totalPages, g->numberFormat);
+    if (g->numberType == 1 || g->numberType == 2) {
+        const model::NoteShape& ns = g->numberType == 2 || ctx.inEndnote ? ctx.endnoteShape : ctx.footnoteShape;
+        std::u16string s;
+        if (ns.prefix != 0) s.push_back(ns.prefix);
+        s += RenderContext::formatNumber(ctx.currentNote, g->numberFormat);
+        if (ns.suffix != 0) s.push_back(ns.suffix);
+        return s;
+    }
+    return u"";
+}
+
+double LineLayout::advance(const CharStyle& style, int32_t codePoint, double size) {
+    int32_t w = font::HancomMetrics::width(style.metrics, codePoint);
+    if (w >= 0) return w * size / 1000.0 * style.scaleX;
+    return font::TextPainter::advance(*style.fonts, codePoint, size, style.scaleX);
+}
+
+double LineLayout::charWidth(const CharStyle& style, int32_t codePoint) {
+    return advance(style, codePoint, style.size) + style.spacing;
+}
+
+std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model::Paragraph& para,
+                                                 const std::vector<model::LineSeg>& segs, int32_t segIndex,
+                                                 double areaWidth) {
+    std::vector<Item> items;
+    if (segIndex < 0 || segIndex >= static_cast<int32_t>(segs.size())) return items;
+    const model::LineSeg& seg = segs[static_cast<size_t>(segIndex)];
+    int32_t textLen = static_cast<int32_t>(para.text.size());
+    int32_t start = std::max(0, std::min(seg.textStart, textLen));
+    int32_t end = segIndex + 1 < static_cast<int32_t>(segs.size()) ? segs[static_cast<size_t>(segIndex) + 1].textStart
+                                                                     : textLen;
+    end = std::max(start, std::min(end, textLen));
+    const model::ParaShape& ps = ctx.paraShape(para.paraShapeId);
+    bool firstLine = segIndex == 0;
+    bool lastLine = segIndex + 1 == static_cast<int32_t>(segs.size());
+    double indentOff = firstLine ? std::max(0, ps.indent) : std::max(0, -ps.indent);
+    double width = seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth;
+    double avail = std::max(0.0, width - indentOff);
+
+    std::vector<const model::Control*> objects;
+    std::vector<const model::Control*> fields;
+    inlineControls(para, objects, fields);
+    size_t objIdx = 0;
+    size_t fieldIdx = 0;
+    for (int32_t k = 0; k < start; k++) {
+        if (para.text[static_cast<size_t>(k)] == model::OBJECT_CHAR) objIdx++;
+        else if (para.text[static_cast<size_t>(k)] == model::FIELD_CHAR) fieldIdx++;
+    }
+
+    // 1. Characters with natural widths.
+    for (int32_t k = start; k < end;) {
+        int32_t units = 1;
+        int32_t cp = font::TextPainter::codePointAt(para.text, static_cast<size_t>(k), units);
+        Item it;
+        it.index = k;
+        it.codePoint = cp;
+        int32_t shapeId = para.charShapeAt(k);
+        if (cp == '\t') {
+            it.kind = TAB;
+            it.style = &ctx.style(shapeId, model::LANG_LATIN);
+        } else if (cp == '\n' || cp == '\r') {
+            it.kind = BREAK;
+            it.style = &ctx.style(shapeId, model::LANG_LATIN);
+        } else if (cp == model::OBJECT_CHAR) {
+            it.kind = OBJECT;
+            it.style = &ctx.style(shapeId, model::LANG_LATIN);
+            if (objIdx < objects.size()) {
+                it.control = objects[objIdx];
+                const model::ObjectPlacement* pl = placementOf(*it.control);
+                if (pl != nullptr && pl->treatAsChar()) {
+                    it.width = pl->width + pl->outerMargin[0] + pl->outerMargin[1];
+                }
+            }
+            objIdx++;
+        } else if (cp == model::FIELD_CHAR) {
+            it.kind = FIELD;
+            it.style = &ctx.style(shapeId, model::LANG_LATIN);
+            if (fieldIdx < fields.size()) {
+                it.control = fields[fieldIdx];
+                it.fieldText = fieldText(ctx, *it.control);
+                bool note = it.control->kind() == model::ControlKind::Footnote ||
+                            it.control->kind() == model::ControlKind::Endnote;
+                double size = it.style->size * (note ? 0.6 : 1.0);
+                for (char16_t c : it.fieldText) {
+                    it.width += advance(*it.style, c, size);
+                }
+            }
+            fieldIdx++;
+        } else {
+            it.kind = CHAR;
+            it.style = &ctx.style(shapeId, RenderContext::langOf(cp));
+            it.width = charWidth(*it.style, cp);
+        }
+        items.push_back(std::move(it));
+        k += units;
+    }
+
+    // 2. Pen positions with tab stops (measured from the segment's left edge).
+    const model::TabDef* tabs = ctx.tabDef(ps.tabDefId);
+    double pen = indentOff;
+    bool hasTab = false;
+    for (size_t i = 0; i < items.size(); i++) {
+        Item& it = items[i];
+        it.x = pen;
+        if (it.kind != TAB) {
+            pen += it.width;
+            continue;
+        }
+        hasTab = true;
+        // Width of the text that follows, up to the next tab, for right/centre stops.
+        double follow = 0;
+        for (size_t j = i + 1; j < items.size() && items[j].kind != TAB; j++) follow += items[j].width;
+        bool lastTab = true;
+        for (size_t j = i + 1; j < items.size(); j++) {
+            if (items[j].kind == TAB) lastTab = false;
+        }
+        double stop = -1;
+        int32_t type = 0;
+        int32_t leader = 0;
+        if (tabs != nullptr) {
+            for (const model::TabStop& t : tabs->stops) {
+                if (t.position > pen + 1) {
+                    stop = t.position;
+                    type = t.type;
+                    leader = t.leader;
+                    break;
+                }
+            }
+            if (stop < 0 && tabs->autoTabRight && lastTab) {
+                stop = width;
+                type = 1;
+            }
+        }
+        if (stop < 0) stop = (std::floor(pen / DEFAULT_TAB) + 1) * DEFAULT_TAB;
+        double next = stop;
+        if (type == 1 || type == 3) next = stop - follow;
+        else if (type == 2) next = stop - follow / 2;
+        if (next < pen) next = pen;
+        it.width = next - pen;
+        it.leader = leader;
+        pen = next;
+    }
+
+    // 3. Alignment.
+    double lineEnd = indentOff;
+    size_t lastVisible = 0;
+    bool anyVisible = false;
+    bool endsWithBreak = false;
+    for (size_t i = 0; i < items.size(); i++) {
+        const Item& it = items[i];
+        if (it.kind == BREAK) {
+            endsWithBreak = true;
+            continue;
+        }
+        if (it.kind == CHAR && isSpace(it.codePoint)) continue;
+        lineEnd = it.x + it.width;
+        lastVisible = i;
+        anyVisible = true;
+    }
+    double used = lineEnd;  // from the segment's left edge
+    double limit = indentOff + avail;
+    model::Align align = ps.align();
+    if (used > limit + 1 && anyVisible && used > indentOff) {
+        // Too wide with our fonts: squeeze positions after the indent.
+        double f = avail / (used - indentOff);
+        for (Item& it : items) {
+            it.x = indentOff + (it.x - indentOff) * f;
+            it.width *= f;
+            it.squeeze = f;
+        }
+        return items;
+    }
+    double extra = limit - used;
+    if (!anyVisible || extra <= 0) return items;
+    bool justify = align == model::Align::Justify && !lastLine && !endsWithBreak;
+    bool distribute = align == model::Align::Distribute || align == model::Align::Divide;
+    if (hasTab && !distribute) justify = false;
+    if (justify || (distribute && lastVisible > 0)) {
+        // Spread over the spaces inside the line, or between all characters when there are none.
+        size_t spaces = 0;
+        for (size_t i = 0; i < lastVisible; i++) {
+            if (items[i].kind == CHAR && isSpace(items[i].codePoint)) spaces++;
+        }
+        bool useSpaces = spaces > 0 && !distribute;
+        size_t gaps = useSpaces ? spaces : lastVisible;
+        if (gaps == 0) return items;
+        double per = extra / static_cast<double>(gaps);
+        double shift = 0;
+        for (size_t i = 0; i < items.size(); i++) {
+            items[i].x += shift;
+            if (i >= lastVisible) continue;
+            bool gap = useSpaces ? (items[i].kind == CHAR && isSpace(items[i].codePoint)) : true;
+            if (gap) {
+                items[i].width += per;
+                shift += per;
+            }
+        }
+        return items;
+    }
+    double offset = 0;
+    if (align == model::Align::Center) offset = extra / 2;
+    else if (align == model::Align::Right) offset = extra;
+    if (offset != 0) {
+        for (Item& it : items) it.x += offset;
+    }
+    return items;
+}
+
+} // namespace render
+} // namespace hwpimg

@@ -1,0 +1,48 @@
+using System;
+using System.IO;
+using HwpImage;
+
+namespace HwpImageSample
+{
+    /// <summary>
+    /// Usage: HwpImage.Sample.exe input.hwp [output-folder] [password]
+    /// Prints the start of the text, then writes every page as PNG and JPEG, and the whole document as TIFF and PDF.
+    /// </summary>
+    internal static class Program
+    {
+        private static int Main(string[] args)
+        {
+            if (args.Length < 1)
+            {
+                Console.Error.WriteLine("usage: HwpImage.Sample <input.hwp|input.hwpx> [output-folder] [password]");
+                return 2;
+            }
+            string input = args[0];
+            string outDir = args.Length > 1 ? args[1] : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(input)) ?? ".", "out");
+            Directory.CreateDirectory(outDir);
+            try
+            {
+                using (var doc = args.Length > 2 ? HwpDocument.Open(input, args[2]) : HwpDocument.Open(input))
+                {
+                    string text = doc.ExtractText();
+                    Console.WriteLine(text.Length > 500 ? text.Substring(0, 500) + "..." : text);
+
+                    string name = Path.GetFileNameWithoutExtension(input);
+                    int pages = doc.PageCount;
+                    // One PNG (150 dpi) and one JPEG per page, then all pages as TIFF and PDF.
+                    doc.SavePages(outDir, name, new RenderOptions { Format = ImageFormat.Png, Dpi = 150 });
+                    doc.SavePages(outDir, name, new RenderOptions { Format = ImageFormat.Jpeg, JpegQuality = 90 });
+                    doc.SaveAll(Path.Combine(outDir, name + ".tif"), new RenderOptions { Format = ImageFormat.Tiff });
+                    doc.SaveAll(Path.Combine(outDir, name + ".pdf"), new RenderOptions { Format = ImageFormat.Pdf, Dpi = 150 });
+                    Console.WriteLine("Wrote " + pages + " page(s) to " + outDir);
+                }
+                return 0;
+            }
+            catch (HwpImageException e)
+            {
+                Console.Error.WriteLine("Error " + e.Code + ": " + e.Message);
+                return 1;
+            }
+        }
+    }
+}

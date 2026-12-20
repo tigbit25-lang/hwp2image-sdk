@@ -1,0 +1,165 @@
+// Java mapping: hwpimg.model.{FaceName, CharShape, ParaShape, TabStop, TabDef, BinDataItem, BorderFill, Style, DocInfo}
+//
+// Document-wide formatting tables shared by HWP 5.0 and HWPX. Units:
+//   * lengths are HWPUNIT (1/7200 inch) unless noted,
+//   * font sizes are 1/100 pt,
+//   * colours are 0x00BBGGRR (HWP COLORREF), 0xFFFFFFFF = none.
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace hwpimg {
+namespace model {
+
+/// Language slots used by CharShape font tables (HWP order).
+enum Lang : int32_t {
+    LANG_HANGUL = 0,
+    LANG_LATIN = 1,
+    LANG_HANJA = 2,
+    LANG_JAPANESE = 3,
+    LANG_OTHER = 4,
+    LANG_SYMBOL = 5,
+    LANG_USER = 6,
+    LANG_COUNT = 7
+};
+
+struct FaceName {
+    std::u16string name;
+    std::u16string substituteName; // alternative font if present
+    int32_t substituteType = 0;
+};
+
+struct CharShape {
+    int32_t faceIds[LANG_COUNT] = {0, 0, 0, 0, 0, 0, 0};
+    int32_t ratios[LANG_COUNT] = {100, 100, 100, 100, 100, 100, 100};       // width %, 50..200
+    int32_t spacings[LANG_COUNT] = {0, 0, 0, 0, 0, 0, 0};                    // letter spacing %, -50..50
+    int32_t relSizes[LANG_COUNT] = {100, 100, 100, 100, 100, 100, 100};     // relative size %
+    int32_t offsets[LANG_COUNT] = {0, 0, 0, 0, 0, 0, 0};                     // vertical offset %
+    int32_t baseSize = 1000;                                                // 1/100 pt
+    int64_t attr = 0;
+    int32_t textColor = 0;
+    int32_t underlineColor = 0;
+    int32_t shadeColor = -1;
+    int32_t shadowColor = 0;
+    int32_t strikeColor = 0;
+    int32_t borderFillId = 0;
+
+    bool italic() const { return (attr & 0x1) != 0; }
+    bool bold() const { return (attr & 0x2) != 0; }
+    int32_t underlineType() const { return static_cast<int32_t>((attr >> 2) & 0x3); } // 0 none,1 below,3 above
+    int32_t underlineShape() const { return static_cast<int32_t>((attr >> 4) & 0xF); }
+    bool superscript() const { return (attr & (1LL << 15)) != 0; }
+    bool subscript() const { return (attr & (1LL << 16)) != 0; }
+    // Strikeout type; Hancom also sets these bits on plain text and then stores a shape id
+    // (bits 26-29) that is not a line type, so such text has no strikeout.
+    int32_t strikeout() const {
+        if (((attr >> 26) & 0xF) > 12) return 0;
+        return static_cast<int32_t>((attr >> 18) & 0x7);
+    }
+};
+
+enum class Align : int32_t { Justify = 0, Left = 1, Right = 2, Center = 3, Distribute = 4, Divide = 5 };
+
+enum class LineSpacingType : int32_t { Percent = 0, Fixed = 1, BetweenLines = 2, AtLeast = 3 };
+
+/// Margins, indent and spacing in HWPUNIT (HWP 5.0 values are halved by the parser).
+struct ParaShape {
+    int64_t attr1 = 0;
+    int32_t leftMargin = 0;
+    int32_t rightMargin = 0;
+    int32_t indent = 0;
+    int32_t spacingBefore = 0;
+    int32_t spacingAfter = 0;
+    int32_t lineSpacing = 160;
+    LineSpacingType lineSpacingType = LineSpacingType::Percent;
+    int32_t tabDefId = 0;
+    int32_t numberingId = 0;
+    int32_t borderFillId = 0;
+    int32_t borderSpacing[4] = {0, 0, 0, 0}; // left, right, top, bottom
+    int64_t attr2 = 0;
+    int64_t attr3 = 0;
+
+    Align align() const { return static_cast<Align>((attr1 >> 2) & 0x7); }
+    // Line break unit for Latin text: 0 word, 1 hyphenation, 2 character.
+    int32_t latinBreakUnit() const { return static_cast<int32_t>((attr1 >> 5) & 0x3); }
+    // Line break unit for other text: 0 word, 1 character.
+    int32_t nonLatinBreakUnit() const { return static_cast<int32_t>((attr1 >> 7) & 0x1); }
+    // Minimum space, percent (0..75) a space may shrink by to keep a line.
+    int32_t minSpace() const { return std::min(75, static_cast<int32_t>((attr1 >> 9) & 0x7F)); }
+    int32_t headingType() const { return static_cast<int32_t>((attr1 >> 23) & 0x3); }
+};
+
+struct BorderLine {
+    int32_t type = 0;   // 0 none, 1 solid, 2 dash, 3 dot, ...
+    int32_t width = 0;  // index into the HWP width table (0 = 0.1 mm)
+    int32_t color = 0;
+};
+
+struct BorderFill {
+    int32_t attr = 0;
+    BorderLine left;
+    BorderLine right;
+    BorderLine top;
+    BorderLine bottom;
+    BorderLine diagonal;
+    int64_t fillType = 0;          // bit0 solid colour, bit1 image, bit2 gradient
+    int32_t backgroundColor = -1;  // 0xFFFFFFFF = none
+    int32_t patternColor = 0;
+    int32_t patternType = -1;
+    int32_t imageBinDataId = 0;    // when fillType has the image bit
+    // Gradient (fillType bit 2): 1 linear, 2 radial, 3 conical, 4 square; angle in degrees,
+    // centre in percent of the box; colours COLORREF from the centre outwards.
+    int32_t gradientType = 1;
+    int32_t gradientAngle = 0;
+    int32_t gradientCenterX = 0;
+    int32_t gradientCenterY = 0;
+    std::vector<int32_t> gradientColors;
+};
+
+struct TabStop {
+    int32_t position = 0;  // HWPUNIT from the paragraph's left edge
+    int32_t type = 0;      // 0 left, 1 right, 2 centre, 3 decimal
+    int32_t leader = 0;    // 0 none, 1 solid, 2 dash, 3 dot, ... (line types)
+};
+
+struct TabDef {
+    bool autoTabLeft = false;
+    bool autoTabRight = false;  // a tab at the end of the text area for the last tab of the line
+    std::vector<TabStop> stops;
+};
+
+enum class BinDataType : int32_t { Link = 0, Embedding = 1, Storage = 2 };
+
+struct BinDataItem {
+    BinDataType type = BinDataType::Embedding;
+    int32_t id = 0;                // 1-based id referenced by pictures (HWP: record order)
+    int32_t storageId = 0;         // HWP: number in the BinData/BINxxxx stream name
+    std::u16string extension;      // "png", "jpg", "bmp", ...
+    int32_t compression = 0;       // 0 = follow document, 1 = compressed, 2 = stored
+    std::u16string linkPath;
+    std::vector<uint8_t> data;     // filled by the parser (decompressed)
+};
+
+struct Style {
+    std::u16string name;
+    std::u16string englishName;
+    int32_t type = 0;
+    int32_t paraShapeId = 0;
+    int32_t charShapeId = 0;
+};
+
+struct DocInfo {
+    std::vector<FaceName> faceNames[LANG_COUNT];
+    std::vector<BorderFill> borderFills;
+    std::vector<CharShape> charShapes;
+    std::vector<ParaShape> paraShapes;
+    std::vector<Style> styles;
+    std::vector<TabDef> tabDefs;
+    std::vector<BinDataItem> binData;
+};
+
+} // namespace model
+} // namespace hwpimg

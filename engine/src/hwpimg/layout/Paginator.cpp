@@ -1,0 +1,759 @@
+#include "hwpimg/layout/Paginator.h"
+
+#include "hwpimg/render/LineLayout.h"
+#include "hwpimg/render/ObjectRenderer.h"
+#include "hwpimg/render/ParagraphRenderer.h"
+#include "hwpimg/render/TableRenderer.h"
+
+#include <algorithm>
+
+namespace hwpimg {
+namespace layout {
+
+namespace {
+// A segment counts as moving back up the page when it starts this much above the previous bottom.
+const double BACKWARD_TOLERANCE = 1.0;
+const int32_t MAX_PAGES = 100000;
+
+} // namespace
+
+Paginator::Paginator(render::RenderContext& ctx) : ctx_(ctx) {}
+
+std::vector<PageLayout> Paginator::paginate() {
+    const model::Document& doc = ctx_.document();
+    for (size_t s = 0; s < doc.sections.size(); s++) {
+        startSection(static_cast<int32_t>(s), doc.sections[s]);
+        for (const model::Paragraph& para : doc.sections[s].paragraphs) {
+            placeParagraph(para);
+            if (pages_.size() > static_cast<size_t>(MAX_PAGES)) break;
+        }
+        // Endnotes go at the end of their section or, by default, of the document.
+        if (doc.sections[s].endnoteShape.placement == 1 || s + 1 == doc.sections.size()) {
+            placeEndnotes(doc.sections[s].endnoteShape);
+        }
+    }
+    if (pages_.empty()) {
+        if (!doc.sections.empty()) pageDef_ = doc.sections[0].pageDef;
+        addPage();
+    }
+    finishPage();
+    while (!pending_.empty()) {
+        addPage();
+        finishPage();
+    }
+    return std::move(pages_);
+}
+
+double Paginator::columnWidth() const {
+    const PageLayout& p = pages_.back();
+    return (p.bodyWidth - columnGap_ * (columnCount_ - 1)) / columnCount_;
+}
+
+double Paginator::columnX() const {
+    return pages_.back().bodyX + column_ * (columnWidth() + columnGap_);
+}
+
+void Paginator::startSection(int32_t index, const model::Section& section) {
+    sectionIndex_ = index;
+    pageDef_ = section.pageDef;
+    hideFirstEmptyLine_ = section.hideFirstEmptyLine;
+    overflowTop_ = false;
+    columnCount_ = 1;
+    columnGap_ = 0;
+    // A stored layout whose positions run far past the page height was never paginated
+    // (written by another program); such positions are wrapped onto pages here.
+    runOn_ = false;
+    {
+        model::PageDef pd = section.pageDef;
+        double bodyH = pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom - pd.marginFooter;
+        int32_t beyond = 0;  // consecutive lines stored below the bottom of the body
+        double last = -1;
+        for (const model::Paragraph& p : section.paragraphs) {
+            for (const model::LineSeg& seg : p.lineSegs) {
+                if (seg.vertPos > bodyH && seg.vertPos > last) beyond++;
+                else beyond = 0;
+                last = seg.vertPos;
+                if (beyond >= 3 || seg.vertPos > bodyH * 1.5) runOn_ = true;
+            }
+        }
+        // Positions that all restart at the top for short paragraphs with no page breaks were
+        // not laid out at all: such sections are flowed here.
+        int32_t restarts = 0;
+        const model::Paragraph* prev = nullptr;
+        for (const model::Paragraph& p : section.paragraphs) {
+            if (p.lineSegs.empty()) continue;
+            if (prev != nullptr && p.lineSegs[0].vertPos == 0 && prev->lineSegs[0].vertPos == 0 && (p.breakType & 13) == 0) {
+                const model::LineSeg& l = prev->lineSegs.back();
+                if (l.vertPos + l.lineHeight < bodyH * 0.3) restarts++;
+            }
+            prev = &p;
+        }
+        flowAll_ = restarts >= 3;
+        // A stored layout made for another paper width (the first line of a one-column
+        // section much narrower or wider than the body, with nothing wrapped beside it) is
+        // stale; Hancom lays such a section out again, and so is it flowed here.
+        // Only where it restarts a position on an unfilled page, which a stored layout made
+        // for this paper would not.
+        bool earlyRestart = false;
+        {
+            double end = 0;
+            for (const model::Paragraph& p : section.paragraphs) {
+                if (p.lineSegs.empty()) continue;
+                const model::LineSeg& f = p.lineSegs[0];
+                if (f.vertPos + BACKWARD_TOLERANCE < end && (p.breakType & 13) == 0 && end < bodyH * 0.5) earlyRestart = true;
+                const model::LineSeg& l = p.lineSegs.back();
+                end = l.vertPos + l.lineHeight;
+            }
+        }
+        if (!flowAll_ && earlyRestart && !section.paragraphs.empty() && !section.paragraphs[0].lineSegs.empty()) {
+            const model::Paragraph& p = section.paragraphs[0];
+            int32_t columns = 1;
+            bool square = false;
+            for (const auto& c : p.controls) {
+                const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+                if (g != nullptr && g->kind() == model::ControlKind::ColumnDef) columns = g->columnCount;
+                if (!model::isObjectKind(c->kind())) continue;
+                const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+                if (pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 0) square = true;
+            }
+            const model::ParaShape& ps = ctx_.paraShape(p.paraShapeId);
+            double bodyW = pd.paperWidth() - pd.marginLeft - pd.marginRight - pd.marginGutter;
+            double expect = bodyW - ps.leftMargin - ps.rightMargin;
+            const model::LineSeg& s = p.lineSegs[0];
+            if (columns <= 1 && !square && ps.leftMargin == 0 && ps.rightMargin == 0 && s.columnStart == 0 &&
+                std::abs(s.segmentWidth - expect) > expect * 0.1) {
+                flowAll_ = true;
+            }
+        }
+        // A line stored below the bottom that the next line does not restart from was never
+        // moved to the next page by the stored layout; it goes there.
+        overflowing_.clear();
+        const model::LineSeg* below = nullptr;
+        for (const model::Paragraph& p : section.paragraphs) {
+            for (const model::LineSeg& seg : p.lineSegs) {
+                if (below != nullptr && seg.vertPos > below->vertPos) overflowing_.insert(below);
+                below = seg.vertPos >= bodyH ? &seg : nullptr;
+            }
+        }
+        if (below != nullptr) overflowing_.insert(below);
+        // Paragraphs without a usable stored layout are laid out here, so the stored positions
+        // after them no longer hold; the whole section is flowed instead. A paragraph whose only
+        // fault is an object far taller than its stored line is flowed from there on: the
+        // positions before it still hold.
+        flowFrom_ = nullptr;
+        for (const model::Paragraph& p : section.paragraphs) {
+            if (flowAll_ || flowFrom_ != nullptr) break;
+            bool text = false;
+            for (char16_t c : p.text) {
+                if (c > 32) {
+                    text = true;
+                    break;
+                }
+            }
+            if (text && !render::RenderContext::storedLinesUsable(p, ctx_.document().docInfo)) {
+                if (render::RenderContext::tallInlineObject(p)) flowFrom_ = &p;
+                else flowAll_ = true;
+            }
+        }
+    }
+    if (pages_.empty()) addPage();
+    else newPage();
+}
+
+void Paginator::addPage() {
+    PageLayout page;
+    page.sectionIndex = sectionIndex_;
+    page.pageNumber = nextPageNumber_++;
+    page.pageDef = pageDef_;
+    const model::PageDef& pd = pageDef_;
+    page.bodyX = pd.marginLeft + pd.marginGutter;
+    page.bodyY = pd.marginTop + pd.marginHeader;
+    page.bodyWidth = std::max(1, pd.paperWidth() - pd.marginLeft - pd.marginRight - pd.marginGutter);
+    page.bodyHeight = std::max(1, pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom -
+                                      pd.marginFooter);
+    pages_.push_back(page);
+    column_ = 0;
+    columnHasContent_ = false;
+    prevBottom_ = 0;
+    prevTop_ = -1;
+    flow_ = 0;
+    shift_ = 0;
+    notesHeight_ = 0;
+    afterSlice_ = false;
+    splitAnchor_ = nullptr;
+
+    // Rows of a split table continue at the top of the new page, which they fill. A table that
+    // ends there leaves the rest of the page to the next waiting table.
+    double used = 0;
+    while (!pending_.empty()) {
+        Pending p = pending_.front();
+        PageLayout& pg = pages_.back();
+        const render::TableGeometry& g = render::TableRenderer::geometry(ctx_, *p.table);
+        double gap = 0;
+        if (used > 0) {
+            gap = p.table->placement.outerMargin[2];
+            if (used + gap + 1000 > pg.bodyHeight) break;
+        }
+        // Title rows repeat above the continued rows when the table asks and they leave room.
+        double header = render::TableRenderer::headerHeight(ctx_, *p.table);
+        if (header > pg.bodyHeight / 2 || p.sliceTop < header) header = 0;
+        double space = pg.bodyHeight - used - gap - header;
+        double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
+        if (used > 0 && end <= p.sliceTop + 1) break;
+        pending_.erase(pending_.begin());
+        PageLayout::Block b;
+        b.control = p.table;
+        b.x = p.x;
+        b.y = pg.bodyY + used + gap;
+        b.headerHeight = header;
+        b.sliceTop = p.sliceTop;
+        b.sliceBottom = end;
+        b.zOrder = p.zOrder;
+        pg.blocks.push_back(b);
+        bool done = end >= g.rowY.back() - 1;
+        // Text stored below the last rows may share this page.
+        columnHasContent_ = true;
+        afterSlice_ = done;
+        prevBottom_ = used + gap + end - b.sliceTop + header;
+        prevTop_ = 0;
+        if (!done) {
+            p.sliceTop = end;
+            pending_.insert(pending_.begin(), p);
+            break;
+        }
+        used = prevBottom_ + p.table->placement.outerMargin[3];
+    }
+}
+
+void Paginator::finishPage() {
+    if (pages_.empty()) return;
+    PageLayout& p = pages_.back();
+    int32_t parity = p.pageNumber % 2 == 0 ? 1 : 2;
+    p.header = headers_[parity] != nullptr ? headers_[parity] : headers_[0];
+    p.footer = footers_[parity] != nullptr ? footers_[parity] : footers_[0];
+    p.pageNumberPos = pageNumberPos_;
+}
+
+void Paginator::newPage() {
+    finishPage();
+    addPage();
+    // Pages that only carry the rest of a split table.
+    while (!pending_.empty()) {
+        finishPage();
+        addPage();
+        if (pages_.size() > static_cast<size_t>(MAX_PAGES)) break;
+    }
+}
+
+void Paginator::nextColumn() {
+    if (column_ + 1 < columnCount_) {
+        column_++;
+        columnHasContent_ = false;
+        prevBottom_ = 0;
+        prevTop_ = -1;
+        flow_ = 0;
+        shift_ = 0;
+        } else {
+        newPage();
+    }
+}
+
+void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
+    for (const auto& c : para.controls) {
+        if (depth < 2 && model::isObjectKind(c->kind())) {
+            // Page controls placed inside table cells or text boxes still act on this page.
+            for (const auto& list : c->lists) {
+                for (const model::Paragraph& p : list) applyPageControls(p, depth + 1);
+            }
+            continue;
+        }
+        const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+        if (g == nullptr) continue;
+        int32_t apply = std::max(0, std::min(2, g->applyPage));
+        PageLayout& page = pages_.back();
+        switch (g->kind()) {
+            case model::ControlKind::Header:
+                headers_[apply] = g;
+                break;
+            case model::ControlKind::Footer:
+                footers_[apply] = g;
+                break;
+            case model::ControlKind::PageNumberPos:
+                pageNumberPos_ = g;
+                break;
+            case model::ControlKind::PageHide:
+                page.hideFlags |= g->hideFlags;
+                break;
+            case model::ControlKind::NewNumber:
+                if (g->numberType == 0) {
+                    page.pageNumber = std::max(1, g->newNumber);
+                    nextPageNumber_ = page.pageNumber + 1;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+void Paginator::addNote(const model::Control* c) {
+    if (c->kind() == model::ControlKind::Footnote) {
+        int32_t num = ++footnoteCount_;
+        ctx_.noteNumbers[c] = num;
+        PageLayout::Note note;
+        note.control = c;
+        note.number = num;
+        // Footnotes take the bottom of the page: text flowed here stops above them.
+        const model::NoteShape& ns = ctx_.document().sections[static_cast<size_t>(sectionIndex_)].footnoteShape;
+        notesHeight_ += pages_.back().notes.empty() ? ns.aboveLine + ns.belowLine : ns.betweenNotes;
+        if (!c->lists.empty()) notesHeight_ += render::ParagraphRenderer::listHeight(ctx_, c->lists[0], pages_.back().bodyWidth);
+        pages_.back().notes.push_back(note);
+    } else if (c->kind() == model::ControlKind::Endnote) {
+        ctx_.noteNumbers[c] = ++endnoteCount_;
+        endnotes_.emplace_back(c, endnoteCount_);
+    }
+}
+
+void Paginator::collectNestedNotes(const model::Control& object, int32_t depth) {
+    if (depth > 8) return;
+    for (const auto& list : object.lists) {
+        for (const model::Paragraph& p : list) {
+            for (const auto& c : p.controls) {
+                if (c->kind() == model::ControlKind::Footnote || c->kind() == model::ControlKind::Endnote) addNote(c.get());
+                else if (model::isObjectKind(c->kind())) collectNestedNotes(*c, depth + 1);
+            }
+        }
+    }
+    for (const auto& child : object.children) collectNestedNotes(*child, depth + 1);
+}
+
+void Paginator::collectNotes(const model::Paragraph& para, int32_t from, int32_t to) {
+    std::vector<const model::Control*> objects;
+    std::vector<const model::Control*> fields;
+    render::LineLayout::inlineControls(para, objects, fields);
+    size_t f = 0;
+    size_t o = 0;
+    int32_t n = static_cast<int32_t>(para.text.size());
+    for (int32_t i = 0; i < std::min(to, n); i++) {
+        char16_t ch = para.text[static_cast<size_t>(i)];
+        if (ch == model::OBJECT_CHAR) {
+            // Notes inside tables and text boxes count where their object stands.
+            if (o < objects.size() && i >= from) collectNestedNotes(*objects[o], 0);
+            o++;
+            continue;
+        }
+        if (ch != model::FIELD_CHAR) continue;
+        if (f < fields.size() && i >= from) addNote(fields[f]);
+        f++;
+    }
+}
+
+void Paginator::placeParagraph(const model::Paragraph& para) {
+    for (const auto& c : para.controls) {
+        const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+        if (g != nullptr && g->kind() == model::ControlKind::ColumnDef) {
+            columnCount_ = std::max(1, std::min(255, g->columnCount));
+            columnGap_ = std::max(0, g->columnGap);
+            if (column_ >= columnCount_) column_ = 0;
+        }
+    }
+    bool hasContent = columnHasContent_ || !pages_.back().lines.empty() || !pages_.back().blocks.empty();
+    if ((para.breakType & 5) != 0 && hasContent) newPage();
+    else if ((para.breakType & 8) != 0 && columnHasContent_) nextColumn();
+
+    const model::ParaShape& ps = ctx_.paraShape(para.paraShapeId);
+    double width = columnWidth();
+    const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, width);
+    bool synth = ctx_.synthesized(para);
+    if (&para == flowFrom_) flowAll_ = true;
+    bool flowed = flowAll_ && !synth;
+    double synthBase = flow_;
+    double paraTop = flow_ + ps.spacingBefore;
+    size_t anchorPage = pages_.size() - 1;
+    double anchorX = columnX();
+    bool controlsApplied = false;
+    bool floatsPlaced = false;
+
+    for (size_t j = 0; j < segs.size(); j++) {
+        const model::LineSeg& seg = segs[j];
+        double vp;
+        if (flowed || synth) {
+            // Lines laid out here (or whose stored positions are unusable) follow each other;
+            // floating objects above and below text are placed first and the text goes below them.
+            int32_t adv = seg.textHeight > 0 ? std::min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
+            int32_t fit = synth ? seg.lineHeight : adv;
+            if (synth) vp = synthBase + seg.vertPos;
+            else vp = j == 0 ? flow_ + ps.spacingBefore : nextLineY_;
+            bool blank = para.controls.empty();
+            for (char16_t c : para.text) blank = blank && c <= 32;
+            if (j == 0) {
+                // Where the section hides the first empty line of a page, an empty paragraph that
+                // starts on the page stays there even when it runs past the bottom.
+                bool stays = hideFirstEmptyLine_ && blank && vp < pages_.back().bodyHeight - notesHeight_;
+                if (vp + fit > (pages_.back().bodyHeight - notesHeight_) && columnHasContent_ && !stays) {
+                    nextColumn();
+                    overflowTop_ = true;
+                    vp = synth ? ps.spacingBefore : 0;
+                }
+                paraTop = vp;
+                anchorPage = pages_.size() - 1;
+                anchorX = columnX();
+                size_t before = pages_.back().blocks.size();
+                placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+                floatsPlaced = true;
+                if (pages_.back().blocks.size() > before) columnHasContent_ = true;
+            }
+            // A table of this paragraph that moved whole to the next page takes the paragraph along.
+            if (j == 0 && floatsPlaced) {
+                bool movedWhole = false;
+                for (const Pending& w : pending_) {
+                    if (w.sliceTop > 0) continue;
+                    for (const auto& c : para.controls) movedWhole = movedWhole || c.get() == w.table;
+                }
+                // Not when another object of the paragraph stayed on this page.
+                for (const PageLayout::Block& blk : pages_.back().blocks) {
+                    for (const auto& c : para.controls) movedWhole = movedWhole && blk.control != c.get();
+                }
+                if (movedWhole && columnHasContent_) {
+                    nextColumn();
+                    overflowTop_ = true;
+                    vp = 0;
+                    paraTop = 0;
+                    anchorPage = pages_.size() - 1;
+                    anchorX = columnX();
+                }
+            }
+            // A paragraph holding nothing but objects keeps its line beside its own objects
+            // placed above and below text; the text after it goes below them.
+            bool anchorOnly = false;
+            for (const auto& c : para.controls) {
+                const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
+                if (pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 1) anchorOnly = true;
+            }
+            for (char16_t c : para.text) anchorOnly = anchorOnly && (c <= 32 || c == model::OBJECT_CHAR);
+            // Not when one of them continues on the next page: the line goes after it.
+            for (const Pending& w : pending_) {
+                for (const auto& c : para.controls) anchorOnly = anchorOnly && c.get() != w.table;
+            }
+            double pushed = anchorOnly && j == 0 && floatsPlaced ? vp : belowFloats(vp, adv);
+            if (pushed > vp) vp = pushed;
+            // An empty paragraph that starts on the page stays there even when it runs past the
+            // bottom; it would only open a blank page.
+            bool keepBlank = blank && vp < pages_.back().bodyHeight - notesHeight_;
+            if (vp + fit > (pages_.back().bodyHeight - notesHeight_) && columnHasContent_ && !keepBlank) {
+                nextColumn();
+                overflowTop_ = true;
+                vp = belowFloats(0, adv);
+            }
+            if (synth) synthBase = vp - seg.vertPos;
+            // "Hide the first empty line": an empty paragraph pushed to the top of a page by
+            // the text before it takes no room there.
+            if (hideFirstEmptyLine_ && blank && overflowTop_ && !columnHasContent_ && segs.size() == 1) {
+                overflowTop_ = false;
+                if (!controlsApplied) applyPageControls(para, 0);
+                flow_ = 0;
+                return;
+            }
+        } else {
+            vp = seg.vertPos + shift_;
+            // Empty lines that overflow the bottom of a page are stored stacked at the same
+            // position as the previous line; they stay on that page. A repeated position at the
+            // very top means the previous line filled the page.
+            bool stacked = vp == prevTop_ && vp > 0;
+            // Text wrapped around an object stores one segment on each side at the same position.
+            if (j > 0 && seg.vertPos == segs[j - 1].vertPos && seg.columnStart != segs[j - 1].columnStart) stacked = true;
+            // Text stored below a table that continues on the next page is stored on that page.
+            if (splitAnchor_ != nullptr && &para != splitAnchor_ && vp >= splitTop_ && !stacked && columnHasContent_) {
+                nextColumn();
+                vp = seg.vertPos;
+                if (j == 0) paraTop = std::max(0.0, vp - ps.spacingBefore);
+            }
+            // Text stored just below the last rows of a table continued here: the rows came out
+            // a little taller than stored, so the text moves down instead of to another page.
+            if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + 2000 > prevBottom_) {
+                shift_ += prevBottom_ - vp;
+                vp = prevBottom_;
+            }
+            afterSlice_ = false;
+            int32_t guard = 0;
+            while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
+                nextColumn();
+                vp = seg.vertPos;
+                if (j == 0) paraTop = std::max(0.0, vp - ps.spacingBefore);
+                if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + 2000 > prevBottom_) {
+                    shift_ += prevBottom_ - vp;
+                    vp = prevBottom_;
+                }
+                afterSlice_ = false;
+            }
+            // Stored positions that run on past the bottom of the page (the stored layout never
+            // restarted them) continue at the top of the next page.
+            bool below = runOn_ ? vp > pages_.back().bodyHeight + BACKWARD_TOLERANCE
+                                : vp >= pages_.back().bodyHeight && overflowing_.count(&seg) != 0;
+            if (below && columnHasContent_ && !stacked) {
+                nextColumn();
+                shift_ = -seg.vertPos + (j == 0 ? ps.spacingBefore : 0);
+                vp = seg.vertPos + shift_;
+                if (j == 0) paraTop = 0;
+            }
+        }
+        if (j == 0) {
+            anchorPage = pages_.size() - 1;
+            anchorX = columnX();
+        }
+        if (!controlsApplied) {
+            applyPageControls(para, 0);
+            controlsApplied = true;
+        }
+        PageLayout::Line line;
+        line.para = &para;
+        line.seg = static_cast<int32_t>(j);
+        line.x = columnX();
+        line.y = pages_.back().bodyY + vp;
+        line.width = columnWidth();
+        pages_.back().lines.push_back(line);
+        columnHasContent_ = true;
+        overflowTop_ = false;
+        // The next line starts after the text height plus line spacing (the line height can be
+        // larger, e.g. for a tall equation); negative spacing lets it start inside this one.
+        prevTop_ = vp;
+        int32_t advance = seg.textHeight > 0 ? std::min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
+        prevBottom_ = vp + advance + std::min(0, seg.lineSpacing);
+        nextLineY_ = prevBottom_ + std::max(0, seg.lineSpacing);
+        int32_t from = seg.textStart;
+        int32_t to = j + 1 < segs.size() ? segs[j + 1].textStart : static_cast<int32_t>(para.text.size());
+        collectNotes(para, from, to);
+        // Floating objects go with the first line, before later lines can move to another page
+        // (a table split from here must continue on the very next page).
+        if (j == 0 && !floatsPlaced) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+    }
+    if (!controlsApplied) applyPageControls(para, 0);
+    if (!segs.empty()) {
+        flow_ = prevBottom_ + std::max(0, segs.back().lineSpacing) + ps.spacingAfter;  // prevBottom_ has any negative spacing
+    }
+    if (segs.empty()) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+}
+
+double Paginator::belowFloats(double vp, double height) const {
+    const PageLayout& page = pages_.back();
+    for (int32_t pass = 0; pass < 8; pass++) {
+        bool moved = false;
+        for (const PageLayout::Block& b : page.blocks) {
+            if (b.layer != 0 || b.control == nullptr) continue;
+            const model::ObjectPlacement* pl = render::LineLayout::placementOf(*b.control);
+            if (pl == nullptr || pl->treatAsChar() || pl->textWrap() != 1) continue;
+            double h = pl->height;
+            if (b.control->kind() == model::ControlKind::Table) {
+                const auto& table = static_cast<const model::TableControl&>(*b.control);
+                h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight
+                                       : render::TableRenderer::geometry(ctx_, table).rowY.back();
+            }
+            double top = b.y - page.bodyY - pl->outerMargin[2];
+            double bottom = b.y - page.bodyY + h + pl->outerMargin[3];
+            if (vp < bottom && vp + height > top) {
+                vp = bottom;
+                moved = true;
+            }
+        }
+        if (!moved) break;
+    }
+    return vp;
+}
+
+void Paginator::placeEndnotes(const model::NoteShape& shape) {
+    if (endnotes_.empty() || pages_.empty()) return;
+    std::vector<std::pair<const model::Control*, int32_t>> notes;
+    notes.swap(endnotes_);
+    double bodyH = pages_.back().bodyHeight;
+    double y = columnHasContent_ ? std::max(prevBottom_, 0.0) : 0.0;
+    y += shape.aboveLine;
+    if (y >= bodyH && columnHasContent_) {
+        nextColumn();
+        y = 0;
+    }
+    if (shape.lineType > 0) {
+        double width = columnWidth();
+        PageLayout::Rule rule;
+        rule.x = columnX();
+        rule.y = pages_.back().bodyY + y;
+        rule.length = shape.lineLength > 0 && shape.lineLength < width ? shape.lineLength : width;
+        if (shape.lineLength < 0) rule.length = width / 3;
+        rule.lineType = shape.lineType;
+        rule.lineWidth = shape.lineWidth;
+        rule.color = shape.lineColor;
+        pages_.back().rules.push_back(rule);
+        columnHasContent_ = true;
+    }
+    y += shape.belowLine;
+    for (size_t n = 0; n < notes.size(); n++) {
+        const model::Control* note = notes[n].first;
+        // The gap between notes replaces the spacing after the last line of the previous note.
+        if (n > 0) y = prevBottom_ + shape.betweenNotes;
+        if (note->lists.empty()) continue;
+        double base = 0;
+        double lastVp = -1e18;
+        bool first = true;
+        for (const model::Paragraph& para : note->lists[0]) {
+            double width = columnWidth();
+            const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, width);
+            if (segs.empty()) continue;
+            const model::ParaShape& ps = ctx_.paraShape(para.paraShapeId);
+            bool synth = ctx_.synthesized(para);
+            if (first || synth) base = y - segs[0].vertPos + (first ? 0 : ps.spacingBefore);
+            first = false;
+            size_t anchorPage = pages_.size() - 1;
+            double anchorX = columnX();
+            double paraTop = base + segs[0].vertPos;
+            for (size_t j = 0; j < segs.size(); j++) {
+                const model::LineSeg& seg = segs[j];
+                // Stored note positions start again at 0 where the authoring program moved the
+                // note to the next column. That break can be stale (Hancom re-flows notes when the
+                // gap between them changes), so a restart only continues from the current position
+                // and the column break comes from the overflow check below.
+                if (!synth && seg.vertPos + BACKWARD_TOLERANCE < lastVp) base = y - seg.vertPos;
+                double vp = base + seg.vertPos;
+                int32_t advance = seg.textHeight > 0 ? std::min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
+                if (vp + advance > pages_.back().bodyHeight && columnHasContent_) {
+                    nextColumn();
+                    base = -seg.vertPos;
+                    vp = 0;
+                    if (j == 0) paraTop = 0;
+                }
+                if (j == 0) {
+                    anchorPage = pages_.size() - 1;
+                    anchorX = columnX();
+                }
+                PageLayout::Line line;
+                line.para = &para;
+                line.seg = static_cast<int32_t>(j);
+                line.x = columnX();
+                line.y = pages_.back().bodyY + vp;
+                line.width = columnWidth();
+                line.noteNumber = notes[n].second;
+                pages_.back().lines.push_back(line);
+                columnHasContent_ = true;
+                prevTop_ = vp;
+                prevBottom_ = vp + advance + std::min(0, seg.lineSpacing);
+                y = prevBottom_ + std::max(0, seg.lineSpacing);
+                lastVp = seg.vertPos;
+                if (j == 0) placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX);
+                if (pages_.size() > static_cast<size_t>(MAX_PAGES)) return;
+            }
+            if (synth) y += ps.spacingAfter;
+        }
+    }
+    flow_ = y;
+}
+
+double Paginator::blockHeight(const model::Control& c, const model::ObjectPlacement& pl) {
+    if (c.kind() == model::ControlKind::Table) {
+        return render::TableRenderer::geometry(ctx_, static_cast<const model::TableControl&>(c)).rowY.back();
+    }
+    return pl.height;
+}
+
+void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, double paraTop, double colX) {
+    size_t firstOwn = pages_[pageIndex].blocks.size();
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+        if (pl == nullptr || pl->treatAsChar()) continue;
+        PageLayout& page = pages_[pageIndex];
+        ctx_.paperWidth = page.pageDef.paperWidth();
+        ctx_.paperHeight = page.pageDef.paperHeight();
+        ctx_.bodyX = page.bodyX;
+        ctx_.bodyY = page.bodyY;
+        ctx_.bodyWidth = page.bodyWidth;
+        ctx_.bodyHeight = page.bodyHeight;
+        double x = 0;
+        double y = 0;
+        render::ObjectRenderer::floatPosition(ctx_, *pl, paraTop, colX, columnWidth(), x, y);
+        double capX = 0;
+        double capY = 0;
+        render::ObjectRenderer::captionShift(ctx_, *c, pl->width, capX, capY);
+        x += capX;
+        y += capY;
+        PageLayout::Block b;
+        b.control = c.get();
+        b.x = x;
+        b.y = y;
+        b.zOrder = pl->zOrder;
+        int32_t wrap = pl->textWrap();
+        b.layer = wrap == 2 ? 2 : wrap == 3 ? 3 : 0;
+        double bottom = page.bodyY + page.bodyHeight;
+        // Objects anchored to one paragraph that may not overlap stack below each other.
+        bool stackedDown = false;
+        if ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap()) {
+            double w = pl->width;
+            double h = blockHeight(*c, *pl);
+            for (int32_t pass = 0; pass < 16; pass++) {
+                bool moved = false;
+                for (size_t bi = firstOwn; bi < page.blocks.size(); bi++) {
+                    const PageLayout::Block& o = page.blocks[bi];
+                    const model::ObjectPlacement* op = render::LineLayout::placementOf(*o.control);
+                    if (op == nullptr || op->allowOverlap() || !op->flowWithText() || op->vertRelTo() != 2) continue;
+                    int32_t ow = op->textWrap();
+                    if (ow != 0 && ow != 1) continue;
+                    double oh = o.sliceBottom >= 0 ? o.sliceBottom - o.sliceTop + o.headerHeight
+                                                     : blockHeight(*o.control, *op);
+                    bool across = x - pl->outerMargin[0] < o.x + op->width + op->outerMargin[1] &&
+                                  o.x - op->outerMargin[0] < x + w + pl->outerMargin[1];
+                    bool down = y - pl->outerMargin[2] < o.y + oh + op->outerMargin[3] &&
+                                o.y - op->outerMargin[2] < y + h + pl->outerMargin[3];
+                    if (across && down) {
+                        y = o.y + oh + op->outerMargin[3] + pl->outerMargin[2];
+                        moved = true;
+                        stackedDown = true;
+                    }
+                }
+                if (!moved) break;
+            }
+            b.y = y;
+        }
+        if (c->kind() == model::ControlKind::Table) {
+            const auto& table = static_cast<const model::TableControl&>(*c);
+            double height = render::TableRenderer::geometry(ctx_, table).rowY.back();  // rows may have grown
+            // Tables kept inside the page split across pages, even in front of or behind text.
+            bool splits = wrap == 0 || wrap == 1 || pl->flowWithText();
+            // The outer margin below the table may hang past the bottom of the body.
+            // A table whose stored object height fits stays whole when its rows came out a little
+            // taller.
+            double fitHeight = height;
+            if (pl->height > 0 && height > pl->height && height - pl->height < 1000) fitHeight = pl->height;
+            if (splits && pl->vertRelTo() == 2 && y + fitHeight > bottom + std::max(1, pl->outerMargin[3])) {
+                b.sliceTop = 0;
+                b.sliceBottom = render::TableRenderer::cut(ctx_, table, 0, std::max(0.0, bottom - y), page.bodyHeight);
+                // Almost nothing of the table fits: it starts on the next page instead.
+                bool sliver = b.sliceBottom < 1500 && y > page.bodyY + 1;
+                if (b.sliceBottom < height - 1 &&
+                    (sliver || ((table.pageBreak == 0 || stackedDown) && height <= page.bodyHeight && y > page.bodyY + 1))) {
+                    // A table that may not be split, or that was pushed below another, moves whole
+                    // to the next page.
+                    Pending p;
+                    p.table = &table;
+                    p.x = x;
+                    p.sliceTop = 0;
+                    p.zOrder = b.zOrder;
+                    pending_.push_back(p);
+                    continue;
+                }
+                if (b.sliceBottom < height - 1) {
+                    Pending p;
+                    p.table = &table;
+                    p.x = x;
+                    p.sliceTop = b.sliceBottom;
+                    p.zOrder = b.zOrder;
+                    pending_.push_back(p);
+                    if (wrap == 1 && pageIndex + 1 == pages_.size()) {
+                        splitTop_ = y - page.bodyY;
+                        splitAnchor_ = &para;
+                    }
+                }
+            }
+        }
+        page.blocks.push_back(b);
+    }
+}
+
+} // namespace layout
+} // namespace hwpimg

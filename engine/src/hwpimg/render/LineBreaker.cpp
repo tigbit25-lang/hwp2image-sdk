@@ -1,0 +1,194 @@
+#include "hwpimg/render/LineBreaker.h"
+
+#include "hwpimg/font/TextPainter.h"
+#include "hwpimg/render/LineLayout.h"
+#include "hwpimg/render/RenderContext.h"
+#include "hwpimg/render/TableRenderer.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace hwpimg {
+namespace render {
+
+namespace {
+
+bool isHangul(int32_t c) {
+    return (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F);
+}
+
+bool isIdeograph(int32_t c) {
+    return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0xF900 && c <= 0xFAFF) ||
+           (c >= 0x3040 && c <= 0x30FF) || (c >= 0x3300 && c <= 0x33FF);
+}
+
+bool isLatinLetter(int32_t c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c >= 0xC0 && c <= 0x24F);
+}
+
+// Characters that may not begin a line (closing marks and punctuation).
+bool startForbidden(int32_t c) {
+    switch (c) {
+        case ')': case ']': case '}': case ',': case '.': case ':': case ';': case '!': case '?':
+        case '%': case 0x2019: case 0x201D: case 0x3001: case 0x3002: case 0x3009: case 0x300B:
+        case 0x300D: case 0x300F: case 0x3011: case 0x3015: case 0xFF09: case 0xFF0C: case 0xFF0E:
+        case 0xFF1A: case 0xFF1B: case 0xFF01: case 0xFF1F: case 0xFF05: case 0x00B7: case 0x2026:
+        case 0x2025: case 0x00B0: case 0x2032: case 0x2033: case 0x2103: case 0x30FB: case 0x318D:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Characters that may not end a line (opening marks).
+bool endForbidden(int32_t c) {
+    switch (c) {
+        case '(': case '[': case '{': case 0x2018: case 0x201C: case 0x3008: case 0x300A: case 0x300C:
+        case 0x300E: case 0x3010: case 0x3014: case 0xFF08:
+            return true;
+        default:
+            return false;
+    }
+}
+
+} // namespace
+
+bool LineBreaker::canBreakBefore(const std::u16string& text, size_t k, int32_t latinUnit, int32_t otherUnit) {
+    if (k == 0 || k >= text.size()) return false;
+    int32_t c = text[k];
+    int32_t prev = text[k - 1];
+    if (c >= 0xDC00 && c <= 0xDFFF) return false;  // inside a surrogate pair
+    if (prev == ' ' || prev == 0x3000) return true;
+    if (startForbidden(c) || endForbidden(prev)) return false;
+    bool cl = isLatinLetter(c);
+    bool pl = isLatinLetter(prev);
+    if (cl && pl) return latinUnit == 2;
+    if (isIdeograph(c) || isIdeograph(prev)) return true;
+    if (isHangul(c) || isHangul(prev)) return otherUnit == 1;
+    return false;
+}
+
+double LineBreaker::lineSpacing(const model::ParaShape& ps, double lineHeight) {
+    switch (ps.lineSpacingType) {
+        case model::LineSpacingType::Fixed:
+            return std::max(0.0, ps.lineSpacing - lineHeight);
+        case model::LineSpacingType::BetweenLines:
+            return ps.lineSpacing;
+        case model::LineSpacingType::AtLeast:
+            return std::max(0.0, ps.lineSpacing - lineHeight);
+        default:
+            return lineHeight * (ps.lineSpacing - 100) / 100.0;
+    }
+}
+
+std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const model::Paragraph& para, double width) {
+    const model::ParaShape& ps = ctx.paraShape(para.paraShapeId);
+    double segWidth = std::max(1.0, width - ps.leftMargin - ps.rightMargin);
+    std::vector<const model::Control*> objects;
+    std::vector<const model::Control*> fields;
+    LineLayout::inlineControls(para, objects, fields);
+
+    // Widths and heights per UTF-16 index (second half of a surrogate pair gets 0).
+    size_t n = para.text.size();
+    std::vector<double> widths(n, 0.0);
+    std::vector<double> heights(n, 0.0);
+    std::vector<bool> isObject(n, false);
+    size_t objIdx = 0;
+    double defaultHeight = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
+    for (size_t k = 0; k < n;) {
+        int32_t units = 1;
+        int32_t cp = font::TextPainter::codePointAt(para.text, k, units);
+        const CharStyle& st = ctx.style(para.charShapeAt(static_cast<int32_t>(k)), RenderContext::langOf(cp));
+        heights[k] = st.size;
+        if (cp == model::OBJECT_CHAR) {
+            if (objIdx < objects.size()) {
+                const model::ObjectPlacement* pl = LineLayout::placementOf(*objects[objIdx]);
+                if (pl != nullptr && pl->treatAsChar()) {
+                    widths[k] = pl->width + pl->outerMargin[0] + pl->outerMargin[1];
+                    double objH = pl->height;
+                    if (objects[objIdx]->kind() == model::ControlKind::Table) {
+                        // Rows grow to fit their text.
+                        const auto& table = static_cast<const model::TableControl&>(*objects[objIdx]);
+                        objH = std::max(objH, TableRenderer::geometry(ctx, table).rowY.back());
+                    }
+                    heights[k] = objH + pl->outerMargin[2] + pl->outerMargin[3];
+                    isObject[k] = true;
+                } else {
+                    heights[k] = 0;
+                }
+            }
+            objIdx++;
+        } else if (cp == '\t') {
+            widths[k] = 4000.0;
+        } else if (cp != '\n' && cp != '\r' && cp != model::FIELD_CHAR) {
+            widths[k] = LineLayout::charWidth(st, cp);
+        }
+        k += static_cast<size_t>(units);
+    }
+
+    std::vector<model::LineSeg> segs;
+    double y = ps.spacingBefore;
+    size_t lineStart = 0;
+    bool first = true;
+    const double condense = ps.minSpace() / 100.0;
+    const int32_t latinUnit = ps.latinBreakUnit();
+    const int32_t otherUnit = ps.nonLatinBreakUnit();
+    while (true) {
+        double indentOff = first ? std::max(0, ps.indent) : std::max(0, -ps.indent);
+        double avail = segWidth - indentOff;
+        double w = 0;          // width of the line so far
+        double shrink = 0;     // how much its inner spaces may shrink
+        bool hasText = false;  // spaces before the first character never shrink
+        size_t k = lineStart;
+        size_t lastBreak = 0;  // index the line may end before, 0 = none
+        while (k < n) {
+            char16_t c = para.text[k];
+            if (c == '\n' || c == '\r') {
+                k++;
+                break;
+            }
+            bool space = c == ' ' || c == 0x3000;
+            if (!space && k > lineStart && canBreakBefore(para.text, k, latinUnit, otherUnit)) lastBreak = k;
+            if (!space && k > lineStart && w + widths[k] - shrink > avail + 0.5) {
+                if (lastBreak > lineStart) k = lastBreak;
+                break;
+            }
+            w += widths[k];
+            if (space) {
+                if (hasText) shrink += widths[k] * condense;
+            } else if (widths[k] > 0) {
+                hasText = true;
+            }
+            k++;
+            if (space) lastBreak = k;
+        }
+        double h = 0;
+        double textH = 0;  // tallest text, without objects: percent line spacing follows it
+        for (size_t i = lineStart; i < k; i++) {
+            h = std::max(h, heights[i]);
+            if (!isObject[i]) textH = std::max(textH, heights[i]);
+        }
+        if (h <= 0) h = defaultHeight;
+        if (textH <= 0) textH = defaultHeight;
+        model::LineSeg seg;
+        seg.textStart = static_cast<int32_t>(lineStart);
+        seg.vertPos = static_cast<int32_t>(std::lround(y));
+        seg.lineHeight = static_cast<int32_t>(std::lround(h));
+        seg.textHeight = seg.lineHeight;
+        seg.baselineGap = static_cast<int32_t>(std::lround(h * 0.85));
+        seg.lineSpacing = static_cast<int32_t>(std::lround(
+            ps.lineSpacingType == model::LineSpacingType::Percent ? lineSpacing(ps, textH) : lineSpacing(ps, h)));
+        seg.columnStart = ps.leftMargin;
+        seg.segmentWidth = static_cast<int32_t>(std::lround(segWidth));
+        segs.push_back(seg);
+        y += seg.lineHeight + seg.lineSpacing;
+        first = false;
+        if (k >= n) break;
+        if (k <= lineStart) k = lineStart + 1;  // always make progress
+        lineStart = k;
+    }
+    return segs;
+}
+
+} // namespace render
+} // namespace hwpimg

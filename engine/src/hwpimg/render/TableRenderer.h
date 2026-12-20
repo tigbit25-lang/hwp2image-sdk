@@ -1,0 +1,53 @@
+// Java mapping: hwpimg.render.TableRenderer
+//
+// Draws a table: column and row boundaries are solved from the cell sizes,
+// then cell backgrounds, cell paragraphs (with vertical alignment) and
+// borders. A range of rows can be drawn on its own for tables split across
+// pages.
+#pragma once
+
+#include "hwpimg/model/Document.h"
+#include "hwpimg/render/Device.h"
+#include "hwpimg/render/RenderContext.h"
+#include "hwpimg/render/TableGeometry.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace hwpimg {
+namespace render {
+
+class TableRenderer {
+public:
+    /// Boundaries from the stored cell sizes; rows grow where a cell's text needs more height.
+    /// Cached per table in the context.
+    static const TableGeometry& geometry(RenderContext& ctx, const model::TableControl& table);
+
+    /// Cell padding (the table's when the cell has none).
+    static const int32_t* padding(const model::TableControl& table, const model::TableCell& cell);
+
+    /// Draws the whole table with its top-left corner at (x, y).
+    static void draw(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y);
+
+    /// Draws the part of the table between sliceTop and sliceBottom (table coordinates)
+    /// with sliceTop at page position y.
+    static void drawSlice(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y,
+                          double sliceTop, double sliceBottom);
+
+    /// Height of the title rows repeated at the top of each continued part: the leading rows
+    /// made only of header cells, when the table repeats them; 0 otherwise.
+    static double headerHeight(RenderContext& ctx, const model::TableControl& table);
+
+    /// Where to end a slice that starts at `from` and may be `space` tall: the last row
+    /// boundary that fits, or inside a row too tall for a page, between two text lines.
+    static double cut(RenderContext& ctx, const model::TableControl& table, double from, double space,
+                      double pageHeight = 0);
+
+private:
+    static std::vector<double> solve(int32_t count, const std::vector<int32_t>& starts,
+                                     const std::vector<int32_t>& spans, const std::vector<int32_t>& sizes,
+                                     double total);
+};
+
+} // namespace render
+} // namespace hwpimg

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <RootNamespace>HwpImage</RootNamespace>
+    <AssemblyName>HwpImage.Net</AssemblyName>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <Version>0.1.0</Version>
+    <Description>HWP/HWPX to PNG, JPEG, TIFF and PDF conversion for .NET Framework 4.8.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Lets the project build without a .NET Framework targeting pack (e.g. in CI). -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- Native DLLs built by the C++ projects, copied next to the wrapper in x86/ and x64/. -->
+  <ItemGroup>
+    <None Include="..\..\build\win-x64\Release\hwpimg.dll" Link="x64\hwpimg.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\build\win-x64\Release\hwpimg.dll')" />
+    <None Include="..\..\build\win-x86\Release\hwpimg.dll" Link="x86\hwpimg.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\build\win-x86\Release\hwpimg.dll')" />
+  </ItemGroup>
+
+</Project>

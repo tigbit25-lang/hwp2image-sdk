@@ -1,0 +1,182 @@
+# hwp-image-sdk
+
+HWP 5.0 / HWPX 문서를 PNG, JPEG, TIFF, PDF로 변환하는 Windows용 SDK입니다.
+
+- **엔진**: 표준 C++17만 사용합니다. 외부 라이브러리(zlib, libpng, FreeType, Skia 등)와 Windows API(GDI, GDI+, WIC)를 쓰지 않으며, 나중에 Java로 그대로 옮길 수 있게 작성합니다. ([코딩 규칙](docs/CODING_RULES.md))
+- **hwpimg.dll**: 엔진을 감싼 C API ([native/include/hwpimg.h](native/include/hwpimg.h))
+- **HwpImage.Net.dll**: .NET Framework 4.8용 C# 래퍼 (P/Invoke)
+
+## 진행 상황
+
+| 단계 | 내용 | 상태 |
+| --- | --- | --- |
+| 0. 기반 | CMake 빌드, C API DLL, C# 래퍼, 테스트, CI | 완료 |
+| 1. 파일 읽기 | CFB, Inflate, HWP 5.0 파서, ZIP, XML, HWPX 파서, 텍스트 추출 | 완료 |
+| 2. 인코더 | Deflate 압축기, PNG, JPEG(baseline), TIFF(무압축/LZW/PackBits, 다중 페이지), PDF(쪽 이미지) | 완료 |
+| 3. 글꼴·래스터 | TrueType/TTC 파서, 안티앨리어싱 래스터라이저, 글리프 캐시, 내장 글꼴과 글꼴 대체 | 완료 |
+| 4. 조판·렌더링 | 문단, 줄·쪽 나누기, 다단, 표(쪽 넘김 분할), 그림, 글상자, 도형, 머리말·꼬리말, 각주, 쪽 번호 | 완료 |
+| 5. API 연결 | C API `render_page`·`export_all`, C# `RenderPage`·`SavePage`·`SavePages`·`SaveAll`, 테스트 프로그램 미리보기 | 완료 |
+| 6. HWP 3.x | 조합형 글자, 글자·문단 모양, 표, 그림, 수식, 그리기 개체, 캡션, 문단·쪽 테두리, 머리말·꼬리말, 각주, 다단, 저장된 줄 배치, 암호 문서(DES) | 완료 |
+
+4단계 검증: 공개된 HWP 샘플 중 한컴오피스 PDF가 있는 문서(PDF 618쌍)의 쪽 수를 한컴과 비교해 583쌍이 같습니다. 다른 35쌍과 그 원인은 아래 [알려진 제한](#알려진-제한)에 정리했습니다. HWP 3.x 문서는 28쌍이 모두 같습니다(암호 문서는 암호를 주고 열었을 때). HWP 3.x는 문서에 저장된 줄 위치를 한컴의 HWP 5.0 변환과 같은 방식으로 옮겨 쓰므로 쪽 나눔이 한컴과 같습니다. 줄 나누기는 한컴이 쓰는 글꼴의 글자 폭(`tools/fontmetrics`로 한컴 PDF에서 뽑은 폭 표)과 한컴 규칙(공백은 반 글자, 글자·어절 단위, 줄머리·줄끝 금칙, 최소 공백)을 따르며, 한컴이 저장한 줄 나눔과 줄 수가 97~99% 같습니다. 처음 비교는 샘플 중 한컴오피스로 만든 PDF가 있는 문서 13개를 쪽마다 나란히 놓고 비교했습니다. 12개는 쪽 수가 한컴과 같고(국립국어원 업무계획 35쪽은 쪽마다 같은 내용으로 나뉨), synam-001만 36쪽으로 한 쪽 많습니다. 공개 샘플 2,168개를 AddressSanitizer·UBSan 빌드로 모두 처리해 메모리 오류와 2분 넘는 문서가 없음을 확인했습니다.
+
+3단계 검증: 내장 글꼴 5종의 글리프를 3개 중 1개꼴로(약 2만 개) 그려 fontTools로 잰 외곽선 면적과 비교했습니다. 겹치는 윤곽이 없는 글리프는 3% 안에서 같고, 차이가 큰 글리프는 FreeType(Pillow) 렌더링과 눈으로 대조해 같음을 확인했습니다. TTC(wqy-zenhei 3개 face)와 다른 TrueType 글꼴도 오류 없이 읽습니다.
+
+2단계 검증: `imgtest`로 만든 시험 이미지를 Pillow와 poppler(pdfimages)로 다시 읽어 PNG·TIFF·PDF 이미지가 원본과 픽셀 단위로 같고, JPEG는 품질 90에서 PSNR 46.5dB임을 확인했습니다. A4 300dpi(2480×3508) 한 쪽을 8가지 출력으로 모두 만드는 데 약 3초가 걸립니다.
+
+1단계 검증: 공개 샘플 1,961개 중 범위 안의 문서(HWP 5.0, HWPX) 1,921개를 모두 오류 없이 읽고, 같은 문서의 HWP/HWPX 판 48쌍 중 45쌍에서 추출 텍스트가 완전히 같습니다. 나머지 40개는 HWP 3.x(31), 배포용 문서(7), 암호 문서(2)였으며, 이후 단계에서 모두 지원합니다.
+
+## 내려받기 (빌드된 파일)
+
+- **최신 main 빌드**: 저장소의 [Releases → latest](../../releases/tag/latest)에서 `HwpImageSDK-win.zip`을 받습니다. main에 병합될 때마다 자동으로 바뀝니다.
+- **브랜치·PR 빌드**: [Actions](../../actions)의 각 실행 결과 아래 `HwpImageSDK-win` 아티팩트 (90일 보관)
+
+압축 안의 구성:
+
+```
+bin/x64/hwpimg.dll, bin/x86/hwpimg.dll   네이티브 DLL (VC++ 재배포 패키지 불필요)
+bin/HwpImage.Net.dll (+ .xml)            .NET Framework 4.8 래퍼
+include/hwpimg.h, lib/x64|x86/hwpimg.lib C/C++에서 쓸 헤더와 가져오기 라이브러리
+TestApp/HwpImage.TestApp.exe             WinForms 테스트 프로그램 (바로 실행)
+Sample/HwpImage.Sample.exe               콘솔 예제
+licenses/                                글꼴 라이선스 (OFL)
+```
+
+## 빌드
+
+### Windows (Visual Studio 2022 이상)
+
+```bat
+build.cmd
+```
+
+`build\win-x64\Release\hwpimg.dll`, `build\win-x86\Release\hwpimg.dll`을 만들고 엔진 테스트를 돌린 뒤 `dotnet\HwpImage.sln`을 빌드합니다. CRT는 정적 링크(/MT)라 VC++ 재배포 패키지가 필요 없습니다.
+
+### Linux (엔진 개발·테스트용)
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+build/hwpimg_tests samples
+build/hwpdump samples/sample.hwp            # 텍스트 추출
+build/hwpdump samples/sample.hwp --info     # 문서 정보
+build/hwpdump samples/sample.hwp --records BodyText/Section0   # 레코드 트리
+build/imgtest /tmp/out                          # 시험 이미지를 PNG/JPEG/TIFF/PDF로 저장
+build/fonttest /tmp/out/fonts.png [글꼴 폴더]     # 내장 글꼴 견본
+build/hwprender samples/sample.hwp /tmp/out/p 96   # 모든 쪽을 /tmp/out/p-01.png ... 로
+```
+
+## 글꼴
+
+글꼴은 DLL 안에 들어 있어 PC에 설치된 글꼴이 없어도 렌더링됩니다. 모두 SIL Open Font License 1.1이라 상용 배포에 쓸 수 있습니다. ([fonts/README.md](fonts/README.md))
+
+| 문서 글꼴 이름 | 내장 글꼴 |
+| --- | --- |
+| 바탕, 명조, 궁서, Times 등 (기본값) | 나눔명조 일반/굵게 |
+| 돋움, 굴림, 고딕, 맑은 고딕, Arial 등 | 나눔고딕 일반/굵게 |
+| 위 글꼴에 없는 한자·기호 | Noto Serif KR 부분집합 |
+
+`HwpDocument.SetFontDirectory(@"C:\Windows\Fonts")`(C API `hwpimg_set_font_dir`)로 글꼴 폴더를 지정하면 문서에 적힌 이름과 같은 글꼴(.ttf/.ttc)을 먼저 씁니다. 굵게·기울임 글꼴이 없으면 윤곽을 두껍게 하거나 기울여 흉내 냅니다. 내장 글꼴은 압축해 약 6.4MB가 DLL에 더해지며, `-DHWPIMG_EMBED_FONTS=OFF`로 빼고 빌드할 수 있습니다.
+
+## 테스트 프로그램 (Windows)
+
+`build.cmd`를 실행하면 WinForms 테스트 프로그램도 함께 빌드됩니다.
+
+```bat
+dotnet\HwpImage.TestApp\bin\Release\net48\HwpImage.TestApp.exe [파일.hwp]
+```
+
+- **문서 미리보기**: .hwp/.hwpx를 열거나 창에 끌어다 놓고, 쪽을 넘기며 봅니다. 툴바에서 고른 형식(PNG/JPEG/TIFF/PDF), DPI, JPEG 품질, TIFF 압축으로 지금 쪽을 저장하거나, **전체 저장...**으로 모든 쪽을 저장합니다(PNG·JPEG는 폴더에 쪽마다, TIFF·PDF는 한 파일).
+- **추출 텍스트**: 문서 전체 텍스트
+- **글꼴·출력 시험**: 입력한 글을 글꼴 이름·크기·굵게·기울임으로 그려 보고 네 가지 형식으로 저장합니다. 문서 글꼴 이름이 어떤 내장 글꼴로 바뀌는지 확인할 수 있습니다.
+- **글꼴 폴더...**: `C:\Windows\Fonts` 같은 폴더를 지정하면 같은 이름의 실제 글꼴을 먼저 씁니다.
+
+## C# 사용 예
+
+```csharp
+using HwpImage;
+
+using (var doc = HwpDocument.Open(@"C:\in\sample.hwp"))
+{
+    string text = doc.ExtractText();
+    int pages = doc.PageCount;
+
+    // 한 쪽(0부터 셈)을 파일로, 또는 메모리로
+    doc.SavePage(0, @"C:\out\p1.png", new RenderOptions { Format = ImageFormat.Png, Dpi = 150 });
+    byte[] jpeg = doc.RenderPage(1, new RenderOptions { Format = ImageFormat.Jpeg, JpegQuality = 90 });
+
+    // 모든 쪽: C:\out\sample_p1.png, sample_p2.png ...
+    string[] files = doc.SavePages(@"C:\out", "sample", new RenderOptions { Format = ImageFormat.Png });
+
+    // 여러 쪽 TIFF, PDF 한 파일
+    doc.SaveAll(@"C:\out\all.tif", new RenderOptions { Format = ImageFormat.Tiff });
+    doc.SaveAll(@"C:\out\doc.pdf", new RenderOptions { Format = ImageFormat.Pdf });
+}
+```
+
+암호가 걸린 문서는 `HwpDocument.Open(path)`가 `HwpImageException`(`ErrorCode.Encrypted`)을 던지므로, 호출하는 쪽에서 암호를 받아 `HwpDocument.Open(path, password)`로 엽니다. 암호가 틀리면 `ErrorCode.WrongPassword`입니다(C API `hwpimg_open_file_with_password`, `hwpimg_open_memory_with_password`). 테스트 프로그램은 이때 암호 입력 창을 띄웁니다.
+
+```csharp
+HwpDocument doc;
+try { doc = HwpDocument.Open(path); }
+catch (HwpImageException e) when (e.Code == ErrorCode.Encrypted) { doc = HwpDocument.Open(path, AskUser()); }
+```
+
+`HwpDocument`는 여러 스레드에서 함께 써도 됩니다(문서마다 잠금). 잘못된 쪽 번호는 `HwpImageException`(`ErrorCode.PageOutOfRange`)으로 알려 줍니다.
+
+배포 시 `HwpImage.Net.dll` 옆에 `x64\hwpimg.dll`, `x86\hwpimg.dll`을 두면 래퍼가 프로세스 비트에 맞는 DLL을 로드합니다.
+
+## 지원 범위와 한계
+
+| 구분 | 지원 |
+| --- | --- |
+| 글자 | 글꼴·크기·장평·자간, 굵게·기울임, 밑줄·취소선, 글자 색, 형광펜, 위·아래 첨자 |
+| 문단 | 왼쪽·오른쪽·가운데·양쪽·배분 정렬, 들여쓰기·내어쓰기, 줄 간격, 탭(점 끌기 포함), 문단 띠, 문단 테두리·배경 |
+| 쪽 | 용지·여백·가로 방향, 구역, 쪽·단 나누기, 다단, 머리말·꼬리말(양쪽/홀수/짝수), 쪽 테두리·배경, 감추기, 새 번호, 쪽 번호 위치·모양, 총 쪽수 |
+| 표 | 셀 합치기, 테두리 선 종류, 대각선, 셀 배경(단색·그러데이션·그림), 쪽을 넘는 표 나누기(제목 줄 반복, 쪽보다 큰 셀 나누기), 셀 안 세로 정렬, 캡션(위·아래·왼쪽·오른쪽) |
+| 개체 | 그림(PNG·JPEG·GIF·BMP·TIFF·PCX, 자르기, 테두리), WMF·EMF 벡터 그림, 차트·OLE 개체(문서에 저장된 미리보기 그림), 글자처럼 취급·자리 차지·글 앞/뒤 배치, 셀 안에서 겹치지 않게 쌓기, 캡션 |
+| 수식 | 한컴 수식 스크립트: 분수, 근호, 위·아래 첨자, 합·적분·극한, 괄호 늘이기, 행렬·cases, 그리스 문자와 기호, 글자 꾸밈 |
+| 도형 | 선, 사각형(둥근 모서리), 타원, 호, 다각형, 곡선, 묶음 개체, 글상자(여백·세로 정렬), 선 종류·굵기, 화살표 등 선 끝 모양, 그림자(평행·기울임·작게·크게), 단색·그러데이션·그림 채우기, 투명도, 회전·대칭 |
+| 문서 종류 | HWP 5.0, HWPX, HWP 3.x(암호 문서 포함), 배포용 문서(읽기 전용, 암호 없이 열림), 암호 문서(호출하는 쪽이 준 암호로 열림: HWP 5.0은 한글 2007 이후 저장 방식, HWPX는 AES-256) |
+| 주석 | 각주(번호, 구분선, 표 안의 각주), 미주(문서 끝·구역 끝에 모아 다단으로 흘림, 구분선 모양과 간격, 번호 앞뒤 문자) |
+
+아직 그리지 않는 것: 미리보기 그림이 없는 옛 한글 차트(HWPChart), WMF/EMF의 무늬 채우기(평균 색으로 칠함)와 EMF+ 전용 기록, 글맵시, 원근 그림자(평행 그림자로 대신 그림), 덧말·글자 겹치기. 한글 2007 이전 방식으로 암호를 건 HWP 5.0 문서는 `ErrorCode.Unsupported`로 거부합니다. 한컴에 없는 글꼴은 내장 글꼴로 바꿔 그리므로, 글자 폭이 달라 줄이 조금 다르게 보일 수 있습니다(줄 나눔 자체는 문서에 저장된 위치를 따릅니다).
+
+## 알려진 제한
+
+한컴 PDF 618쌍 중 쪽 수가 다른 35쌍은 다음과 같습니다.
+
+| 원인 | 문서 (쌍 수) | 설명 |
+| --- | --- | --- |
+| 비교 대상이 맞지 않음 | memo_field_hwp5 (1), issue5797 (1) | memo_field_hwp5의 한컴 PDF는 한 장에 2쪽씩 모아 찍은 판입니다(우리 40쪽 = 한컴 20장). issue5797은 구조가 깨진 HWPX로 한컴이 첫 쪽을 비우고 도형을 크게 그립니다. |
+| 한컴 PDF끼리 쪽 수가 다름 | 3-11월 구분선없음구분선위20미주사이20구분선아래20 (2) | 같은 문서의 한컴 PDF 세 개가 22·23·23쪽으로 서로 다릅니다. 우리는 22쪽입니다. |
+| 줄 높이 차이가 쌓이는 긴 문서 | 2025 행정업무운영 편람 (5), 80168 (3), hwpspec, kps-ai, 10857, 78494 (2), 항공교통관제사 CBTA, hwp-3.0-HWPML, 온새미로 (2), 정책연구용역 (2), text_footnote_tail | 수식·표 셀·글상자 안 줄 높이가 한컴과 조금씩 달라 수십 쪽 뒤에 한두 쪽 밀립니다(편람은 셀 안 내용이 많아 17~18쪽). 80168은 앞 76쪽까지 쪽마다 같은 내용입니다. |
+| 쪽보다 큰 셀, 셀 안 큰 개체 | issue2063 (2), pr-1674 (3), rowbreak-problem-pages (3), issue1949, tac_object_host_line_height | 쪽보다 큰 셀을 자르는 위치가 한컴과 조금 다릅니다. |
+| 다음 쪽으로 이어지는 표 뒤의 글 | 70833 | 한컴은 다음 쪽으로 이어지는 표 바로 뒤의 글을 다음 쪽으로 넘기는데, 이 규칙을 아직 따르지 못해 한 쪽 적습니다. |
+
+문서별 목록은 시험용 샘플을 저장소에 넣지 않으므로 따로 관리합니다.
+
+## 폴더 구조
+
+```
+engine/src/hwpimg/   엔진 (Java 패키지 hwpimg.* 와 1:1)
+  io/                ByteReader, Inflate, Deflate, Checksum, CfbReader, ZipReader, FileUtil
+  xml/               XmlParser
+  model/             문서 모델 (HWP·HWPX 공통)
+  hwp/               HWP 5.0 파서
+  hwpx/              HWPX 파서
+  raster/            Bitmap (ARGB, Java int[]), Path, Rasterizer, Canvas
+  font/              TrueTypeFont, FontManager, GlyphCache, TextPainter, 내장 글꼴
+  codec/             PngEncoder, JpegEncoder, TiffWriter, PdfWriter
+  layout/            Paginator: 줄·표·개체를 쪽과 단에 배치
+  render/            PageRenderer, ParagraphRenderer, TableRenderer, ObjectRenderer, ShapeRenderer, Device
+  api/               DocumentLoader, DocumentRenderer, TextExtractor, ImageExporter
+native/              C API (hwpimg.dll)
+dotnet/              HwpImage.Net (C# 래퍼), HwpImage.Sample (콘솔), HwpImage.TestApp (WinForms 테스트 프로그램)
+tools/hwpdump/       디버깅용 덤프 도구 (--layout: 줄·개체·도형 정보)
+tools/hwprender/     쪽을 PNG로 그리는 도구 (hwprender 파일 접두어 [dpi] [첫쪽] [끝쪽] [--list])
+tools/fontembed/     빌드 중 fonts/*.ttf를 C++ 소스로 바꾸는 도구
+fonts/               내장 글꼴과 라이선스
+tests/               엔진 테스트 (외부 테스트 프레임워크 없음)
+samples/             테스트 문서
+```

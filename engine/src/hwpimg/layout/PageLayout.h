@@ -1,0 +1,79 @@
+// Java mapping: hwpimg.layout.PageLayout (Line, Block, Note -> nested classes)
+//
+// What goes on one page: body lines (stored line segments with their page
+// position), floating objects (with a row range for split tables),
+// footnotes, header/footer and page-number settings. HWPUNIT throughout.
+#pragma once
+
+#include "hwpimg/model/Document.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace hwpimg {
+namespace layout {
+
+class PageLayout {
+public:
+    class Line {
+    public:
+        const model::Paragraph* para = nullptr;
+        int32_t seg = 0;
+        double x = 0;       // left edge of the column
+        double y = 0;       // top of the line
+        double width = 0;   // column width
+        int32_t noteNumber = 0;  // endnote lines: the note's number (0 for body text)
+    };
+
+    /// A straight rule, such as the endnote separator.
+    class Rule {
+    public:
+        double x = 0;
+        double y = 0;
+        double length = 0;
+        int32_t lineType = 1;   // border line type
+        int32_t lineWidth = 0;  // border width index
+        int32_t color = 0;      // COLORREF
+    };
+
+    class Block {
+    public:
+        const model::Control* control = nullptr;
+        double x = 0;       // top-left of the object box
+        double y = 0;
+        // Tables: the vertical part drawn on this page, in table coordinates
+        // (sliceBottom < 0 = the whole table).
+        double sliceTop = 0;
+        double sliceBottom = -1;
+        // Title rows (0 to headerHeight) drawn above a continued slice.
+        double headerHeight = 0;
+        int32_t layer = 0;    // 2 behind text, 0 with text, 3 in front of text
+        int32_t zOrder = 0;
+    };
+
+    class Note {
+    public:
+        const model::Control* control = nullptr;
+        int32_t number = 1;
+    };
+
+    int32_t sectionIndex = 0;
+    int32_t pageNumber = 1;      // number shown on the page
+    int32_t hideFlags = 0;       // PageHide flags: 1 header, 2 footer, 32 page number
+    model::PageDef pageDef;
+    double bodyX = 0;
+    double bodyY = 0;
+    double bodyWidth = 0;
+    double bodyHeight = 0;
+
+    std::vector<Line> lines;
+    std::vector<Block> blocks;
+    std::vector<Note> notes;
+    std::vector<Rule> rules;
+    const model::Control* header = nullptr;
+    const model::Control* footer = nullptr;
+    const model::GenericControl* pageNumberPos = nullptr;
+};
+
+} // namespace layout
+} // namespace hwpimg

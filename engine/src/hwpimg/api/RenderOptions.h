@@ -1,0 +1,23 @@
+// Java mapping: hwpimg.api.RenderOptions, hwpimg.api.ImageFormat
+#pragma once
+
+#include <cstdint>
+
+namespace hwpimg {
+namespace api {
+
+enum class ImageFormat : int32_t { Png = 0, Jpeg = 1, Tiff = 2, Pdf = 3 };
+
+struct RenderOptions {
+    ImageFormat format = ImageFormat::Png;
+    int32_t dpi = 96;
+    int32_t jpegQuality = 90;
+    int32_t tiffCompression = 1;   // 0 none, 1 LZW, 2 PackBits
+    int32_t background = -1;       // ARGB, default opaque white
+
+    /// Throws HwpException(InvalidArgument) when a value is out of range.
+    void validate() const;
+};
+
+} // namespace api
+} // namespace hwpimg

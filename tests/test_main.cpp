@@ -1,0 +1,774 @@
+// Minimal self-contained test runner (no third-party test framework).
+//   hwpimg_tests <samples-dir>
+#include "hwpimg/HwpException.h"
+#include "hwpimg/api/DocumentLoader.h"
+#include "hwpimg/api/DocumentRenderer.h"
+#include "hwpimg/render/LineLayout.h"
+#include "hwpimg/render/ParagraphRenderer.h"
+#include "hwpimg/layout/Paginator.h"
+#include "hwpimg/render/RenderContext.h"
+#include "hwpimg/render/TableRenderer.h"
+#include "hwpimg/render/ShapeRenderer.h"
+#include "hwpimg/equation/EqLayout.h"
+#include "hwpimg/equation/EqParser.h"
+#include "hwpimg/model/ShapeMath.h"
+#include "hwpimg/metafile/EmfPlayer.h"
+#include "hwpimg/metafile/WmfPlayer.h"
+#include "hwpimg/io/Cp949.h"
+#include "hwpimg/crypto/Aes.h"
+#include "hwpimg/crypto/Des.h"
+#include "hwpimg/hwp3/Hwp3Parser.h"
+#include "hwpimg/hwp3/Johab.h"
+#include "hwpimg/crypto/HwpCrypto.h"
+#include "hwpimg/crypto/OdfCrypto.h"
+#include "hwpimg/crypto/Sha.h"
+#include "hwpimg/api/TextExtractor.h"
+#include "hwpimg/font/HancomMetrics.h"
+#include "hwpimg/render/LineBreaker.h"
+#include "hwpimg/api/ImageExporter.h"
+#include "hwpimg/api/TextSampleRenderer.h"
+#include "hwpimg/codec/ImageDecoder.h"
+#include "hwpimg/codec/JpegEncoder.h"
+#include "hwpimg/codec/PngEncoder.h"
+#include "hwpimg/codec/TiffWriter.h"
+#include "hwpimg/io/Deflate.h"
+#include "hwpimg/io/FileUtil.h"
+#include "hwpimg/io/Inflate.h"
+#include "hwpimg/font/FontManager.h"
+#include "hwpimg/font/TextPainter.h"
+#include "hwpimg/raster/Canvas.h"
+#include "hwpimg/raster/Rasterizer.h"
+#include "hwpimg/xml/XmlElement.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+using namespace hwpimg;
+
+namespace {
+int g_failed = 0;
+int g_passed = 0;
+
+void check(bool cond, const char* what) {
+    if (cond) {
+        g_passed++;
+    } else {
+        g_failed++;
+        std::fprintf(stderr, "FAIL: %s\n", what);
+    }
+}
+
+std::vector<uint8_t> bytes(std::initializer_list<int> v) {
+    std::vector<uint8_t> out;
+    for (int b : v) out.push_back(static_cast<uint8_t>(b));
+    return out;
+}
+
+void testInflate() {
+    // zlib.compress(b"hello hello hello hello", 9)[2:-4] (fixed Huffman with a back-reference)
+    std::vector<uint8_t> fixed = bytes({0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x27, 0x01});
+    std::vector<uint8_t> out = io::Inflate::inflateRaw(fixed);
+    check(std::string(out.begin(), out.end()) == "hello hello hello hello", "inflate fixed huffman");
+
+    // Stored block: BFINAL=1, BTYPE=00, LEN=3, NLEN=~3, "abc"
+    std::vector<uint8_t> stored = bytes({0x01, 0x03, 0x00, 0xfc, 0xff, 'a', 'b', 'c'});
+    out = io::Inflate::inflateRaw(stored);
+    check(std::string(out.begin(), out.end()) == "abc", "inflate stored block");
+
+    bool threw = false;
+    try {
+        io::Inflate::inflateRaw(bytes({0x07}));
+    } catch (const HwpException&) {
+        threw = true;
+    }
+    check(threw, "inflate rejects invalid block type");
+}
+
+void testXml() {
+    std::string s = "<?xml version=\"1.0\"?><a:root x=\"1&amp;2\"><a:t>A&lt;B<b/>&#xAC00;</a:t><![CDATA[<raw>]]></a:root>";
+    std::shared_ptr<xml::XmlElement> root = xml::XmlParser::parse(std::vector<uint8_t>(s.begin(), s.end()));
+    check(root->is("root"), "xml root local name");
+    check(root->attr("x") == "1&2", "xml attribute entity");
+    const xml::XmlElement* t = root->child("t");
+    check(t != nullptr && t->allText() == "A<B\xEA\xB0\x80", "xml text, entities and numeric reference");
+    check(root->allText().find("<raw>") != std::string::npos, "xml CDATA");
+}
+
+void testUtf() {
+    std::string utf8 = "\xED\x95\x9C\xEA\xB8\x80 A \xF0\x9F\x98\x80";
+    std::u16string u16 = io::FileUtil::utf8ToUtf16(utf8);
+    check(u16.size() == 7, "utf8 -> utf16 length with surrogate pair");
+    check(io::FileUtil::utf16ToUtf8(u16) == utf8, "utf16 -> utf8 round trip");
+}
+
+void testDeflateRoundTrip() {
+    std::vector<std::vector<uint8_t>> inputs;
+    inputs.push_back(std::vector<uint8_t>());
+    inputs.push_back(bytes({'a'}));
+    std::vector<uint8_t> text;
+    for (int i = 0; i < 200000; i++) text.push_back(static_cast<uint8_t>("HWP document text "[i % 18]));
+    inputs.push_back(text);
+    std::vector<uint8_t> noise;
+    uint32_t seed = 12345;
+    for (int i = 0; i < 150000; i++) {
+        seed = seed * 1103515245u + 12345u;
+        noise.push_back(static_cast<uint8_t>(seed >> 16));
+    }
+    inputs.push_back(noise);
+    std::vector<uint8_t> mixed(noise.begin(), noise.begin() + 70000);
+    mixed.insert(mixed.end(), text.begin(), text.begin() + 90000);
+    inputs.push_back(mixed);
+    for (int level : {1, 6, 9}) {
+        for (const auto& in : inputs) {
+            std::vector<uint8_t> z = io::Deflate::deflateRaw(in, level);
+            check(io::Inflate::inflateRaw(z) == in, "deflate -> inflate round trip");
+        }
+    }
+    std::vector<uint8_t> zl = io::Deflate::deflateZlib(text, 6);
+    check(io::Inflate::inflateZlib(zl) == text, "zlib round trip");
+    check(zl.size() < text.size() / 50, "deflate compresses repetitive text");
+}
+
+void testEncoders() {
+    raster::Bitmap bmp(37, 23, static_cast<int32_t>(0xFF336699u));
+    bmp.set(5, 5, static_cast<int32_t>(0x80FF0000u));
+    api::RenderOptions o;
+    o.format = api::ImageFormat::Png;
+    std::vector<uint8_t> png = api::ImageExporter::encode(bmp, o);
+    check(png.size() > 8 && png[0] == 0x89 && png[1] == 'P' && png[25] == 6, "PNG signature, RGBA colour type");
+    o.format = api::ImageFormat::Jpeg;
+    std::vector<uint8_t> jpg = api::ImageExporter::encode(bmp, o);
+    check(jpg.size() > 4 && jpg[0] == 0xFF && jpg[1] == 0xD8 && jpg[jpg.size() - 2] == 0xFF && jpg[jpg.size() - 1] == 0xD9,
+          "JPEG SOI/EOI markers");
+    o.format = api::ImageFormat::Tiff;
+    std::vector<uint8_t> tif = api::ImageExporter::encode(bmp, o);
+    check(tif.size() > 8 && tif[0] == 'I' && tif[1] == 'I' && tif[2] == 42, "TIFF header");
+    o.format = api::ImageFormat::Pdf;
+    std::vector<uint8_t> pdf = api::ImageExporter::encode(bmp, o);
+    std::string pdfText(pdf.begin(), pdf.end());
+    check(pdfText.compare(0, 8, "%PDF-1.4") == 0 && pdfText.find("%%EOF") != std::string::npos, "PDF header and trailer");
+
+    // PackBits: a run and a literal stretch, decoded by hand.
+    std::vector<uint8_t> row = bytes({7, 7, 7, 7, 1, 2, 3});
+    std::vector<uint8_t> pb = codec::TiffWriter::packBits(row, 7);
+    check(pb == bytes({0xFD, 7, 2, 1, 2, 3}), "PackBits encoding");
+
+    bool threw = false;
+    try {
+        o.dpi = 0;
+        api::ImageExporter::encode(bmp, o);
+    } catch (const HwpException& e) {
+        threw = e.code() == ErrorCode::InvalidArgument;
+    }
+    check(threw, "invalid dpi rejected");
+}
+
+void testSample(const std::string& dir, const char* file, const char* expect) {
+    std::string path = dir + "/" + file;
+    std::string what = std::string("parse ") + file;
+    try {
+        std::unique_ptr<model::Document> doc = api::DocumentLoader::loadFile(path);
+        std::string text = io::FileUtil::utf16ToUtf8(api::TextExtractor::extract(*doc));
+        check(!doc->sections.empty(), what.c_str());
+        std::string what2 = what + " contains expected text";
+        check(text.find(expect) != std::string::npos, what2.c_str());
+    } catch (const HwpException& e) {
+        std::fprintf(stderr, "  %s: %s\n", file, e.what());
+        check(false, what.c_str());
+    }
+}
+
+} // namespace
+
+void testRasterizer() {
+    // Half-pixel offset square: interior fully covered, edges half, corners a quarter.
+    raster::Path p;
+    p.addRect(1.5, 1.5, 4, 4);
+    raster::AlphaMask m = raster::Rasterizer::fill(p, raster::Rasterizer::NONZERO, 0, 0, 10, 10);
+    check(m.x() == 1 && m.y() == 1 && m.width() == 5 && m.height() == 5, "rasterizer mask bounds");
+    check(m.get(2, 2) == 255, "rasterizer interior coverage");
+    check(std::abs(m.get(0, 2) - 128) <= 1, "rasterizer edge coverage");
+    check(std::abs(m.get(0, 0) - 64) <= 1, "rasterizer corner coverage");
+    int64_t total = 0;
+    for (int32_t y = 0; y < m.height(); y++)
+        for (int32_t x = 0; x < m.width(); x++) total += m.get(x, y);
+    check(std::abs(total - 16 * 255) <= 8, "rasterizer total area");
+
+    // Two overlapping squares, same direction: nonzero fills the overlap, even-odd leaves a hole.
+    raster::Path two;
+    two.addRect(0, 0, 4, 4);
+    two.addRect(2, 0, 4, 4);
+    raster::AlphaMask nz = raster::Rasterizer::fill(two, raster::Rasterizer::NONZERO, 0, 0, 10, 10);
+    raster::AlphaMask eo = raster::Rasterizer::fill(two, raster::Rasterizer::EVEN_ODD, 0, 0, 10, 10);
+    check(nz.get(3, 1) == 255 && eo.get(3, 1) == 0 && eo.get(1, 1) == 255, "nonzero and even-odd fill rules");
+
+    // Clipping: a shape larger than the clip still fills the clip correctly.
+    raster::Path big;
+    big.addRect(-100, -100, 300, 300);
+    raster::AlphaMask c = raster::Rasterizer::fill(big, raster::Rasterizer::NONZERO, 0, 0, 8, 8);
+    check(c.width() == 8 && c.get(0, 0) == 255 && c.get(7, 7) == 255, "rasterizer clip");
+
+    // Curves: a circle of radius 20 covers about pi*r^2.
+    raster::Path circle;
+    double k = 0.5522847498 * 20;
+    circle.moveTo(50, 30);
+    circle.cubicTo(50 + k, 30, 70, 50 - k, 70, 50);
+    circle.cubicTo(70, 50 + k, 50 + k, 70, 50, 70);
+    circle.cubicTo(50 - k, 70, 30, 50 + k, 30, 50);
+    circle.cubicTo(30, 50 - k, 50 - k, 30, 50, 30);
+    circle.close();
+    raster::AlphaMask cm = raster::Rasterizer::fill(circle, raster::Rasterizer::NONZERO, 0, 0, 100, 100);
+    double area = 0;
+    for (int32_t y = 0; y < cm.height(); y++)
+        for (int32_t x = 0; x < cm.width(); x++) area += cm.get(x, y) / 255.0;
+    check(std::abs(area - 3.14159265 * 400) < 10, "rasterizer circle area (within flattening tolerance)");
+}
+
+void testCanvas() {
+    raster::Bitmap b(4, 4, -1);
+    raster::Canvas c(b);
+    c.blendPixel(0, 0, raster::Bitmap::argb(255, 0, 0, 0), 128);
+    int32_t g = b.get(0, 0) & 0xFF;
+    check(g >= 126 && g <= 128 && ((b.get(0, 0) >> 24) & 0xFF) == 255, "canvas 50% black over white");
+    c.fillRect(1, 1, 2, 2, raster::Bitmap::argb(255, 255, 0, 0));
+    check(b.get(1, 1) == raster::Bitmap::argb(255, 255, 0, 0) && b.get(3, 3) == -1, "canvas fillRect");
+    raster::Bitmap t(1, 1, 0);
+    raster::Canvas ct(t);
+    ct.blendPixel(0, 0, raster::Bitmap::argb(128, 0, 0, 255), 255);
+    check(((t.get(0, 0) >> 24) & 0xFF) == 128 && (t.get(0, 0) & 0xFF) == 255, "canvas over transparent");
+}
+
+void testFonts() {
+    check(font::FontManager::classify(u"함초롬돋움") == font::FontManager::CLASS_SANS, "classify 돋움 as sans");
+    check(font::FontManager::classify(u"함초롬바탕") == font::FontManager::CLASS_SERIF, "classify 바탕 as serif");
+    check(font::FontManager::classify(u"Malgun Gothic") == font::FontManager::CLASS_SANS, "classify Malgun Gothic");
+    check(font::FontManager::classify(u"Times New Roman") == font::FontManager::CLASS_SERIF, "classify Times");
+    check(font::TrueTypeFont::faceCount(bytes({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})) == 0, "faceCount rejects non-font");
+
+    font::FontManager fonts;
+    std::shared_ptr<font::FontSet> serif;
+    try {
+        serif = fonts.resolve(u"함초롬바탕", false, false);
+    } catch (const HwpException& e) {
+        check(false, e.what());
+        return;
+    }
+    check(serif->faces().size() == 4, "embedded serif set has primary and fallbacks");
+    const font::TrueTypeFont& f = serif->primary().font();
+    bool named = false;
+    for (const std::u16string& n : f.familyNames()) {
+        if (n == u"나눔명조" || n == u"NanumMyeongjo") named = true;
+    }
+    check(named, "serif face is Nanum Myeongjo");
+    int32_t glyph = 0;
+    check(serif->find(0xAC00, glyph) == 0 && glyph != 0, "Hangul from primary font");
+    check(serif->find(0x6F22, glyph) == 3 && glyph != 0, "Hanja from fallback font");
+    raster::Path outline;
+    f.appendOutline(f.glyphIndex(0xAC00), outline);
+    check(!outline.isEmpty(), "glyph outline read");
+    raster::Path composite;  // Nanum builds many glyphs from components
+    f.appendOutline(f.glyphIndex(0xD55C), composite);
+    check(!composite.isEmpty(), "composite glyph outline read");
+
+    std::shared_ptr<font::FontSet> bold = fonts.resolve(u"돋움", true, false);
+    check(bold->primary().font().isBold() && !bold->primary().syntheticBold(), "real bold sans");
+    int32_t hanjaFace = bold->find(0x6F22, glyph);
+    check(bold->faces()[hanjaFace].syntheticBold(), "synthetic bold for regular-only fallback");
+
+    double w = font::TextPainter::measure(*serif, u"가나", 20, 1.0, 0);
+    double w2 = font::TextPainter::measure(*serif, u"가나", 20, 0.5, 0);
+    check(w > 30 && w < 45 && std::abs(w2 - w / 2) < 0.01, "measure with horizontal scale");
+
+    raster::Bitmap page(200, 60, -1);
+    raster::Canvas canvas(page);
+    font::TextPainter::drawText(canvas, fonts.glyphCache(), *serif, u"한글 漢字", 10, 40, 24, 1.0, 0,
+                                raster::Bitmap::argb(255, 0, 0, 0));
+    int32_t dark = 0;
+    for (int32_t p : page.pixels()) {
+        if ((p & 0xFF) < 128) dark++;
+    }
+    check(dark > 200 && dark < 4000, "text drawn on canvas");
+
+    api::RenderOptions o;
+    o.dpi = 144;
+    raster::Bitmap sample = api::TextSampleRenderer::render(fonts, u"가나다\nabc", u"돋움", 10, true, false, o);
+    check(sample.height() > 40 && sample.width() > 40, "text sample image sized for two lines at 144 dpi");
+    bool threw = false;
+    try {
+        api::TextSampleRenderer::render(fonts, u"x", u"", 0, false, false, o);
+    } catch (const HwpException&) {
+        threw = true;
+    }
+    check(threw, "text sample rejects size 0");
+}
+
+raster::Bitmap gradient(int32_t w, int32_t h, bool alpha) {
+    raster::Bitmap b(w, h, 0);
+    for (int32_t y = 0; y < h; y++)
+        for (int32_t x = 0; x < w; x++)
+            b.set(x, y, raster::Bitmap::argb(alpha ? (x * 255 / (w - 1)) : 255, x * 255 / (w - 1), y * 255 / (h - 1), (x * y) & 0xFF));
+    return b;
+}
+
+void testDecoders() {
+    raster::Bitmap src = gradient(61, 47, true);
+    std::unique_ptr<raster::Bitmap> png = codec::ImageDecoder::decode(codec::PngEncoder::encode(src, 96));
+    check(png->width() == 61 && png->pixels() == src.pixels(), "PNG encode -> decode is lossless");
+
+    raster::Bitmap opaque = gradient(61, 47, false);
+    for (int32_t c = 0; c < 3; c++) {
+        codec::TiffWriter w(c, 96);
+        w.addPage(opaque);
+        std::unique_ptr<raster::Bitmap> t = codec::ImageDecoder::decode(w.finish());
+        check(t->pixels() == opaque.pixels(), c == 0 ? "TIFF none round trip" : c == 1 ? "TIFF LZW round trip" : "TIFF PackBits round trip");
+    }
+
+    std::unique_ptr<raster::Bitmap> jpg = codec::ImageDecoder::decode(codec::JpegEncoder::encode(opaque, 95, 96));
+    double se = 0;
+    for (size_t i = 0; i < opaque.pixels().size(); i++) {
+        int32_t a = opaque.pixels()[i], b = jpg->pixels()[i];
+        for (int32_t sh = 0; sh < 24; sh += 8) {
+            double d = ((a >> sh) & 0xFF) - ((b >> sh) & 0xFF);
+            se += d * d;
+        }
+    }
+    double mse = se / (opaque.pixels().size() * 3.0);
+    double psnr = 10 * std::log10(255.0 * 255.0 / (mse > 0 ? mse : 1e-9));
+    check(jpg->width() == 61 && psnr > 35, "JPEG encode -> decode PSNR above 35 dB");
+
+    bool threw = false;
+    try {
+        codec::ImageDecoder::decode(bytes({1, 2, 3, 4, 5, 6, 7, 8, 9}));
+    } catch (const HwpException& e) {
+        threw = e.code() == ErrorCode::UnsupportedFormat;
+    }
+    check(threw, "unknown image format rejected");
+}
+
+namespace {
+/// Share of pixels that are not white.
+double inkRatio(const raster::Bitmap& bmp) {
+    int64_t ink = 0;
+    for (int32_t p : bmp.pixels()) {
+        if ((p & 0xFFFFFF) != 0xFFFFFF) ink++;
+    }
+    return static_cast<double>(ink) / static_cast<double>(bmp.pixels().size());
+}
+} // namespace
+
+void testTableGeometry() {
+    // 2 x 2 table where row 0 is one merged cell: column boundaries come from row 1.
+    model::TableControl t;
+    t.rows = 2;
+    t.cols = 2;
+    model::TableCell a;
+    a.col = 0; a.row = 0; a.colSpan = 2; a.width = 3000; a.height = 500;
+    model::TableCell b;
+    b.col = 0; b.row = 1; b.width = 1000; b.height = 700;
+    model::TableCell c;
+    c.col = 1; c.row = 1; c.width = 2000; c.height = 700;
+    t.cells = {a, b, c};
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    check(g.colX.size() == 3 && g.colX[1] == 1000 && g.colX[2] == 3000, "table columns solved from cell widths");
+    check(g.rowY.size() == 3 && g.rowY[1] == 500 && g.rowY[2] == 1200, "table rows solved from cell heights");
+    check(render::RenderContext::formatNumber(14, 2) == u"XIV" && render::RenderContext::formatNumber(3, 5) == u"c",
+          "page number formats");
+}
+
+void testShapes() {
+    // Matrix composition: translate after scale.
+    double m[6] = {1, 0, 100, 0, 1, 50};
+    double sc[6] = {2, 0, 0, 0, 3, 0};
+    model::ShapeMath::compose(m, sc);
+    check(m[0] == 2 && m[4] == 3 && m[2] == 100 && m[5] == 50, "shape matrix compose");
+
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(100, 100, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);  // 72 dpi: 100 HWPUNIT per pixel
+
+    // Filled rectangle, 2000 x 1000 own units drawn into a 4000 x 4000 box at (1000, 1000).
+    model::ShapeGeometry rect;
+    rect.type = model::ShapeGeometry::RECT;
+    rect.originalWidth = 2000;
+    rect.originalHeight = 1000;
+    rect.fill.fillType = 1;
+    rect.fill.backgroundColor = 0x0000FF;  // COLORREF red
+    rect.lineType = 1;
+    rect.lineColor = 0;
+    double bm[6];
+    render::ShapeRenderer::boxMatrix(rect, 1000, 1000, 4000, 4000, bm);
+    render::ShapeRenderer::draw(ctx, dev, rect, bm);
+    int32_t inside = bmp.get(30, 30);
+    check(((inside >> 16) & 0xFF) > 200 && (inside & 0xFF) < 50, "rectangle filled with its colour");
+    check((bmp.get(10, 30) & 0xFF) < 60, "rectangle outline drawn on its left edge");
+    check(bmp.get(60, 60) == raster::Bitmap::argb(255, 255, 255, 255), "nothing drawn outside the box");
+
+    // Line with an arrowhead at its end: the head is wider than the line.
+    {
+        raster::Bitmap ab(100, 100, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device adev(ab, fonts.glyphCache(), 72);
+        model::ShapeGeometry line;
+        line.type = model::ShapeGeometry::LINE;
+        line.originalWidth = 8000;
+        line.originalHeight = 0;
+        line.points = {0, 0, 8000, 0};
+        line.lineType = 1;
+        line.lineColor = 0;
+        line.lineWidth = 28;
+        line.tailStyle = 1;
+        line.tailSize = 4;
+        double lm[6] = {1, 0, 1000, 0, 1, 5000};
+        render::ShapeRenderer::draw(ctx, adev, line, lm);
+        check((ab.get(82, 47) & 0xFF) < 128, "arrowhead drawn beside the line near its end");
+        check(ab.get(30, 47) == raster::Bitmap::argb(255, 255, 255, 255), "no head along the line");
+    }
+
+    // Parallel shadow to the lower right, 600 HWPUNIT (6 px here) beyond the body.
+    {
+        raster::Bitmap sb(100, 100, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device sdev(sb, fonts.glyphCache(), 72);
+        model::ShapeGeometry box = rect;
+        box.shadowType = 4;
+        box.shadowColor = 0x000000;
+        double sm[6];
+        render::ShapeRenderer::boxMatrix(box, 1000, 1000, 4000, 4000, sm);
+        render::ShapeRenderer::draw(ctx, sdev, box, sm);
+        check((sb.get(53, 53) & 0xFFFFFF) == 0, "shadow drawn beyond the body");
+        check((sb.get(5, 53) & 0xFFFFFF) == 0xFFFFFF, "no shadow on the other side");
+    }
+
+    // Group member: its matrix places it relative to the group origin.
+    model::ShapeGeometry ell;
+    ell.type = model::ShapeGeometry::ELLIPSE;
+    ell.inGroup = true;
+    ell.originalWidth = 1000;
+    ell.originalHeight = 1000;
+    ell.matrix[2] = 1000;  // 10 px right of the group origin
+    ell.fill.fillType = 1;
+    ell.fill.backgroundColor = 0xFF0000;  // blue
+    double gm[6];
+    render::ShapeRenderer::groupMatrix(ell, 6000, 6000, gm);
+    render::ShapeRenderer::draw(ctx, dev, ell, gm);
+    int32_t c = bmp.get(75, 65);
+    check((c & 0xFF) > 200 && ((c >> 16) & 0xFF) < 50, "group member drawn at its matrix position");
+    check(bmp.get(70, 60) == raster::Bitmap::argb(255, 255, 255, 255), "ellipse corner left empty");
+}
+
+void testEquations() {
+    using equation::EqNode;
+    using equation::EqParser;
+    auto f = EqParser::parse(u"{1} over {2}");
+    check(f->type == EqNode::FRACTION && f->children.size() == 2, "equation: over makes a fraction");
+    auto r = EqParser::parse(u"sqrt {3} of {5}");
+    check(r->type == EqNode::ROOT && r->children.size() == 2, "equation: sqrt n of x has an index");
+    auto sc = EqParser::parse(u"a_{n}^{2}");
+    check(sc->type == EqNode::SCRIPT && sc->children[1] && sc->children[2], "equation: sub and sup on one base");
+    auto fe = EqParser::parse(u"LEFT ( x RIGHT )");
+    check(fe->type == EqNode::FENCE && fe->left == u"(" && fe->right == u")", "equation: left/right fence");
+    auto ca = EqParser::parse(u"cases{a && b # c && d}");
+    check(ca->type == EqNode::MATRIX && ca->children.size() == 2 && ca->children[0]->children.size() == 2,
+          "equation: cases rows and columns");
+    auto gr = EqParser::parse(u"alpha + SIGMA + Sigma");
+    check(gr->type == EqNode::ROW && gr->children.size() == 5 && gr->children[2]->text == u"\u03A3" &&
+              gr->children[4]->text == u"\u03A3",
+          "equation: Greek letters by case");
+    // Malformed scripts must not crash or loop.
+    EqParser::parse(u"}}}{{ LEFT RIGHT over over ^ _ sqrt root of matrix{ # & } RIGHT (");
+    EqParser::parse(u"");
+
+    font::FontManager fonts;
+    auto roman = fonts.resolve(u"\uBC14\uD0D5", false, false);
+    auto italic = fonts.resolve(u"\uBC14\uD0D5", false, true);
+    auto bold = fonts.resolve(u"\uBC14\uD0D5", true, false);
+    equation::EqLayout layout(*roman, *italic, *bold);
+    equation::EqBox one = layout.layout(*EqParser::parse(u"x"), 1000, 0);
+    equation::EqBox frac = layout.layout(*f, 1000, 0);
+    check(std::abs(one.height() - 1020) < 1, "equation: text box height");
+    check(frac.height() > 2200 && frac.height() < 2500 && frac.ascent > 1400, "equation: fraction box like Hancom's");
+}
+
+void testRenderSample(const std::string& dir, const char* file, int32_t minPages) {
+    std::string what = std::string("render ") + file;
+    try {
+        std::shared_ptr<const model::Document> doc(api::DocumentLoader::loadFile(dir + "/" + file).release());
+        api::DocumentRenderer r(doc, std::make_shared<font::FontManager>());
+        int32_t pages = r.pageCount();
+        std::string w1 = what + ": page count";
+        check(pages >= minPages, w1.c_str());
+        api::RenderOptions o;
+        o.dpi = 48;
+        double ink = 0;
+        for (int32_t i = 0; i < pages; i++) {
+            raster::Bitmap bmp = r.renderPage(i, o);
+            ink = std::max(ink, inkRatio(bmp));
+            std::string w2 = what + ": A4 page size";
+            check(bmp.width() == 397 && bmp.height() == 561, w2.c_str());
+        }
+        std::string w3 = what + ": pages have content";
+        check(ink > 0.02, w3.c_str());
+        bool threw = false;
+        try {
+            r.renderPage(pages, o);
+        } catch (const HwpException& e) {
+            threw = e.code() == ErrorCode::PageOutOfRange;
+        }
+        std::string w4 = what + ": page index checked";
+        check(threw, w4.c_str());
+    } catch (const HwpException& e) {
+        std::fprintf(stderr, "  %s: %s\n", file, e.what());
+        check(false, what.c_str());
+    }
+}
+
+void put16(std::vector<uint8_t>& v, int x) {
+    v.push_back(static_cast<uint8_t>(x & 0xFF));
+    v.push_back(static_cast<uint8_t>((x >> 8) & 0xFF));
+}
+
+void put32(std::vector<uint8_t>& v, int64_t x) {
+    put16(v, static_cast<int>(x & 0xFFFF));
+    put16(v, static_cast<int>((x >> 16) & 0xFFFF));
+}
+
+void wmfRecord(std::vector<uint8_t>& v, int fn, std::initializer_list<int> params) {
+    put32(v, 3 + static_cast<int64_t>(params.size()));
+    put16(v, fn);
+    for (int p : params) put16(v, p);
+}
+
+void emfRecord(std::vector<uint8_t>& v, int64_t type, std::initializer_list<int64_t> params) {
+    put32(v, type);
+    put32(v, 8 + 4 * static_cast<int64_t>(params.size()));
+    for (int64_t p : params) put32(v, p);
+}
+
+void testMetafiles() {
+    check(io::Cp949::decode(reinterpret_cast<const uint8_t*>("\xB0\xA1" "A"), 3) == u"\uAC00A", "cp949 decode");
+
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const int32_t white = raster::Bitmap::argb(255, 255, 255, 255);
+
+    // WMF: window 0..100, a red brush, a rectangle covering the left half.
+    std::vector<uint8_t> wmf;
+    put16(wmf, 1); put16(wmf, 9); put16(wmf, 0x300); put32(wmf, 0); put16(wmf, 2); put32(wmf, 0); put16(wmf, 0);
+    wmfRecord(wmf, 0x020B, {0, 0});
+    wmfRecord(wmf, 0x020C, {100, 100});
+    wmfRecord(wmf, 0x02FC, {0, 0x00FF, 0x0000, 0});  // solid brush, COLORREF red
+    wmfRecord(wmf, 0x012D, {0});
+    wmfRecord(wmf, 0x02FA, {5, 0, 0, 0, 0});        // null pen
+    wmfRecord(wmf, 0x012D, {1});
+    wmfRecord(wmf, 0x041B, {100, 50, 0, 0});        // bottom, right, top, left
+    wmfRecord(wmf, 0x0000, {});
+    check(metafile::WmfPlayer::isWmf(wmf), "wmf detected");
+    {
+        raster::Bitmap bmp(100, 100, white);
+        render::Device dev(bmp, fonts.glyphCache(), 72);
+        metafile::WmfPlayer::play(ctx, dev, wmf, 0, 0, 10000, 10000);
+        int32_t left = bmp.get(20, 50);
+        check(((left >> 16) & 0xFF) > 200 && (left & 0xFF) < 50, "wmf rectangle filled red");
+        check(bmp.get(80, 50) == white, "wmf right half untouched");
+    }
+
+    // EMF: frame 0..1000 (0.01 mm) on a 100 px / 10 mm device, a blue ellipse filling it.
+    std::vector<uint8_t> emf;
+    emfRecord(emf, 1, {0, 0, 99, 99, 0, 0, 1000, 1000, 0x464D4520, 0x10000, 0, 0, 0, 0, 0, 0, 100, 100, 10, 10});
+    emfRecord(emf, 39, {1, 0, 0xFF0000, 0});   // brush #1: COLORREF blue
+    emfRecord(emf, 37, {1});
+    emfRecord(emf, 37, {0x80000008LL});        // NULL_PEN
+    emfRecord(emf, 42, {0, 0, 100, 100});
+    emfRecord(emf, 14, {0, 16, 20});
+    check(metafile::EmfPlayer::isEmf(emf), "emf detected");
+    {
+        raster::Bitmap bmp(100, 100, white);
+        render::Device dev(bmp, fonts.glyphCache(), 72);
+        metafile::EmfPlayer::play(ctx, dev, emf, 0, 0, 10000, 10000);
+        int32_t centre = bmp.get(50, 50);
+        check((centre & 0xFF) > 200 && ((centre >> 16) & 0xFF) < 50, "emf ellipse filled blue");
+        check(bmp.get(2, 2) == white, "emf ellipse leaves the corner");
+    }
+}
+
+void testEndnotes() {
+    // One body line with an endnote mark; the note flows after the body below a separator.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    sec.endnoteShape.aboveLine = 1000;
+    sec.endnoteShape.belowLine = 500;
+    model::Paragraph body;
+    body.text = std::u16string(u"A") + model::FIELD_CHAR;
+    model::LineSeg seg;
+    seg.textStart = 0;
+    seg.vertPos = 0;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.lineSpacing = 600;
+    seg.segmentWidth = 10000;
+    body.lineSegs.push_back(seg);
+    auto note = std::make_shared<model::GenericControl>(model::ControlKind::Endnote, model::ctrlId('e', 'n', ' ', ' '));
+    model::Paragraph noteText;
+    noteText.text = u"note";
+    noteText.lineSegs.push_back(seg);
+    note->lists.push_back({noteText});
+    body.controls.push_back(note);
+    sec.paragraphs.push_back(body);
+
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 1 && pages[0].lines.size() == 2, "endnote line placed after the body");
+    if (pages.size() == 1 && pages[0].lines.size() == 2) {
+        const layout::PageLayout::Line& l = pages[0].lines[1];
+        check(l.noteNumber == 1, "endnote line carries its number");
+        check(std::fabs(l.y - pages[0].bodyY - (1000 + 1000 + 500)) < 1, "endnote below body, gap and separator");
+        check(pages[0].rules.size() == 1, "endnote separator rule");
+    }
+}
+
+void testSplitListPositions() {
+    // A cell list whose stored positions start again at 0 where the authoring program split it
+    // across pages runs on after the previous line.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<model::Paragraph> list(3);
+    int32_t vps[3] = {0, 1300, 0};
+    for (int i = 0; i < 3; i++) {
+        model::LineSeg seg;
+        seg.vertPos = vps[i];
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 300;
+        list[static_cast<size_t>(i)].text = u"x";
+        list[static_cast<size_t>(i)].lineSegs.push_back(seg);
+    }
+    std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx, list, 10000);
+    check(tops.size() == 3 && tops[2].size() == 1 && std::fabs(tops[2][0] - 2600) < 0.5, "split list positions run on");
+    check(std::fabs(render::ParagraphRenderer::listHeight(ctx, list, 10000) - 3600) < 0.5, "split list height");
+}
+
+std::vector<uint8_t> hexBytes(const char* hex) {
+    std::vector<uint8_t> out;
+    for (size_t i = 0; hex[i] != 0 && hex[i + 1] != 0; i += 2) {
+        out.push_back(static_cast<uint8_t>(std::stoi(std::string(hex + i, 2), nullptr, 16)));
+    }
+    return out;
+}
+
+void testLineMetrics() {
+    using hwpimg::font::HancomMetrics;
+    int32_t hcr = HancomMetrics::find(u"\ud568\ucd08\ub86c\ubc14\ud0d5", false);  // 함초롬바탕
+    check(hcr >= 0, "Hancom metrics know HCR Batang");
+    check(HancomMetrics::width(hcr, 0xAC00) == 970, "HCR Batang Hangul width");
+    check(HancomMetrics::width(hcr, ' ') == 500, "Hancom spaces are half an em");
+    check(HancomMetrics::find(u"times new roman", false) == HancomMetrics::find(u"Times New Roman", false),
+          "face lookup ignores case");
+    check(HancomMetrics::width(HancomMetrics::find(u"Times New Roman", false), 0xAC00) < 0,
+          "Latin font has no Hangul width");
+    check(HancomMetrics::find(u"Unknown Latin Face", false) < 0, "unknown Latin face");
+    using hwpimg::render::LineBreaker;
+    std::u16string t = u"\uac00\ub098 abc(\ub2e4)";  // 가나 abc(다)
+    check(LineBreaker::canBreakBefore(t, 3, 0, 0), "break after a space");
+    check(!LineBreaker::canBreakBefore(t, 1, 0, 0), "word unit keeps Hangul words");
+    check(LineBreaker::canBreakBefore(t, 1, 0, 1), "character unit splits Hangul");
+    check(!LineBreaker::canBreakBefore(t, 4, 0, 1), "Latin words stay whole");
+    check(!LineBreaker::canBreakBefore(t, 8, 0, 1), "no line starts with a closing bracket");
+    check(!LineBreaker::canBreakBefore(t, 7, 0, 1), "no line ends with an opening bracket");
+}
+
+void testCrypto() {
+    // FIPS-197 appendix C vectors.
+    std::vector<uint8_t> block = hexBytes("00112233445566778899aabbccddeeff");
+    crypto::Aes a128(hexBytes("000102030405060708090a0b0c0d0e0f"));
+    a128.encryptBlock(block.data());
+    check(block == hexBytes("69c4e0d86a7b0430d8cdb78070b4c55a"), "aes-128 encrypt");
+    a128.decryptBlock(block.data());
+    check(block == hexBytes("00112233445566778899aabbccddeeff"), "aes-128 decrypt");
+    crypto::Aes a256(hexBytes("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+    a256.encryptBlock(block.data());
+    check(block == hexBytes("8ea2b7ca516745bfeafc49904b496089"), "aes-256 encrypt");
+    a256.decryptBlock(block.data());
+    check(block == hexBytes("00112233445566778899aabbccddeeff"), "aes-256 decrypt");
+
+    std::vector<uint8_t> abc = {'a', 'b', 'c'};
+    check(crypto::Sha::sha1(abc) == hexBytes("a9993e364706816aba3e25717850c26c9cd0d89d"), "sha-1");
+    check(crypto::Sha::sha256(abc) == hexBytes("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), "sha-256");
+    std::vector<uint8_t> pw = {'p', 'a', 's', 's', 'w', 'o', 'r', 'd'};
+    std::vector<uint8_t> salt = {'s', 'a', 'l', 't'};
+    check(crypto::Sha::pbkdf2(crypto::Sha::SHA1, pw, salt, 2, 20) == hexBytes("ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957"),
+          "pbkdf2-hmac-sha1 (RFC 6070)");
+    check(crypto::Sha::pbkdf2(crypto::Sha::SHA256, pw, salt, 1, 32) ==
+              hexBytes("120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"),
+          "pbkdf2-hmac-sha256");
+    check(crypto::OdfCrypto::base64("SGVsbG8=") == std::vector<uint8_t>({'H', 'e', 'l', 'l', 'o'}), "base64");
+
+    // HWP 5.0 password stream (AES-128 CFB-1), vector shared with other HWP readers.
+    std::vector<uint8_t> cipher;
+    for (int32_t i = 0; i < 32; i++) cipher.push_back(static_cast<uint8_t>(i));
+    check(crypto::HwpCrypto::decryptHwp5Stream(cipher, crypto::HwpCrypto::hwp5PasswordKey("helloworld")) ==
+              hexBytes("00013eec903dbc26faff9c6cfb354800bcaa147b0ed15c32211737fa971de379"),
+          "hwp5 password stream");
+}
+
+void testHwp3() {
+    // FIPS 46 worked example (key 133457799BBCDFF1).
+    std::vector<uint8_t> key = hexBytes("133457799bbcdff1");
+    crypto::Des des(key.data());
+    std::vector<uint8_t> block = hexBytes("0123456789abcdef");
+    des.encryptBlock(block.data());
+    check(block == hexBytes("85e813540f0ab405"), "des encrypt");
+    des.decryptBlock(block.data());
+    check(block == hexBytes("0123456789abcdef"), "des decrypt");
+
+    // Johab: 0x8861 is the syllable "가".
+    std::u16string out;
+    check(hwp3::Johab::decode(0x8861, out) && out == u"\uAC00", "johab syllable");
+
+    std::string sig = "HWP Document File V3.00 \x1a\x01\x02\x03\x04\x05";
+    std::vector<uint8_t> head(sig.begin(), sig.end());
+    head.resize(2048, 0);
+    check(hwp3::Hwp3Parser::isHwp3(head), "hwp3 signature detected");
+    head[0] = 'X';
+    check(!hwp3::Hwp3Parser::isHwp3(head), "non-hwp3 rejected");
+}
+
+int main(int argc, char** argv) {
+    testInflate();
+    testXml();
+    testUtf();
+    testDeflateRoundTrip();
+    testEncoders();
+    testDecoders();
+    testRasterizer();
+    testCanvas();
+    testFonts();
+    testTableGeometry();
+    testShapes();
+    testEquations();
+    testMetafiles();
+    testEndnotes();
+    testSplitListPositions();
+    testCrypto();
+    testLineMetrics();
+    testHwp3();
+    if (argc > 1) {
+        std::string dir = argv[1];
+        testSample(dir, "sample.hwp", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");   // "가나다라"
+        testSample(dir, "sample.hwpx", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");  // "가나다라"
+        testRenderSample(dir, "sample.hwp", 3);
+        testRenderSample(dir, "sample.hwpx", 3);
+    }
+    std::printf("%d passed, %d failed\n", g_passed, g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

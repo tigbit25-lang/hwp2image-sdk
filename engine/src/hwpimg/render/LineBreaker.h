@@ -1,0 +1,30 @@
+// Java mapping: hwpimg.render.LineBreaker
+//
+// Breaks a paragraph into lines when the file carries no stored line
+// segments (some HWPX writers omit them). Greedy: breaks after spaces,
+// or between characters when a word does not fit. Vertical positions
+// start at the paragraph's spacing-before and grow by line height plus
+// line spacing.
+#pragma once
+
+#include "hwpimg/model/Document.h"
+
+#include <vector>
+
+namespace hwpimg {
+namespace render {
+
+class RenderContext;
+
+class LineBreaker {
+public:
+    static std::vector<model::LineSeg> breakLines(RenderContext& ctx, const model::Paragraph& para, double width);
+
+    /// Line spacing added after a line of height `lineHeight` for a paragraph shape.
+    static double lineSpacing(const model::ParaShape& ps, double lineHeight);
+    // True when a line may end just before text[k], given the paragraph's break units.
+    static bool canBreakBefore(const std::u16string& text, size_t k, int32_t latinUnit, int32_t otherUnit);
+};
+
+} // namespace render
+} // namespace hwpimg

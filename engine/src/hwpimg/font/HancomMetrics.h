@@ -1,0 +1,24 @@
+// Java mapping: hwpimg.font.HancomMetrics
+//
+// Advance widths of the fonts Hancom Office lays documents out with. The
+// embedded fallback fonts are narrower than these, so lines broken with them
+// hold more text than Hancom's and page counts drift. Widths come from the
+// generated table in HancomMetricsData.h.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+namespace hwpimg {
+namespace font {
+
+class HancomMetrics {
+public:
+    // Font index for an HWP face name, or -1 when the face is not known.
+    static int32_t find(const std::u16string& face, bool bold);
+    // Advance of the code point in 1/1000 em, or -1 when the table has none.
+    static int32_t width(int32_t font, int32_t codePoint);
+};
+
+} // namespace font
+} // namespace hwpimg
