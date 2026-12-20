@@ -8,9 +8,4 @@
 Both files are made for this project by `tools/samplegen/make_samples.py` (run it again to
 rebuild them). They store no line layout, so the SDK lays the text out itself.
 
-Larger sets of third-party sample documents are used only for local testing: keep them in
-`samples/external/` (ignored by git) and never commit them.
-
-```sh
-for f in samples/external/*.hwp samples/external/*.hwpx; do build/hwpdump "$f" --info > /dev/null || echo "FAIL $f"; done
-```
+All test documents used by this project are made here; no third-party documents are used.
