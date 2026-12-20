@@ -244,9 +244,15 @@ EqBox EqLayout::root(const EqNode& node, double size, int32_t depth) {
 EqBox EqLayout::bigOperator(const EqNode& node, double size) {
     std::vector<int32_t> cps = codePoints(node.text);
     int32_t c = cps.empty() ? 0x2211 : cps[0];
-    double z = node.sideLimits ? 1.5 * size : 1.35 * size;
+    double z = node.sideLimits ? 1.1 * size : 1.35 * size;
     double gTop = 0, gBottom = 0;
     glyphExtent(c, gTop, gBottom);
+    // Integral signs are drawn about twice the text height, as Hancom does, stretched upwards
+    // rather than scaled so they stay narrow.
+    double stretch = 1.0;
+    if (node.sideLimits && gTop + gBottom > 0.1) stretch = std::max(1.0, INTEGRAL_HEIGHT * size / ((gTop + gBottom) * z));
+    gTop *= stretch;
+    gBottom *= stretch;
     // Centre the ink on the math axis.
     double centre = (gTop - gBottom) / 2 * z;
     double baseY = -AXIS * size + centre;
@@ -258,6 +264,7 @@ EqBox EqLayout::bigOperator(const EqNode& node, double size) {
     it.x = 0.03 * size;
     it.y = baseY;
     it.size = z;
+    it.scaleY = stretch;
     b.items.push_back(it);
     b.width = advance(c, EqNode::STYLE_ROMAN, z) + 0.06 * size;
     b.ascent = std::max(ASCENT * size, -baseY + gTop * z);
