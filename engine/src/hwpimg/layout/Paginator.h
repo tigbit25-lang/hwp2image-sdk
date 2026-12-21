@@ -35,6 +35,7 @@ private:
     void startSection(int32_t index, const model::Section& section);
     void newPage();
     void nextColumn();
+    void enterPage(int32_t keepColumn);
     double turnedPictureTop(const model::Paragraph& para, const model::Control& c, const model::ObjectPlacement& pl,
                             double paraTop, double y);
     void startColumnRegion(const model::Paragraph& para);
@@ -116,7 +117,16 @@ private:
     double nextLineY_ = 0;   // where the next line of a flowed paragraph starts
     bool runOn_ = false;     // the section's stored positions never restart at page tops
     double notesHeight_ = 0; // footnotes collected on the current page, with their separator
-    double regionTop_ = 0;   // top of the columns of the column definition in force on this page
+    double regionTop_ = 0;
+    // Parallel columns: each column runs down its own pages. The page the columns started on,
+    // where they started on it, and the later pages set aside while an earlier page takes the
+    // next column.
+    bool parallel_ = false;
+    size_t regionStartPage_ = 0;
+    double regionFirstTop_ = 0;
+    std::vector<PageLayout> parked_;
+    void parallelColumnBreak();
+    void flushParked();   // top of the columns of the column definition in force on this page
     double shift_ = 0;       // added to stored positions on this page (they ran past the previous page)
     const model::Control* headers_[3] = {nullptr, nullptr, nullptr};  // both, even, odd
     const model::Control* footers_[3] = {nullptr, nullptr, nullptr};

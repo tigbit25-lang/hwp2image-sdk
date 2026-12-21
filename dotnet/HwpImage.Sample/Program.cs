@@ -19,6 +19,20 @@ namespace HwpImageSample
             }
             string input = args[0];
             string outDir = args.Length > 1 ? args[1] : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(input)) ?? ".", "out");
+            // A folder deleted just before (Explorer, a sync tool) can stay locked for a moment:
+            // the whole run is tried again a few times on file errors.
+            for (int attempt = 1; ; attempt++)
+            {
+                int code = Run(input, outDir, args, attempt < 3);
+                if (code != RetryCode) return code;
+                System.Threading.Thread.Sleep(1000 * attempt);
+            }
+        }
+
+        private const int RetryCode = -1;
+
+        private static int Run(string input, string outDir, string[] args, bool mayRetry)
+        {
             try
             {
                 HwpDocument.EnsureFolder(outDir);
@@ -45,11 +59,13 @@ namespace HwpImageSample
             }
             catch (IOException e)
             {
+                if (mayRetry) return RetryCode;
                 Console.Error.WriteLine("File error: " + e.Message);
                 return 1;
             }
             catch (UnauthorizedAccessException e)
             {
+                if (mayRetry) return RetryCode;
                 Console.Error.WriteLine("Access denied: " + e.Message);
                 return 1;
             }
