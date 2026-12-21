@@ -55,6 +55,13 @@ public:
     /// Text shown for a field control.
     static std::u16string fieldText(RenderContext& ctx, const model::Control& control);
 
+    /// The number a Compose control's private-use digit pieces spell, or -1; `frame` is set to
+    /// 1 for a circled and 3 for a boxed number.
+    static int32_t circledNumber(const std::u16string& text, int32_t* frame = nullptr);
+
+    /// Width of the cell that overlapping characters (a Compose control) share.
+    static double composeWidth(RenderContext& ctx, int32_t charShapeId, const std::u16string& text);
+
     /// Width of a character in HWPUNIT (advance plus letter spacing).
     static double charWidth(const CharStyle& style, int32_t codePoint);
     // Advance without letter spacing: Hancom widths when known, else the font's own.

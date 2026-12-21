@@ -1,5 +1,6 @@
 #include "hwpimg/render/ParagraphRenderer.h"
 
+#include "hwpimg/font/TextPainter.h"
 #include "hwpimg/render/LineBreaker.h"
 #include "hwpimg/render/LineLayout.h"
 #include "hwpimg/render/ObjectRenderer.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace hwpimg {
 namespace render {
@@ -18,6 +20,84 @@ const double OBJECT_ASCENT = 0.85;
 
 bool isNote(const model::Control* c) {
     return c != nullptr && (c->kind() == model::ControlKind::Footnote || c->kind() == model::ControlKind::Endnote);
+}
+
+/// Overlapping characters (e.g. a box and a check mark): each centred in the shared cell,
+/// with the circle or rectangle frame the control asks for.
+void drawCompose(RenderContext& ctx, Device& dev, const model::Paragraph& para, const LineLayout::Item& it,
+                 double x, double base) {
+    int32_t shapeId = para.charShapeAt(it.index);
+    const CharStyle& main = *it.style;
+    int32_t frame = 1;
+    int32_t number = LineLayout::circledNumber(it.fieldText, &frame);
+    if (number >= 0) {
+        // Circled number: a thin circle with the digits squeezed inside.
+        const CharStyle& st = ctx.style(shapeId, model::LANG_LATIN);
+        double size = st.size;
+        double cx = x + it.width / 2;
+        double cy = base - size * 0.36;
+        double rad = size * 0.44 * it.squeeze;
+        double pen = std::max(8.0, size * 0.045);
+        if (frame == 3) {
+            double l = cx - rad, t = cy - rad, r = cx + rad, b = cy + rad;
+            dev.drawLine(l, t, r, t, pen, st.color, Device::LINE_SOLID);
+            dev.drawLine(r, t, r, b, pen, st.color, Device::LINE_SOLID);
+            dev.drawLine(r, b, l, b, pen, st.color, Device::LINE_SOLID);
+            dev.drawLine(l, b, l, t, pen, st.color, Device::LINE_SOLID);
+        } else {
+            const int32_t steps = 48;
+            const double pi = 3.14159265358979323846;
+            for (int32_t i = 0; i < steps; i++) {
+                double a0 = 2 * pi * i / steps, a1 = 2 * pi * (i + 1) / steps;
+                dev.drawLine(cx + rad * std::cos(a0), cy + rad * std::sin(a0), cx + rad * std::cos(a1),
+                             cy + rad * std::sin(a1), pen, st.color, Device::LINE_SOLID);
+            }
+        }
+        std::u16string digits;
+        for (char c : std::to_string(number)) digits.push_back(static_cast<char16_t>(c));
+        double dsize = size * (digits.size() > 2 ? 0.5 : 0.6);
+        double total = 0;
+        for (char16_t c : digits) total += LineLayout::advance(st, c, dsize);
+        double fit = std::min(1.0, rad * 1.6 / std::max(1.0, total));
+        double pen2 = cx - total * fit / 2;
+        double dbase = cy + dsize * 0.36;
+        for (char16_t c : digits) {
+            pen2 += dev.drawChar(*st.fonts, c, pen2, dbase, dsize, st.scaleX * fit, st.color);
+        }
+        return;
+    }
+    for (size_t k = 0; k < it.fieldText.size();) {
+        int32_t units = 1;
+        int32_t cp = font::TextPainter::codePointAt(it.fieldText, k, units);
+        const CharStyle& st = ctx.style(shapeId, RenderContext::langOf(cp));
+        double w = LineLayout::advance(st, cp, st.size);
+        double cx = x + (it.width - w * it.squeeze) / 2;
+        dev.drawChar(*st.fonts, cp, cx, base, st.size, st.scaleX * it.squeeze, st.color);
+        k += static_cast<size_t>(units);
+    }
+    const auto* g = dynamic_cast<const model::GenericControl*>(it.control);
+    if (g == nullptr || g->composeFrame == 0) return;
+    double size = main.size;
+    double side = std::max(it.width, size);
+    double cx = x + it.width / 2;
+    double cy = base - size * 0.35;
+    double pen = std::max(10.0, size * 0.05);
+    if (g->composeFrame == 3 || g->composeFrame == 4) {
+        double l = cx - side / 2, t = cy - side / 2, r = cx + side / 2, b = cy + side / 2;
+        dev.drawLine(l, t, r, t, pen, main.color, Device::LINE_SOLID);
+        dev.drawLine(r, t, r, b, pen, main.color, Device::LINE_SOLID);
+        dev.drawLine(r, b, l, b, pen, main.color, Device::LINE_SOLID);
+        dev.drawLine(l, b, l, t, pen, main.color, Device::LINE_SOLID);
+    } else if (g->composeFrame == 1 || g->composeFrame == 2) {
+        const int32_t steps = 48;
+        const double pi = 3.14159265358979323846;
+        double rad = side / 2;
+        for (int32_t i = 0; i < steps; i++) {
+            double a0 = 2 * pi * i / steps, a1 = 2 * pi * (i + 1) / steps;
+            dev.drawLine(cx + rad * std::cos(a0), cy + rad * std::sin(a0), cx + rad * std::cos(a1),
+                         cy + rad * std::sin(a1), pen, main.color, Device::LINE_SOLID);
+        }
+    }
 }
 } // namespace
 
@@ -82,6 +162,10 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                 }
                 break;
             case LineLayout::FIELD: {
+                if (it.control != nullptr && it.control->kind() == model::ControlKind::Compose) {
+                    drawCompose(ctx, dev, para, it, x, baseline + st->baselineShift);
+                    break;
+                }
                 bool note = isNote(it.control);
                 double size = note ? st->size * 0.6 : st->size;
                 double base = baseline + st->baselineShift - (note ? st->size * 0.35 : 0);

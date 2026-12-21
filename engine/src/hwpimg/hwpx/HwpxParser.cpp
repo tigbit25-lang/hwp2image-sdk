@@ -494,6 +494,17 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                         for (char16_t ch : toU16(t.allText())) put(ch, 1);
                     }
                 }
+            } else if (item.is("compose")) {
+                // Overlapping characters, drawn in one character cell.
+                auto c = std::make_shared<model::GenericControl>(ControlKind::Compose, 0);
+                for (char16_t ch : toU16(item.attr("composeText"))) {
+                    if (ch >= 32) c->composeText.push_back(ch);
+                }
+                static const char* frames[5] = {"CHAR", "SHAPE_CIRCLE", "SHAPE_REVERSAL_CIRCLE", "SHAPE_RECTANGLE",
+                                                "SHAPE_REVERSAL_RECTANGLE"};
+                c->composeFrame = indexOf(item.attr("circleType"), frames, 5, 0);
+                para.controls.push_back(c);
+                put(model::FIELD_CHAR, 8);
             } else if (item.is("secPr") || item.is("ctrl")) {
                 std::shared_ptr<Control> c = parseCtrl(item);
                 if (c) {
