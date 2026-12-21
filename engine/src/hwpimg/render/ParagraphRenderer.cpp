@@ -415,6 +415,24 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
     }
 }
 
+double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
+    // How far objects placed beside or above and below the text of their paragraph reach.
+    std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
+    std::vector<double> anchors = floatTops(ctx, paras, width, tops);
+    double bottom = 0;
+    for (size_t k = 0; k < paras.size(); k++) {
+        for (const auto& c : paras[k].controls) {
+            if (!model::isObjectKind(c->kind())) continue;
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
+            if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2) continue;
+            int32_t wrap = pl->textWrap();
+            if (wrap != 0 && wrap != 1) continue;
+            bottom = std::max(bottom, anchors[k] + pl->vertOffset + pl->height + pl->outerMargin[3]);
+        }
+    }
+    return bottom;
+}
+
 double ParagraphRenderer::listHeight(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
     std::vector<double> anchors = floatTops(ctx, paras, width, tops);

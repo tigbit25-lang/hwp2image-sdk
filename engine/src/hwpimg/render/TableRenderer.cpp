@@ -318,7 +318,10 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         const int32_t* pad = padding(table, *c);
         double innerW = std::max(0.0, cw - pad[0] - pad[1]);
         double innerH = ch - pad[2] - pad[3];
-        double contentH = ParagraphRenderer::listHeight(ctx, list, innerW);
+        // Pictures placed above and below the text count too: a cell holding one taller than
+        // the cell starts it at the top.
+        double contentH = std::max(ParagraphRenderer::listHeight(ctx, list, innerW),
+                                   ParagraphRenderer::floatExtent(ctx, list, innerW));
         double top = cy + pad[2];
         if (contentH < innerH) {
             if (c->vertAlign == 1) top += (innerH - contentH) / 2;

@@ -213,14 +213,35 @@ const RenderContext::ParaHeadText* RenderContext::paraHead(const model::Paragrap
     if (!paraHeadsReady_) {
         paraHeadsReady_ = true;
         for (const model::Section& sec : doc_.sections) {
-            int32_t outline = sec.outlineNumberingId;
-            if (outline <= 0 && !doc_.docInfo.numberings.empty()) outline = 1;
+            // A section that names no outline numbering numbers its outline paragraphs
+            // 1., 1.1., 1.1.1. ... (as Hancom shows them).
+            int32_t outline = sec.outlineNumberingId > 0 ? sec.outlineNumberingId : DEFAULT_OUTLINE;
             countParaHeads(sec.paragraphs, outline);
         }
         headCounters_.clear();
     }
     auto it = paraHeads_.find(&para);
     return it != paraHeads_.end() ? &it->second : nullptr;
+}
+
+const model::Numbering& RenderContext::defaultOutline() {
+    if (!defaultOutlineReady_) {
+        defaultOutlineReady_ = true;
+        const model::DocInfo& info = doc_.docInfo;
+        for (int32_t l = 0; l < model::Numbering::LEVELS; l++) {
+            model::ParaHead& h = defaultOutline_.levels[l];
+            if (!info.numberings.empty()) h = info.numberings[0].levels[l];  // spacing and alignment
+            h.format.clear();
+            for (int32_t k = 0; k <= l; k++) {
+                h.format += u'^';
+                h.format += static_cast<char16_t>(u'1' + std::min(k, 8));
+                h.format += u'.';
+            }
+            h.numberFormat = 0;
+            h.start = 1;
+        }
+    }
+    return defaultOutline_;
 }
 
 void RenderContext::countParaHeads(const std::vector<model::Paragraph>& paras, int32_t outlineId) {
@@ -238,8 +259,8 @@ void RenderContext::countParaHeads(const std::vector<model::Paragraph>& paras, i
             }
         } else if (type == 1 || type == 2) {
             int32_t id = type == 1 ? outlineId : ps.numberingId;
-            if (id >= 1 && id <= static_cast<int32_t>(info.numberings.size())) {
-                const model::Numbering& nb = info.numberings[static_cast<size_t>(id) - 1];
+            if (id == DEFAULT_OUTLINE || (id >= 1 && id <= static_cast<int32_t>(info.numberings.size()))) {
+                const model::Numbering& nb = id == DEFAULT_OUTLINE ? defaultOutline() : info.numberings[static_cast<size_t>(id) - 1];
                 int32_t level = std::min(ps.headingLevel(), model::Numbering::LEVELS - 1);
                 std::vector<int32_t>& counters = headCounters_[id];
                 if (counters.empty()) counters.assign(model::Numbering::LEVELS, 0);
