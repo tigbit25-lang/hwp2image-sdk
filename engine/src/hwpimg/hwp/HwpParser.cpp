@@ -700,6 +700,7 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
             auto& g = static_cast<model::GenericControl&>(*shape);
             parsePlacement(ctrl, g.placement);
             g.hasPlacement = true;
+            model::adoptCurrentSize(g);
         }
         return shape;
     }
@@ -873,8 +874,8 @@ void HwpParser::parseShapeHeader(const Record& component, model::ShapeGeometry& 
         r.readU16();                // local version
         g.originalWidth = static_cast<int32_t>(r.readU32());
         g.originalHeight = static_cast<int32_t>(r.readU32());
-        r.readU32();                // current width
-        r.readU32();                // current height
+        g.currentWidth = static_cast<int32_t>(r.readU32());
+        g.currentHeight = static_cast<int32_t>(r.readU32());
         r.readU32();                // flip
         r.readI16();                // rotation angle
         r.readI32();                // rotation centre

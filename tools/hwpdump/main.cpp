@@ -42,8 +42,9 @@ void dumpGeometry(const model::Control& c, int depth) {
     if (auto* gc = dynamic_cast<const model::GenericControl*>(&c)) g = &gc->geometry;
     else if (auto* pc = dynamic_cast<const model::PictureControl*>(&c)) g = &pc->geometry;
     if (g == nullptr || (c.kind() != model::ControlKind::Shape && c.kind() != model::ControlKind::Picture)) return;
-    std::printf("%*s    shape type=%d group=%d org=%dx%d m=[%.3f %.3f %.0f; %.3f %.3f %.0f] line=%d/%d/%06x fill=%lld/%06x a=%d pts=%d",
-                depth * 2, "", g->type, g->inGroup ? 1 : 0, g->originalWidth, g->originalHeight, g->matrix[0],
+    std::printf("%*s    shape type=%d group=%d org=%dx%d cur=%dx%d m=[%.3f %.3f %.0f; %.3f %.3f %.0f] line=%d/%d/%06x fill=%lld/%06x a=%d pts=%d",
+                depth * 2, "", g->type, g->inGroup ? 1 : 0, g->originalWidth, g->originalHeight, g->currentWidth,
+                g->currentHeight, g->matrix[0],
                 g->matrix[1], g->matrix[2], g->matrix[3], g->matrix[4], g->matrix[5], g->lineType, g->lineWidth,
                 g->lineColor & 0xFFFFFF, static_cast<long long>(g->fill.fillType), g->fill.backgroundColor & 0xFFFFFF,
                 g->fillAlpha, static_cast<int>(g->points.size() / 2));
