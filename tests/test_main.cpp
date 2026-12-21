@@ -679,6 +679,53 @@ void testEndnotes() {
     }
 }
 
+void testParallelColumns() {
+    // Parallel columns: the left column runs over two pages; after a column break the right
+    // column starts back on the first page, and its page break goes to the second page.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto line = [](int32_t vp) {
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        return seg;
+    };
+    auto para = [&](int32_t breakType, int32_t vp) {
+        model::Paragraph p;
+        p.text = u"x";
+        p.breakType = breakType;
+        p.lineSegs.push_back(line(vp));
+        return p;
+    };
+    model::Paragraph first = para(0, 0);
+    auto cold = std::make_shared<model::GenericControl>(model::ControlKind::ColumnDef, model::ctrlId('c', 'o', 'l', 'd'));
+    cold->columnCount = 2;
+    cold->columnGap = 1000;
+    cold->columnType = 2;
+    first.controls.push_back(cold);
+    sec.paragraphs.push_back(first);          // left, page 1
+    sec.paragraphs.push_back(para(4, 0));     // left, page 2
+    sec.paragraphs.push_back(para(8, 0));     // right, page 1
+    sec.paragraphs.push_back(para(4, 0));     // right, page 2
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2, "parallel columns keep two pages");
+    if (pages.size() == 2) {
+        check(pages[0].lines.size() == 2 && pages[1].lines.size() == 2, "each page has a left and a right line");
+        if (pages[0].lines.size() == 2) {
+            check(pages[0].lines[1].para == &sec.paragraphs[2] && pages[0].lines[1].x > pages[0].lines[0].x,
+                  "right column starts back on the first page");
+        }
+        if (pages[1].lines.size() == 2) check(pages[1].lines[1].para == &sec.paragraphs[3], "right column page 2");
+    }
+}
+
 void testImageAdjust() {
     // Watermark-like settings wash a dark blue out to a light one; grey keeps one channel value.
     raster::Bitmap img(1, 1, raster::Bitmap::argb(255, 40, 70, 150));
@@ -950,6 +997,7 @@ int main(int argc, char** argv) {
     testFonts();
     testTableGeometry();
     testShapeCurrentSize();
+    testParallelColumns();
     testShapes();
     testEquations();
     testMetafiles();

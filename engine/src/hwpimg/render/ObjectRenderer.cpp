@@ -10,6 +10,7 @@
 #include "hwpimg/render/TableRenderer.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace hwpimg {
 namespace render {
@@ -254,6 +255,28 @@ void ObjectRenderer::drawPicture(RenderContext& ctx, Device& dev, const model::P
         sy = std::max(0.0, std::min(sy, ih - 1));
         sw = std::max(1.0, std::min(sw, iw - sx));
         sh = std::max(1.0, std::min(sh, ih - sy));
+    }
+    // A picture turned a quarter turn (e.g. a camera photo stored on its side): the part shown
+    // is turned before it fills the box.
+    const double* m = pic.geometry.matrix;
+    bool quarter = std::abs(m[0]) < 1e-9 && std::abs(m[4]) < 1e-9 && std::abs(m[1]) > 1e-9 && std::abs(m[3]) > 1e-9;
+    if (quarter) {
+        int32_t x0 = static_cast<int32_t>(sx);
+        int32_t y0 = static_cast<int32_t>(sy);
+        int32_t cw = std::max(1, std::min(static_cast<int32_t>(sw), img->width() - x0));
+        int32_t ch = std::max(1, std::min(static_cast<int32_t>(sh), img->height() - y0));
+        raster::Bitmap turned(ch, cw, 0);
+        bool clockwise = m[1] < 0;  // the top of the picture goes to the right
+        for (int32_t yy = 0; yy < ch; yy++) {
+            for (int32_t xx = 0; xx < cw; xx++) {
+                int32_t v = img->get(x0 + xx, y0 + yy);
+                if (clockwise) turned.set(ch - 1 - yy, xx, v);
+                else turned.set(yy, cw - 1 - xx, v);
+            }
+        }
+        dev.drawImage(turned, 0, 0, ch, cw, x, y, w, h);
+        drawPictureBorder(dev, pic, x, y, w, h);
+        return;
     }
     dev.drawImage(*img, sx, sy, sw, sh, x, y, w, h);
     drawPictureBorder(dev, pic, x, y, w, h);

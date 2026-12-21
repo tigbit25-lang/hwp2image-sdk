@@ -39,6 +39,8 @@ std::vector<PageLayout> Paginator::paginate() {
         addPage();
     }
     finishPage();
+    flushParked();
+    parallel_ = false;
     while (!pending_.empty() || !carriedNotes_.empty() || !pendingObjects_.empty()) {
         addPage();
         finishPage();
@@ -95,6 +97,8 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
     columnGap_ = 0;
     columnWidths_.clear();
     columnGaps_.clear();
+    flushParked();
+    parallel_ = false;
     // A stored layout whose positions run far past the page height was never paginated
     // (written by another program); such positions are wrapped onto pages here.
     runOn_ = false;
@@ -299,7 +303,17 @@ void Paginator::finishPage() {
 
 void Paginator::newPage() {
     finishPage();
+    // Parallel columns: a column after the first continues on the pages its earlier column
+    // already filled, then on new pages.
+    int32_t keep = parallel_ ? column_ : 0;
+    if (parallel_ && !parked_.empty()) {
+        pages_.push_back(std::move(parked_.front()));
+        parked_.erase(parked_.begin());
+        enterPage(keep);
+        return;
+    }
     addPage();
+    if (keep > 0 && keep < columnCount_) column_ = keep;
     // Pages that only carry the rest of a split table.
     while (!pending_.empty()) {
         finishPage();
@@ -309,6 +323,10 @@ void Paginator::newPage() {
 }
 
 void Paginator::nextColumn() {
+    if (parallel_) {
+        newPage();  // a parallel column runs on down its own pages
+        return;
+    }
     if (column_ + 1 < columnCount_) {
         column_++;
         columnHasContent_ = false;
@@ -351,6 +369,60 @@ void Paginator::startColumnRegion(const model::Paragraph& para) {
     flow_ = top;
     // Stored positions that start again above the content go below it.
     if (!segs.empty() && !ctx_.synthesized(para) && segs[0].vertPos + shift_ + BACKWARD_TOLERANCE < top) shift_ = top - segs[0].vertPos;
+}
+
+void Paginator::enterPage(int32_t keepColumn) {
+    // A page set aside earlier becomes the current page again, in column keepColumn.
+    column_ = keepColumn < columnCount_ ? keepColumn : 0;
+    columnHasContent_ = false;
+    bool first = pages_.size() - 1 == regionStartPage_;
+    regionTop_ = first ? regionFirstTop_ : 0;
+    prevBottom_ = regionTop_;
+    prevTop_ = -1;
+    flow_ = regionTop_;
+    shift_ = regionTop_;
+    nextLineY_ = regionTop_;
+    notesHeight_ = 0;
+    overflowTop_ = false;
+}
+
+void Paginator::parallelColumnBreak() {
+    // The next parallel column starts back on the page the columns started on; the pages the
+    // previous column ran on to wait until this column reaches them.
+    finishPage();
+    if (regionStartPage_ >= pages_.size()) regionStartPage_ = pages_.size() - 1;
+    std::vector<PageLayout> later(std::make_move_iterator(pages_.begin() + static_cast<long>(regionStartPage_) + 1),
+                                  std::make_move_iterator(pages_.end()));
+    pages_.erase(pages_.begin() + static_cast<long>(regionStartPage_) + 1, pages_.end());
+    later.insert(later.end(), std::make_move_iterator(parked_.begin()), std::make_move_iterator(parked_.end()));
+    parked_ = std::move(later);
+    enterPage(column_ + 1);
+}
+
+void Paginator::flushParked() {
+    // Pages set aside for parallel columns that no later column reached follow in order.
+    if (parked_.empty()) return;
+    finishPage();
+    for (PageLayout& p : parked_) pages_.push_back(std::move(p));
+    parked_.clear();
+    PageLayout& last = pages_.back();
+    column_ = 0;
+    columnHasContent_ = !last.lines.empty() || !last.blocks.empty();
+    regionTop_ = 0;
+    prevTop_ = -1;
+    shift_ = 0;
+    // Later text goes below everything on that page.
+    double bottom = 0;
+    for (const PageLayout::Line& l : last.lines) {
+        if (l.para == nullptr) continue;
+        const std::vector<model::LineSeg>& ls = ctx_.lineSegs(*l.para, l.width);
+        if (l.seg < 0 || static_cast<size_t>(l.seg) >= ls.size()) continue;
+        const model::LineSeg& s = ls[static_cast<size_t>(l.seg)];
+        bottom = std::max(bottom, l.y - last.bodyY + s.lineHeight + std::max(0, s.lineSpacing));
+    }
+    prevBottom_ = bottom;
+    flow_ = bottom;
+    nextLineY_ = bottom;
 }
 
 void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
@@ -552,6 +624,7 @@ void Paginator::collectNotes(const model::Paragraph& para, int32_t from, int32_t
 }
 
 void Paginator::placeParagraph(const model::Paragraph& para) {
+    bool newColumnDef = false;
     for (const auto& c : para.controls) {
         const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
         if (g != nullptr && g->kind() == model::ControlKind::ColumnDef) {
@@ -559,6 +632,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             columnGap_ = std::max(0, g->columnGap);
             columnWidths_ = g->columnWidths;
             columnGaps_ = g->columnGaps;
+            flushParked();
+            parallel_ = g->columnType == 2 && columnCount_ > 1;
+            newColumnDef = true;
             if (column_ >= columnCount_) column_ = 0;
         }
     }
@@ -572,8 +648,13 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         emptyEnd = endSegs.size() == 1 && nextLineY_ + endSegs[0].lineHeight > pages_.back().bodyHeight - notesHeight_;
     }
     if ((para.breakType & 5) != 0 && hasContent && !emptyEnd) newPage();
+    else if ((para.breakType & 8) != 0 && parallel_ && column_ + 1 < columnCount_) parallelColumnBreak();
     else if ((para.breakType & 8) != 0 && columnHasContent_) nextColumn();
     else if ((para.breakType & 2) != 0 && hasContent) startColumnRegion(para);
+    if (newColumnDef) {
+        regionStartPage_ = pages_.size() - 1;
+        regionFirstTop_ = regionTop_;
+    }
 
     const model::ParaShape& ps = ctx_.paraShape(para.paraShapeId);
     double width = columnWidth();
@@ -1048,7 +1129,6 @@ double Paginator::turnedPictureTop(const model::Paragraph& para, const model::Co
         return y;
     }
     y += (pl.height - pl.width) / 2.0;
-    if (ctx_.synthesized(para)) return y;
     const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, columnWidth());
     if (segs.empty()) return y;
     for (const model::LineSeg& s : segs) {

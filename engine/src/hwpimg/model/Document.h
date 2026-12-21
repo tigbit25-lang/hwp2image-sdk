@@ -329,6 +329,9 @@ public:
     // ColumnDef: number of columns and the gap between them (HWPUNIT).
     int32_t columnCount = 1;
     int32_t columnGap = 0;
+    // 0 normal (text runs on from column to column), 1 distributed, 2 parallel (each column
+    // runs down its own pages; a column break goes back to the page the columns started on).
+    int32_t columnType = 0;
     // Columns of different widths: each column's width and the gap after it, in the stored
     // units (scaled to the body width when used); empty when all columns are the same width.
     std::vector<int32_t> columnWidths;

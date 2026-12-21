@@ -220,14 +220,14 @@ namespace HwpImage
                 }
                 catch (IOException)
                 {
-                    if (attempt >= 4) throw;
+                    if (attempt >= 9) throw;
                 }
                 catch (UnauthorizedAccessException)
                 {
-                    if (attempt >= 4) throw;
+                    if (attempt >= 9) throw;
                 }
-                if (attempt >= 4) throw new IOException("Could not create the output folder: " + folder);
-                System.Threading.Thread.Sleep(200 * (attempt + 1));
+                if (attempt >= 9) throw new IOException("Could not create the output folder: " + folder);
+                System.Threading.Thread.Sleep(250 * (attempt + 1));
             }
         }
 

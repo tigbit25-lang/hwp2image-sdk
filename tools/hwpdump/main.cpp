@@ -98,6 +98,12 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
         for (const auto& c : p.controls) {
             std::printf("%*s  ctrl %s", depth * 2, "", kindName(c->kind()));
             const model::ObjectPlacement* pl = nullptr;
+            if (c->kind() == model::ControlKind::ColumnDef) {
+                if (const auto* cd = dynamic_cast<const model::GenericControl*>(c.get())) {
+                    std::printf(" n=%d type=%d gap=%d", cd->columnCount, cd->columnType, cd->columnGap);
+                    for (size_t k = 0; k < cd->columnWidths.size(); k++) std::printf(" w%d=%d/%d", static_cast<int>(k), cd->columnWidths[k], cd->columnGaps[k]);
+                }
+            }
             if (c->kind() == model::ControlKind::Table) {
                 auto* t = static_cast<const model::TableControl*>(c.get());
                 pl = &t->placement;
@@ -162,6 +168,22 @@ int utf8Main(int argc, char** argv) {
     if (argc > 2 && std::strcmp(argv[2], "--layout") == 0) {
         std::unique_ptr<model::Document> doc = api::DocumentLoader::loadFile(argv[1], std::getenv("HWPDUMP_PASSWORD") != nullptr ? std::getenv("HWPDUMP_PASSWORD") : "");
         gInfo = &doc->docInfo;
+        // Numbering formats (no document text) and each section's outline numbering.
+        for (size_t n = 0; n < doc->docInfo.numberings.size(); n++) {
+            std::printf("numbering %d:", static_cast<int>(n + 1));
+            for (int32_t l = 0; l < model::Numbering::LEVELS; l++) {
+                const model::ParaHead& h = doc->docInfo.numberings[n].levels[l];
+                std::printf(" [%s|f%d|s%d]", io::FileUtil::utf16ToUtf8(h.format).c_str(), h.numberFormat, h.start);
+            }
+            std::printf("\n");
+        }
+        for (size_t i = 0; i < doc->sections.size(); i++) {
+            const model::Section& sec = doc->sections[i];
+            const model::PageDef& pd = sec.pageDef;
+            std::printf("section %d outline=%d paper=%dx%d margins L%d R%d T%d B%d H%d F%d\n", static_cast<int>(i),
+                        sec.outlineNumberingId, pd.paperWidth(), pd.paperHeight(), pd.marginLeft, pd.marginRight,
+                        pd.marginTop, pd.marginBottom, pd.marginHeader, pd.marginFooter);
+        }
         for (const model::Section& sec : doc->sections) dumpParagraphs(sec.paragraphs, 0);
         return 0;
     }
