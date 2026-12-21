@@ -983,6 +983,10 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
         if (const XmlElement* img = el.find("img")) {
             auto it = binDataIds_.find(img->attr("binaryItemIDRef"));
             if (it != binDataIds_.end()) p->binDataId = it->second;
+            p->brightness = img->attrInt("bright", 0);
+            p->contrast = img->attrInt("contrast", 0);
+            static const char* effects[3] = {"REAL_PIC", "GRAY_SCALE", "BLACK_WHITE"};
+            p->effect = indexOf(img->attr("effect"), effects, 3, 0);
         }
         if (const XmlElement* clip = el.child("imgClip")) {
             p->cropLeft = clip->attrInt("left", 0);

@@ -24,6 +24,13 @@ public:
     /// `glyph` receives the glyph index.
     int32_t find(int32_t codePoint, int32_t& glyph) const;
 
+    /// True when one of the fonts has its own glyph for `codePoint`.
+    bool hasGlyph(int32_t codePoint) const;
+
+    /// A ballot box drawn from a white square because no font has it: 1 when a check mark
+    /// goes over the square, 2 when a cross does, else 0.
+    int32_t markOver(int32_t codePoint) const;
+
     /// Unicode look-alike of a symbol-font character (Wingdings layout at U+F000-F0FF) used as
     /// a bullet, or 0 when it is not one of the common bullet shapes.
     static int32_t symbolLookAlike(int32_t codePoint);

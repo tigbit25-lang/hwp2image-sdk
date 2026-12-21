@@ -144,7 +144,11 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
                     }
                 }
             } else if (c->kind() == model::ControlKind::Picture) {
-                pl = &static_cast<const model::PictureControl*>(c.get())->placement;
+                const auto* pc = static_cast<const model::PictureControl*>(c.get());
+                pl = &pc->placement;
+                if (pc->brightness != 0 || pc->contrast != 0 || pc->effect != 0) {
+                    std::printf(" adj=b%d/c%d/e%d", pc->brightness, pc->contrast, pc->effect);
+                }
             } else if (auto* g = dynamic_cast<const model::GenericControl*>(c.get())) {
                 if (g->hasPlacement) pl = &g->placement;
             }
@@ -202,6 +206,12 @@ int utf8Main(int argc, char** argv) {
             std::printf("section %d outline=%d paper=%dx%d margins L%d R%d T%d B%d H%d F%d\n", static_cast<int>(i),
                         sec.outlineNumberingId, pd.paperWidth(), pd.paperHeight(), pd.marginLeft, pd.marginRight,
                         pd.marginTop, pd.marginBottom, pd.marginHeader, pd.marginFooter);
+            const model::PageBorder& pb = sec.pageBorder;
+            if (pb.borderFillId != 0) {
+                std::printf("  pageborder bf=%d paper=%d headerIn=%d footerIn=%d off=%d,%d,%d,%d\n", pb.borderFillId,
+                            pb.paper ? 1 : 0, pb.headerInside ? 1 : 0, pb.footerInside ? 1 : 0, pb.offset[0],
+                            pb.offset[1], pb.offset[2], pb.offset[3]);
+            }
         }
         for (const model::Section& sec : doc->sections) dumpParagraphs(sec.paragraphs, 0);
         return 0;
