@@ -58,6 +58,21 @@ struct Paragraph {
     /// Controls in the order their characters appear in the text (OBJECT_CHAR) plus
     /// non-visual controls (section/column definitions, headers, footnotes, ...).
     std::vector<std::shared_ptr<Control>> controls;
+    /// Highlighter pen ranges: characters [start, end) get a background of `color` (COLORREF).
+    struct Highlight {
+        int32_t start = 0;
+        int32_t end = 0;
+        int32_t color = 0;
+    };
+    std::vector<Highlight> highlights;
+
+    /// Highlighter colour at a text index, or -1.
+    int32_t highlightAt(int32_t index) const {
+        for (const Highlight& h : highlights) {
+            if (index >= h.start && index < h.end) return h.color;
+        }
+        return -1;
+    }
 
     int32_t charShapeAt(int32_t index) const {
         int32_t id = charShapeRuns.empty() ? 0 : charShapeRuns[0].charShapeId;
