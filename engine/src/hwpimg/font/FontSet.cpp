@@ -31,7 +31,9 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2756, 0x25C6},  // BLACK DIAMOND MINUS WHITE X -> BLACK DIAMOND
     {0x27A2, 0x25B6},  // arrowheads -> BLACK RIGHT-POINTING TRIANGLE
     {0x27A4, 0x25B6},
-    {0x2611, 0x25A1},  // BALLOT BOX WITH CHECK -> WHITE SQUARE
+    {0x2610, 0x25A1},  // BALLOT BOX -> WHITE SQUARE
+    {0x2611, 0x25A1},  // BALLOT BOX WITH CHECK -> WHITE SQUARE (the check is drawn over it)
+    {0x2612, 0x25A1},  // BALLOT BOX WITH X -> WHITE SQUARE (the cross is drawn over it)
 };
 }
 
@@ -47,9 +49,29 @@ int32_t FontSet::symbolLookAlike(int32_t codePoint) {
         case 0xA7: return 0x25AA;  // small black square
         case 0xD8: case 0xE0: case 0xE8: return 0x25B6;  // arrow heads
         case 0xFC: return 0x2713;  // check mark
+        case 0xFD: return 0x2612;  // ballot box with x
         case 0xFE: return 0x2611;  // ballot box with check
         default: return 0;
     }
+}
+
+bool FontSet::hasGlyph(int32_t codePoint) const {
+    for (const FontFace& f : faces_) {
+        if (f.font().glyphIndex(codePoint) != 0) return true;
+    }
+    return false;
+}
+
+int32_t FontSet::markOver(int32_t codePoint) const {
+    // Ballot boxes the fonts lack are drawn as a white square: the mark inside goes over it.
+    int32_t base = codePoint;
+    if (codePoint >= 0xF000 && codePoint <= 0xF0FF) {
+        if (hasGlyph(codePoint)) return 0;
+        base = symbolLookAlike(codePoint);
+    }
+    if (base != 0x2611 && base != 0x2612) return 0;
+    if (hasGlyph(base)) return 0;
+    return base == 0x2611 ? 1 : 2;
 }
 
 int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {

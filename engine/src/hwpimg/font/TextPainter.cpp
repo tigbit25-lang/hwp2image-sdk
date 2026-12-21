@@ -1,5 +1,9 @@
 #include "hwpimg/font/TextPainter.h"
 
+#include "hwpimg/raster/Path.h"
+#include "hwpimg/raster/Rasterizer.h"
+
+#include <algorithm>
 #include <cmath>
 
 namespace hwpimg {
@@ -9,6 +13,34 @@ namespace {
 bool isInvisible(int32_t cp) {
     return cp < 0x20 || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F);
 }
+}
+
+void TextPainter::drawMark(raster::Canvas& canvas, int32_t mark, double x, double y, double w, double h,
+                           int32_t argb) {
+    // A check mark or a cross inside the box at (x, y, w, h) in pixels, as thick strokes.
+    double t = std::max(1.0, std::min(w, h) * 0.12);
+    auto stroke = [&canvas, argb, t](raster::Path& p, double x1, double y1, double x2, double y2) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double len = std::sqrt(dx * dx + dy * dy);
+        if (len <= 0) return;
+        double nx = -dy / len * t / 2;
+        double ny = dx / len * t / 2;
+        p.moveTo(x1 + nx, y1 + ny);
+        p.lineTo(x2 + nx, y2 + ny);
+        p.lineTo(x2 - nx, y2 - ny);
+        p.lineTo(x1 - nx, y1 - ny);
+        p.close();
+    };
+    raster::Path p;
+    if (mark == 1) {
+        stroke(p, x + w * 0.22, y + h * 0.52, x + w * 0.43, y + h * 0.74);
+        stroke(p, x + w * 0.40, y + h * 0.76, x + w * 0.80, y + h * 0.24);
+    } else {
+        stroke(p, x + w * 0.25, y + h * 0.25, x + w * 0.75, y + h * 0.75);
+        stroke(p, x + w * 0.75, y + h * 0.25, x + w * 0.25, y + h * 0.75);
+    }
+    canvas.fillPath(p, raster::Rasterizer::NONZERO, argb);
 }
 
 int32_t TextPainter::codePointAt(const std::u16string& text, size_t index, int32_t& units) {
@@ -62,7 +94,11 @@ double TextPainter::drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, con
     if (sub >= GlyphCache::SUBPIXEL_STEPS) sub = GlyphCache::SUBPIXEL_STEPS - 1;
     std::shared_ptr<const raster::AlphaMask> mask = cache.get(face, glyph, sizePx, scaleX, sub);
     if (!mask->isEmpty()) {
-        canvas.fillMaskAt(*mask, static_cast<int32_t>(fx), static_cast<int32_t>(std::lround(baselineY)), argb);
+        int32_t ox = static_cast<int32_t>(fx);
+        int32_t oy = static_cast<int32_t>(std::lround(baselineY));
+        canvas.fillMaskAt(*mask, ox, oy, argb);
+        int32_t mark = fonts.markOver(codePoint);
+        if (mark != 0) drawMark(canvas, mark, ox + mask->x(), oy + mask->y(), mask->width(), mask->height(), argb);
     }
     return adv;
 }

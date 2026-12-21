@@ -717,6 +717,27 @@ void testCellPictureGrowsRow() {
     check(h2 <= 1000 + 1, "a cell picture does not grow a row past the table's stored height");
 }
 
+void testBallotBoxMark() {
+    // A checked ballot box the fonts lack is drawn as a square with a check mark, not an empty square.
+    font::FontManager fonts;
+    std::shared_ptr<font::FontSet> set = fonts.resolve(u"Batang", false, false);
+    auto ink = [&](int32_t cp) {
+        raster::Bitmap b(60, 60, -1);
+        raster::Canvas c(b);
+        font::TextPainter::drawCodePoint(c, fonts.glyphCache(), *set, cp, 5, 48, 48, 1.0,
+                                         raster::Bitmap::argb(255, 0, 0, 0));
+        int32_t n = 0;
+        for (int32_t y = 0; y < 60; y++) {
+            for (int32_t x = 0; x < 60; x++) n += b.get(x, y) != -1 ? 1 : 0;
+        }
+        return n;
+    };
+    int32_t empty = ink(0x2610);
+    check(empty > 0, "an empty ballot box is drawn");
+    check(ink(0x2611) > empty + 40, "a checked ballot box shows its check mark");
+    check(ink(0x2612) > empty + 40, "a crossed ballot box shows its cross");
+}
+
 void testParallelColumns() {
     // Parallel columns: the left column runs over two pages; after a column break the right
     // column starts back on the first page, and its page break goes to the second page.
@@ -1041,6 +1062,7 @@ int main(int argc, char** argv) {
     testTableGeometry();
     testShapeCurrentSize();
     testParallelColumns();
+    testBallotBoxMark();
     testCellPictureGrowsRow();
     testShapes();
     testEquations();

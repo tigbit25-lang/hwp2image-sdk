@@ -835,7 +835,11 @@ std::shared_ptr<Control> HwpParser::parseShapeComponent(const Record& component,
                 p->cropTop = r.readI32();
                 p->cropRight = r.readI32();
                 p->cropBottom = r.readI32();
-                r.seek(71);
+                // Image adjustments, contrast first as Hancom writes them (see the fill reader).
+                r.seek(68);
+                p->contrast = static_cast<int8_t>(r.readU8());
+                p->brightness = static_cast<int8_t>(r.readU8());
+                p->effect = r.readU8();
                 p->binDataId = r.readU16();
             }
             return p;
