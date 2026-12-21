@@ -19,9 +19,9 @@ namespace HwpImageSample
             }
             string input = args[0];
             string outDir = args.Length > 1 ? args[1] : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(input)) ?? ".", "out");
-            Directory.CreateDirectory(outDir);
             try
             {
+                HwpDocument.EnsureFolder(outDir);
                 using (var doc = args.Length > 2 ? HwpDocument.Open(input, args[2]) : HwpDocument.Open(input))
                 {
                     string text = doc.ExtractText();
@@ -41,6 +41,16 @@ namespace HwpImageSample
             catch (HwpImageException e)
             {
                 Console.Error.WriteLine("Error " + e.Code + ": " + e.Message);
+                return 1;
+            }
+            catch (IOException e)
+            {
+                Console.Error.WriteLine("File error: " + e.Message);
+                return 1;
+            }
+            catch (UnauthorizedAccessException e)
+            {
+                Console.Error.WriteLine("Access denied: " + e.Message);
                 return 1;
             }
         }

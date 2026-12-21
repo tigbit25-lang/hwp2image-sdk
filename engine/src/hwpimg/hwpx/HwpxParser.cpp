@@ -673,6 +673,19 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
         c->columnCount = el.attrInt("colCount", 1);
         if (c->columnCount < 1) c->columnCount = 1;
         c->columnGap = el.attrInt("sameGap", 0);
+        if (el.attrInt("sameSz", 1) == 0) {
+            for (const auto& ch : el.children) {
+                if (ch->isText() || !ch->is("colSz")) continue;
+                c->columnWidths.push_back(ch->attrInt("width", 0));
+                c->columnGaps.push_back(ch->attrInt("gap", 0));
+            }
+            if (static_cast<int32_t>(c->columnWidths.size()) != c->columnCount) {
+                c->columnWidths.clear();
+                c->columnGaps.clear();
+            } else {
+                c->columnGap = c->columnGaps[0];
+            }
+        }
     } else if (kind == ControlKind::PageHide) {
         static const char* flags[6] = {"hideHeader", "hideFooter", "hideMasterPage", "hideBorder", "hideFill",
                                        "hidePageNum"};

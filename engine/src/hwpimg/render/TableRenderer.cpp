@@ -148,6 +148,13 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             }
         }
     }
+    // A table of one row placed as a character whose own height is larger than the row stores
+    // (the row grew with its text after the cell height was saved): the row takes the table's
+    // height.
+    if (nRows == 1 && emptyRows.empty() && table.placement.treatAsChar() &&
+        table.placement.height > g.rowY.back() + 1) {
+        g.rowY.back() = table.placement.height;
+    }
     // Rows that store no height share what the table's height leaves.
     double left = table.placement.height - g.rowY.back();
     if (!emptyRows.empty() && left > 1) {

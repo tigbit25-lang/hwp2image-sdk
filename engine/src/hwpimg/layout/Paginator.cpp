@@ -6,6 +6,7 @@
 #include "hwpimg/render/TableRenderer.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace hwpimg {
 namespace layout {
@@ -47,11 +48,34 @@ std::vector<PageLayout> Paginator::paginate() {
 
 double Paginator::columnWidth() const {
     const PageLayout& p = pages_.back();
+    if (unequalColumns()) {
+        return p.bodyWidth * columnWidths_[static_cast<size_t>(column_)] / columnTotal();
+    }
     return (p.bodyWidth - columnGap_ * (columnCount_ - 1)) / columnCount_;
 }
 
 double Paginator::columnX() const {
+    if (unequalColumns()) {
+        double before = 0;
+        for (int32_t k = 0; k < column_; k++) before += columnWidths_[static_cast<size_t>(k)] + columnGaps_[static_cast<size_t>(k)];
+        return pages_.back().bodyX + pages_.back().bodyWidth * before / columnTotal();
+    }
     return pages_.back().bodyX + column_ * (columnWidth() + columnGap_);
+}
+
+bool Paginator::unequalColumns() const {
+    return static_cast<int32_t>(columnWidths_.size()) == columnCount_ && columnCount_ > 1 &&
+           column_ < columnCount_ && columnTotal() > 0;
+}
+
+double Paginator::columnTotal() const {
+    // The widths and the gaps between the columns fill the body (the last gap is not used).
+    double total = 0;
+    for (size_t k = 0; k < columnWidths_.size(); k++) {
+        total += columnWidths_[k];
+        if (k + 1 < columnWidths_.size()) total += columnGaps_[k];
+    }
+    return total;
 }
 
 void Paginator::startSection(int32_t index, const model::Section& section) {
@@ -69,6 +93,8 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
     overflowTop_ = false;
     columnCount_ = 1;
     columnGap_ = 0;
+    columnWidths_.clear();
+    columnGaps_.clear();
     // A stored layout whose positions run far past the page height was never paginated
     // (written by another program); such positions are wrapped onto pages here.
     runOn_ = false;
@@ -531,6 +557,8 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         if (g != nullptr && g->kind() == model::ControlKind::ColumnDef) {
             columnCount_ = std::max(1, std::min(255, g->columnCount));
             columnGap_ = std::max(0, g->columnGap);
+            columnWidths_ = g->columnWidths;
+            columnGaps_ = g->columnGaps;
             if (column_ >= columnCount_) column_ = 0;
         }
     }
@@ -1006,6 +1034,32 @@ int32_t Paginator::floatLine(const model::Paragraph& para, const model::Control&
     return 0;
 }
 
+double Paginator::turnedPictureTop(const model::Paragraph& para, const model::Control& c,
+                                   const model::ObjectPlacement& pl, double paraTop, double y) {
+    // A picture turned a quarter turn that stands taller than wide, placed beside text: Hancom
+    // shows it lower by half the difference of its sides (its box turned about the centre of the
+    // box it had before the turn), and below the lines of its paragraph that the stored layout
+    // left the full width (the picture does not cover them).
+    if (c.kind() != model::ControlKind::Picture || pl.textWrap() != 0 || pl.vertRelTo() != 2) return y;
+    const auto& pic = static_cast<const model::PictureControl&>(c);
+    const double* m = pic.geometry.matrix;
+    if (pic.geometry.inGroup || std::abs(m[0]) > 1e-6 || std::abs(m[4]) > 1e-6 || std::abs(m[1]) < 1e-6 ||
+        std::abs(m[3]) < 1e-6 || pl.height <= pl.width) {
+        return y;
+    }
+    y += (pl.height - pl.width) / 2.0;
+    if (ctx_.synthesized(para)) return y;
+    const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, columnWidth());
+    if (segs.empty()) return y;
+    for (const model::LineSeg& s : segs) {
+        if (s.columnStart != 0 || s.segmentWidth + 1 < columnWidth()) continue;  // text wrapped beside it
+        double top = paraTop + s.vertPos - segs[0].vertPos;
+        double bottom = top + s.lineHeight;
+        if (top < y + pl.height && bottom > y) y = bottom + std::max(0, s.lineSpacing);
+    }
+    return y;
+}
+
 void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, double paraTop, double colX,
                             int32_t line) {
     size_t firstOwn = pages_[pageIndex].blocks.size();
@@ -1029,12 +1083,13 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         render::ObjectRenderer::captionShift(ctx_, *c, pl->width, capX, capY);
         x += capX;
         y += capY;
+        int32_t wrap = pl->textWrap();
+        y = turnedPictureTop(para, *c, *pl, paraTop, y);
         PageLayout::Block b;
         b.control = c.get();
         b.x = x;
         b.y = y;
         b.zOrder = pl->zOrder;
-        int32_t wrap = pl->textWrap();
         b.layer = wrap == 2 ? 2 : wrap == 3 ? 3 : 0;
         double bottom = page.bodyY + page.bodyHeight;
         // Objects anchored to one paragraph that may not overlap stack below each other.

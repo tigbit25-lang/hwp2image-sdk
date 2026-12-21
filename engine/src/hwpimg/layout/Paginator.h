@@ -35,6 +35,8 @@ private:
     void startSection(int32_t index, const model::Section& section);
     void newPage();
     void nextColumn();
+    double turnedPictureTop(const model::Paragraph& para, const model::Control& c, const model::ObjectPlacement& pl,
+                            double paraTop, double y);
     void startColumnRegion(const model::Paragraph& para);
     void finishPage();
     void addPage();
@@ -83,6 +85,8 @@ private:
     /// The paragraph holds only objects placed above and below text (and blanks).
     static bool anchorOnlyPara(const model::Paragraph& para);
     double columnWidth() const;
+    bool unequalColumns() const;
+    double columnTotal() const;
     double columnX() const;
 
     render::RenderContext& ctx_;
@@ -91,6 +95,9 @@ private:
     model::PageDef pageDef_;
     int32_t columnCount_ = 1;
     double columnGap_ = 0;
+    // Columns of different widths: stored widths and gaps (scaled to the body width).
+    std::vector<int32_t> columnWidths_;
+    std::vector<int32_t> columnGaps_;
     int32_t column_ = 0;
     bool columnHasContent_ = false;
     double prevBottom_ = 0;  // bottom of the last line in the current column (body-relative)
