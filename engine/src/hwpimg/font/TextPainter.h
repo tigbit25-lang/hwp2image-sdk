@@ -25,6 +25,9 @@ public:
                           double spacingPx);
 
     /// Draws one code point with its pen at (x, baselineY). Returns its advance.
+    /// Draws a check mark (mark 1) or a cross (mark 2) inside the pixel box (x, y, w, h).
+    static void drawMark(raster::Canvas& canvas, int32_t mark, double x, double y, double w, double h, int32_t argb);
+
     static double drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, const FontSet& fonts,
                                 int32_t codePoint, double x, double baselineY, double sizePx,
                                 double scaleX, int32_t argb);
