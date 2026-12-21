@@ -329,6 +329,10 @@ public:
     // ColumnDef: number of columns and the gap between them (HWPUNIT).
     int32_t columnCount = 1;
     int32_t columnGap = 0;
+    // Columns of different widths: each column's width and the gap after it, in the stored
+    // units (scaled to the body width when used); empty when all columns are the same width.
+    std::vector<int32_t> columnWidths;
+    std::vector<int32_t> columnGaps;
     // PageNumberPos: 0 none, 1 top-left, 2 top-centre, 3 top-right, 4 bottom-left,
     // 5 bottom-centre, 6 bottom-right, 7 outside top, 8 outside bottom, 9 inside top, 10 inside bottom.
     int32_t pageNumberPosition = 0;
@@ -385,24 +389,21 @@ struct Document {
     }
 };
 
-/// A text box whose stored object height was not updated after it grew with its text (its own
-/// current size and its matrix agree on a taller box, which Hancom draws and lays out): the
-/// object takes that height.
+/// A text box whose stored object height was not updated after it grew with its text (its
+/// matrix makes it taller, which Hancom draws and lays out): the object takes that height.
 inline void adoptCurrentSize(GenericControl& g) {
     const ShapeGeometry& s = g.geometry;
-    if (!g.hasPlacement || !g.children.empty() || s.currentWidth <= 0 || s.currentHeight <= 0 ||
-        s.originalWidth <= 0 || s.originalHeight <= 0) {
-        return;
-    }
+    if (!g.hasPlacement || !g.children.empty() || s.originalWidth <= 0 || s.originalHeight <= 0) return;
     const double* m = s.matrix;
     double w = std::abs(m[0]) * s.originalWidth + std::abs(m[1]) * s.originalHeight;
     double h = std::abs(m[3]) * s.originalWidth + std::abs(m[4]) * s.originalHeight;
     auto near = [](double a, double b) { return std::abs(a - b) <= std::max(2.0, b * 0.02); };
-    if (!near(w, s.currentWidth) || !near(h, s.currentHeight)) return;
+    // The current size, when stored, agrees with the matrix (it can also keep the old height).
+    if (s.currentWidth > 0 && !near(w, s.currentWidth)) return;
     // Only a text box that grew taller with its text (same width): a shape scaled as a whole
     // keeps the object size.
-    if (g.lists.empty() || !near(g.placement.width, s.currentWidth) || near(g.placement.height, s.currentHeight)) return;
-    g.placement.height = s.currentHeight;
+    if (g.lists.empty() || !near(g.placement.width, w) || h <= g.placement.height * 1.02 + 2) return;
+    g.placement.height = static_cast<int32_t>(std::lround(h));
 }
 
 } // namespace model

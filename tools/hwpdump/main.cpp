@@ -135,7 +135,7 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
             }
             std::printf("\n");
             dumpGeometry(*c, depth);
-            if (depth < 4) {
+            if (depth < 8) {
                 for (const auto& list : c->lists) {
                     std::printf("%*s    list\n", depth * 2, "");
                     dumpParagraphs(list, depth + 3);

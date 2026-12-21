@@ -184,7 +184,7 @@ namespace HwpImage
             if (string.IsNullOrEmpty(baseName)) throw new ArgumentException("baseName is required", "baseName");
             ThrowIfDisposed();
             var opts = options ?? new RenderOptions();
-            Directory.CreateDirectory(folder);
+            EnsureFolder(folder);
             if (opts.Format == ImageFormat.Tiff || opts.Format == ImageFormat.Pdf)
             {
                 string one = Path.Combine(folder, baseName + ExtensionOf(opts.Format));
@@ -199,6 +199,36 @@ namespace HwpImage
                 SavePage(i, paths[i], opts);
             }
             return paths;
+        }
+
+        /// <summary>
+        /// Creates <paramref name="folder"/> if it does not exist. Retries a few times when the
+        /// folder is briefly locked (for example while Explorer or a sync tool is deleting or
+        /// scanning it), and reports clearly when a file has the folder's name.
+        /// </summary>
+        public static void EnsureFolder(string folder)
+        {
+            if (folder == null) throw new ArgumentNullException("folder");
+            if (File.Exists(folder))
+                throw new IOException("A file already exists where the output folder should be: " + folder);
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    Directory.CreateDirectory(folder);
+                    if (Directory.Exists(folder)) return;
+                }
+                catch (IOException)
+                {
+                    if (attempt >= 4) throw;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    if (attempt >= 4) throw;
+                }
+                if (attempt >= 4) throw new IOException("Could not create the output folder: " + folder);
+                System.Threading.Thread.Sleep(200 * (attempt + 1));
+            }
         }
 
         /// <summary>File extension (with the dot) for an output format.</summary>
