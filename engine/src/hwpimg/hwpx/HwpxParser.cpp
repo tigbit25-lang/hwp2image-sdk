@@ -673,6 +673,8 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
         c->columnCount = el.attrInt("colCount", 1);
         if (c->columnCount < 1) c->columnCount = 1;
         c->columnGap = el.attrInt("sameGap", 0);
+        static const char* columnTypes[3] = {"NEWSPAPER", "BALANCED_NEWSPAPER", "PARALLEL"};
+        c->columnType = indexOf(el.attr("type"), columnTypes, 3, 0);
         if (el.attrInt("sameSz", 1) == 0) {
             for (const auto& ch : el.children) {
                 if (ch->isText() || !ch->is("colSz")) continue;

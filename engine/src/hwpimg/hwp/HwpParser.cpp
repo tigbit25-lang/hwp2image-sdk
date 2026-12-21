@@ -755,6 +755,7 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
         } else if (kind == ControlKind::ColumnDef) {
             if (r.remaining() >= 4) {
                 int32_t attr = r.readU16();
+                generic->columnType = attr & 0x3;
                 generic->columnCount = (attr >> 2) & 0xFF;
                 if (generic->columnCount < 1) generic->columnCount = 1;
                 bool sameWidth = (attr & 0x1000) != 0;
