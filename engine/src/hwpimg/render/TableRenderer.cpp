@@ -1,5 +1,7 @@
 #include "hwpimg/render/TableRenderer.h"
 
+#include "hwpimg/render/LineLayout.h"
+
 #include "hwpimg/render/BorderPainter.h"
 #include "hwpimg/render/ParagraphRenderer.h"
 
@@ -105,6 +107,34 @@ const int32_t* TableRenderer::padding(const model::TableControl& table, const mo
     return pad;
 }
 
+namespace {
+/// How far pictures and drawings placed above and below the text of a cell reach: the cell
+/// grows to hold them (Hancom does, even when the stored cell height is smaller).
+double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
+    bool any = false;
+    for (const model::Paragraph& p : paras) {
+        for (const auto& c : p.controls) {
+            if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape) continue;
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
+            if (pl != nullptr && !pl->treatAsChar() && pl->vertRelTo() == 2 && pl->textWrap() == 1) any = true;
+        }
+    }
+    if (!any) return 0;
+    std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, paras, width);
+    std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, paras, width, tops);
+    double bottom = 0;
+    for (size_t k = 0; k < paras.size(); k++) {
+        for (const auto& c : paras[k].controls) {
+            if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape) continue;
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
+            if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() != 1) continue;
+            bottom = std::max(bottom, anchors[k] + std::max(0, pl->vertOffset) + pl->height + pl->outerMargin[3]);
+        }
+    }
+    return bottom;
+}
+} // namespace
+
 const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::TableControl& table) {
     auto cached = ctx.tableGeometries.find(&table);
     if (cached != ctx.tableGeometries.end()) return cached->second;
@@ -128,6 +158,9 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     // Grow rows whose text does not fit (stored heights can be stale); single-row cells first.
     int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
     int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    // Cells whose pictures reach below their stored height grow only when the table's own stored
+    // height says the rows were taller (cell heights saved before the pictures were placed).
+    double pictureSlack = emptyRows.empty() ? table.placement.height - g.rowY.back() : 0.0;
     for (int32_t pass = 0; pass < 2; pass++) {
         for (const model::TableCell& c : table.cells) {
             if ((pass == 0) != (c.rowSpan == 1)) continue;
@@ -139,11 +172,21 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             if (r1 <= r0) continue;
             const int32_t* pad = padding(table, c);
             double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
-            double need = ParagraphRenderer::listHeight(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
-                          pad[2] + pad[3];
+            const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+            double textNeed = ParagraphRenderer::listHeight(ctx, list, innerW) + pad[2] + pad[3];
+            double need = textNeed;
+            if (pictureSlack > 1) {
+                need = std::max(need, pictureExtent(ctx, list, innerW) + pad[2] + pad[3]);
+            }
             double have = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
             if (need > have + 1) {
                 double extra = need - have;
+                if (need > textNeed) {
+                    // Pictures grow the row only as far as the table's stored height allows.
+                    double fromText = std::max(0.0, textNeed - have);
+                    extra = fromText + std::min(extra - fromText, pictureSlack);
+                    pictureSlack -= extra - fromText;
+                }
                 for (int32_t r = r1; r <= nRows; r++) g.rowY[static_cast<size_t>(r)] += extra;
             }
         }

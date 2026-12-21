@@ -117,7 +117,15 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
     double baseline = lineTop + std::max(static_cast<double>(seg.baselineGap), maxSize * 0.8);
     double lineHeight = seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight;
 
-    // Character shading first, then text and decorations.
+    // Highlighter pen and character shading first, then text and decorations.
+    if (!para.highlights.empty()) {
+        for (const LineLayout::Item& it : items) {
+            if (it.kind == LineLayout::BREAK || it.width <= 0) continue;
+            int32_t pen = para.highlightAt(it.index);
+            if (pen < 0 || (pen & 0xFFFFFF) == 0xFFFFFF) continue;  // white pen marks nothing
+            dev.fillRect(left + it.x, lineTop, it.width, lineHeight, RenderContext::colorRef(pen));
+        }
+    }
     for (const LineLayout::Item& it : items) {
         if (it.style != nullptr && ((it.style->shadeColor >> 24) & 0xFF) != 0 && it.width > 0 &&
             it.kind != LineLayout::BREAK) {
@@ -238,6 +246,9 @@ std::vector<ParagraphRenderer::FloatSpot> ParagraphRenderer::floatSpots(RenderCo
         }
         double shift = pl->textWrap() == 1 && pl->vertRelTo() == 2 ? anchorOffset(ctx, para, *c, areaWidth) : 0.0;
         ObjectRenderer::floatPosition(ctx, *pl, paraTop + shift, areaX, areaWidth, s.x, s.y);
+        if ((pl->textWrap() == 0 || pl->textWrap() == 1) && pl->vertRelTo() == 2 && ctx.depth == 0) {
+            s.y = std::max(s.y, ctx.floatMinY);
+        }
         // Only square-wrapped objects: the stored lines already place objects above and below text.
         if (pl->textWrap() == 0 && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap()) {
             for (int32_t pass = 0; pass < 16; pass++) {

@@ -457,6 +457,19 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
         raw += width;
     };
 
+    // Highlighter pen: <hp:markpenBegin color="#RRGGBB"/> ... <hp:markpenEnd/>.
+    int32_t penStart = -1;
+    int32_t penColor = 0;
+    auto markpen = [&para, &penStart, &penColor](const XmlElement& el) {
+        penStart = static_cast<int32_t>(para.text.size());
+        penColor = parseColor(el.attr("color"), 0);
+    };
+    auto markpenEnd = [&para, &penStart, &penColor]() {
+        int32_t end = static_cast<int32_t>(para.text.size());
+        if (penStart >= 0 && end > penStart) para.highlights.push_back({penStart, end, penColor});
+        penStart = -1;
+    };
+
     for (const auto& runPtr : p.children) {
         const XmlElement& run = *runPtr;
         if (run.isText() || !run.is("run")) continue;
@@ -474,7 +487,11 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
         for (const auto& itemPtr : run.children) {
             const XmlElement& item = *itemPtr;
             if (item.isText()) continue;
-            if (item.is("t")) {
+            if (item.is("markpenBegin")) {
+                markpen(item);
+            } else if (item.is("markpenEnd")) {
+                markpenEnd();
+            } else if (item.is("t")) {
                 for (const auto& tPtr : item.children) {
                     const XmlElement& t = *tPtr;
                     if (t.isText()) {
@@ -489,6 +506,10 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                         put(0x2007, 1);
                     } else if (t.is("hyphen")) {
                         put(u'-', 1);
+                    } else if (t.is("markpenBegin")) {
+                        markpen(t);
+                    } else if (t.is("markpenEnd")) {
+                        markpenEnd();
                     } else {
                         // markpen, insertBegin, titleMark, ... : keep their text, if any
                         for (char16_t ch : toU16(t.allText())) put(ch, 1);

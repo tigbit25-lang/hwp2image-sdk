@@ -679,6 +679,44 @@ void testEndnotes() {
     }
 }
 
+void testCellPictureGrowsRow() {
+    // A picture placed above and below text in a cell, taller than the stored cell height, grows
+    // the row as far as the table's stored height allows.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto table = std::make_shared<model::TableControl>();
+    table->placement.width = 10000;
+    table->placement.height = 5000;
+    table->rows = 1;
+    table->cols = 1;
+    model::TableCell cell;
+    cell.width = 10000;
+    cell.height = 1000;
+    cell.listIndex = 0;
+    table->cells.push_back(cell);
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = (2 << 3) | (1LL << 21);  // relative to the paragraph, top and bottom
+    pic->placement.width = 8000;
+    pic->placement.height = 4000;
+    model::Paragraph p;
+    p.text = std::u16string(1, model::OBJECT_CHAR);
+    p.controls.push_back(pic);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10000;
+    p.lineSegs.push_back(seg);
+    table->lists.push_back({p});
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double h = render::TableRenderer::geometry(ctx, *table).rowY.back();
+    check(h >= 4000 - 1 && h <= 5000 + 1, "a cell picture grows its row within the table height");
+    table->placement.height = 1000;  // no stored room: the row keeps its height
+    render::RenderContext ctx2(doc, fonts);
+    double h2 = render::TableRenderer::geometry(ctx2, *table).rowY.back();
+    check(h2 <= 1000 + 1, "a cell picture does not grow a row past the table's stored height");
+}
+
 void testParallelColumns() {
     // Parallel columns: the left column runs over two pages; after a column break the right
     // column starts back on the first page, and its page break goes to the second page.
@@ -1003,6 +1041,7 @@ int main(int argc, char** argv) {
     testTableGeometry();
     testShapeCurrentSize();
     testParallelColumns();
+    testCellPictureGrowsRow();
     testShapes();
     testEquations();
     testMetafiles();
