@@ -35,6 +35,8 @@ private:
     void startSection(int32_t index, const model::Section& section);
     void newPage();
     void nextColumn();
+    bool objectCoversPlacedLines(const model::Paragraph& para) const;
+    double ownFloatRoom(const model::Paragraph& para, double room) const;
     void enterPage(int32_t keepColumn);
     double turnedPictureTop(const model::Paragraph& para, const model::Control& c, const model::ObjectPlacement& pl,
                             double paraTop, double y);

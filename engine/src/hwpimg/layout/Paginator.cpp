@@ -651,6 +651,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
     else if ((para.breakType & 8) != 0 && parallel_ && column_ + 1 < columnCount_) parallelColumnBreak();
     else if ((para.breakType & 8) != 0 && columnHasContent_) nextColumn();
     else if ((para.breakType & 2) != 0 && hasContent) startColumnRegion(para);
+    // An object of this paragraph placed on the paper that no text can go beside, over lines
+    // already on this page: Hancom moves the paragraph and its object to the next page.
+    if ((para.breakType & 5) == 0 && columnHasContent_ && objectCoversPlacedLines(para)) nextColumn();
     if (newColumnDef) {
         regionStartPage_ = pages_.size() - 1;
         regionFirstTop_ = regionTop_;
@@ -759,7 +762,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             if (splitAnchor_ != nullptr && &para != splitAnchor_ && vp >= splitTop_ && !stacked && columnHasContent_) {
                 nextColumn();
                 vp = seg.vertPos + regionTop_;
-                if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore);
+                if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore - ownFloatRoom(para, vp - regionTop_));
             }
             // Text stored just below the last rows of a table continued here: the rows came out
             // a little taller than stored, so the text moves down instead of to another page.
@@ -814,7 +817,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 nextColumn();
                 vp = seg.vertPos + regionTop_;
                 ownTablesMove();
-                if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore);
+                if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore - ownFloatRoom(para, vp - regionTop_));
                 if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + 2000 > prevBottom_) {
                     shift_ += prevBottom_ - vp;
                     vp = prevBottom_;
@@ -931,6 +934,45 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
 
 namespace {
 const double FULL_WIDTH_SLACK = 3000;  // narrower room beside an object holds no text
+}
+
+double Paginator::ownFloatRoom(const model::Paragraph& para, double room) const {
+    // Room the stored layout left above a paragraph's first line for its own objects placed
+    // above and below text (they go above the line, at the top of the page).
+    double extent = 0;
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+        if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() != 1) continue;
+        extent = std::max(extent, static_cast<double>(pl->vertOffset + pl->outerMargin[2] + pl->height + pl->outerMargin[3]));
+    }
+    if (extent <= 0 || room < extent - 100 || room > extent + 1000) return 0;
+    return extent;
+}
+
+bool Paginator::objectCoversPlacedLines(const model::Paragraph& para) const {
+    const PageLayout& page = pages_.back();
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+        if (pl == nullptr || pl->treatAsChar() || pl->vertAlign() != 0) continue;
+        int32_t rel = pl->vertRelTo();
+        if (rel != 0 && rel != 1) continue;
+        bool blocks = pl->textWrap() == 1 ||
+                      (pl->textWrap() == 0 &&
+                       pl->width + pl->outerMargin[0] + pl->outerMargin[1] > columnWidth() - FULL_WIDTH_SLACK);
+        if (!blocks) continue;
+        double top = (rel == 0 ? pl->vertOffset - page.bodyY : pl->vertOffset) - pl->outerMargin[2];
+        double bottom = top + pl->outerMargin[2] + pl->height + pl->outerMargin[3];
+        int32_t covered = 0;
+        for (const PageLayout::Line& l : page.lines) {
+            if (l.para == &para || l.noteNumber > 0 || std::abs(l.x - columnX()) > 1) continue;
+            double y = l.y - page.bodyY;
+            if (y >= top && y < bottom) covered++;
+        }
+        if (covered >= 2) return true;
+    }
+    return false;
 }
 
 bool Paginator::anchorOnlyPara(const model::Paragraph& para) {
@@ -1132,7 +1174,7 @@ double Paginator::turnedPictureTop(const model::Paragraph& para, const model::Co
     const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, columnWidth());
     if (segs.empty()) return y;
     for (const model::LineSeg& s : segs) {
-        if (s.columnStart != 0 || s.segmentWidth + 1 < columnWidth()) continue;  // text wrapped beside it
+        if (s.columnStart != 0 || s.segmentWidth < columnWidth() * 0.9) continue;  // text wrapped beside it
         double top = paraTop + s.vertPos - segs[0].vertPos;
         double bottom = top + s.lineHeight;
         if (top < y + pl.height && bottom > y) y = bottom + std::max(0, s.lineSpacing);
