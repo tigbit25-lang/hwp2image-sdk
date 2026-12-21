@@ -3,6 +3,7 @@
 #include "hwpimg/metafile/EmfPlayer.h"
 #include "hwpimg/metafile/WmfPlayer.h"
 
+#include "hwpimg/render/BorderPainter.h"
 #include "hwpimg/render/EquationRenderer.h"
 #include "hwpimg/render/LineLayout.h"
 #include "hwpimg/render/ParagraphRenderer.h"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace hwpimg {
 namespace render {
@@ -237,6 +239,11 @@ void ObjectRenderer::drawPicture(RenderContext& ctx, Device& dev, const model::P
     if (!img) {
         drawMetafile(ctx, dev, pic, x, y, w, h);
         return;
+    }
+    if (pic.brightness != 0 || pic.contrast != 0 || pic.effect != 0) {
+        // Washed-out watermark, grey scale ...: adjust a copy of the image.
+        img = std::make_shared<const raster::Bitmap>(
+            BorderPainter::adjust(*img, pic.brightness, pic.contrast, pic.effect));
     }
     double iw = img->width();
     double ih = img->height();

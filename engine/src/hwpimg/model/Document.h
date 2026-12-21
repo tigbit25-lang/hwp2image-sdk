@@ -322,6 +322,11 @@ public:
     // Original image size in HWPUNIT when known (HWPX imgDim), else 0.
     int32_t originalWidth = 0;
     int32_t originalHeight = 0;
+    // Picture adjustments: brightness and contrast (-100..100) and effect (0 real, 1 grey
+    // scale, 2 black and white); Hancom's watermark is brightness 70, contrast -50.
+    int32_t brightness = 0;
+    int32_t contrast = 0;
+    int32_t effect = 0;
     ShapeGeometry geometry;  // place inside a group
     bool ole = false;        // embedded OLE object: binDataId holds the compound file with its preview
 };
