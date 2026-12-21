@@ -109,6 +109,9 @@ public:
     std::map<const model::TableControl*, TableGeometry> tableGeometries;
     /// Nesting depth of tables/text boxes being drawn, to stop runaway recursion.
     int32_t depth = 0;
+    /// Top of the header or footer area being drawn: objects there that push text aside stay
+    /// inside the area even with a negative offset (as Hancom draws them). Unlimited elsewhere.
+    double floatMinY = -1e18;
 
 private:
     const model::Document& doc_;

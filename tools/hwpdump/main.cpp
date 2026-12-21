@@ -92,8 +92,14 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
                 int face = cs.faceIds[0];
                 std::string name = face < static_cast<int>(gInfo->faceNames[0].size())
                     ? io::FileUtil::utf16ToUtf8(gInfo->faceNames[0][static_cast<size_t>(face)].name) : "?";
-                std::printf(" %d:cs%d(%s %d%s r%d s%d)", run.start, run.charShapeId, name.c_str(), cs.baseSize, cs.bold() ? " b" : "",
-                            cs.ratios[0], cs.spacings[0]);
+                // The Latin slot's face when it differs from the Hangul one.
+                int latin = cs.faceIds[1];
+                std::string latinName = latin < static_cast<int>(gInfo->faceNames[1].size())
+                    ? io::FileUtil::utf16ToUtf8(gInfo->faceNames[1][static_cast<size_t>(latin)].name) : "";
+                if (latinName == name) latinName.clear();
+                std::printf(" %d:cs%d(%s%s%s %d%s r%d s%d%s)", run.start, run.charShapeId, name.c_str(),
+                            latinName.empty() ? "" : "/", latinName.c_str(), cs.baseSize, cs.bold() ? " b" : "",
+                            cs.ratios[0], cs.spacings[0], cs.italic() ? " i" : "");
             }
             std::printf("\n");
         }

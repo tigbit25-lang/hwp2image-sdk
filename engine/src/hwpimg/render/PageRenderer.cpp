@@ -185,11 +185,15 @@ raster::Bitmap PageRenderer::render(RenderContext& ctx, const layout::PageLayout
     }
     drawBlocks(ctx, dev, page, 2);
     if (page.header != nullptr && !page.header->lists.empty() && (page.hideFlags & 1) == 0) {
+        ctx.floatMinY = pd.marginTop;
         ParagraphRenderer::drawList(ctx, dev, page.header->lists[0], page.bodyX, pd.marginTop, page.bodyWidth);
+        ctx.floatMinY = -1e18;
     }
     if (page.footer != nullptr && !page.footer->lists.empty() && (page.hideFlags & 2) == 0) {
-        ParagraphRenderer::drawList(ctx, dev, page.footer->lists[0], page.bodyX,
-                                    pd.paperHeight() - pd.marginBottom - pd.marginFooter, page.bodyWidth);
+        double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
+        ctx.floatMinY = footerTop;
+        ParagraphRenderer::drawList(ctx, dev, page.footer->lists[0], page.bodyX, footerTop, page.bodyWidth);
+        ctx.floatMinY = -1e18;
     }
     drawBlocks(ctx, dev, page, 0);
     for (const layout::PageLayout::Rule& rule : page.rules) {

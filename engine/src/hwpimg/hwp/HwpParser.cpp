@@ -547,6 +547,19 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
                 run.charShapeId = static_cast<int32_t>(r.readU32());
                 para.charShapeRuns.push_back(run);
             }
+        } else if (child->tag == HwpTag::PARA_RANGE_TAG) {
+            // Range tags: start, end, then a type (high byte; 2 is the highlighter pen) and its colour.
+            while (r.remaining() >= 12) {
+                int64_t a = r.readU32();
+                int64_t b = r.readU32();
+                int64_t tag = r.readU32();
+                if (((tag >> 24) & 0xFF) != 2) continue;
+                model::Paragraph::Highlight h;
+                h.start = toIndex(a);
+                h.end = toIndex(b);
+                h.color = static_cast<int32_t>(tag & 0xFFFFFF);
+                if (h.end > h.start) para.highlights.push_back(h);
+            }
         } else if (child->tag == HwpTag::PARA_LINE_SEG) {
             while (r.remaining() >= 36) {
                 model::LineSeg ls;
