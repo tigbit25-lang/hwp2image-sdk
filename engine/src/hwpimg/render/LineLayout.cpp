@@ -48,6 +48,7 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
     }
     const auto* g = dynamic_cast<const model::GenericControl*>(&control);
     if (g == nullptr) return u"";
+    if (control.kind() == model::ControlKind::Compose) return g->composeText;
     if (g->numberType == 0) return RenderContext::formatNumber(ctx.pageNumber, g->numberFormat);
     if (g->numberType == 6) return RenderContext::formatNumber(ctx.totalPages, g->numberFormat);
     if (g->numberType >= 3 && g->numberType <= 5 && control.kind() == model::ControlKind::AutoNumber) {
@@ -68,6 +69,54 @@ double LineLayout::advance(const CharStyle& style, int32_t codePoint, double siz
     int32_t w = font::HancomMetrics::width(style.metrics, codePoint);
     if (w >= 0) return w * size / 1000.0 * style.scaleX;
     return font::TextPainter::advance(*style.fonts, codePoint, size, style.scaleX);
+}
+
+int32_t LineLayout::circledNumber(const std::u16string& text, int32_t* frame) {
+    // Hancom writes circled and boxed numbers past the Unicode set as overlapping private-use
+    // digit pieces: circled tens U+F0288.., ones U+F0292..; boxed tens U+F02B9.., ones
+    // U+F02C3..; three-digit circled hundreds U+F0490.., tens U+F049A.., ones U+F04A4...
+    std::vector<int32_t> cps;
+    for (size_t k = 0; k < text.size();) {
+        int32_t units = 1;
+        cps.push_back(font::TextPainter::codePointAt(text, k, units));
+        k += static_cast<size_t>(units);
+    }
+    auto digit = [](int32_t cp, int32_t base) { return cp >= base && cp < base + 10 ? cp - base : -1; };
+    if (cps.size() == 2) {
+        int32_t t = digit(cps[0], 0xF0288), o = digit(cps[1], 0xF0292);
+        if (t >= 0 && o >= 0) {
+            if (frame != nullptr) *frame = 1;
+            return t * 10 + o;
+        }
+        t = digit(cps[0], 0xF02B9);
+        o = digit(cps[1], 0xF02C3);
+        if (t >= 0 && o >= 0) {
+            if (frame != nullptr) *frame = 3;
+            return t * 10 + o;
+        }
+    } else if (cps.size() == 3) {
+        int32_t h = digit(cps[0], 0xF0490), t = digit(cps[1], 0xF049A), o = digit(cps[2], 0xF04A4);
+        if (h >= 0 && t >= 0 && o >= 0) {
+            if (frame != nullptr) *frame = 1;
+            return h * 100 + t * 10 + o;
+        }
+    }
+    return -1;
+}
+
+double LineLayout::composeWidth(RenderContext& ctx, int32_t charShapeId, const std::u16string& text) {
+    // A circled number takes a full-width cell.
+    if (circledNumber(text) >= 0) return ctx.style(charShapeId, model::LANG_HANGUL).size;
+    // Overlapping characters share one cell as wide as the widest of them.
+    double w = 0;
+    for (size_t k = 0; k < text.size();) {
+        int32_t units = 1;
+        int32_t cp = font::TextPainter::codePointAt(text, k, units);
+        const CharStyle& st = ctx.style(charShapeId, RenderContext::langOf(cp));
+        w = std::max(w, charWidth(st, cp));
+        k += static_cast<size_t>(units);
+    }
+    return w;
 }
 
 double LineLayout::charWidth(const CharStyle& style, int32_t codePoint) {
@@ -141,8 +190,12 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
                 bool note = it.control->kind() == model::ControlKind::Footnote ||
                             it.control->kind() == model::ControlKind::Endnote;
                 double size = it.style->size * (note ? 0.6 : 1.0);
-                for (char16_t c : it.fieldText) {
-                    it.width += advance(*it.style, c, size);
+                if (it.control->kind() == model::ControlKind::Compose) {
+                    it.width = composeWidth(ctx, shapeId, it.fieldText);
+                } else {
+                    for (char16_t c : it.fieldText) {
+                        it.width += advance(*it.style, c, size);
+                    }
                 }
             }
             fieldIdx++;

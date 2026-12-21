@@ -42,6 +42,7 @@ private:
                             double paraTop, double y);
     void startColumnRegion(const model::Paragraph& para);
     void finishPage();
+    static int32_t pageParity(const PageLayout& page);
     void addPage();
     void placeParagraph(const model::Paragraph& para);
     void applyPageControls(const model::Paragraph& para, int32_t depth);

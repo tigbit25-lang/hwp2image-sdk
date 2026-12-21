@@ -740,11 +740,20 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
     else if (id == ctrlId('p', 'g', 'n', 'p')) kind = ControlKind::PageNumberPos;
     else if (id == ctrlId('p', 'g', 'h', 'd')) kind = ControlKind::PageHide;
     else if (id == ctrlId('n', 'w', 'n', 'o')) kind = ControlKind::NewNumber;
+    else if (id == ctrlId('t', 'c', 'p', 's')) kind = ControlKind::Compose;
     auto generic = std::make_shared<model::GenericControl>(kind, id);
     try {
         ByteReader r(buf_, ctrl.offset, ctrl.size);
         r.skip(4);
-        if (kind == ControlKind::Header || kind == ControlKind::Footer) {
+        if (kind == ControlKind::Compose) {
+            // Length, the characters, then the frame type.
+            int32_t len = r.remaining() >= 2 ? r.readU16() : 0;
+            for (int32_t i = 0; i < len && r.remaining() >= 2; i++) {
+                char16_t ch = static_cast<char16_t>(r.readU16());
+                if (ch >= 32) generic->composeText.push_back(ch);
+            }
+            if (r.remaining() >= 1) generic->composeFrame = r.readU8();
+        } else if (kind == ControlKind::Header || kind == ControlKind::Footer) {
             if (r.remaining() >= 4) generic->applyPage = static_cast<int32_t>(r.readU32() & 0x3);
         } else if (kind == ControlKind::AutoNumber) {
             if (r.remaining() >= 4) {

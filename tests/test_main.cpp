@@ -708,7 +708,10 @@ void testParallelColumns() {
     cold->columnType = 2;
     first.controls.push_back(cold);
     sec.paragraphs.push_back(first);          // left, page 1
-    sec.paragraphs.push_back(para(4, 0));     // left, page 2
+    model::Paragraph second = para(4, 0);
+    auto foot = std::make_shared<model::GenericControl>(model::ControlKind::Footer, model::ctrlId('f', 'o', 'o', 't'));
+    second.controls.push_back(foot);
+    sec.paragraphs.push_back(second);         // left, page 2, defines a footer
     sec.paragraphs.push_back(para(8, 0));     // right, page 1
     sec.paragraphs.push_back(para(4, 0));     // right, page 2
     font::FontManager fonts;
@@ -723,6 +726,8 @@ void testParallelColumns() {
                   "right column starts back on the first page");
         }
         if (pages[1].lines.size() == 2) check(pages[1].lines[1].para == &sec.paragraphs[3], "right column page 2");
+        check(pages[0].footer == nullptr && pages[1].footer == foot.get(),
+              "a footer defined on page 2 does not reach page 1 when the right column returns to it");
     }
 }
 
