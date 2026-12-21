@@ -55,11 +55,18 @@ void dumpGeometry(const model::Control& c, int depth) {
 
 const char* kindName(model::ControlKind k) {
     static const char* names[] = {"unknown", "secd", "cold", "tbl", "pic", "shape", "head", "foot",
-                                  "fn", "en", "atno", "pgnp", "pghd", "nwno", "eqed", "other"};
+                                  "fn", "en", "atno", "pgnp", "pghd", "nwno", "eqed", "tcps", "other"};
     return names[static_cast<int>(k)];
 }
 
 const model::DocInfo* gInfo = nullptr;
+
+// Symbols (boxes, check marks, arrows, circled numbers, private-use pieces) stay visible in
+// structure-only dumps: they carry layout, not content.
+bool isSymbol(char16_t c) {
+    return (c >= 0x2190 && c <= 0x2BFF) || (c >= 0x3200 && c <= 0x33FF) || (c >= 0xD800 && c <= 0xDFFF) ||
+           (c >= 0xE000 && c <= 0xF8FF) || c == model::FIELD_CHAR;
+}
 
 void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
     for (size_t pi = 0; pi < paras.size(); pi++) {
@@ -68,7 +75,7 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
         bool noText = std::getenv("HWPDUMP_NOTEXT") != nullptr;  // structure only, for private files
         for (char16_t& c : t) {
             if (c < 0x20) c = u'^';
-            else if (noText && c != model::OBJECT_CHAR && c != u' ') c = u'#';
+            else if (noText && c != model::OBJECT_CHAR && c != u' ' && !isSymbol(c)) c = u'#';
         }
         std::printf("%*sP%d ps=%d bt=%d len=%d \"%s\"\n", depth * 2, "", static_cast<int>(pi), p.paraShapeId,
                     p.breakType, static_cast<int>(p.text.size()), io::FileUtil::utf16ToUtf8(t).c_str());
@@ -102,6 +109,12 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
                 if (const auto* cd = dynamic_cast<const model::GenericControl*>(c.get())) {
                     std::printf(" n=%d type=%d gap=%d", cd->columnCount, cd->columnType, cd->columnGap);
                     for (size_t k = 0; k < cd->columnWidths.size(); k++) std::printf(" w%d=%d/%d", static_cast<int>(k), cd->columnWidths[k], cd->columnGaps[k]);
+                }
+            }
+            if (c->kind() == model::ControlKind::Compose) {
+                if (const auto* cp = dynamic_cast<const model::GenericControl*>(c.get())) {
+                    std::printf(" frame=%d", cp->composeFrame);
+                    for (char16_t ch : cp->composeText) std::printf(" U+%04X", static_cast<unsigned>(ch));
                 }
             }
             if (c->kind() == model::ControlKind::Table) {

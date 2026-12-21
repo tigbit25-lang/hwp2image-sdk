@@ -291,10 +291,17 @@ void Paginator::addPage() {
     }
 }
 
+int32_t Paginator::pageParity(const PageLayout& page) {
+    // 1 even, 2 odd, as in the apply-page field of headers and footers.
+    return page.pageNumber % 2 == 0 ? 1 : 2;
+}
+
 void Paginator::finishPage() {
     if (pages_.empty()) return;
     PageLayout& p = pages_.back();
-    int32_t parity = p.pageNumber % 2 == 0 ? 1 : 2;
+    if (p.controlsSettled) return;
+    p.controlsSettled = true;
+    int32_t parity = pageParity(p);
     p.header = headers_[parity] != nullptr ? headers_[parity] : headers_[0];
     p.footer = footers_[parity] != nullptr ? footers_[parity] : footers_[0];
     p.masterPage = masterPages_[parity] != nullptr ? masterPages_[parity] : masterPages_[0];
@@ -441,9 +448,13 @@ void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
         switch (g->kind()) {
             case model::ControlKind::Header:
                 headers_[apply] = g;
+                // A page already settled (re-entered by a parallel column, or continued after
+                // parked pages) takes a header defined on it directly.
+                if (page.controlsSettled && (apply == 0 || apply == pageParity(page))) page.header = g;
                 break;
             case model::ControlKind::Footer:
                 footers_[apply] = g;
+                if (page.controlsSettled && (apply == 0 || apply == pageParity(page))) page.footer = g;
                 break;
             case model::ControlKind::PageNumberPos:
                 pageNumberPos_ = g;

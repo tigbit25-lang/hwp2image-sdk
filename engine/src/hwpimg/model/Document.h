@@ -85,6 +85,7 @@ enum class ControlKind : int32_t {
     PageHide,
     NewNumber,
     Equation,
+    Compose,  // overlapping characters (e.g. a box with a check mark), drawn in one character cell
     Other
 };
 
@@ -345,6 +346,10 @@ public:
     int32_t hideFlags = 0;
     // NewNumber: the number to restart at (numberType says which counter).
     int32_t newNumber = 1;
+    // Compose: the characters drawn over each other, and the frame around them
+    // (0 none, 1 circle, 2 filled circle, 3 rectangle, 4 filled rectangle, other shapes as none).
+    std::u16string composeText;
+    int32_t composeFrame = 0;
 };
 
 /// Equation object: script in the HWP equation language, drawn by equation::EquationRenderer.
@@ -360,7 +365,8 @@ public:
 
 /// True for controls that FIELD_CHAR stands for in the text.
 inline bool isFieldControl(ControlKind k) {
-    return k == ControlKind::Footnote || k == ControlKind::Endnote || k == ControlKind::AutoNumber;
+    return k == ControlKind::Footnote || k == ControlKind::Endnote || k == ControlKind::AutoNumber ||
+           k == ControlKind::Compose;
 }
 
 struct Section {

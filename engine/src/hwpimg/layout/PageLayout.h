@@ -79,6 +79,9 @@ public:
     const model::Control* header = nullptr;
     const model::Control* footer = nullptr;
     const model::GenericControl* pageNumberPos = nullptr;
+    /// True once header, footer, master page and page-number position are fixed for this page.
+    /// A page that a later parallel column re-enters keeps the settings it was first finished with.
+    bool controlsSettled = false;
 };
 
 } // namespace layout

@@ -95,6 +95,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     std::vector<double> heights(n, 0.0);
     std::vector<bool> isObject(n, false);
     size_t objIdx = 0;
+    size_t fieldIdx = 0;
     double defaultHeight = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
     for (size_t k = 0; k < n;) {
         int32_t units = 1;
@@ -128,7 +129,13 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
             objIdx++;
         } else if (cp == '\t') {
             widths[k] = 4000.0;
-        } else if (cp != '\n' && cp != '\r' && cp != model::FIELD_CHAR) {
+        } else if (cp == model::FIELD_CHAR) {
+            if (fieldIdx < fields.size() && fields[fieldIdx]->kind() == model::ControlKind::Compose) {
+                const auto* g = static_cast<const model::GenericControl*>(fields[fieldIdx]);
+                widths[k] = LineLayout::composeWidth(ctx, para.charShapeAt(static_cast<int32_t>(k)), g->composeText);
+            }
+            fieldIdx++;
+        } else if (cp != '\n' && cp != '\r') {
             widths[k] = LineLayout::charWidth(st, cp);
         }
         k += static_cast<size_t>(units);
