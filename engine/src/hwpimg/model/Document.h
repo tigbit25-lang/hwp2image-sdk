@@ -4,6 +4,7 @@
 
 #include "hwpimg/model/DocInfo.h"
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -244,6 +245,9 @@ struct ShapeGeometry {
     // Size of the shape's own coordinate space (HWPUNIT).
     int32_t originalWidth = 0;
     int32_t originalHeight = 0;
+    // Size the shape is drawn at (0 when not stored).
+    int32_t currentWidth = 0;
+    int32_t currentHeight = 0;
     // Member of a group: `matrix` maps own coordinates to the top-level group's box.
     bool inGroup = false;
     // x' = m[0]*x + m[1]*y + m[2],  y' = m[3]*x + m[4]*y + m[5]
@@ -380,6 +384,26 @@ struct Document {
         return nullptr;
     }
 };
+
+/// A text box whose stored object height was not updated after it grew with its text (its own
+/// current size and its matrix agree on a taller box, which Hancom draws and lays out): the
+/// object takes that height.
+inline void adoptCurrentSize(GenericControl& g) {
+    const ShapeGeometry& s = g.geometry;
+    if (!g.hasPlacement || !g.children.empty() || s.currentWidth <= 0 || s.currentHeight <= 0 ||
+        s.originalWidth <= 0 || s.originalHeight <= 0) {
+        return;
+    }
+    const double* m = s.matrix;
+    double w = std::abs(m[0]) * s.originalWidth + std::abs(m[1]) * s.originalHeight;
+    double h = std::abs(m[3]) * s.originalWidth + std::abs(m[4]) * s.originalHeight;
+    auto near = [](double a, double b) { return std::abs(a - b) <= std::max(2.0, b * 0.02); };
+    if (!near(w, s.currentWidth) || !near(h, s.currentHeight)) return;
+    // Only a text box that grew taller with its text (same width): a shape scaled as a whole
+    // keeps the object size.
+    if (g.lists.empty() || !near(g.placement.width, s.currentWidth) || near(g.placement.height, s.currentHeight)) return;
+    g.placement.height = s.currentHeight;
+}
 
 } // namespace model
 } // namespace hwpimg

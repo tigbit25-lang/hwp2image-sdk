@@ -10,6 +10,7 @@
 #include "hwpimg/render/TableRenderer.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace hwpimg {
 namespace render {
@@ -72,7 +73,16 @@ void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control&
         }
         case model::ControlKind::Picture: {
             const auto& pic = static_cast<const model::PictureControl&>(control);
-            drawPicture(ctx, dev, pic, x, y, pic.placement.width, pic.placement.height);
+            // A picture turned a quarter turn that stands taller than wide: Hancom shows it lower
+            // by half the difference of its sides (its box turned about the centre of the box it
+            // had before the turn, kept at the stored position).
+            const double* pm = pic.geometry.matrix;
+            double dy = 0;
+            if (!pic.geometry.inGroup && std::abs(pm[0]) < 1e-6 && std::abs(pm[4]) < 1e-6 && std::abs(pm[1]) > 1e-6 &&
+                std::abs(pm[3]) > 1e-6 && !pic.placement.treatAsChar() && pic.placement.height > pic.placement.width) {
+                dy = (pic.placement.height - pic.placement.width) / 2.0;
+            }
+            drawPicture(ctx, dev, pic, x, y + dy, pic.placement.width, pic.placement.height);
             break;
         }
         case model::ControlKind::Shape: {

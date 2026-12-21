@@ -372,6 +372,36 @@ double inkRatio(const raster::Bitmap& bmp) {
 }
 } // namespace
 
+void testShapeCurrentSize() {
+    // A text box that grew taller with its text keeps a stale object height; its current size
+    // and matrix give the real one.
+    model::GenericControl g(model::ControlKind::Shape, 0);
+    g.hasPlacement = true;
+    g.placement.width = 48403;
+    g.placement.height = 1750;
+    g.geometry.originalWidth = 31740;
+    g.geometry.originalHeight = 2580;
+    g.geometry.currentWidth = 48403;
+    g.geometry.currentHeight = 3999;
+    double m[6] = {1.525, 0, 0, 0, 1.550, 0};
+    for (int k = 0; k < 6; k++) g.geometry.matrix[k] = m[k];
+    g.lists.emplace_back();
+    model::adoptCurrentSize(g);
+    check(g.placement.height == 3999, "text box takes its current height");
+    // A shape scaled as a whole keeps its object size.
+    model::GenericControl s(model::ControlKind::Shape, 0);
+    s.hasPlacement = true;
+    s.placement.width = 7312;
+    s.placement.height = 1300;
+    s.geometry.originalWidth = 30880;
+    s.geometry.originalHeight = 6832;
+    s.geometry.currentWidth = 30880;
+    s.geometry.currentHeight = 6832;
+    s.lists.emplace_back();
+    model::adoptCurrentSize(s);
+    check(s.placement.height == 1300 && s.placement.width == 7312, "scaled shape keeps its size");
+}
+
 void testTableGeometry() {
     // 2 x 2 table where row 0 is one merged cell: column boundaries come from row 1.
     model::TableControl t;
@@ -919,6 +949,7 @@ int main(int argc, char** argv) {
     testCanvas();
     testFonts();
     testTableGeometry();
+    testShapeCurrentSize();
     testShapes();
     testEquations();
     testMetafiles();
