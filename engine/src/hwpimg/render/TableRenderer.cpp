@@ -49,8 +49,11 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
     for (int32_t i = 1; i <= count; i++) none = none && !known[static_cast<size_t>(i)];
     // A row whose cells all store no height stops the boundaries from the top. It is taken as
     // empty so that the rows below follow on (when they then all have their place); its content
-    // and what the table's height leaves give it its height later.
-    if (!none && emptyRows != nullptr) {
+    // and what the table's height leaves give it its height later. When the very first row is
+    // such a row, nothing else would keep the heights the rows below store, so then any number
+    // of them may be taken as empty.
+    bool topEmpty = none && std::any_of(sizes.begin(), sizes.end(), [](int32_t v) { return v > 0; });
+    if (emptyRows != nullptr) {
         std::vector<double> saved = b;
         std::vector<bool> savedKnown = known;
         for (int32_t i = 1; i <= count; i++) {
@@ -72,7 +75,7 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
         bool all = true;
         for (bool k : known) all = all && k;
         // Only for a few such rows, with the stored rows inside the table's height.
-        if (!all || emptyRows->size() * 3 > static_cast<size_t>(count) || b[static_cast<size_t>(count)] > total + 1) {
+        if (!all || (!topEmpty && emptyRows->size() * 3 > static_cast<size_t>(count)) || b[static_cast<size_t>(count)] > total + 1) {
             b = saved;
             known = savedKnown;
             emptyRows->clear();

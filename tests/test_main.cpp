@@ -420,6 +420,20 @@ void testTableGeometry() {
     const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
     check(g.colX.size() == 3 && g.colX[1] == 1000 && g.colX[2] == 3000, "table columns solved from cell widths");
     check(g.rowY.size() == 3 && g.rowY[1] == 500 && g.rowY[2] == 1200, "table rows solved from cell heights");
+    // Top row and most others store no height: the row that stores one keeps it, and the empty
+    // rows share what the table's height leaves.
+    model::TableControl e;
+    e.rows = 5;
+    e.cols = 1;
+    e.placement.height = 10000;
+    for (int32_t r = 0; r < 5; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 3000; cell.height = r == 1 ? 1000 : 0;
+        e.cells.push_back(cell);
+    }
+    const render::TableGeometry& ge = render::TableRenderer::geometry(ctx, e);
+    check(ge.rowY.size() == 6 && std::fabs(ge.rowY[2] - ge.rowY[1] - 1000) < 1 && std::fabs(ge.rowY[5] - 10000) < 1,
+          "stored row height kept below an empty top row");
     check(render::RenderContext::formatNumber(14, 2) == u"XIV" && render::RenderContext::formatNumber(3, 5) == u"c",
           "page number formats");
 }
