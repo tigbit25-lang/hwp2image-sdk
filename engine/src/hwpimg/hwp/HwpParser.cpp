@@ -759,15 +759,15 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                 generic->columnCount = (attr >> 2) & 0xFF;
                 if (generic->columnCount < 1) generic->columnCount = 1;
                 bool sameWidth = (attr & 0x1000) != 0;
-                if (sameWidth || generic->columnCount < 2) {
-                    generic->columnGap = r.readI16();
-                } else if (r.remaining() >= static_cast<size_t>(4 * generic->columnCount)) {
-                    // Columns of different widths: a width and the gap after it for each column.
+                generic->columnGap = r.readI16();
+                if (!sameWidth && generic->columnCount > 1 &&
+                    r.remaining() >= static_cast<size_t>(4 * generic->columnCount)) {
+                    // Columns of different widths: each column's width and the gap after it, as
+                    // shares of 32768 (the body width).
                     for (int32_t k = 0; k < generic->columnCount; k++) {
                         generic->columnWidths.push_back(r.readU16());
                         generic->columnGaps.push_back(r.readU16());
                     }
-                    generic->columnGap = generic->columnGaps[0];
                 }
             }
         } else if (kind == ControlKind::PageHide) {

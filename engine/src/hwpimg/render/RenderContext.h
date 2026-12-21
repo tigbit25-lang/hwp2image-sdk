@@ -119,6 +119,10 @@ private:
     void countObjectNumbers(const std::vector<model::Paragraph>& paras, int32_t* next);
     std::map<const model::Paragraph*, ParaHeadText> paraHeads_;
     bool paraHeadsReady_ = false;
+    static constexpr int32_t DEFAULT_OUTLINE = -1;  // outline numbering of a section that names none
+    bool defaultOutlineReady_ = false;
+    model::Numbering defaultOutline_;
+    const model::Numbering& defaultOutline();
     // Counters by numbering id (levels 1..10, 0 = not started at that level).
     std::map<int32_t, std::vector<int32_t>> headCounters_;
     void countParaHeads(const std::vector<model::Paragraph>& paras, int32_t outlineId);

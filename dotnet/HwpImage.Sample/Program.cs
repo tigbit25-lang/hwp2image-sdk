@@ -21,12 +21,28 @@ namespace HwpImageSample
             string outDir = args.Length > 1 ? args[1] : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(input)) ?? ".", "out");
             // A folder deleted just before (Explorer, a sync tool) can stay locked for a moment:
             // the whole run is tried again a few times on file errors.
-            for (int attempt = 1; ; attempt++)
+            try
             {
-                int code = Run(input, outDir, args, attempt < 3);
-                if (code != RetryCode) return code;
-                System.Threading.Thread.Sleep(1000 * attempt);
+                for (int attempt = 1; ; attempt++)
+                {
+                    int code = Run(input, outDir, args, attempt < 3);
+                    if (code != RetryCode) return code;
+                    System.Threading.Thread.Sleep(1000 * attempt);
+                }
             }
+            catch (Exception e)
+            {
+                Report("Unexpected error: " + e);
+                return 1;
+            }
+        }
+
+        /// <summary>Writes an error to both the error and the normal output, so it shows however the
+        /// program is run.</summary>
+        private static void Report(string message)
+        {
+            Console.Error.WriteLine(message);
+            Console.Out.WriteLine(message);
         }
 
         private const int RetryCode = -1;
@@ -54,19 +70,27 @@ namespace HwpImageSample
             }
             catch (HwpImageException e)
             {
-                Console.Error.WriteLine("Error " + e.Code + ": " + e.Message);
+                Report("Error " + e.Code + ": " + e.Message);
                 return 1;
             }
             catch (IOException e)
             {
-                if (mayRetry) return RetryCode;
-                Console.Error.WriteLine("File error: " + e.Message);
+                if (mayRetry)
+                {
+                    Report("File error, trying again: " + e.Message);
+                    return RetryCode;
+                }
+                Report("File error: " + e);
                 return 1;
             }
             catch (UnauthorizedAccessException e)
             {
-                if (mayRetry) return RetryCode;
-                Console.Error.WriteLine("Access denied: " + e.Message);
+                if (mayRetry)
+                {
+                    Report("Access denied, trying again: " + e.Message);
+                    return RetryCode;
+                }
+                Report("Access denied: " + e);
                 return 1;
             }
         }
