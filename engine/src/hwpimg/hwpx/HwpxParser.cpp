@@ -761,6 +761,10 @@ void HwpxParser::parseShape(const XmlElement& el, model::ShapeGeometry& g) {
         g.originalWidth = sz->attrInt("width", 0);
         g.originalHeight = sz->attrInt("height", 0);
     }
+    if (const XmlElement* sz = el.child("curSz")) {
+        g.currentWidth = sz->attrInt("width", 0);
+        g.currentHeight = sz->attrInt("height", 0);
+    }
     if (const XmlElement* ri = el.child("renderingInfo")) {
         // A translation, then (scale, rotation) pairs, composed in order.
         double m[6] = {1, 0, 0, 0, 1, 0};
@@ -1001,6 +1005,7 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
                 }
             }
             collectSubLists(el, *g, 0);
+            model::adoptCurrentSize(*g);
             return g;
         }
     }
