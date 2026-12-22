@@ -646,13 +646,15 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                 ns.lineColor = static_cast<int32_t>(r.readU32() & 0xFFFFFF);
             }
             if (c->tag == HwpTag::PAGE_BORDER_FILL && c->size >= 14 && !pageBorderRead) {
-                // The first record holds both pages: attr (bit 0 paper, 1/2 header/footer
-                // inside), offsets left, right, top, bottom, border fill id.
+                // The first record holds both pages: attr (bit 0 reference, 1/2 header/footer
+                // inside), offsets left, right, top, bottom, border fill id. Hancom measures the
+                // offsets from the body when bit 0 is set (HWPX textBorder="PAPER") and from the
+                // paper edge when it is clear, as its own output shows.
                 pageBorderRead = true;
                 ByteReader r(buf_, c->offset, c->size);
                 int64_t attr = r.readU32();
                 model::PageBorder& pb = sec->pageBorder;
-                pb.paper = (attr & 1) != 0;
+                pb.paper = (attr & 1) == 0;
                 pb.headerInside = (attr & 2) != 0;
                 pb.footerInside = (attr & 4) != 0;
                 for (int32_t k = 0; k < 4; k++) pb.offset[k] = r.readI16();
