@@ -108,6 +108,7 @@ void PdfVectorWriter::beginPage(double width, double height) {
 }
 
 void PdfVectorWriter::endPage() {
+    flushText();
     while (!saved_.empty()) popClip();
     content_ += "Q\n";
     int32_t contentId = reserveObject();
@@ -193,6 +194,7 @@ void PdfVectorWriter::setStroke(int32_t argb) {
 }
 
 void PdfVectorWriter::fillPath(const raster::Path& p, int32_t fillRule, int32_t argb) {
+    flushText();
     if (p.isEmpty() || ((argb >> 24) & 0xFF) == 0) return;
     setFill(argb);
     path(p);
@@ -201,6 +203,7 @@ void PdfVectorWriter::fillPath(const raster::Path& p, int32_t fillRule, int32_t 
 
 void PdfVectorWriter::strokeLine(double x1, double y1, double x2, double y2, double width, int32_t argb,
                                  const std::vector<double>& dash) {
+    flushText();
     if (((argb >> 24) & 0xFF) == 0 || !(width > 0)) return;
     setStroke(argb);
     std::string d = "[";
@@ -259,6 +262,7 @@ int32_t PdfVectorWriter::imageObject(const raster::Bitmap& image) {
 
 void PdfVectorWriter::drawImage(const raster::Bitmap& image, double sx, double sy, double sw, double sh, double x,
                                 double y, double w, double h) {
+    flushText();
     if (image.width() <= 0 || image.height() <= 0 || !(sw > 0) || !(sh > 0)) return;
     int32_t id = imageObject(image);
     double kx = w / sw;
@@ -275,7 +279,8 @@ void PdfVectorWriter::drawImage(const raster::Bitmap& image, double sx, double s
 }
 
 void PdfVectorWriter::drawGlyph(const font::FontFace& face, int32_t glyph, int32_t codePoint, double x,
-                                double baseline, double size, double scaleX, double boldWidth, int32_t argb) {
+                                double baseline, double size, double scaleX, double boldWidth, int32_t argb,
+                                double advance) {
     if (((argb >> 24) & 0xFF) == 0) return;
     const font::TrueTypeFont& tt = face.font();
     // fsType bit 1: restricted licence; bit 9: bitmap embedding only. Draw those as outlines.
@@ -294,20 +299,63 @@ void PdfVectorWriter::drawGlyph(const font::FontFace& face, int32_t glyph, int32
     f.glyphs.insert(glyph);
     if (f.unicode.find(glyph) == f.unicode.end()) f.unicode[glyph] = codePoint;
 
-    setFill(argb);
     double shear = face.syntheticItalic() ? ITALIC_SHEAR * size : 0.0;
-    content_ += "BT " + f.name + " 1 Tf ";
-    if (boldWidth > 0) {
-        setStroke(argb);
-        content_ += "2 Tr " + num(boldWidth) + " w 0 j ";
+    double unit = size * scaleX / 1000.0;  // user space per text space unit (glyph widths are /1000)
+    // The width given to the glyph is the room the layout gave it the first time (Hancom's own
+    // widths and letter spacing differ from the font's); text tools then see no gaps inside words.
+    auto known = f.widths.find(glyph);
+    double width;
+    if (known != f.widths.end()) {
+        width = known->second;
     } else {
-        content_ += "0 Tr ";
+        double own = tt.advanceWidth(glyph) * 1000.0 / tt.unitsPerEm();
+        width = own;
+        if (advance > 0 && unit > 0) {
+            double laid = advance / unit;
+            if (laid > own * 0.5 && laid < own * 2 + 200) width = laid;
+        }
+        width = std::round(width);
+        f.widths[glyph] = width;
     }
-    content_ += num(size * scaleX) + " 0 " + num(shear) + " " + num(-size) + " " + num(x) + " " + num(baseline) +
-                " Tm <" + hex4(glyph) + "> Tj ET\n";
+    bool same = run_.open && run_.font == f.name && run_.size == size && run_.scaleX == scaleX && run_.shear == shear &&
+                run_.bold == boldWidth && run_.argb == argb && std::abs(run_.baseline - baseline) < 0.01 && unit > 0;
+    if (same) {
+        // The gap between where the last glyph left the pen and this glyph, in text space.
+        double adjust = (x - run_.nextX) / unit;
+        if (std::abs(adjust) > 0.05) content_ += num(-adjust) + " ";
+    } else {
+        flushText();
+        setFill(argb);
+        content_ += "BT " + f.name + " 1 Tf ";
+        if (boldWidth > 0) {
+            setStroke(argb);
+            content_ += "2 Tr " + num(boldWidth) + " w 0 j ";
+        } else {
+            content_ += "0 Tr ";
+        }
+        content_ += num(size * scaleX) + " 0 " + num(shear) + " " + num(-size) + " " + num(x) + " " + num(baseline) +
+                    " Tm [";
+        run_.open = true;
+        run_.font = f.name;
+        run_.size = size;
+        run_.scaleX = scaleX;
+        run_.shear = shear;
+        run_.bold = boldWidth;
+        run_.argb = argb;
+        run_.baseline = baseline;
+    }
+    content_ += "<" + hex4(glyph) + ">";
+    run_.nextX = x + width * unit;
+}
+
+void PdfVectorWriter::flushText() {
+    if (!run_.open) return;
+    content_ += "] TJ ET\n";
+    run_.open = false;
 }
 
 void PdfVectorWriter::pushClip(double x, double y, double w, double h, const raster::Path* clip) {
+    flushText();
     saved_.push_back(state_);
     content_ += "q\n";
     if (clip != nullptr) {
@@ -319,6 +367,7 @@ void PdfVectorWriter::pushClip(double x, double y, double w, double h, const ras
 }
 
 void PdfVectorWriter::popClip() {
+    flushText();
     if (saved_.empty()) return;
     content_ += "Q\n";
     state_ = saved_.back();
@@ -359,7 +408,10 @@ void PdfVectorWriter::writeFont(const FontEntry& f) {
     endObject();
 
     std::string widths;
-    for (int32_t g : f.glyphs) widths += std::to_string(g) + " [" + num(tt.advanceWidth(g) * em) + "] ";
+    for (int32_t g : f.glyphs) {
+        auto w = f.widths.find(g);
+        widths += std::to_string(g) + " [" + num(w != f.widths.end() ? w->second : tt.advanceWidth(g) * em) + "] ";
+    }
     int32_t cidId = beginObject();
     out_.ascii("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /" + baseName +
                " /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor " +

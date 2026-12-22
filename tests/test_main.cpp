@@ -1127,7 +1127,7 @@ void testVectorPdf() {
     w.drawImage(img, 0, 0, 2, 2, 100, 100, 7200, 7200);
     w.drawImage(img, 0, 0, 2, 2, 9000, 100, 7200, 7200);
     w.popClip();
-    w.drawGlyph(ff, glyph, 0xAC00, 7200, 14400, 1000, 1.0, 0, raster::Bitmap::argb(255, 0, 0, 0));
+    w.drawGlyph(ff, glyph, 0xAC00, 7200, 14400, 1000, 1.0, 0, raster::Bitmap::argb(255, 0, 0, 0), 0);
     w.endPage();
     std::vector<uint8_t> out = w.finish();
     std::string head(out.begin(), out.begin() + 8);

@@ -32,9 +32,10 @@ public:
     virtual void drawImage(const raster::Bitmap& image, double sx, double sy, double sw, double sh, double x,
                            double y, double w, double h) = 0;
     /// Draws one glyph with its pen at (x, baseline); `size` is the em size. `codePoint` is the
-    /// character it stands for (for text search and copy).
+    /// character it stands for (for text search and copy). `advance` is the room the layout gives
+    /// the character (0 when unknown), so copied text gets no false spaces.
     virtual void drawGlyph(const font::FontFace& face, int32_t glyph, int32_t codePoint, double x, double baseline,
-                           double size, double scaleX, double boldWidth, int32_t argb) = 0;
+                           double size, double scaleX, double boldWidth, int32_t argb, double advance) = 0;
     /// Intersects the clip with a rectangle (or with a path when `path` is given) until popClip().
     virtual void pushClip(double x, double y, double w, double h, const raster::Path* path) = 0;
     virtual void popClip() = 0;

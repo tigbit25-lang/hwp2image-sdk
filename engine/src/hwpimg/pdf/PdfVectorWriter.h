@@ -39,7 +39,7 @@ public:
     void drawImage(const raster::Bitmap& image, double sx, double sy, double sw, double sh, double x, double y,
                    double w, double h) override;
     void drawGlyph(const font::FontFace& face, int32_t glyph, int32_t codePoint, double x, double baseline,
-                   double size, double scaleX, double boldWidth, int32_t argb) override;
+                   double size, double scaleX, double boldWidth, int32_t argb, double advance) override;
     void pushClip(double x, double y, double w, double h, const raster::Path* path) override;
     void popClip() override;
 
@@ -50,6 +50,19 @@ private:
         std::string name;
         std::set<int32_t> glyphs;
         std::map<int32_t, int32_t> unicode;  // glyph -> code point
+        std::map<int32_t, double> widths;    // glyph -> width written in /W (text space, 1/1000 em)
+    };
+    /// Glyphs of one run share a text object: BT, one TJ array with spacing adjustments, ET.
+    struct TextRun {
+        bool open = false;
+        std::string font;
+        double size = 0;
+        double scaleX = 0;
+        double shear = 0;
+        double bold = 0;
+        int32_t argb = 0;
+        double baseline = 0;
+        double nextX = 0;  // pen position after the last glyph, user space
     };
     struct State {
         int32_t fill = -1;
@@ -69,6 +82,8 @@ private:
     void setAlpha(int32_t alpha);
     int32_t imageObject(const raster::Bitmap& image);
     void writeFont(const FontEntry& f);
+    /// Closes the open text run, if any. Every other drawing operation calls this first.
+    void flushText();
 
     codec::ByteWriter out_;
     std::vector<int64_t> offsets_;  // byte offset of object i+1
@@ -79,6 +94,7 @@ private:
     double pageWidth_ = 0;
     double pageHeight_ = 0;
     State state_;
+    TextRun run_;
     std::vector<State> saved_;
     std::map<const font::TrueTypeFont*, FontEntry> fonts_;
     std::map<std::string, int32_t> images_;  // content key -> object id

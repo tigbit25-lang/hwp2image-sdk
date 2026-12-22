@@ -43,7 +43,7 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2799, 0x2192},
     {0x279A, 0x2197},
     {0x279B, 0x2192},
-    {0x279C, 0x2192},
+    {0x279C, 0x27A1},  // heavy round-tipped arrow: a heavy arrow first
     {0x279D, 0x2192},
     {0x279E, 0x2192},
     {0x279F, 0x2192},
@@ -76,7 +76,7 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2764, 0x2665},  // HEAVY BLACK HEART -> BLACK HEART SUIT
     {0x2765, 0x2665},  // ROTATED HEAVY BLACK HEART BULLET
     {0x2763, 0x2665},  // HEAVY HEART EXCLAMATION MARK ORNAMENT
-    {0xF003B, 0x2193},  // Hancom private use: heavy down arrow
+    {0xF003B, 0x2B07},  // Hancom private use: heavy down arrow
 };
 }
 
@@ -92,9 +92,9 @@ int32_t FontSet::symbolLookAlike(int32_t codePoint) {
         case 0x9F: return 0x2022;  // bullet
         case 0xA7: return 0x25AA;  // small black square
         case 0xD8: case 0xE0: case 0xE8: return 0x25B6;  // arrow heads
-        case 0xE7: return 0x2190;  // heavy arrows: left, up, down
-        case 0xE9: return 0x2191;
-        case 0xEA: return 0x2193;
+        case 0xE7: return 0x2B05;  // heavy arrows: left, up, down (plain arrows when no font has them)
+        case 0xE9: return 0x2B06;
+        case 0xEA: return 0x2B07;
         case 0xEF: return 0x21E6;  // white arrows: left, right, up, down
         case 0xF0: return 0x21E8;
         case 0xF1: return 0x21E7;

@@ -72,8 +72,10 @@ public:
     void drawImage(const raster::Bitmap& image, double sx, double sy, double sw, double sh,
                    double x, double y, double w, double h);
     /// Draws one character with its pen at (x, baseline). Size in HWPUNIT. Returns the advance in HWPUNIT.
+    /// `advance` is the room the layout gives the character (vector output uses it for text
+    /// copy); 0 when the caller has none.
     double drawChar(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
-                    double scaleX, int32_t argb);
+                    double scaleX, int32_t argb, double advance = 0);
 
     /// Intersects the clip with a rectangle; undo with popClip().
     void pushClip(double x, double y, double w, double h);
