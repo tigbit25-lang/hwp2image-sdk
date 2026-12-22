@@ -771,6 +771,16 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             // position as the previous line; they stay on that page. A repeated position at the
             // very top means the previous line filled the page.
             bool stacked = vp == prevTop_ && vp > 0;
+            bool blankPara = para.controls.empty();
+            for (char16_t c : para.text) blankPara = blankPara && c <= 32;
+            // An empty line stored overlapping a line already past the bottom of the body,
+            // itself still at the very bottom, stays on that page
+            // (it prints nothing), instead of opening a page of its own.
+            if (!stacked && blankPara && segs.size() == 1 && vp > 0 && vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ &&
+                nextLineY_ > pages_.back().bodyHeight - notesHeight_ &&
+                vp + seg.lineHeight + std::max(0, seg.lineSpacing) > pages_.back().bodyHeight - notesHeight_) {
+                stacked = true;
+            }
             // Text wrapped around an object stores one segment on each side at the same position.
             if (j > 0 && seg.vertPos == segs[j - 1].vertPos && seg.columnStart != segs[j - 1].columnStart) stacked = true;
             // Text stored below a table that continues on the next page is stored on that page.
@@ -846,8 +856,6 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
             // A line stored where an earlier object placed above and below text ended up (its rows
             // came out taller than stored) goes below the object, and the text after it follows.
-            bool blankPara = para.controls.empty();
-            for (char16_t c : para.text) blankPara = blankPara && c <= 32;
             // (An empty paragraph only leaves room; moving it could open a blank page.)
             if (!stacked && columnHasContent_ && !blankPara) {
                 int32_t adv = seg.textHeight > 0 ? std::min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
@@ -866,8 +874,11 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
             // Stored positions that run on past the bottom of the page (the stored layout never
             // restarted them) continue at the top of the next page.
+            // (Empty lines stored past the bottom before more text stay on their page, where
+            // they print nothing, as Hancom keeps them; the document's last one still moves.)
             bool below = runOn_ ? vp > pages_.back().bodyHeight + BACKWARD_TOLERANCE
-                                : vp >= pages_.back().bodyHeight && overflowing_.count(&seg) != 0;
+                                : vp >= pages_.back().bodyHeight && overflowing_.count(&seg) != 0 &&
+                                      !(blankPara && segs.size() == 1 && &para != lastPara_);
             if (below && columnHasContent_ && !stacked) {
                 nextColumn();
                 shift_ = regionTop_ - seg.vertPos + (j == 0 ? ps.spacingBefore : 0);

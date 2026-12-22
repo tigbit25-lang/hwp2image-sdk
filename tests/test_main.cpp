@@ -157,6 +157,17 @@ void testDeflateRoundTrip() {
           "damaged XML keeps the elements read before the damage");
 }
 
+void testCellMargins() {
+    // A cell without its own margins: the table's left/right, the smaller top/bottom.
+    model::TableControl t;
+    t.padding[0] = 283; t.padding[1] = 283; t.padding[2] = 0; t.padding[3] = 566;
+    model::TableCell c;
+    c.padding[0] = 141; c.padding[1] = 141; c.padding[2] = 141; c.padding[3] = 141;
+    model::applyTableMargins(c, t);
+    check(c.padding[0] == 283 && c.padding[1] == 283 && c.padding[2] == 0 && c.padding[3] == 141,
+          "cell without own margins takes the table's");
+}
+
 void testEncoders() {
     raster::Bitmap bmp(37, 23, static_cast<int32_t>(0xFF336699u));
     bmp.set(5, 5, static_cast<int32_t>(0x80FF0000u));
@@ -1173,6 +1184,7 @@ int main(int argc, char** argv) {
     testUtf();
     testDeflateRoundTrip();
     testEncoders();
+    testCellMargins();
     testDecoders();
     testRasterizer();
     testCanvas();

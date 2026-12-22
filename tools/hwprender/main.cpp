@@ -99,7 +99,7 @@ int utf8Main(int argc, char** argv) {
             }
             for (size_t i = 0; i < pages.size(); i++) {
                 const layout::PageLayout& pg = pages[i];
-                std::printf("page %d (no %d): %d lines, %d blocks", static_cast<int>(i + 1), pg.pageNumber,
+                std::printf("page %d (no %d) s%d body %.0f: %d lines, %d blocks", static_cast<int>(i + 1), pg.pageNumber, pg.sectionIndex, pg.bodyHeight,
                             static_cast<int>(pg.lines.size()), static_cast<int>(pg.blocks.size()));
                 if (!pg.lines.empty()) {
                     const auto& secParas = doc->sections[static_cast<size_t>(pg.sectionIndex)].paragraphs;
@@ -138,7 +138,8 @@ int utf8Main(int argc, char** argv) {
                         const auto& segs = ctx.lineSegs(*ln.para, ln.width);
                         int32_t lh = ln.seg < static_cast<int32_t>(segs.size()) ? segs[static_cast<size_t>(ln.seg)].lineHeight : -1;
                         int32_t ls = ln.seg < static_cast<int32_t>(segs.size()) ? segs[static_cast<size_t>(ln.seg)].lineSpacing : -1;
-                        std::printf("    P%ld.%d y=%.0f lh=%d ls=%d \"%s\"\n", pi, ln.seg, ln.y - pg.bodyY, lh, ls,
+                        int32_t svp = ln.seg < static_cast<int32_t>(segs.size()) ? segs[static_cast<size_t>(ln.seg)].vertPos : -1;
+                        std::printf("    P%ld.%d y=%.0f vp=%d lh=%d ls=%d \"%s\"\n", pi, ln.seg, ln.y - pg.bodyY, svp, lh, ls,
                                     shown(ln.para->text.substr(0, 10)).c_str());
                     }
                 }
