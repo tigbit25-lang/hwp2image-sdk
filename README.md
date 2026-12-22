@@ -182,7 +182,7 @@ samples/             테스트 문서
 이 SDK는 [PolyForm Noncommercial License 1.0.0](LICENSE)을 따릅니다. 아래는 이해를 돕는 요약이며, 효력은 LICENSE 원문에 있습니다.
 
 - **허용**: 비상업적 목적의 사용, 수정, 재배포. 개인 학습·연구·취미와 교육기관, 공공 연구기관, 자선단체, 정부기관의 사용이 포함됩니다.
-- **상업적 사용**: 이 라이선스로는 허용되지 않습니다. 저작권자(Moon WonKi)에게 별도 상용 라이선스를 받아야 합니다.
+- **상업적 사용**: 이 라이선스로는 허용되지 않습니다. 저작권자 문원기(Wonki Moon)에게 별도 상용 라이선스를 받아야 합니다.
 - **재배포**: LICENSE 원문(또는 그 주소)과 `Required Notice:` 줄을 함께 전달해야 합니다.
 
 내장 글꼴은 SIL Open Font License 1.1을 그대로 따릅니다. ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) `samples/public/`의 공개 법령 서식에도 이 라이선스가 적용되지 않습니다. ([samples/public/README.md](samples/public/README.md))
