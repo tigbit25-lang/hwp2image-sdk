@@ -132,7 +132,6 @@ public final class Des {
     }
 
     /** `key` holds 8 bytes; the low bit of each byte (parity) is ignored. */
-    // namespace
     public Des(byte[] key) {
         long k = 0;
         for (int i = 0; i < 8; i++) {

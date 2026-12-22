@@ -240,7 +240,6 @@ public final class HwpxParser {
         head.start = h.attrInt("start", 1);
     }
 
-    // namespace
     public static boolean isHwpx(ByteList data) {
         if (!ZipReader.isZip(data)) return false;
         try {

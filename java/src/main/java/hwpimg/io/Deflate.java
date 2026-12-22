@@ -452,7 +452,6 @@ public final class Deflate {
     }
 
     /** level 1 (fast) .. 9 (best). 6 is a good default. */
-    // namespace
     public static ByteList deflateRaw(ByteList input, int level) {
         ByteList out = new ByteList();
         Compressor c = new Compressor(input, level, out);

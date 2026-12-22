@@ -153,7 +153,6 @@ public final class EqSymbols {
         }
     }
 
-    // namespace
     public static String upper(String s) {
         StringBuilder r = new StringBuilder(s);
         for (int k = 0; k < r.length(); k++) {

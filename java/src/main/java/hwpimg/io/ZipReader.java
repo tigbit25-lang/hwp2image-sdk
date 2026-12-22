@@ -38,7 +38,6 @@ public final class ZipReader {
     /** True when the package structure was damaged (its entries were found by scanning). */
     public boolean damaged() { return damaged; }
 
-    // namespace
     public static boolean isZip(ByteList data) {
         return data.size() >= 22 && data.get(0) == 'P' && data.get(1) == 'K' && data.get(2) == 3 && data.get(3) == 4;
     }

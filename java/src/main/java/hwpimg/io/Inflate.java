@@ -307,7 +307,6 @@ public final class Inflate {
     }
 
     /** Decompresses a raw DEFLATE stream. `expectedSize` (if &gt; 0) is a capacity hint. */
-    // namespace
     public static ByteList inflateRaw(ByteList input, int offset, int length, int expectedSize) {
         if (offset < 0 || length < 0 || (long) offset + length > (long) input.size()) {
             throw new HwpException(ErrorCode.INVALID_ARGUMENT, "Inflate range out of bounds");

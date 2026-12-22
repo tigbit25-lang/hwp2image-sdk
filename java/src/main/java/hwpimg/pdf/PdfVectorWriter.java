@@ -114,7 +114,6 @@ public final class PdfVectorWriter extends VectorSink {
 
     private static ByteList bytesOf(String s) { return ByteList.utf8Bytes(s); }
 
-    // namespace
     public PdfVectorWriter() {
         out.ascii("%PDF-1.4\n");
         out.u8('%');

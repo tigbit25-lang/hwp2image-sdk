@@ -136,7 +136,6 @@ public final class Johab {
      * Appends the UTF-16 text of one hchar to `out`. Returns false (and appends nothing)
      * for codes with no known mapping. Syllables with arae-a become old Hangul jamo.
      */
-    // namespace
     public static boolean decode(int ch, StringBuilder out) {
         ch &= 0xFFFF;
         if (ch < 0x80) {

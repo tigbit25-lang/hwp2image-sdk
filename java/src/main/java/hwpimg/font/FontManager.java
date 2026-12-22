@@ -72,7 +72,6 @@ public final class FontManager {
 
     private static boolean contains(String s, String part) { return s.indexOf(part) != -1; }
 
-    // namespace
     public FontManager() {
     }
 

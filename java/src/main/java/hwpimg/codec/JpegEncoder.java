@@ -235,7 +235,6 @@ public final class JpegEncoder {
     }
 
     /** quality 1..100. Transparent pixels are composited over white. */
-    // namespace
     public static ByteList encode(Bitmap bmp, int quality, int dpi) {
         if (quality < 1) {
             quality = 1;

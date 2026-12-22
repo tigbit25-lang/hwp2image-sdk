@@ -114,7 +114,6 @@ public final class HwpParser {
 
     private static boolean isObjectControl(Control c) { return Document.isObjectKind(c.kind()); }
 
-    // namespace
     public static boolean isHwp5(ByteList data) {
         if (!CfbReader.isCfb(data)) return false;
         try {
@@ -256,7 +255,6 @@ public final class HwpParser {
         h.charShapeId = cs == 0xFFFFFFFFL ? -1 : (int) cs;
     }
 
-    // namespace
     private void parseDocInfo() {
         buf = readStreamSalvage("DocInfo");
         // DocInfo nests most tables under ID_MAPPINGS; walk the tree depth-first in file order.

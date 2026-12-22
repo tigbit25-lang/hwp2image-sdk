@@ -89,7 +89,6 @@ public final class WmfPlayer {
         b[3] = Math.max(b[3], y);
     }
 
-    // namespace
     public static boolean isWmf(ByteList d) {
         if (d.size() < 18) return false;
         int h = headerStart(d);

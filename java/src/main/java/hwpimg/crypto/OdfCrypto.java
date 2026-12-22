@@ -49,7 +49,6 @@ public final class OdfCrypto {
         }
     }
 
-    // namespace
     public static ByteList base64(String text) {
         ByteList out = new ByteList();
         int acc = 0;

@@ -114,7 +114,6 @@ public final class TrueTypeFont {
     private static boolean containsName(ArrayList<String> list, String s) { return list.contains(s); }
 
     /** Number of faces in the file: 1 for .ttf, N for .ttc, 0 when not a TrueType font. */
-    // namespace
     public static int faceCount(ByteList data) {
         if (data.size() < 12) return 0;
         long tag = ByteReader.u32beAt(data, 0);

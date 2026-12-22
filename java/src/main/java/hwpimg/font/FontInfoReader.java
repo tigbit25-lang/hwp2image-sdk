@@ -98,7 +98,6 @@ public final class FontInfoReader {
      * Faces with TrueType outlines in the file; empty when it is not such a font.
      * Throws HwpException(IoError) when the file cannot be read.
      */
-    // namespace
     public static ArrayList<FontFaceInfo> read(String path) {
         ArrayList<FontFaceInfo> faces = new ArrayList<>();
         try (RandomAccessFile file = new RandomAccessFile(path)) {

@@ -55,7 +55,6 @@ public final class TiffWriter {
         }
     }
 
-    // namespace
     public TiffWriter(int compression, int dpi) {
         this.compression = compression;
         this.dpi = dpi > 0 ? dpi : 96;

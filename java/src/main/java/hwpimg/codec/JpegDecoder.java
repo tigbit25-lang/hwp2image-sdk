@@ -503,7 +503,6 @@ public final class JpegDecoder {
         }
     }
 
-    // namespace
     public static boolean isJpeg(ByteList d) {
         return d.size() >= 3 && (d.get(0) & 0xFF) == 0xFF && (d.get(1) & 0xFF) == 0xD8 && (d.get(2) & 0xFF) == 0xFF;
     }

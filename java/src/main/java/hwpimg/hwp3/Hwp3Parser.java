@@ -261,7 +261,6 @@ public final class Hwp3Parser {
         control.caption = cap;
     }
 
-    // namespace
     public static boolean isHwp3(ByteList data) { return data.startsWith(SIGNATURE); }
 
     /**

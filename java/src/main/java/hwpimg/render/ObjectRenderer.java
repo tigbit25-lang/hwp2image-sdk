@@ -191,7 +191,6 @@ public final class ObjectRenderer {
      * Draws a shape mapped by `m`, its text box and its group members (placed from the
      * top-level group's origin).
      */
-    // namespace
     private static void drawShape(RenderContext ctx, Device dev, GenericControl g, double[] m, double groupX,
             double groupY) {
         ShapeRenderer.draw(ctx, dev, g.geometry, m);

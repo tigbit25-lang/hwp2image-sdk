@@ -147,7 +147,6 @@ public final class MetaPainter {
         }
     }
 
-    // namespace
     public MetaPainter(RenderContext ctx, Device dev) {
         this.ctx = ctx;
         this.dev = dev;

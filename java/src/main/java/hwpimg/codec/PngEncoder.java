@@ -45,7 +45,6 @@ public final class PngEncoder {
     }
 
     /** Rows as filter-type byte + filtered samples (PNG / PDF predictor 15 layout). */
-    // namespace
     public static ByteList filterRows(Bitmap bmp, boolean withAlpha) {
         int w = bmp.width();
         int h = bmp.height();

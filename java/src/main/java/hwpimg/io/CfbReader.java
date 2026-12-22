@@ -59,7 +59,6 @@ public final class CfbReader {
     public boolean damaged() { return damaged; }
 
     /** Takes ownership of the file bytes. */
-    // namespace
     public CfbReader(ByteList fileData) {
         data = fileData;
         if (!isCfb(data)) {

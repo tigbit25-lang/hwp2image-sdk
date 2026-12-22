@@ -62,7 +62,6 @@ public final class LineLayout {
     private static boolean isSpace(int cp) { return cp == 0x20 || cp == 0x3000 || cp == 0xA0; }
 
     /** Object and field controls of a paragraph in text order (the k-th OBJECT_CHAR / FIELD_CHAR). */
-    // namespace
     public static void inlineControls(Paragraph para, ArrayList<Control> objects, ArrayList<Control> fields) {
         for (Control c : para.controls) {
             if (Document.isObjectKind(c.kind())) {

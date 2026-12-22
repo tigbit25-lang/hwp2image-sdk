@@ -190,7 +190,6 @@ public final class PageRenderer {
     }
 
     /** Size of the page bitmap in pixels at `dpi`. */
-    // namespace
     public static int pixelWidth(PageLayout page, int dpi) {
         return Math.max(1, (int) MathUtil.lround(page.pageDef.paperWidth() * dpi / HWPUNIT_PER_INCH));
     }

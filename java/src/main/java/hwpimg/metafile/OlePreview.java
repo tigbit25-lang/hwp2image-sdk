@@ -91,7 +91,6 @@ public final class OlePreview {
     }
 
     /** True when `data` is an OLE compound file (optionally after a 4-byte length). */
-    // namespace
     public static boolean isOle(ByteList data) { return !unwrap(data).isEmpty(); }
 
     /** The preview: WMF (with metafile header), EMF, packed DIB or image file bytes. Empty when none. */

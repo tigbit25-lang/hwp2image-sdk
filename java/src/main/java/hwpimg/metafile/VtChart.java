@@ -629,7 +629,6 @@ public final class VtChart {
     }
 
     /** HWPX 의 OOXML 차트 부분(c:chartSpace)에서 차트를 읽는다. 그릴 값이 없으면 false. */
-    // namespace
     public static boolean parseOoxml(ByteList xmlBytes, Data out) {
         XmlElement root = null;
         try {

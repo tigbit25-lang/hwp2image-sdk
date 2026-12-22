@@ -24,7 +24,6 @@ public final class HancomMetrics {
     }
 
     // Font index for an HWP face name, or -1 when the face is not known.
-    // namespace
     public static int find(String face, boolean bold) {
         if (face.isEmpty()) return -1;
         String key = compact(face);

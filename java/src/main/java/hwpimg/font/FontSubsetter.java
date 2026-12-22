@@ -71,7 +71,6 @@ public final class FontSubsetter {
     }
 
     /** Font file with the outlines of `glyphs` (and the glyphs composites use) plus glyph 0. */
-    // namespace
     public static ByteList subset(TrueTypeFont font, Set<Integer> glyphs) {
         // Close the set over composite glyph components.
         Set<Integer> keep = new TreeSet<>(glyphs);

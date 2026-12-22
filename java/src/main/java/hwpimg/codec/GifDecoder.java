@@ -103,7 +103,6 @@ public final class GifDecoder {
         return out;
     }
 
-    // namespace
     public static boolean isGif(ByteList d) {
         return d.size() >= 6 && d.get(0) == 'G' && d.get(1) == 'I' && d.get(2) == 'F' && d.get(3) == '8'
                 && (d.get(4) == '7' || d.get(4) == '9') && d.get(5) == 'a';

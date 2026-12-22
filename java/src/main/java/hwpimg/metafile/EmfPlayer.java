@@ -102,7 +102,6 @@ public final class EmfPlayer {
         }
     }
 
-    // namespace
     public static boolean isEmf(ByteList d) {
         if (d.size() < 88) return false;
         Rec h = new Rec(d, 0, d.size());

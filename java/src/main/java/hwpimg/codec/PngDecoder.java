@@ -182,7 +182,6 @@ public final class PngDecoder {
         }
     }
 
-    // namespace
     public static boolean isPng(ByteList d) {
         return d.size() >= 8 && (d.get(0) & 0xFF) == 0x89 && d.get(1) == 'P' && d.get(2) == 'N' && d.get(3) == 'G'
                 && d.get(4) == 0x0D && d.get(5) == 0x0A && d.get(6) == 0x1A && d.get(7) == 0x0A;

@@ -170,7 +170,6 @@ public final class TiffDecoder {
         return v * 255 / ((1 << bits) - 1);
     }
 
-    // namespace
     public static boolean isTiff(ByteList d) {
         return d.size() >= 8 && ((d.get(0) == 'I' && d.get(1) == 'I' && d.get(2) == 42 && d.get(3) == 0)
                 || (d.get(0) == 'M' && d.get(1) == 'M' && d.get(2) == 0 && d.get(3) == 42));

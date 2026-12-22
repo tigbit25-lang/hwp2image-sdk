@@ -70,7 +70,6 @@ public final class EqLayout {
         return out;
     }
 
-    // namespace
     private FontSet fontsFor(int style) {
         if (style == EqNode.STYLE_ITALIC) return italic;
         if (style == EqNode.STYLE_BOLD) return bold;

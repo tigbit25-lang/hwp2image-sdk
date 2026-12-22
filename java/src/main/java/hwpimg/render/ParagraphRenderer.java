@@ -5,6 +5,7 @@
 package hwpimg.render;
 
 import hwpimg.font.TextPainter;
+import hwpimg.model.BorderFill;
 import hwpimg.model.Caption;
 import hwpimg.model.Control;
 import hwpimg.model.ControlKind;
@@ -13,6 +14,7 @@ import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
 import hwpimg.model.LineSeg;
 import hwpimg.model.ObjectPlacement;
+import hwpimg.model.ParaShape;
 import hwpimg.model.Paragraph;
 import hwpimg.model.TableControl;
 import hwpimg.util.DoubleList;
@@ -32,6 +34,10 @@ public final class ParagraphRenderer {
     // Share of an inline object's height that sits above the baseline (HWP lays
     // treat-as-char objects out like a glyph with an 85 % ascent).
     private static final double OBJECT_ASCENT = 0.85;
+
+    private interface VisibleFillFn {
+        BorderFill call(int id);
+    }
 
     /** A floating object of a list and where it goes. */
     public static class FloatSpot {
@@ -156,7 +162,6 @@ public final class ParagraphRenderer {
      * Draws line `segIndex` of `para`. `areaX` is the left edge of the column or cell
      * (the segment's columnStart is added), `lineTop` the top of the line.
      */
-    // namespace
     public static void drawLine(RenderContext ctx, Device dev, Paragraph para, ArrayList<LineSeg> segs, int segIndex,
             double areaX, double lineTop, double areaWidth) {
         if (segIndex < 0 || segIndex >= segs.size()) return;
@@ -534,7 +539,6 @@ public final class ParagraphRenderer {
      * Top of each line of a list; `columns`, when given, receives each line's column (lists laid
      * out in columns start a column where their stored positions start again).
      */
-    // namespace
     public static ArrayList<DoubleList> lineTops(RenderContext ctx, ArrayList<Paragraph> paras, double width,
             IntList columnsOut) {
         // Lines laid out again go below the tables placed above and below text before them.
@@ -617,6 +621,53 @@ public final class ParagraphRenderer {
     }
 
     /**
+     * 표 칸·글상자 안 문단의 배경(문단 모양의 테두리/배경). 같은 테두리/배경을 쓰는 이어진
+     * 문단들을 첫 줄 위부터 마지막 줄 아래까지 한 상자로 칠한다. 한컴은 칸 안 문단의 배경색만
+     * 칠하고 테두리 선은 그리지 않으며, 흰색 배경은 칸 배경을 덮지 않으므로 칠하지 않는다.
+     */
+    private static void drawListBackgrounds(RenderContext ctx, Device dev, ArrayList<Paragraph> paras,
+            ArrayList<DoubleList> tops, double x, double y, double width) {
+        VisibleFillFn visibleFill = (id) -> {
+            BorderFill bf = ctx.borderFill(id);
+            if (bf == null) return null;
+            boolean solid = (bf.fillType & 1) != 0 && bf.backgroundColor != -1
+                    && (bf.backgroundColor & 0xFFFFFF) != 0xFFFFFF && bf.alpha < 255;
+            boolean other = (bf.fillType & 6) != 0;
+            return solid || other ? bf : null;
+        };
+        int k = 0;
+        while (k < paras.size()) {
+            ParaShape ps = ctx.paraShape(paras.get(k).paraShapeId);
+            BorderFill bf = visibleFill.call(ps.borderFillId);
+            if (bf == null || tops.get(k).isEmpty()) {
+                k++;
+                continue;
+            }
+            double top = tops.get(k).get(0);
+            double bottom = top;
+            int j = k;
+            for (; j < paras.size(); j++) {
+                if (ctx.paraShape(paras.get(j).paraShapeId).borderFillId != ps.borderFillId
+                        || tops.get(j).isEmpty()) {
+                    break;
+                }
+                ArrayList<LineSeg> segs = ctx.lineSegs(paras.get(j), width);
+                for (int i = 0; i < segs.size() && i < tops.get(j).size(); i++) {
+                    bottom = Math.max(bottom, tops.get(j).get(i) + segs.get(i).lineHeight);
+                }
+            }
+            double bx = x + ps.leftMargin - ps.borderSpacing[0];
+            double bw = width - ps.leftMargin - ps.rightMargin + ps.borderSpacing[0] + ps.borderSpacing[1];
+            double by = y + top - ps.borderSpacing[2];
+            double bh = bottom - top + ps.borderSpacing[2] + ps.borderSpacing[3];
+            if (bw > 0 && bh > 0) {
+                BorderPainter.fill(ctx, dev, bf, bx, by, bw, bh);
+            }
+            k = Math.max(j, k + 1);
+        }
+    }
+
+    /**
      * Draws a paragraph list with its top-left corner at (x, y), including the floating
      * objects anchored in it.
      */
@@ -629,6 +680,9 @@ public final class ParagraphRenderer {
         double[] columnGap = {0};
         listColumns(paras, columns, columnGap);
         double columnWidth = (width - columnGap[0] * (columns[0] - 1)) / columns[0];
+        if (columns[0] == 1) {
+            drawListBackgrounds(ctx, dev, paras, tops, x, y, width);
+        }
         int n = 0;
         for (int k = 0; k < paras.size(); k++) {
             Paragraph para = paras.get(k);

@@ -198,7 +198,6 @@ public final class TableRenderer {
      * Boundaries from the stored cell sizes; rows grow where a cell's text needs more height.
      * Cached per table in the context.
      */
-    // namespace
     public static TableGeometry geometry(RenderContext ctx, TableControl table) {
         TableGeometry cached = ctx.tableGeometries.get(table);
         if (cached != null) return cached;

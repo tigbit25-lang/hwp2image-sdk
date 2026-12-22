@@ -27,7 +27,6 @@ public final class Checksum {
     }
 
     /** CRC-32 (ISO-HDLC, as used by PNG and ZIP). Pass the previous value to continue a running CRC. */
-    // namespace
     public static long crc32(ByteList data, int offset, int length, long previous) {
         long c = previous ^ 0xFFFFFFFFL;
         for (int i = 0; i < length; i++) {

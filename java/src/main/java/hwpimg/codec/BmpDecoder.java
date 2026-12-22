@@ -63,7 +63,6 @@ public final class BmpDecoder {
         return s == 12 || s == 40 || s == 52 || s == 56 || s == 64 || s == 108 || s == 124;
     }
 
-    // namespace
     public static boolean isBmp(ByteList d) {
         if (d.size() >= 18 && d.get(0) == 'B' && d.get(1) == 'M') return true;
         return d.size() >= 16 && isDibHeaderSize(u32(d, 0));

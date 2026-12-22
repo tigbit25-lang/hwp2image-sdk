@@ -115,7 +115,6 @@ public final class LineBreaker {
     }
 
     // True when a line may end just before text[k], given the paragraph's break units.
-    // namespace
     public static boolean canBreakBefore(String text, int k, int latinUnit, int otherUnit) {
         if (k == 0 || k >= text.length()) return false;
         int c = text.charAt(k);

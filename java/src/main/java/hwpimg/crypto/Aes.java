@@ -92,7 +92,6 @@ public final class Aes {
     }
 
     /** `key` must hold 16 or 32 bytes. */
-    // namespace
     public Aes(ByteList key) {
         int nk = key.size() / 4;
         if (key.size() != 16 && key.size() != 32) {

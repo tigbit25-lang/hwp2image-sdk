@@ -139,7 +139,6 @@ public final class Paginator {
         public int zOrder = 0;
     }
 
-    // namespace
     public Paginator(RenderContext ctx) { this.ctx = ctx; }
 
     public ArrayList<PageLayout> paginate() {

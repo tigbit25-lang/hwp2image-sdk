@@ -75,7 +75,6 @@ public final class EqParser {
     private EqParser(ArrayList<EqToken> tokens) { this.tokens = tokens; }
     private EqToken peek() { return tokens.get(pos); }
 
-    // namespace
     public static EqNode parse(String script) {
         EqParser p = new EqParser(EqTokenizer.tokenize(script));
         // The top level may hold several lines (#) and alignment marks (&).
