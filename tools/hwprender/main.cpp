@@ -1,6 +1,6 @@
 // hwprender: renders the pages of a document to image files. Used to check the layout.
-//   hwprender <file.hwp|file.hwpx> <output-prefix> [dpi] [first-page] [last-page] [--fonts <dir>] [--list] [--password <pw>]
-//             [--vector-pdf]
+//   hwprender <file.hwp|file.hwpx> <output-prefix> [dpi] [first-page] [last-page] [--fonts <dir> | --builtin-fonts]
+//             [--list] [--password <pw>] [--vector-pdf]
 // Writes <output-prefix>-NN.png (1-based page numbers), or with --vector-pdf one <output-prefix>.pdf
 // with text and shapes as vectors.
 #include "hwpimg/HwpException.h"
@@ -38,11 +38,13 @@ int utf8Main(int argc, char** argv) {
     const char* fontDir = nullptr;
     bool listPages = false;
     bool vectorPdf = false;
+    bool builtinFonts = false;
     std::string password;
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--fonts") == 0 && i + 1 < argc) fontDir = argv[++i];
         else if (std::strcmp(argv[i], "--list") == 0) listPages = true;
         else if (std::strcmp(argv[i], "--vector-pdf") == 0) vectorPdf = true;
+        else if (std::strcmp(argv[i], "--builtin-fonts") == 0) builtinFonts = true;
         else if (std::strcmp(argv[i], "--password") == 0 && i + 1 < argc) password = argv[++i];
         else args.push_back(argv[i]);
     }
@@ -55,6 +57,7 @@ int utf8Main(int argc, char** argv) {
         std::shared_ptr<const model::Document> doc(api::DocumentLoader::loadFile(args[0], password).release());
         auto fonts = std::make_shared<font::FontManager>();
         if (fontDir != nullptr) fonts->addFontDirectory(fontDir);
+        else if (!builtinFonts) fonts->addSystemFonts();  // installed fonts (Windows), as the DLL does
         if (listPages) {
             // Which paragraphs and segments land on each page.
             render::RenderContext ctx(*doc, *fonts);

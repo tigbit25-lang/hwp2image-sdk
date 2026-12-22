@@ -2,6 +2,8 @@
 
 #include "hwpimg/HwpException.h"
 #include "hwpimg/font/EmbeddedFonts.h"
+
+#include <cstdlib>
 #include "hwpimg/io/FileUtil.h"
 
 namespace hwpimg {
@@ -95,6 +97,21 @@ int32_t FontManager::addFontDirectory(const std::string& dir) {
             }
         } catch (const HwpException&) {
             // Unreadable file: skip.
+        }
+    }
+    return added;
+}
+
+int32_t FontManager::addSystemFonts() {
+    int32_t added = 0;
+    const char* dirs[2][2] = {{"WINDIR", "\\Fonts"}, {"LOCALAPPDATA", "\\Microsoft\\Windows\\Fonts"}};
+    for (const auto& d : dirs) {
+        const char* base = std::getenv(d[0]);
+        if (base == nullptr || base[0] == 0) continue;
+        try {
+            added += addFontDirectory(std::string(base) + d[1]);
+        } catch (const HwpException&) {
+            // Missing or unreadable folder: skip.
         }
     }
     return added;

@@ -356,6 +356,20 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         box(*c, cx, cy, cw, ch);
         BorderPainter::fill(ctx, dev, *bf, cx, cy, cw, ch);
     }
+    // Cell zones: their backgrounds cover the cells inside them.
+    for (const model::TableControl::Zone& z : table.zones) {
+        const model::BorderFill* bf = ctx.borderFill(z.borderFillId);
+        if (bf == nullptr) continue;
+        for (const model::TableCell* c : visible) {
+            if (c->row < z.row0 || c->col < z.col0 || c->row + c->rowSpan - 1 > z.row1 ||
+                c->col + c->colSpan - 1 > z.col1) {
+                continue;
+            }
+            double cx, cy, cw, ch;
+            box(*c, cx, cy, cw, ch);
+            BorderPainter::fill(ctx, dev, *bf, cx, cy, cw, ch);
+        }
+    }
     for (const model::TableCell* c : visible) {
         if (c->listIndex < 0 || c->listIndex >= static_cast<int32_t>(table.lists.size())) continue;
         const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c->listIndex)];

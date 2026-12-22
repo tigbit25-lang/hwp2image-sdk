@@ -34,6 +34,9 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2610, 0x25A1},  // BALLOT BOX -> WHITE SQUARE
     {0x2611, 0x25A1},  // BALLOT BOX WITH CHECK -> WHITE SQUARE (the check is drawn over it)
     {0x2612, 0x25A1},  // BALLOT BOX WITH X -> WHITE SQUARE (the cross is drawn over it)
+    {0x2764, 0x2665},  // HEAVY BLACK HEART -> BLACK HEART SUIT
+    {0x2765, 0x2665},  // ROTATED HEAVY BLACK HEART BULLET
+    {0x2763, 0x2665},  // HEAVY HEART EXCLAMATION MARK ORNAMENT
 };
 }
 
@@ -45,6 +48,7 @@ int32_t FontSet::symbolLookAlike(int32_t codePoint) {
         case 0x6E: return 0x25A0;  // black square
         case 0x6F: case 0x70: case 0x71: case 0x72: case 0xA8: return 0x25A1;  // white square
         case 0x75: case 0x76: case 0x77: return 0x25C6;  // black diamond
+        case 0x9E: return 0x00B7;  // middle dot
         case 0x9F: return 0x2022;  // bullet
         case 0xA7: return 0x25AA;  // small black square
         case 0xD8: case 0xE0: case 0xE8: return 0x25B6;  // arrow heads
