@@ -715,6 +715,30 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
 
     for (size_t j = 0; j < segs.size(); j++) {
         const model::LineSeg& seg = segs[j];
+        // A line the stored layout starts on the next page, whose first character anchors an
+        // object placed above and below text: the object stands where the line would have
+        // followed on this page (Hancom fills the page with it), and the line moves on.
+        bool floatsEarly = false;
+        if (!flowed && !synth && j > 0 && seg.vertPos + BACKWARD_TOLERANCE < segs[j - 1].vertPos && columnHasContent_ &&
+            !parallel_) {
+            std::vector<const model::Control*> objects;
+            std::vector<const model::Control*> fields;
+            render::LineLayout::inlineControls(para, objects, fields);
+            size_t idx = 0;
+            for (size_t k = 0; k < para.text.size() && !floatsEarly; k++) {
+                if (para.text[k] != model::OBJECT_CHAR) continue;
+                const model::Control* c = idx < objects.size() ? objects[idx] : nullptr;
+                idx++;
+                if (c == nullptr || static_cast<int32_t>(k) != seg.textStart) continue;
+                const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+                floatsEarly = pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 1 && pl->vertRelTo() == 2 &&
+                              floatLine(para, *c) == static_cast<int32_t>(j) &&
+                              nextLineY_ + 1000 < pages_.back().bodyHeight - notesHeight_;
+            }
+            if (floatsEarly) {
+                placeFloats(para, pages_.size() - 1, pages_.back().bodyY + nextLineY_, columnX(), static_cast<int32_t>(j));
+            }
+        }
         double vp;
         if (flowed || synth) {
             // Lines laid out here (or whose stored positions are unusable) follow each other;
@@ -982,7 +1006,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 }
             }
         }
-        if (j > 0) placeFloats(para, pages_.size() - 1, pages_.back().bodyY + vp, columnX(), static_cast<int32_t>(j));
+        if (j > 0 && !floatsEarly) placeFloats(para, pages_.size() - 1, pages_.back().bodyY + vp, columnX(), static_cast<int32_t>(j));
     }
     if (!controlsApplied) applyPageControls(para, 0);
     if (!segs.empty()) {
