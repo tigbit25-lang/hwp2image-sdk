@@ -257,6 +257,17 @@ public:
     std::vector<Zone> zones;
 };
 
+/// A cell without its own margins ("hasMargin" off): Hancom sets its text in the table's
+/// inner width (the stored line widths show the table's left and right margins), while the
+/// smaller of the cell's and the table's top and bottom margins matches the row heights it
+/// stores.
+inline void applyTableMargins(TableCell& cell, const TableControl& table) {
+    cell.padding[0] = table.padding[0];
+    cell.padding[1] = table.padding[1];
+    cell.padding[2] = cell.padding[2] < table.padding[2] ? cell.padding[2] : table.padding[2];
+    cell.padding[3] = cell.padding[3] < table.padding[3] ? cell.padding[3] : table.padding[3];
+}
+
 /// Drawing data of a shape object: its outline, line and fill, and where its own
 /// coordinates land on the page.
 struct ShapeGeometry {
