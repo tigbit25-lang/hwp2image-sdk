@@ -916,7 +916,13 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 vp = seg.vertPos + regionTop_;
                 ownTablesMove();
                 if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore - ownFloatRoom(para, vp - regionTop_));
-                if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + 2000 > prevBottom_) {
+                // 새 쪽에 이어진 표 조각 위에 제목 행이 반복되면 그만큼 저장 위치보다 아래로 밀린다
+                // (위의 같은 규칙과 똑같이 반복된 제목 행 높이를 더해 준다).
+                double carriedHeader = 0;
+                if (pages_.back().lines.empty() && !pages_.back().blocks.empty()) {
+                    carriedHeader = pages_.back().blocks.back().headerHeight;
+                }
+                if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + carriedHeader + 2000 > prevBottom_) {
                     shift_ += prevBottom_ - vp;
                     vp = prevBottom_;
                 }
