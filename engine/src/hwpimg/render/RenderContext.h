@@ -40,6 +40,9 @@ public:
     /// WMF or EMF bytes for a BinData id (the item itself, or the preview of an OLE object),
     /// or null when it holds no metafile.
     std::shared_ptr<const std::vector<uint8_t>> metafile(int32_t binDataId);
+    /// 미리보기가 없는 옛 차트 OLE 개체를 `width` x `height` (HWPUNIT) 상자에 맞춰 그린 WMF,
+    /// 차트가 아니면 null. (같은 개체·크기는 한 번만 만든다.)
+    std::shared_ptr<const std::vector<uint8_t>> chart(int32_t binDataId, double width, double height);
 
     /// COLORREF (0x00BBGGRR) to ARGB; `none` (0xFFFFFFFF) gives transparent.
     static int32_t colorRef(int32_t colorRef);
@@ -135,6 +138,11 @@ private:
     void countParaHeads(const std::vector<model::Paragraph>& paras, int32_t outlineId);
     std::map<int32_t, std::shared_ptr<const raster::Bitmap>> images_;
     std::map<int32_t, std::shared_ptr<const std::vector<uint8_t>>> metafiles_;
+    struct ChartEntry {
+        double width = 0, height = 0;
+        std::shared_ptr<const std::vector<uint8_t>> wmf;
+    };
+    std::map<int32_t, ChartEntry> charts_;
     int64_t imagePixels_ = 0;
     model::ParaShape defaultParaShape_;
     std::map<const model::Paragraph*, std::vector<model::LineSeg>> brokenLines_;

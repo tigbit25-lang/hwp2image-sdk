@@ -1396,6 +1396,19 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                 pendingObjects_.push_back(o);
                 continue;
             }
+        } else if ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && columnCount_ > 1 &&
+                   !parallel_ && column_ + 1 < columnCount_ && pageIndex + 1 == pages_.size()) {
+            // 다단: 단 아래로 넘치는 그림/개체는 (단 너비 안에 들어가면) 다음 단 맨 위에 놓는다.
+            // 한컴도 이렇게 옮기고, 저장된 줄 위치도 다음 단 글이 그 아래에서 시작한다.
+            double h = blockHeight(*c, *pl);
+            if (y + h > bottom + 1 && h <= page.bodyHeight && y > page.bodyY + 1 && pl->width <= columnWidth() + 300) {
+                int32_t saved = column_;
+                column_++;
+                double nextX = columnX();
+                column_ = saved;
+                b.x = nextX + (x - colX);
+                b.y = page.bodyY + pl->outerMargin[2];
+            }
         }
         page.blocks.push_back(b);
     }
