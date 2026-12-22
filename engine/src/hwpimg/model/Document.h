@@ -420,6 +420,8 @@ struct Document {
     std::string version;  // e.g. "5.1.0.1"
     DocInfo docInfo;
     std::vector<Section> sections;
+    /// The file was damaged: the parts that could be read were kept and the rest skipped.
+    bool damaged = false;
 
     const BinDataItem* findBinData(int32_t id) const {
         for (const BinDataItem& b : docInfo.binData) {

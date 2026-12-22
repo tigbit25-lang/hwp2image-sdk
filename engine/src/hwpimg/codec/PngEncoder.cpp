@@ -43,49 +43,58 @@ std::vector<uint8_t> PngEncoder::filterRows(const raster::Bitmap& bmp, bool with
     int32_t stride = w * bpp;
     std::vector<uint8_t> out;
     out.reserve(static_cast<size_t>(stride + 1) * h);
-    std::vector<int32_t> prev(static_cast<size_t>(stride), 0);
-    std::vector<int32_t> cur(static_cast<size_t>(stride), 0);
-    std::vector<int32_t> best(static_cast<size_t>(stride), 0);
-    std::vector<int32_t> trial(static_cast<size_t>(stride), 0);
+    std::vector<uint8_t> prev(static_cast<size_t>(stride), 0);
+    std::vector<uint8_t> cur(static_cast<size_t>(stride), 0);
+    std::vector<uint8_t> trial[5];
+    for (auto& t : trial) t.assign(static_cast<size_t>(stride), 0);
     const std::vector<int32_t>& px = bmp.pixels();
+    auto cost = [](uint8_t v) { return v < 128 ? v : 256 - v; };
 
     for (int32_t y = 0; y < h; y++) {
+        const int32_t* row = px.data() + static_cast<size_t>(y) * w;
         for (int32_t x = 0; x < w; x++) {
-            int32_t p = px[static_cast<size_t>(y) * w + x];
+            int32_t p = row[x];
             int32_t o = x * bpp;
-            cur[o] = (p >> 16) & 0xFF;
-            cur[o + 1] = (p >> 8) & 0xFF;
-            cur[o + 2] = p & 0xFF;
-            if (withAlpha) cur[o + 3] = (p >> 24) & 0xFF;
+            cur[o] = static_cast<uint8_t>(p >> 16);
+            cur[o + 1] = static_cast<uint8_t>(p >> 8);
+            cur[o + 2] = static_cast<uint8_t>(p);
+            if (withAlpha) cur[o + 3] = static_cast<uint8_t>(p >> 24);
+        }
+        // Rows equal to the one above (blank paper, mostly) filter to zeros with Up.
+        if (y > 0 && cur == prev) {
+            out.push_back(2);
+            out.insert(out.end(), static_cast<size_t>(stride), 0);
+            continue;
+        }
+        const uint8_t* c = cur.data();
+        const uint8_t* u = prev.data();
+        int64_t sums[5] = {0, 0, 0, 0, 0};
+        for (int32_t i = 0; i < stride; i++) {
+            int32_t a = i >= bpp ? c[i - bpp] : 0;
+            int32_t b = u[i];
+            int32_t d = i >= bpp ? u[i - bpp] : 0;
+            uint8_t v0 = c[i];
+            uint8_t v1 = static_cast<uint8_t>(c[i] - a);
+            uint8_t v2 = static_cast<uint8_t>(c[i] - b);
+            uint8_t v3 = static_cast<uint8_t>(c[i] - ((a + b) >> 1));
+            uint8_t v4 = static_cast<uint8_t>(c[i] - paeth(a, b, d));
+            trial[0][i] = v0;
+            trial[1][i] = v1;
+            trial[2][i] = v2;
+            trial[3][i] = v3;
+            trial[4][i] = v4;
+            sums[0] += cost(v0);
+            sums[1] += cost(v1);
+            sums[2] += cost(v2);
+            sums[3] += cost(v3);
+            sums[4] += cost(v4);
         }
         int32_t bestType = 0;
-        int64_t bestSum = -1;
-        for (int32_t type = 0; type < 5; type++) {
-            int64_t sum = 0;
-            for (int32_t i = 0; i < stride; i++) {
-                int32_t a = i >= bpp ? cur[i - bpp] : 0;
-                int32_t b = prev[i];
-                int32_t c = i >= bpp ? prev[i - bpp] : 0;
-                int32_t v;
-                switch (type) {
-                case 0: v = cur[i]; break;
-                case 1: v = cur[i] - a; break;
-                case 2: v = cur[i] - b; break;
-                case 3: v = cur[i] - ((a + b) >> 1); break;
-                default: v = cur[i] - paeth(a, b, c); break;
-                }
-                v &= 0xFF;
-                trial[i] = v;
-                sum += v < 128 ? v : 256 - v;
-            }
-            if (bestSum < 0 || sum < bestSum) {
-                bestSum = sum;
-                bestType = type;
-                best.swap(trial);
-            }
+        for (int32_t t = 1; t < 5; t++) {
+            if (sums[t] < sums[bestType]) bestType = t;
         }
         out.push_back(static_cast<uint8_t>(bestType));
-        for (int32_t i = 0; i < stride; i++) out.push_back(static_cast<uint8_t>(best[i]));
+        out.insert(out.end(), trial[bestType].begin(), trial[bestType].end());
         prev.swap(cur);
     }
     return out;
@@ -116,7 +125,7 @@ std::vector<uint8_t> PngEncoder::encode(const raster::Bitmap& bmp, int32_t dpi) 
         writeChunk(w, "pHYs", phys.data(), 0, phys.size());
     }
 
-    std::vector<uint8_t> z = io::Deflate::deflateZlib(filterRows(bmp, alpha), 6);
+    std::vector<uint8_t> z = io::Deflate::deflateZlib(filterRows(bmp, alpha), 4);
     for (int32_t off = 0; off < static_cast<int32_t>(z.size()); off += IDAT_CHUNK) {
         int32_t len = static_cast<int32_t>(z.size()) - off;
         if (len > IDAT_CHUNK) len = IDAT_CHUNK;

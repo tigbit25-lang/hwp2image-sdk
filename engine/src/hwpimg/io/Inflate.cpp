@@ -27,8 +27,13 @@ const int32_t CODE_LENGTH_ORDER[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 
 /// Canonical Huffman table: count[len] codes per length, symbols sorted by code.
 class Huffman {
 public:
+    static const int32_t FAST_BITS = 9;
+
     std::vector<int32_t> count;
     std::vector<int32_t> symbol;
+    /// Codes of up to FAST_BITS bits, indexed by the next FAST_BITS input bits (first bit
+    /// lowest): symbol << 4 | code length, or 0 for longer codes.
+    std::vector<int32_t> fast;
 
     Huffman() : count(MAX_BITS + 1, 0) {}
 
@@ -38,6 +43,7 @@ public:
         for (int32_t i = 0; i < n; i++) {
             count[lengths[i]]++;
         }
+        buildFast(lengths, n);
         std::vector<int32_t> offs(MAX_BITS + 1, 0);
         for (int32_t len = 1; len < MAX_BITS; len++) {
             offs[len + 1] = offs[len] + count[len];
@@ -46,6 +52,30 @@ public:
             if (lengths[i] != 0) {
                 symbol[offs[lengths[i]]++] = i;
             }
+        }
+    }
+
+private:
+    void buildFast(const std::vector<int32_t>& lengths, int32_t n) {
+        fast.assign(static_cast<size_t>(1) << FAST_BITS, 0);
+        // Canonical codes (RFC 1951 3.2.2), then each short code in every table slot whose
+        // low bits are the code read first-bit-first.
+        std::vector<int32_t> next(MAX_BITS + 2, 0);
+        int32_t code = 0;
+        int32_t prevCount = 0;  // codes of the previous length (count[0] counts unused symbols)
+        for (int32_t len = 1; len <= MAX_BITS; len++) {
+            code = (code + prevCount) << 1;
+            next[len] = code;
+            prevCount = count[len];
+        }
+        for (int32_t i = 0; i < n; i++) {
+            int32_t len = lengths[i];
+            if (len == 0) continue;
+            int32_t c = next[len]++;
+            if (len > FAST_BITS) continue;
+            int32_t rev = 0;
+            for (int32_t b = 0; b < len; b++) rev |= ((c >> b) & 1) << (len - 1 - b);
+            for (int32_t k = rev; k < (1 << FAST_BITS); k += 1 << len) fast[static_cast<size_t>(k)] = i << 4 | len;
         }
     }
 };
@@ -72,7 +102,7 @@ public:
         } while (last == 0);
     }
 
-    int32_t position() const { return pos_; }
+    int32_t position() const { return pos_ - bitCnt_ / 8; }
 
 private:
     int32_t bits(int32_t need) {
@@ -90,6 +120,7 @@ private:
     }
 
     void stored() {
+        pos_ -= bitCnt_ / 8;  // whole bytes read ahead by the table lookup go back to the input
         bitBuf_ = 0;
         bitCnt_ = 0;
         if (pos_ + 4 > end_) {
@@ -110,6 +141,20 @@ private:
     }
 
     int32_t decode(const Huffman& h) {
+        // Table lookup for short codes when enough bits are at hand.
+        while (bitCnt_ < Huffman::FAST_BITS && pos_ < end_) {
+            bitBuf_ |= (in_[pos_++] & 0xFF) << bitCnt_;
+            bitCnt_ += 8;
+        }
+        if (!h.fast.empty()) {
+            int32_t e = h.fast[static_cast<size_t>(bitBuf_ & ((1 << Huffman::FAST_BITS) - 1))];
+            int32_t len = e & 15;
+            if (len != 0 && len <= bitCnt_) {
+                bitBuf_ = static_cast<int32_t>(static_cast<uint32_t>(bitBuf_) >> len);
+                bitCnt_ -= len;
+                return e >> 4;
+            }
+        }
         int32_t code = 0;
         int32_t first = 0;
         int32_t index = 0;
@@ -256,6 +301,28 @@ std::vector<uint8_t> Inflate::inflateRaw(const std::vector<uint8_t>& input, int3
 
 std::vector<uint8_t> Inflate::inflateRaw(const std::vector<uint8_t>& input) {
     return inflateRaw(input, 0, static_cast<int32_t>(input.size()), 0);
+}
+
+std::vector<uint8_t> Inflate::inflateRawSalvage(const std::vector<uint8_t>& input, bool& complete) {
+    return inflateRawSalvage(input, 0, static_cast<int32_t>(input.size()), complete);
+}
+
+std::vector<uint8_t> Inflate::inflateRawSalvage(const std::vector<uint8_t>& input, int32_t offset, int32_t length,
+                                                bool& complete) {
+    std::vector<uint8_t> out;
+    if (offset < 0 || length <= 0 || static_cast<int64_t>(offset) + length > static_cast<int64_t>(input.size())) {
+        complete = false;
+        return out;
+    }
+    out.reserve(static_cast<size_t>(length) * 4);
+    Decoder d(input, offset, length, out);
+    complete = true;
+    try {
+        d.run();
+    } catch (const HwpException&) {
+        complete = false;  // keep what was decoded before the damage
+    }
+    return out;
 }
 
 std::vector<uint8_t> Inflate::inflateZlib(const std::vector<uint8_t>& input) {

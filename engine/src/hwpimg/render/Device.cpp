@@ -252,7 +252,7 @@ void Device::drawImage(const raster::Bitmap& image, double sx, double sy, double
 }
 
 double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
-                        double scaleX, int32_t argb) {
+                        double scaleX, int32_t argb, double advance) {
     double sizePx = size * scale_;
     if (sink_ != nullptr) {
         if (font::TextPainter::isInvisible(codePoint)) return 0;
@@ -274,7 +274,7 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
         double bold = face.syntheticBold() ? font::GlyphCache::syntheticBoldAdvance(sizePx) / scale_ : 0.0;
         adv += bold;
         if (glyph == 0) return adv;  // no font has it: leave its place empty
-        sink_->drawGlyph(face, glyph, codePoint, x, baseline, size, scaleX, bold, argb);
+        sink_->drawGlyph(face, glyph, codePoint, x, baseline, size, scaleX, bold, argb, advance);
         int32_t mark = fonts.markOver(codePoint);
         if (mark != 0) {
             raster::Path outline = font::GlyphCache::glyphPath(face, glyph, size, scaleX, x);

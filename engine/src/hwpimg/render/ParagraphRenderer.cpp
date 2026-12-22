@@ -142,7 +142,7 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
         switch (it.kind) {
             case LineLayout::CHAR: {
                 double base = baseline + st->baselineShift;
-                dev.drawChar(*st->fonts, it.codePoint, x, base, st->size, st->scaleX * it.squeeze, st->color);
+                dev.drawChar(*st->fonts, it.codePoint, x, base, st->size, st->scaleX * it.squeeze, st->color, it.width);
                 if (st->underline) {
                     double uy = st->underlineAbove ? base - st->size * 0.9 : base + st->size * 0.12;
                     dev.drawLine(x, uy, x + it.width, uy, std::max(10.0, st->size * 0.05), st->underlineColor,
