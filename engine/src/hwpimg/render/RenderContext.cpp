@@ -9,6 +9,7 @@
 
 #include "hwpimg/metafile/EmfPlayer.h"
 #include "hwpimg/metafile/OlePreview.h"
+#include "hwpimg/metafile/VtChart.h"
 #include "hwpimg/metafile/WmfPlayer.h"
 
 #include "hwpimg/HwpException.h"
@@ -463,6 +464,22 @@ std::shared_ptr<const std::vector<uint8_t>> RenderContext::metafile(int32_t binD
     }
     metafiles_[binDataId] = result;
     return result;
+}
+
+std::shared_ptr<const std::vector<uint8_t>> RenderContext::chart(int32_t binDataId, double width, double height) {
+    auto it = charts_.find(binDataId);
+    if (it != charts_.end() && std::fabs(it->second.width - width) < 1 && std::fabs(it->second.height - height) < 1)
+        return it->second.wmf;
+    ChartEntry entry;
+    entry.width = width;
+    entry.height = height;
+    const model::BinDataItem* item = doc_.findBinData(binDataId);
+    if (item != nullptr && !item->data.empty() && metafile::OlePreview::isOle(item->data)) {
+        std::vector<uint8_t> wmf = metafile::VtChart::render(item->data, width, height);
+        if (!wmf.empty()) entry.wmf = std::make_shared<const std::vector<uint8_t>>(std::move(wmf));
+    }
+    charts_[binDataId] = entry;
+    return entry.wmf;
 }
 
 } // namespace render

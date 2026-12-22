@@ -33,6 +33,8 @@
 #include "hwpimg/api/ImageExporter.h"
 #include "hwpimg/api/TextSampleRenderer.h"
 #include "hwpimg/codec/ImageDecoder.h"
+#include "hwpimg/metafile/VtChart.h"
+#include "hwpimg/metafile/WmfPlayer.h"
 #include "hwpimg/codec/JpegDecoder.h"
 #include "hwpimg/codec/JpegEncoder.h"
 #include "hwpimg/codec/PngEncoder.h"
@@ -166,6 +168,25 @@ void testCellMargins() {
     model::applyTableMargins(c, t);
     check(c.padding[0] == 283 && c.padding[1] == 283 && c.padding[2] == 0 && c.padding[3] == 141,
           "cell without own margins takes the table's");
+}
+
+void testVtChart() {
+    // 미리보기 없는 옛 차트: 읽은 값으로 WMF 차트를 만든다.
+    metafile::VtChart::Data d;
+    d.categories = {"2010", "2020"};
+    d.series = {"A", "B"};
+    d.values = {{328, 812}, {50, 70}};
+    for (int32_t type : {metafile::VtChart::BAR, metafile::VtChart::HBAR, metafile::VtChart::LINE,
+                         metafile::VtChart::PIE, metafile::VtChart::COMBINATION, metafile::VtChart::AREA}) {
+        d.type = type;
+        std::vector<uint8_t> wmf = metafile::VtChart::toWmf(d, 20000, 15000);
+        check(metafile::WmfPlayer::isWmf(wmf), "chart becomes a WMF");
+    }
+    check(metafile::VtChart::toWmf(d, 0, 15000).empty(), "chart needs a box");
+    metafile::VtChart::Data none;
+    check(metafile::VtChart::toWmf(none, 20000, 15000).empty(), "chart without values draws nothing");
+    metafile::VtChart::Data out;
+    check(!metafile::VtChart::parse(std::vector<uint8_t>(64, 0), out), "not an OLE chart");
 }
 
 void testEncoders() {
@@ -1185,6 +1206,7 @@ int main(int argc, char** argv) {
     testDeflateRoundTrip();
     testEncoders();
     testCellMargins();
+    testVtChart();
     testDecoders();
     testRasterizer();
     testCanvas();
