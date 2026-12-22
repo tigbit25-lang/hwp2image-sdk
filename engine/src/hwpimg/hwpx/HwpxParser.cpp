@@ -152,31 +152,69 @@ std::unique_ptr<model::Document> HwpxParser::parse(const std::vector<uint8_t>& d
     }
 
     if (zip.has("version.xml")) {
-        std::shared_ptr<XmlElement> v = xml::XmlParser::parse(zip.read("version.xml"));
-        doc->version = v->attr("major") + "." + v->attr("minor") + "." + v->attr("micro") + "." + v->attr("buildNumber");
+        try {
+            std::shared_ptr<XmlElement> v = p.readXml("version.xml");
+            doc->version = v->attr("major") + "." + v->attr("minor") + "." + v->attr("micro") + "." + v->attr("buildNumber");
+        } catch (const HwpException&) {
+            doc->damaged = true;
+        }
     }
 
-    std::vector<std::string> sections = p.readManifest();
-    if (!zip.has("Contents/header.xml")) {
-        throw HwpException(ErrorCode::CorruptFile, "HWPX header.xml missing");
+    std::vector<std::string> sections;
+    try {
+        sections = p.readManifest();
+    } catch (const HwpException&) {
+        doc->damaged = true;
     }
-    p.parseHeader(*xml::XmlParser::parse(zip.read("Contents/header.xml")));
+    if (sections.empty()) {
+        // No usable manifest: take the section parts in order.
+        for (int32_t i = 0; zip.has("Contents/section" + std::to_string(i) + ".xml"); i++) {
+            sections.push_back("Contents/section" + std::to_string(i) + ".xml");
+        }
+    }
+    if (!zip.has("Contents/header.xml")) {
+        if (!zip.damaged()) throw HwpException(ErrorCode::CorruptFile, "HWPX header.xml missing");
+        doc->damaged = true;  // render the text with default shapes
+    } else {
+        try {
+            p.parseHeader(*p.readXml("Contents/header.xml"));
+        } catch (const HwpException& e) {
+            if (e.code() == ErrorCode::WrongPassword) throw;
+            doc->damaged = true;
+        }
+    }
     for (const std::string& path : sections) {
         model::Section section;
-        p.parseSection(*xml::XmlParser::parse(zip.read(path)), section);
+        try {
+            p.parseSection(*p.readXml(path), section);
+        } catch (const HwpException& e) {
+            if (e.code() == ErrorCode::WrongPassword) throw;
+            doc->damaged = true;
+            if (section.paragraphs.empty()) continue;
+        }
         doc->sections.push_back(std::move(section));
     }
+    if (zip.damaged()) doc->damaged = true;
     if (doc->sections.empty()) {
         throw HwpException(ErrorCode::CorruptFile, "HWPX has no sections");
     }
     return doc;
 }
 
+std::shared_ptr<XmlElement> HwpxParser::readXml(const std::string& path) {
+    bool complete = true;
+    std::vector<uint8_t> bytes = zip_.readSalvage(path, complete);
+    bool damaged = false;
+    std::shared_ptr<XmlElement> root = xml::XmlParser::parseSalvage(bytes, damaged);
+    if (!complete || damaged) doc_.damaged = true;
+    return root;
+}
+
 std::vector<std::string> HwpxParser::readManifest() {
     std::vector<std::string> sections;
     const std::string hpf = "Contents/content.hpf";
     if (zip_.has(hpf)) {
-        std::shared_ptr<XmlElement> root = xml::XmlParser::parse(zip_.read(hpf));
+        std::shared_ptr<XmlElement> root = readXml(hpf);
         const XmlElement* manifest = root->find("manifest");
         const XmlElement* spine = root->find("spine");
         if (manifest != nullptr) {
@@ -191,7 +229,13 @@ std::vector<std::string> HwpxParser::readManifest() {
                     b.type = model::BinDataType::Embedding;
                     b.id = static_cast<int32_t>(doc_.docInfo.binData.size()) + 1;
                     b.extension = toU16(extensionOf(href));
-                    if (zip_.has(href)) b.data = zip_.read(href);
+                    if (zip_.has(href)) {
+                        try {
+                            b.data = zip_.read(href);
+                        } catch (const HwpException&) {
+                            doc_.damaged = true;  // a damaged picture is left out
+                        }
+                    }
                     binDataIds_[id] = b.id;
                     doc_.docInfo.binData.push_back(b);
                 }
@@ -440,9 +484,20 @@ void HwpxParser::parseSection(const XmlElement& sec, model::Section& section) {
 
 std::vector<model::Paragraph> HwpxParser::parseParagraphs(const XmlElement& container) {
     std::vector<model::Paragraph> out;
-    for (const XmlElement* p : container.childrenNamed("p")) {
-        out.push_back(parseParagraph(*p));
+    if (nesting_ >= MAX_NESTING) {
+        doc_.damaged = true;  // objects nested deeper than any real document: bounds the stack
+        return out;
     }
+    nesting_++;
+    for (const XmlElement* p : container.childrenNamed("p")) {
+        try {
+            out.push_back(parseParagraph(*p));
+        } catch (...) {
+            nesting_--;
+            throw;
+        }
+    }
+    nesting_--;
     return out;
 }
 

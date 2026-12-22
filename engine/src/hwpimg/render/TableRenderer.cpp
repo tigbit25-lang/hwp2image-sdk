@@ -229,15 +229,17 @@ double TableRenderer::headerHeight(RenderContext& ctx, const model::TableControl
     int32_t rows = 0;
     int32_t end = 0;
     for (int32_t r = 0; r < nRows; r++) {
-        bool any = false;
-        bool all = true;
+        // A row is a title row when one of its cells is marked as a header cell: Hancom repeats
+        // it even when only its first cell carries the mark. Rows still covered by a title
+        // cell spanning down belong to the title block too.
+        bool covered = r < end;
+        bool header = false;
         for (const model::TableCell& c : table.cells) {
             if (c.row != r) continue;
-            any = true;
-            all = all && c.header;
+            header = header || c.header;
             end = std::max(end, c.row + c.rowSpan);
         }
-        if (!any || !all) break;
+        if (!header && !covered) break;
         if (end == r + 1) rows = r + 1;
     }
     if (rows <= 0 || rows >= nRows) return 0;

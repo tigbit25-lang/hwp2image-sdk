@@ -33,6 +33,8 @@ private:
     HwpxParser(io::ZipReader& zip, model::Document& doc) : zip_(zip), doc_(doc) {}
 
     std::vector<std::string> readManifest();
+    /// Reads and parses an XML part, keeping what can be read of a damaged one.
+    std::shared_ptr<xml::XmlElement> readXml(const std::string& path);
     void parseHeader(const xml::XmlElement& head);
     void parseSection(const xml::XmlElement& sec, model::Section& section);
 
@@ -52,6 +54,8 @@ private:
     model::Document& doc_;
     std::map<std::string, int32_t> binDataIds_; // manifest item id -> BinDataItem::id
     std::map<std::string, std::string> manifest_; // item id -> href
+    static const int32_t MAX_NESTING = 32;
+    int32_t nesting_ = 0;  // depth of paragraph lists inside objects, bounded against stack overflow
 };
 
 } // namespace hwpx

@@ -27,6 +27,12 @@ public:
     /// Stream paths use '/' separators, e.g. "BodyText/Section0".
     bool hasStream(const std::string& path) const;
     std::vector<uint8_t> readStream(const std::string& path) const;
+    /// Reads what can be read of a stream in a damaged file: the bytes up to the first sector
+    /// that is missing or out of the file. `complete` tells whether the whole stream was read.
+    std::vector<uint8_t> readStreamSalvage(const std::string& path, bool& complete) const;
+    /// True when the file structure had damage that was skipped (a truncated file, a broken
+    /// sector chain or directory entry).
+    bool damaged() const { return damaged_; }
     std::vector<std::string> streamPaths() const;
 
 private:
@@ -48,6 +54,7 @@ private:
     int32_t sectorOffset(int32_t sector) const;
     int32_t readI32At(int32_t offset) const;
     int32_t readU16At(int32_t offset) const;
+    std::vector<uint8_t> read(const std::string& path, bool salvage, bool& complete) const;
 
     std::vector<uint8_t> data_;
     int32_t sectorSize_ = 512;
@@ -62,6 +69,7 @@ private:
     std::vector<int32_t> miniFat_;
     std::vector<DirEntry> entries_;
     std::vector<uint8_t> miniStream_;
+    mutable bool damaged_ = false;
     std::map<std::string, int32_t> streams_;
 };
 

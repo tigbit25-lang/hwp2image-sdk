@@ -22,6 +22,12 @@ public:
                                            int32_t expectedSize);
     static std::vector<uint8_t> inflateRaw(const std::vector<uint8_t>& input);
 
+    /// Decompresses as much of a damaged raw DEFLATE stream as it can: the output up to the first
+    /// error. `complete` tells whether the whole stream decoded.
+    static std::vector<uint8_t> inflateRawSalvage(const std::vector<uint8_t>& input, bool& complete);
+    static std::vector<uint8_t> inflateRawSalvage(const std::vector<uint8_t>& input, int32_t offset, int32_t length,
+                                                  bool& complete);
+
     /// Decompresses a zlib stream (2-byte header + DEFLATE + Adler-32).
     static std::vector<uint8_t> inflateZlib(const std::vector<uint8_t>& input);
 
