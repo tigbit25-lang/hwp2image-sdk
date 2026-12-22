@@ -5,6 +5,8 @@
 // Minimal self-contained test runner (no third-party test framework).
 //   hwpimg_tests <samples-dir>
 #include "hwpimg/HwpException.h"
+
+#include <filesystem>
 #include "hwpimg/api/DocumentLoader.h"
 #include "hwpimg/api/DocumentRenderer.h"
 #include "hwpimg/render/LineLayout.h"
@@ -437,6 +439,28 @@ void testDecoders() {
         threw = e.code() == ErrorCode::UnsupportedFormat;
     }
     check(threw, "unknown image format rejected");
+}
+
+/// 열리지 않았거나 아직 다 읽히지 않은(전부 0) 파일은 형식 오류가 아니라 입출력 오류로 보고한다.
+void testUnreadFileIsIoError() {
+    std::string path = (std::filesystem::temp_directory_path() / "hwpimg_unread_test.hwp").u8string();
+    io::FileUtil::writeAll(path, std::vector<uint8_t>(4096, 0));
+    ErrorCode code = ErrorCode::Internal;
+    try {
+        api::DocumentLoader::loadFile(path);
+    } catch (const HwpException& e) {
+        code = e.code();
+    }
+    check(code == ErrorCode::IoError, "all-zero file reported as an I/O error");
+    std::error_code ec;
+    std::filesystem::remove(std::filesystem::u8path(path), ec);
+    code = ErrorCode::Internal;
+    try {
+        api::DocumentLoader::loadFile(path);
+    } catch (const HwpException& e) {
+        code = e.code();
+    }
+    check(code == ErrorCode::IoError, "missing file reported as an I/O error");
 }
 
 namespace {
@@ -1232,6 +1256,7 @@ void testVectorPdfSample(const std::string& dir) {
 
 int main(int argc, char** argv) {
     testInflate();
+    testUnreadFileIsIoError();
     testXml();
     testUtf();
     testDeflateRoundTrip();
