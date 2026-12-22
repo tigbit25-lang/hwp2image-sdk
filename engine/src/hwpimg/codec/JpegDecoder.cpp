@@ -205,17 +205,20 @@ struct Frame {
 };
 
 void idctBlock(const int32_t* in, const int32_t* q, uint8_t* out, int32_t stride) {
-    static double cosTable[8][8];
-    static bool ready = false;
-    if (!ready) {
-        for (int32_t x = 0; x < 8; x++) {
-            for (int32_t u = 0; u < 8; u++) {
-                double cu = u == 0 ? std::sqrt(0.5) : 1.0;
-                cosTable[x][u] = cu * std::cos((2 * x + 1) * u * 3.14159265358979323846 / 16);
+    // 스레드 안전: 정적 지역 변수 초기화는 C++11부터 한 번만, 동시에 안전하게 실행된다.
+    struct CosTable {
+        double v[8][8];
+        CosTable() {
+            for (int32_t x = 0; x < 8; x++) {
+                for (int32_t u = 0; u < 8; u++) {
+                    double cu = u == 0 ? std::sqrt(0.5) : 1.0;
+                    v[x][u] = cu * std::cos((2 * x + 1) * u * 3.14159265358979323846 / 16);
+                }
             }
         }
-        ready = true;
-    }
+    };
+    static const CosTable table;
+    const auto& cosTable = table.v;
     double tmp[64];
     double deq[64];
     bool acZero = true;
