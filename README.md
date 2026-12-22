@@ -6,6 +6,8 @@ HWP 5.0 / HWPX 문서를 PNG, JPEG, TIFF, PDF로 변환하는 Windows용 SDK입�
 - **hwpimg.dll**: 엔진을 감싼 C API ([native/include/hwpimg.h](native/include/hwpimg.h))
 - **HwpImage.Net.dll**: .NET Framework 4.8용 C# 래퍼 (P/Invoke)
 
+> **비상업용 라이선스**: 소스는 공개되어 있고 비상업적 목적으로는 무료로 쓸 수 있습니다. 상업적으로 쓰려면 저작권자의 별도 라이선스가 필요합니다. ([라이선스](#라이선스))
+
 ## 진행 상황
 
 | 단계 | 내용 | 상태 |
@@ -39,6 +41,7 @@ bin/HwpImage.Net.dll (+ .xml)            .NET Framework 4.8 래퍼
 include/hwpimg.h, lib/x64|x86/hwpimg.lib C/C++에서 쓸 헤더와 가져오기 라이브러리
 TestApp/HwpImage.TestApp.exe             WinForms 테스트 프로그램 (바로 실행)
 Sample/HwpImage.Sample.exe               콘솔 예제
+LICENSE.txt                              SDK 라이선스 (PolyForm Noncommercial 1.0.0)
 licenses/                                글꼴 라이선스 (OFL)
 ```
 
@@ -69,7 +72,7 @@ build/hwprender samples/sample.hwp /tmp/out/doc 96 --vector-pdf   # 벡터 PDF �
 
 ## 글꼴
 
-글꼴은 DLL 안에 들어 있어 PC에 설치된 글꼴이 없어도 렌더링됩니다. 모두 SIL Open Font License 1.1이라 상용 배포에 쓸 수 있습니다. ([fonts/README.md](fonts/README.md))
+글꼴은 DLL 안에 들어 있어 PC에 설치된 글꼴이 없어도 렌더링됩니다. 글꼴은 모두 SIL Open Font License 1.1을 따르며, SDK의 비상업용 라이선스가 적용되지 않습니다. ([fonts/README.md](fonts/README.md))
 
 | 문서 글꼴 이름 | 내장 글꼴 |
 | --- | --- |
@@ -173,3 +176,15 @@ fonts/               내장 글꼴과 라이선스
 tests/               엔진 테스트 (외부 테스트 프레임워크 없음)
 samples/             테스트 문서
 ```
+
+## 라이선스
+
+이 SDK는 [PolyForm Noncommercial License 1.0.0](LICENSE)을 따릅니다. 아래는 이해를 돕는 요약이며, 효력은 LICENSE 원문에 있습니다.
+
+- **허용**: 비상업적 목적의 사용, 수정, 재배포. 개인 학습·연구·취미와 교육기관, 공공 연구기관, 자선단체, 정부기관의 사용이 포함됩니다.
+- **상업적 사용**: 이 라이선스로는 허용되지 않습니다. 저작권자(Wonki Moon)에게 별도 상용 라이선스를 받아야 합니다.
+- **재배포**: LICENSE 원문(또는 그 주소)과 `Required Notice:` 줄을 함께 전달해야 합니다.
+
+내장 글꼴은 SIL Open Font License 1.1을 그대로 따릅니다. ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) `samples/public/`의 공개 법령 서식에도 이 라이선스가 적용되지 않습니다. ([samples/public/README.md](samples/public/README.md))
+
+2026년 12월 라이선스 변경 전에 MIT 라이선스로 받은 버전에는 MIT 조건이 그대로 적용됩니다.

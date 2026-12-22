@@ -61,6 +61,7 @@ jobs:
           Copy-Item -Recurse dotnet/HwpImage.TestApp/bin/Release/net48 "$d/TestApp"
           Copy-Item -Recurse dotnet/HwpImage.Sample/bin/Release/net48 "$d/Sample"
           Copy-Item README.md, THIRD_PARTY_NOTICES.md "$d/"
+          Copy-Item LICENSE "$d/LICENSE.txt"
           Copy-Item fonts/OFL-*.txt "$d/licenses/"
           Set-Content "$d/BUILD_INFO.txt" "commit $env:GITHUB_SHA`nbranch $env:GITHUB_REF_NAME`nbuilt $(Get-Date -Format o)"
           Compress-Archive -Path "$d/*" -DestinationPath dist/HwpImageSDK-win.zip

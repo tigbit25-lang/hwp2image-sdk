@@ -3,6 +3,9 @@
 This SDK links no third-party code. It embeds the fonts listed at the end of this
 file.
 
+The SDK's own license (LICENSE, PolyForm Noncommercial 1.0.0) does not apply to the
+third-party material listed here, which stays under its own terms.
+
 ## Code page 949 table
 
 `engine/src/hwpimg/io/Cp949Table.cpp` holds the Korean Windows code page (949)
