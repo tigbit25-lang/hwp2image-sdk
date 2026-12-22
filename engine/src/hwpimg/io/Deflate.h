@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.io.Deflate
 //
+// [한글] Deflate 압축.
+//
 // DEFLATE (RFC 1951) compressor written from the specification: LZ77 with hash
 // chains and per-block dynamic Huffman codes (stored blocks when that is smaller).
 // Used by the PNG, TIFF-free paths and PDF FlateDecode streams.

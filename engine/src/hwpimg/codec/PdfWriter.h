@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.codec.PdfWriter
 //
+// [한글] 쪽 그림을 한 쪽씩 넣는 PDF 쓰기 (쪽 그림 PDF).
+//
 // PDF 1.4 writer that places one image per page, sized to the page at the given DPI.
 // Images are stored losslessly (FlateDecode with PNG predictors) or as JPEG (DCTDecode).
 // Pages are encoded as they are added. Vector text output is a later phase.

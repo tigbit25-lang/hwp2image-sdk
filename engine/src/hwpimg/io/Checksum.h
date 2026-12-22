@@ -3,6 +3,8 @@
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
 // Java mapping: hwpimg.io.Checksum
+//
+// [한글] CRC32/Adler32.
 #pragma once
 
 #include <cstdint>

@@ -3,6 +3,8 @@
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
 // Java mapping: hwpimg.codec.ByteWriter (like java.io.ByteArrayOutputStream with helpers)
+//
+// [한글] 바이트 배열에 정수/문자열을 쓰는 도우미.
 #pragma once
 
 #include <cstdint>

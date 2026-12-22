@@ -11,6 +11,8 @@ namespace HwpImage
     /// <summary>
     /// An opened HWP 5.0 or HWPX document. Dispose it to release native memory.
     /// Instances are not thread-safe; use one per thread.
+    /// <para>열린 한글 문서(HWP 5.0, HWPX, HWP 3.x). 다 쓰면 Dispose 로 네이티브 메모리를 돌려줍니다.
+    /// 한 인스턴스는 한 스레드에서 쓰고, 여러 문서를 동시에 변환하려면 문서마다 따로 엽니다.</para>
     /// </summary>
     public sealed class HwpDocument : IDisposable
     {
@@ -24,6 +26,7 @@ namespace HwpImage
         /// <summary>
         /// Opens a .hwp or .hwpx file. A password-protected document throws HwpImageException
         /// with ErrorCode.Encrypted; open it with <see cref="Open(string, string)"/>.
+        /// <para>.hwp/.hwpx 파일을 엽니다. 암호 문서는 ErrorCode.Encrypted 예외가 나므로 암호를 받는 Open 을 씁니다.</para>
         /// </summary>
         public static HwpDocument Open(string path)
         {
@@ -34,7 +37,7 @@ namespace HwpImage
             return new HwpDocument(h);
         }
 
-        /// <summary>Opens a document from its bytes.</summary>
+        /// <summary>Opens a document from its bytes. <para>파일 내용(바이트 배열)으로 문서를 엽니다.</para></summary>
         public static HwpDocument Open(byte[] data)
         {
             if (data == null) throw new ArgumentNullException("data");
@@ -48,6 +51,7 @@ namespace HwpImage
         /// Opens a password-protected .hwp or .hwpx file (HWP 5.0 saved by Hangul 7.0 or later, or
         /// HWPX). A wrong password throws HwpImageException with ErrorCode.WrongPassword. The password
         /// is ignored for documents that have none.
+        /// <para>암호 문서를 엽니다. 암호가 틀리면 ErrorCode.WrongPassword 예외. 암호가 없는 문서는 암호를 무시합니다.</para>
         /// </summary>
         public static HwpDocument Open(string path, string password)
         {
@@ -59,7 +63,7 @@ namespace HwpImage
             return new HwpDocument(h);
         }
 
-        /// <summary>Opens a password-protected document from its bytes.</summary>
+        /// <summary>Opens a password-protected document from its bytes. <para>암호 문서를 바이트 배열로 엽니다.</para></summary>
         public static HwpDocument Open(byte[] data, string password)
         {
             if (data == null) throw new ArgumentNullException("data");
@@ -76,6 +80,8 @@ namespace HwpImage
         /// look as they do in Hancom Office; this replaces them with one folder. Pass an empty
         /// string to use only the fonts built into the DLL (the same output on every computer).
         /// Fonts built into the DLL are used for any face not found.
+        /// <para>변환에 쓸 글꼴 폴더를 지정합니다(프로세스 전체). 기본은 컴퓨터에 설치된 글꼴이고,
+        /// 빈 문자열이면 DLL 내장 글꼴만 써서 어느 컴퓨터에서나 같은 결과를 냅니다.</para>
         /// </summary>
         public static void SetFontDirectory(string directory)
         {
@@ -87,6 +93,7 @@ namespace HwpImage
         /// <summary>
         /// Test helper: draws text (lines separated by "\n") with the named font, size in points and
         /// style, using the same fonts as page rendering, and returns one encoded image.
+        /// <para>시험용: 글꼴 이름이 실제로 어떤 글꼴로 그려지는지 확인하는 그림을 만듭니다.</para>
         /// </summary>
         public static byte[] RenderText(string text, string fontName, double sizePt, bool bold, bool italic,
             RenderOptions options = null)
@@ -102,7 +109,7 @@ namespace HwpImage
             return CopyAndFree(buffer, length);
         }
 
-        /// <summary>Number of pages after layout.</summary>
+        /// <summary>Number of pages after layout. <para>쪽 수 (한컴오피스 인쇄 쪽 수에 맞춤).</para></summary>
         public int PageCount
         {
             get
@@ -114,7 +121,7 @@ namespace HwpImage
             }
         }
 
-        /// <summary>Plain text of the whole document.</summary>
+        /// <summary>Plain text of the whole document. <para>문서 전체 글자.</para></summary>
         public string ExtractText()
         {
             ThrowIfDisposed();
@@ -131,7 +138,7 @@ namespace HwpImage
             }
         }
 
-        /// <summary>Renders one page (0-based) and returns the encoded file bytes.</summary>
+        /// <summary>Renders one page (0-based) and returns the encoded file bytes. <para>한 쪽(0부터)을 변환해 파일 바이트로 돌려줍니다.</para></summary>
         public byte[] RenderPage(int page, RenderOptions options = null)
         {
             ThrowIfDisposed();
@@ -156,7 +163,7 @@ namespace HwpImage
             }
         }
 
-        /// <summary>Renders one page (0-based) to a file.</summary>
+        /// <summary>Renders one page (0-based) to a file. <para>한 쪽(0부터)을 파일로 저장합니다.</para></summary>
         public void SavePage(int page, string outputPath, RenderOptions options = null)
         {
             if (outputPath == null) throw new ArgumentNullException("outputPath");
@@ -165,7 +172,7 @@ namespace HwpImage
             NativeMethods.Check(NativeMethods.hwpimg_render_page_to_file(_handle, page, ref o, outputPath));
         }
 
-        /// <summary>Writes all pages into one multi-page TIFF or PDF file.</summary>
+        /// <summary>Writes all pages into one multi-page TIFF or PDF file. <para>모든 쪽을 여러 쪽 TIFF 또는 PDF 한 파일로 저장합니다.</para></summary>
         public void SaveAll(string outputPath, RenderOptions options)
         {
             if (outputPath == null) throw new ArgumentNullException("outputPath");
@@ -183,6 +190,7 @@ namespace HwpImage
         /// Saves every page as its own file in <paramref name="folder"/>: name_p1.png, name_p2.png ...
         /// (extension from the format). For TIFF and PDF this writes one multi-page file instead.
         /// Returns the paths written.
+        /// <para>쪽마다 파일 하나씩 폴더에 저장합니다(이름_p1.png ...). TIFF/PDF 는 여러 쪽 파일 하나. 저장한 경로 목록을 돌려줍니다.</para>
         /// </summary>
         public string[] SavePages(string folder, string baseName, RenderOptions options = null)
         {
@@ -211,6 +219,7 @@ namespace HwpImage
         /// Creates <paramref name="folder"/> if it does not exist. Retries a few times when the
         /// folder is briefly locked (for example while Explorer or a sync tool is deleting or
         /// scanning it), and reports clearly when a file has the folder's name.
+        /// <para>폴더가 없으면 만듭니다. 탐색기나 동기화 프로그램이 잠깐 잠가도 몇 번 다시 시도합니다.</para>
         /// </summary>
         public static void EnsureFolder(string folder)
         {
@@ -237,7 +246,7 @@ namespace HwpImage
             }
         }
 
-        /// <summary>File extension (with the dot) for an output format.</summary>
+        /// <summary>File extension (with the dot) for an output format. <para>출력 형식의 확장자(점 포함).</para></summary>
         public static string ExtensionOf(ImageFormat format)
         {
             switch (format)

@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.api.TextSampleRenderer
 //
+// [한글] 시험용: 글꼴 이름으로 글자를 그려 실제로 쓰이는 글꼴을 확인한다.
+//
 // Draws plain text with a given font name, size and style onto a white image.
 // Used by test tools to check fonts and output formats before page layout exists.
 #pragma once

@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.api.DocumentLoader
 //
+// [한글] 파일/메모리에서 문서 형식(HWP 5.0, HWPX, HWP 3.x)을 내용으로 판별해 알맞은 파서로 읽는다. 암호 문서는 암호로 푼다.
+//
 // Detects the input format (HWP 5.0 or HWPX) and runs the matching parser.
 #pragma once
 

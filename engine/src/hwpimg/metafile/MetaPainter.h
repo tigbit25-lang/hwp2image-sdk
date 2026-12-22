@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.metafile.MetaPainter
 //
+// [한글] WMF/EMF 재생기가 쓰는 그리기 도우미.
+//
 // Graphics state shared by the WMF and EMF players: the object table (pens,
 // brushes, fonts), the device context stack, the logical-to-page mapping and
 // the drawing primitives, which paint through render::Device in HWPUNIT.

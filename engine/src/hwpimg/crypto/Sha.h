@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.crypto.Sha
 //
+// [한글] SHA 해시.
+//
 // SHA-1 and SHA-256 (FIPS 180-4), HMAC (RFC 2104) and PBKDF2 (RFC 8018),
 // written from the specifications for the password key derivations.
 #pragma once

@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.font.FontInfoReader
 //
+// [한글] 글꼴 파일에서 이름/모양 정보를 읽는다.
+//
 // Reads only the names and style of each face in a font file (table
 // directory, 'name', 'head', 'OS/2'), without loading the whole file, so a
 // large font folder such as C:\Windows\Fonts can be indexed quickly.

@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.xml.XmlElement, hwpimg.xml.XmlParser
 //
+// [한글] XML 요소 트리.
+//
 // Small non-validating XML parser producing a DOM. Enough for HWPX/OPF:
 // elements, attributes, text, CDATA, comments, processing instructions,
 // predefined and numeric entities. Names keep their prefix ("hp:p");

@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.codec.PngDecoder
 //
+// [한글] PNG 그림 읽기.
+//
 // PNG decoder written from the PNG specification: all colour types and bit
 // depths, palettes, tRNS transparency and Adam7 interlacing. 16-bit samples
 // are reduced to 8 bits. Ancillary chunks (gamma, colour profiles) are ignored.

@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.font.FontFace
 //
+// [한글] 글꼴 한 개 (글리프와 너비).
+//
 // A loaded font plus the synthetic styles to apply when the requested weight
 // or slant is missing (for example bold Hanja drawn from a regular-only font).
 #pragma once

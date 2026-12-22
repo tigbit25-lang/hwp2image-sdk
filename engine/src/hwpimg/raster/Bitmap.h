@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.raster.Bitmap
 //
+// [한글] ARGB 비트맵.
+//
 // 32-bit ARGB image (0xAARRGGBB per pixel, not premultiplied), rows top to bottom.
 // Stored as int32_t so it maps directly to a Java int[].
 #pragma once

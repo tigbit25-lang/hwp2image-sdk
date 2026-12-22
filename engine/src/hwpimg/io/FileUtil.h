@@ -3,6 +3,8 @@
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
 // Java mapping: hwpimg.io.FileUtil (java.nio.file.Files)
+//
+// [한글] 파일 읽기/쓰기 도우미 (유니코드 경로).
 #pragma once
 
 #include <cstdint>

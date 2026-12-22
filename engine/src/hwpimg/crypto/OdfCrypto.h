@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.crypto.OdfCrypto
 //
+// [한글] HWPX 암호 문서 풀기 (ODF 방식).
+//
 // Password-protected HWPX packages follow the ODF manifest scheme: each protected
 // part is raw DEFLATE data encrypted with AES-256-CBC. The key comes from
 // PBKDF2 (HMAC-SHA1 or HMAC-SHA256, both seen in Hancom files) over SHA-256 of the
