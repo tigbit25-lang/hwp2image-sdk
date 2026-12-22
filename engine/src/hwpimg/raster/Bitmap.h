@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // Java mapping: hwpimg.raster.Bitmap
 //
 // 32-bit ARGB image (0xAARRGGBB per pixel, not premultiplied), rows top to bottom.

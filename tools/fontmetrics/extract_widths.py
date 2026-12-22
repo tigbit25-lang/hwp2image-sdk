@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Wonki Moon
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 """Collects the glyph advance widths of the fonts in PDFs printed by Hancom Office
 (developer tool, not used at runtime).
 

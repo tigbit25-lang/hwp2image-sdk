@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // hwpimg - HWP/HWPX image conversion engine
 // Java mapping: hwpimg.HwpException extends RuntimeException
 #pragma once
