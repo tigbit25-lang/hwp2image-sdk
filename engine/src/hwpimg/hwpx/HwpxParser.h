@@ -29,6 +29,8 @@ private:
     HwpxParser(io::ZipReader& zip, model::Document& doc) : zip_(zip), doc_(doc) {}
 
     std::vector<std::string> readManifest();
+    /// Reads and parses an XML part, keeping what can be read of a damaged one.
+    std::shared_ptr<xml::XmlElement> readXml(const std::string& path);
     void parseHeader(const xml::XmlElement& head);
     void parseSection(const xml::XmlElement& sec, model::Section& section);
 

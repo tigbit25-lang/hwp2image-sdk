@@ -75,9 +75,16 @@ std::unique_ptr<model::Document> HwpParser::parse(const std::vector<uint8_t>& da
         std::string name = std::string(p.distribution_ ? "ViewText" : "BodyText") + "/Section" + std::to_string(i);
         if (!cfb.hasStream(name)) break;
         model::Section section;
-        p.parseSection(p.readStream(name), section);
+        try {
+            p.parseSection(p.readStreamSalvage(name), section);
+        } catch (const HwpException& e) {
+            if (e.code() == ErrorCode::WrongPassword || e.code() == ErrorCode::Encrypted) throw;
+            doc->damaged = true;  // keep the paragraphs read before the damage
+        }
+        if (section.paragraphs.empty() && doc->damaged) continue;
         doc->sections.push_back(std::move(section));
     }
+    if (cfb.damaged()) doc->damaged = true;
     if (doc->sections.empty()) {
         throw HwpException(ErrorCode::CorruptFile, "No BodyText sections");
     }
@@ -137,6 +144,30 @@ std::vector<uint8_t> HwpParser::readStream(const std::string& path) {
     return io::Inflate::inflateRaw(raw);
 }
 
+std::vector<uint8_t> HwpParser::readStreamSalvage(const std::string& path) {
+    if (!passwordKey_.empty()) return readStream(path);
+    if (!cfb_.hasStream(path)) {
+        doc_.damaged = true;
+        return {};
+    }
+    try {
+        return readStream(path);
+    } catch (const HwpException&) {
+        doc_.damaged = true;
+    }
+    bool complete = true;
+    std::vector<uint8_t> raw = cfb_.readStreamSalvage(path, complete);
+    if (distribution_ && path.compare(0, 9, "ViewText/") == 0) {
+        try {
+            raw = crypto::HwpCrypto::decryptDistributionStream(raw);
+        } catch (const HwpException&) {
+            return {};
+        }
+    }
+    if (!compressed_) return raw;
+    return io::Inflate::inflateRawSalvage(raw, complete);
+}
+
 // ---------------------------------------------------------------- DocInfo
 
 namespace {
@@ -156,7 +187,7 @@ void readParaHead(ByteReader& r, model::ParaHead& h) {
 } // namespace
 
 void HwpParser::parseDocInfo() {
-    buf_ = readStream("DocInfo");
+    buf_ = readStreamSalvage("DocInfo");
     // DocInfo nests most tables under ID_MAPPINGS; walk the tree depth-first in file order.
     std::vector<std::shared_ptr<Record>> records;
     std::vector<std::shared_ptr<Record>> pending = Record::readTree(buf_);
@@ -452,7 +483,11 @@ std::vector<model::Paragraph> HwpParser::parseParagraphRun(const std::vector<std
     std::vector<model::Paragraph> out;
     while (index < siblings.size() && siblings[index]->tag == HwpTag::PARA_HEADER) {
         if (maxCount >= 0 && static_cast<int32_t>(out.size()) >= maxCount) break;
-        out.push_back(parseParagraph(*siblings[index]));
+        try {
+            out.push_back(parseParagraph(*siblings[index]));
+        } catch (const HwpException&) {
+            doc_.damaged = true;  // a damaged paragraph is left out, the rest is kept
+        }
         index++;
     }
     return out;

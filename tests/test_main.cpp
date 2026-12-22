@@ -135,6 +135,21 @@ void testDeflateRoundTrip() {
     std::vector<uint8_t> zl = io::Deflate::deflateZlib(text, 6);
     check(io::Inflate::inflateZlib(zl) == text, "zlib round trip");
     check(zl.size() < text.size() / 50, "deflate compresses repetitive text");
+
+    // A damaged stream keeps the data decoded before the damage.
+    std::vector<uint8_t> z = io::Deflate::deflateRaw(text, 6);
+    z.resize(z.size() / 2);
+    bool complete = true;
+    std::vector<uint8_t> part = io::Inflate::inflateRawSalvage(z, complete);
+    check(!complete && part.size() > 1000 && part.size() < text.size() && std::equal(part.begin(), part.end(), text.begin()),
+          "a truncated deflate stream keeps its decoded start");
+
+    // Damaged XML keeps the elements before the damage.
+    std::string x = "<a><b k=\"1\"/><c>text</d><e x=";
+    bool damaged = false;
+    std::shared_ptr<xml::XmlElement> root = xml::XmlParser::parseSalvage(std::vector<uint8_t>(x.begin(), x.end()), damaged);
+    check(damaged && root->name == "a" && root->child("b") != nullptr && root->child("c") != nullptr,
+          "damaged XML keeps the elements read before the damage");
 }
 
 void testEncoders() {

@@ -254,6 +254,28 @@ std::vector<uint8_t> Inflate::inflateRaw(const std::vector<uint8_t>& input) {
     return inflateRaw(input, 0, static_cast<int32_t>(input.size()), 0);
 }
 
+std::vector<uint8_t> Inflate::inflateRawSalvage(const std::vector<uint8_t>& input, bool& complete) {
+    return inflateRawSalvage(input, 0, static_cast<int32_t>(input.size()), complete);
+}
+
+std::vector<uint8_t> Inflate::inflateRawSalvage(const std::vector<uint8_t>& input, int32_t offset, int32_t length,
+                                                bool& complete) {
+    std::vector<uint8_t> out;
+    if (offset < 0 || length <= 0 || static_cast<int64_t>(offset) + length > static_cast<int64_t>(input.size())) {
+        complete = false;
+        return out;
+    }
+    out.reserve(static_cast<size_t>(length) * 4);
+    Decoder d(input, offset, length, out);
+    complete = true;
+    try {
+        d.run();
+    } catch (const HwpException&) {
+        complete = false;  // keep what was decoded before the damage
+    }
+    return out;
+}
+
 std::vector<uint8_t> Inflate::inflateZlib(const std::vector<uint8_t>& input) {
     if (input.size() < 6) {
         throw HwpException(ErrorCode::CorruptFile, "zlib stream too short");

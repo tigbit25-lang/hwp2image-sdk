@@ -81,13 +81,28 @@ namespace {
 
 class Parser {
 public:
-    explicit Parser(const std::vector<uint8_t>& in) : in_(in), pos_(0) {}
+    Parser(const std::vector<uint8_t>& in, bool lenient) : in_(in), pos_(0), lenient_(lenient) {}
+
+    bool damaged = false;
 
     std::shared_ptr<XmlElement> run() {
         // Skip a UTF-8 BOM.
         if (in_.size() >= 3 && in_[0] == 0xEF && in_[1] == 0xBB && in_[2] == 0xBF) pos_ = 3;
         std::shared_ptr<XmlElement> root;
         std::vector<std::shared_ptr<XmlElement>> stack;
+        if (!lenient_) return walk(root, stack);
+        try {
+            return walk(root, stack);
+        } catch (const HwpException&) {
+            // Damaged XML: keep the elements read before the damage.
+            if (!root) throw;
+            damaged = true;
+            return root;
+        }
+    }
+
+private:
+    std::shared_ptr<XmlElement> walk(std::shared_ptr<XmlElement>& root, std::vector<std::shared_ptr<XmlElement>>& stack) {
         while (pos_ < in_.size()) {
             if (in_[pos_] != '<') {
                 std::string text = readUntil('<');
@@ -110,7 +125,15 @@ public:
                 std::string name = readName();
                 skipSpaces();
                 expect('>');
-                if (stack.empty() || stack.back()->name != name) fail("Mismatched end tag </" + name + ">");
+                if (stack.empty() || stack.back()->name != name) {
+                    if (!lenient_) fail("Mismatched end tag </" + name + ">");
+                    // Close up to the matching element, or ignore a stray end tag.
+                    size_t k = stack.size();
+                    while (k > 0 && stack[k - 1]->name != name) k--;
+                    damaged = true;
+                    if (k > 0) stack.resize(k - 1);
+                    continue;
+                }
                 stack.pop_back();
             } else {
                 pos_++;
@@ -159,7 +182,6 @@ public:
         return root;
     }
 
-private:
     [[noreturn]] void fail(const std::string& msg) { throw HwpException(ErrorCode::CorruptFile, "XML: " + msg); }
 
     bool startsWith(const char* s) const {
@@ -271,13 +293,21 @@ private:
 
     const std::vector<uint8_t>& in_;
     size_t pos_;
+    bool lenient_;
 };
 
 } // namespace
 
 std::shared_ptr<XmlElement> XmlParser::parse(const std::vector<uint8_t>& utf8) {
-    Parser p(utf8);
+    Parser p(utf8, false);
     return p.run();
+}
+
+std::shared_ptr<XmlElement> XmlParser::parseSalvage(const std::vector<uint8_t>& utf8, bool& damaged) {
+    Parser p(utf8, true);
+    std::shared_ptr<XmlElement> root = p.run();
+    damaged = p.damaged;
+    return root;
 }
 
 } // namespace xml

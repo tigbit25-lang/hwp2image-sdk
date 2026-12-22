@@ -21,6 +21,12 @@ public:
     std::vector<uint8_t> read(const std::string& name) const;
     std::vector<std::string> names() const;
 
+    /// Reads what can be read of an entry in a damaged package: the data up to the damage.
+    /// `complete` tells whether the whole entry was read.
+    std::vector<uint8_t> readSalvage(const std::string& name, bool& complete) const;
+    /// True when the package structure was damaged (its entries were found by scanning).
+    bool damaged() const { return damaged_; }
+
     /// Makes read(name) return `content` instead of the stored entry (used for parts
     /// decrypted from a password-protected package).
     void replace(const std::string& name, std::vector<uint8_t> content);
@@ -35,10 +41,14 @@ private:
     };
 
     const Entry* find(const std::string& name) const;
+    bool readCentralDirectory();
+    void scanLocalHeaders();
+    std::vector<uint8_t> readEntry(const std::string& name, bool salvage, bool& complete) const;
 
     std::vector<uint8_t> data_;
     std::vector<Entry> entries_;
     std::vector<std::pair<std::string, std::vector<uint8_t>>> replaced_;
+    bool damaged_ = false;
 };
 
 } // namespace io

@@ -4,6 +4,8 @@
 #include "hwpimg/io/ByteReader.h"
 #include "hwpimg/io/Inflate.h"
 
+#include <algorithm>
+
 namespace hwpimg {
 namespace io {
 
@@ -21,6 +23,22 @@ ZipReader::ZipReader(std::vector<uint8_t> fileData) : data_(std::move(fileData))
     if (!isZip(data_)) {
         throw HwpException(ErrorCode::UnsupportedFormat, "Not a ZIP package");
     }
+    bool ok = false;
+    try {
+        ok = readCentralDirectory();
+    } catch (const HwpException&) {
+        ok = false;
+    }
+    if (!ok) {
+        // A truncated or damaged package: find the entries from their local headers.
+        damaged_ = true;
+        entries_.clear();
+        scanLocalHeaders();
+        if (entries_.empty()) throw HwpException(ErrorCode::CorruptFile, "ZIP central directory not found");
+    }
+}
+
+bool ZipReader::readCentralDirectory() {
     // Find the End Of Central Directory record (scan back over a possible comment).
     int32_t size = static_cast<int32_t>(data_.size());
     int32_t eocd = -1;
@@ -32,26 +50,18 @@ ZipReader::ZipReader(std::vector<uint8_t> fileData) : data_(std::move(fileData))
             break;
         }
     }
-    if (eocd < 0) {
-        throw HwpException(ErrorCode::CorruptFile, "ZIP central directory not found");
-    }
+    if (eocd < 0) return false;
     ByteReader e(data_, eocd, size - eocd);
-    if (e.readU32() != SIG_EOCD) {
-        throw HwpException(ErrorCode::CorruptFile, "ZIP EOCD signature");
-    }
+    if (e.readU32() != SIG_EOCD) return false;
     e.skip(6);
     int32_t count = e.readU16();
     e.readU32(); // central directory size
     int64_t cdOffset = e.readU32();
-    if (cdOffset >= size) {
-        throw HwpException(ErrorCode::CorruptFile, "ZIP central directory offset invalid");
-    }
+    if (cdOffset >= size) return false;
 
     ByteReader r(data_, static_cast<int32_t>(cdOffset), size - static_cast<int32_t>(cdOffset));
     for (int32_t i = 0; i < count; i++) {
-        if (r.readU32() != SIG_CENTRAL) {
-            throw HwpException(ErrorCode::CorruptFile, "ZIP central entry signature");
-        }
+        if (r.readU32() != SIG_CENTRAL) return false;
         r.skip(6);
         Entry en;
         en.method = r.readU16();
@@ -67,6 +77,40 @@ ZipReader::ZipReader(std::vector<uint8_t> fileData) : data_(std::move(fileData))
         en.name.assign(nameBytes.begin(), nameBytes.end()); // UTF-8
         r.skip(extraLen + commentLen);
         entries_.push_back(en);
+    }
+    return true;
+}
+
+void ZipReader::scanLocalHeaders() {
+    int32_t size = static_cast<int32_t>(data_.size());
+    std::vector<int32_t> starts;
+    for (int32_t p = 0; p + 30 <= size; p++) {
+        if (data_[p] == 0x50 && data_[p + 1] == 0x4B && data_[p + 2] == 3 && data_[p + 3] == 4) starts.push_back(p);
+    }
+    for (size_t k = 0; k < starts.size(); k++) {
+        int32_t p = starts[k];
+        ByteReader r(data_, p, size - p);
+        r.skip(6);
+        int32_t flags = r.readU16();
+        Entry en;
+        en.method = r.readU16();
+        r.skip(8);
+        en.compressedSize = r.readU32();
+        en.size = r.readU32();
+        int32_t nameLen = r.readU16();
+        int32_t extraLen = r.readU16();
+        if (en.method != 0 && en.method != 8) continue;
+        if (p + 30 + nameLen + extraLen > size || nameLen == 0) continue;
+        en.name.assign(data_.begin() + p + 30, data_.begin() + p + 30 + nameLen);
+        en.localHeaderOffset = p;
+        int64_t dataStart = static_cast<int64_t>(p) + 30 + nameLen + extraLen;
+        int64_t next = k + 1 < starts.size() ? starts[k + 1] : size;
+        // Sizes written after the data (flag bit 3), or past the end: the data runs to the next header.
+        if ((flags & 8) != 0 || en.compressedSize == 0 || dataStart + en.compressedSize > size) {
+            en.compressedSize = std::max<int64_t>(0, next - dataStart);
+            en.size = 0;
+        }
+        if (find(en.name) == nullptr) entries_.push_back(en);
     }
 }
 
@@ -100,6 +144,16 @@ void ZipReader::replace(const std::string& name, std::vector<uint8_t> content) {
 }
 
 std::vector<uint8_t> ZipReader::read(const std::string& name) const {
+    bool complete = true;
+    return readEntry(name, false, complete);
+}
+
+std::vector<uint8_t> ZipReader::readSalvage(const std::string& name, bool& complete) const {
+    return readEntry(name, true, complete);
+}
+
+std::vector<uint8_t> ZipReader::readEntry(const std::string& name, bool salvage, bool& complete) const {
+    complete = true;
     const Entry* e = find(name);
     if (e == nullptr) {
         throw HwpException(ErrorCode::CorruptFile, "ZIP entry not found: " + name);
@@ -109,28 +163,50 @@ std::vector<uint8_t> ZipReader::read(const std::string& name) const {
     }
     int32_t size = static_cast<int32_t>(data_.size());
     if (e->localHeaderOffset + 30 > size) {
+        if (salvage) {
+            complete = false;
+            return {};
+        }
         throw HwpException(ErrorCode::CorruptFile, "ZIP local header out of range");
     }
     ByteReader r(data_, static_cast<int32_t>(e->localHeaderOffset), size - static_cast<int32_t>(e->localHeaderOffset));
+    int64_t start;
     if (r.readU32() != SIG_LOCAL) {
-        throw HwpException(ErrorCode::CorruptFile, "ZIP local header signature");
+        if (!salvage) throw HwpException(ErrorCode::CorruptFile, "ZIP local header signature");
+        // A damaged local header: its data follows the fixed part and the name.
+        start = e->localHeaderOffset + 30 + static_cast<int64_t>(e->name.size());
+        complete = false;
+    } else {
+        r.skip(22);
+        int32_t nameLen = r.readU16();
+        int32_t extraLen = r.readU16();
+        start = e->localHeaderOffset + 30 + nameLen + extraLen;
     }
-    r.skip(22);
-    int32_t nameLen = r.readU16();
-    int32_t extraLen = r.readU16();
-    r.skip(nameLen + extraLen);
-    int64_t start = e->localHeaderOffset + r.position();
-    if (start + e->compressedSize > size || e->size > Inflate::MAX_OUTPUT) {
-        throw HwpException(ErrorCode::CorruptFile, "ZIP entry data out of range");
+    int64_t length = e->compressedSize;
+    if (start + length > size || e->size > Inflate::MAX_OUTPUT) {
+        if (!salvage || e->size > Inflate::MAX_OUTPUT || start >= size) {
+            if (salvage) {
+                complete = false;
+                return {};
+            }
+            throw HwpException(ErrorCode::CorruptFile, "ZIP entry data out of range");
+        }
+        length = size - start;  // truncated package: read what is there
+        complete = false;
     }
+    int32_t from = static_cast<int32_t>(start);
+    int32_t len = static_cast<int32_t>(length);
     if (e->method == 0) {
-        int32_t from = static_cast<int32_t>(start);
-        int32_t len = static_cast<int32_t>(e->compressedSize);
         return std::vector<uint8_t>(data_.begin() + from, data_.begin() + from + len);
     }
     if (e->method == 8) {
-        return Inflate::inflateRaw(data_, static_cast<int32_t>(start), static_cast<int32_t>(e->compressedSize),
-                                   static_cast<int32_t>(e->size));
+        if (salvage) {
+            bool whole = true;
+            std::vector<uint8_t> out = Inflate::inflateRawSalvage(data_, from, len, whole);
+            if (!whole) complete = false;
+            return out;
+        }
+        return Inflate::inflateRaw(data_, from, len, static_cast<int32_t>(e->size));
     }
     throw HwpException(ErrorCode::Unsupported, "ZIP compression method not supported: " + name);
 }

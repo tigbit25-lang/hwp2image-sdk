@@ -33,6 +33,8 @@ private:
 
     void readFileHeader(const std::string& password);
     std::vector<uint8_t> readStream(const std::string& path);
+    /// readStream for a damaged file: keeps the bytes before the damage and marks the document.
+    std::vector<uint8_t> readStreamSalvage(const std::string& path);
     void parseDocInfo();
     void parseBinDataStreams();
     void parseSection(const std::vector<uint8_t>& stream, model::Section& section);

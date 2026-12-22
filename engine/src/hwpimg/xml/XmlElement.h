@@ -46,6 +46,9 @@ class XmlParser {
 public:
     /// Parses a UTF-8 document and returns its root element. Throws HwpException on malformed input.
     static std::shared_ptr<XmlElement> parse(const std::vector<uint8_t>& utf8);
+    /// Parses damaged XML: stray end tags are skipped and parsing stops at the first error,
+    /// keeping the elements read before it. Throws only when no root element was read.
+    static std::shared_ptr<XmlElement> parseSalvage(const std::vector<uint8_t>& utf8, bool& damaged);
 };
 
 } // namespace xml

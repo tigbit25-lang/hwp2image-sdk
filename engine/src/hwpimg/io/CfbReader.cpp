@@ -16,6 +16,12 @@ CfbReader::CfbReader(std::vector<uint8_t> fileData) : data_(std::move(fileData))
         throw HwpException(ErrorCode::UnsupportedFormat, "Not a compound file (CFB)");
     }
     readHeader();
+    // A truncated file ends inside a sector: pad it so the sectors that are there can be read.
+    size_t rem = data_.size() % static_cast<size_t>(sectorSize_);
+    if (rem != 0) {
+        data_.resize(data_.size() + static_cast<size_t>(sectorSize_) - rem, 0);
+        damaged_ = true;
+    }
     readFat();
     readDirectory();
 }
@@ -82,8 +88,10 @@ void CfbReader::readFat() {
     int32_t guard = 0;
     int32_t perSector = sectorSize_ / 4 - 1;
     while (difat >= 0 && static_cast<int32_t>(fatSectors.size()) < numFatSectors_) {
-        if (++guard > numDifatSectors_ + 1) {
-            throw HwpException(ErrorCode::CorruptFile, "CFB DIFAT loop");
+        int64_t at = static_cast<int64_t>(difat + 1) * sectorSize_;
+        if (++guard > numDifatSectors_ + 1 || at + sectorSize_ > static_cast<int64_t>(data_.size())) {
+            damaged_ = true;  // a DIFAT loop or a sector past the end: use the FAT sectors found so far
+            break;
         }
         int32_t off = sectorOffset(difat);
         for (int32_t i = 0; i < perSector && static_cast<int32_t>(fatSectors.size()) < numFatSectors_; i++) {
@@ -96,6 +104,13 @@ void CfbReader::readFat() {
     fat_.clear();
     fat_.reserve(static_cast<size_t>(fatSectors.size()) * perFat);
     for (int32_t s : fatSectors) {
+        int64_t at = static_cast<int64_t>(s + 1) * sectorSize_;
+        if (s < 0 || at + sectorSize_ > static_cast<int64_t>(data_.size())) {
+            // A FAT sector past the end of a truncated file: its sectors are missing too.
+            fat_.insert(fat_.end(), static_cast<size_t>(perFat), FREE_SECT);
+            damaged_ = true;
+            continue;
+        }
         int32_t off = sectorOffset(s);
         for (int32_t i = 0; i < perFat; i++) {
             fat_.push_back(readI32At(off + i * 4));
@@ -105,6 +120,7 @@ void CfbReader::readFat() {
     miniFat_.clear();
     if (firstMiniFatSector_ >= 0) {
         for (int32_t s : chain(fat_, firstMiniFatSector_)) {
+            if (static_cast<int64_t>(s + 2) * sectorSize_ > static_cast<int64_t>(data_.size())) break;
             int32_t off = sectorOffset(s);
             for (int32_t i = 0; i < perFat; i++) {
                 miniFat_.push_back(readI32At(off + i * 4));
@@ -118,7 +134,10 @@ std::vector<int32_t> CfbReader::chain(const std::vector<int32_t>& table, int32_t
     int32_t cur = start;
     while (cur != END_OF_CHAIN && cur != FREE_SECT) {
         if (cur < 0 || cur >= static_cast<int32_t>(table.size()) || out.size() > table.size()) {
-            throw HwpException(ErrorCode::CorruptFile, "CFB broken sector chain");
+            // A broken link or a loop: keep the sectors before it. Callers that need the
+            // whole chain check the length they got.
+            damaged_ = true;
+            break;
         }
         out.push_back(cur);
         cur = table[cur];
@@ -130,6 +149,10 @@ void CfbReader::readDirectory() {
     std::vector<int32_t> dirSectors = chain(fat_, firstDirSector_);
     int32_t perSector = sectorSize_ / 128;
     for (int32_t s : dirSectors) {
+        if (static_cast<int64_t>(s + 2) * sectorSize_ > static_cast<int64_t>(data_.size())) {
+            damaged_ = true;
+            break;
+        }
         int32_t base = sectorOffset(s);
         for (int32_t i = 0; i < perSector; i++) {
             int32_t off = base + i * 128;
@@ -163,6 +186,10 @@ void CfbReader::readDirectory() {
         std::vector<int32_t> sectors = chain(fat_, root.startSector);
         miniStream_.reserve(sectors.size() * static_cast<size_t>(sectorSize_));
         for (int32_t s : sectors) {
+            if (static_cast<int64_t>(s + 2) * sectorSize_ > static_cast<int64_t>(data_.size())) {
+                damaged_ = true;
+                break;
+            }
             int32_t off = sectorOffset(s);
             miniStream_.insert(miniStream_.end(), data_.begin() + off, data_.begin() + off + sectorSize_);
         }
@@ -180,7 +207,8 @@ void CfbReader::collect(int32_t index, const std::string& prefix, int32_t depth)
         stack.pop_back();
         if (i < 0 || i >= static_cast<int32_t>(entries_.size()) || ++visited > static_cast<int32_t>(entries_.size())
             || depth > 32) {
-            throw HwpException(ErrorCode::CorruptFile, "CFB directory tree corrupt");
+            damaged_ = true;  // skip the broken branch, keep the entries reached
+            continue;
         }
         const DirEntry& e = entries_[i];
         if (e.left >= 0) stack.push_back(e.left);
@@ -207,21 +235,36 @@ std::vector<std::string> CfbReader::streamPaths() const {
 }
 
 std::vector<uint8_t> CfbReader::readStream(const std::string& path) const {
+    bool complete = true;
+    return read(path, false, complete);
+}
+
+std::vector<uint8_t> CfbReader::readStreamSalvage(const std::string& path, bool& complete) const {
+    return read(path, true, complete);
+}
+
+std::vector<uint8_t> CfbReader::read(const std::string& path, bool salvage, bool& complete) const {
+    complete = true;
     auto it = streams_.find(path);
     if (it == streams_.end()) {
         throw HwpException(ErrorCode::CorruptFile, "CFB stream not found: " + path);
     }
     const DirEntry& e = entries_[it->second];
-    if (e.size < 0 || e.size > static_cast<int64_t>(data_.size()) * 2 + 0x100000) {
-        throw HwpException(ErrorCode::CorruptFile, "CFB stream size invalid: " + path);
+    int64_t size64 = e.size;
+    if (size64 < 0 || size64 > static_cast<int64_t>(data_.size()) * 2 + 0x100000) {
+        if (!salvage) throw HwpException(ErrorCode::CorruptFile, "CFB stream size invalid: " + path);
+        size64 = static_cast<int64_t>(data_.size());  // read the chain as far as it goes
+        complete = false;
+        damaged_ = true;
     }
-    int32_t size = static_cast<int32_t>(e.size);
+    int32_t size = static_cast<int32_t>(size64);
     std::vector<uint8_t> out;
     out.reserve(static_cast<size_t>(size));
     if (e.size < miniCutoff_) {
         for (int32_t s : chain(miniFat_, e.startSector)) {
             int64_t off = static_cast<int64_t>(s) * miniSectorSize_;
             if (off + miniSectorSize_ > static_cast<int64_t>(miniStream_.size())) {
+                if (salvage) break;
                 throw HwpException(ErrorCode::CorruptFile, "CFB mini sector out of range");
             }
             int32_t take = size - static_cast<int32_t>(out.size());
@@ -232,6 +275,7 @@ std::vector<uint8_t> CfbReader::readStream(const std::string& path) const {
         }
     } else {
         for (int32_t s : chain(fat_, e.startSector)) {
+            if (salvage && static_cast<int64_t>(s + 2) * sectorSize_ > static_cast<int64_t>(data_.size())) break;
             int32_t off = sectorOffset(s);
             int32_t take = size - static_cast<int32_t>(out.size());
             if (take > sectorSize_) take = sectorSize_;
@@ -240,6 +284,11 @@ std::vector<uint8_t> CfbReader::readStream(const std::string& path) const {
         }
     }
     if (static_cast<int32_t>(out.size()) != size) {
+        if (salvage) {
+            if (static_cast<int64_t>(out.size()) < e.size) complete = false;
+            damaged_ = true;
+            return out;
+        }
         throw HwpException(ErrorCode::CorruptFile, "CFB stream truncated: " + path);
     }
     return out;
