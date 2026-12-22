@@ -624,6 +624,20 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                     if (target == nullptr) continue;
                 }
                 std::shared_ptr<Control> obj = parseObject(*target);
+                if (obj && item.is("switch") && obj->kind() == model::ControlKind::Picture) {
+                    // 대체 OLE 에 미리보기가 없을 때를 위해 hp:case 의 OOXML 차트도 붙여 둔다.
+                    auto* pic = static_cast<model::PictureControl*>(obj.get());
+                    const XmlElement* cs = item.child("case");
+                    const XmlElement* ch = cs != nullptr ? cs->child("chart") : nullptr;
+                    if (!pic->chartXml && ch != nullptr) {
+                        std::string ref = ch->attr("chartIDRef");
+                        if (!ref.empty() && zip_.has(ref)) {
+                            bool complete = true;
+                            std::vector<uint8_t> bytes = zip_.readSalvage(ref, complete);
+                            if (!bytes.empty()) pic->chartXml = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+                        }
+                    }
+                }
                 if (obj) {
                     para.controls.push_back(obj);
                     put(model::OBJECT_CHAR, 8);
@@ -1096,8 +1110,22 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
         collectSubLists(el, *p, 0);
         return p;
     }
+    if (el.is("chart")) {
+        // OOXML 차트 (미리보기 OLE 없이 hp:chart 만 있는 문서): 차트 부분을 읽어 두고 그릴 때 차트로 만든다.
+        auto p = std::make_shared<model::PictureControl>();
+        parsePlacement(el, p->placement);
+        parseShape(el, p->geometry);
+        std::string ref = el.attr("chartIDRef");
+        if (!ref.empty() && zip_.has(ref)) {
+            bool complete = true;
+            std::vector<uint8_t> bytes = zip_.readSalvage(ref, complete);
+            if (!bytes.empty()) p->chartXml = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+        }
+        collectSubLists(el, *p, 0);
+        return p;
+    }
     static const char* shapes[] = {"rect", "ellipse", "arc", "polygon", "curve", "line", "connectLine",
-                                   "textart", "equation", "chart"};
+                                   "textart", "equation"};
     for (const char* s : shapes) {
         if (el.is(s)) {
             auto g = std::make_shared<model::GenericControl>(ControlKind::Shape, 0);

@@ -22,6 +22,8 @@ public:
     static std::u16string decode(const uint8_t* data, size_t length);
     /// One double-byte code (lead, trail) to its UTF-16 unit, 0 when unmapped.
     static char16_t map(int32_t lead, int32_t trail);
+    /// UTF-16 글자열을 CP949 바이트로. 없는 글자는 '?'.
+    static std::string encode(const std::u16string& text);
 
 private:
     static const uint16_t TABLE[TABLE_SIZE];

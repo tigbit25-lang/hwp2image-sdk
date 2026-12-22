@@ -482,5 +482,23 @@ std::shared_ptr<const std::vector<uint8_t>> RenderContext::chart(int32_t binData
     return entry.wmf;
 }
 
+std::shared_ptr<const std::vector<uint8_t>> RenderContext::ooxmlChart(
+    const std::shared_ptr<const std::vector<uint8_t>>& xml, double width, double height) {
+    if (!xml) return nullptr;
+    auto it = ooxmlCharts_.find(xml.get());
+    if (it != ooxmlCharts_.end() && std::fabs(it->second.width - width) < 1 && std::fabs(it->second.height - height) < 1)
+        return it->second.wmf;
+    ChartEntry entry;
+    entry.width = width;
+    entry.height = height;
+    metafile::VtChart::Data data;
+    if (metafile::VtChart::parseOoxml(*xml, data)) {
+        std::vector<uint8_t> wmf = metafile::VtChart::toWmf(data, width, height);
+        if (!wmf.empty()) entry.wmf = std::make_shared<const std::vector<uint8_t>>(std::move(wmf));
+    }
+    ooxmlCharts_[xml.get()] = entry;
+    return entry.wmf;
+}
+
 } // namespace render
 } // namespace hwpimg

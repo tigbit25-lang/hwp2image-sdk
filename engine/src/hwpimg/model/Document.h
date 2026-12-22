@@ -351,6 +351,8 @@ public:
     int32_t effect = 0;
     ShapeGeometry geometry;  // place inside a group
     bool ole = false;        // embedded OLE object: binDataId holds the compound file with its preview
+    // HWPX 차트(hp:chart)의 OOXML 차트 부분 바이트 (미리보기가 없을 때 이것으로 그린다).
+    std::shared_ptr<const std::vector<uint8_t>> chartXml;
 };
 
 /// Any control that only carries nested paragraph lists or is not rendered yet.

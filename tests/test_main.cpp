@@ -187,6 +187,18 @@ void testVtChart() {
     check(metafile::VtChart::toWmf(none, 20000, 15000).empty(), "chart without values draws nothing");
     metafile::VtChart::Data out;
     check(!metafile::VtChart::parse(std::vector<uint8_t>(64, 0), out), "not an OLE chart");
+    // HWPX OOXML 차트
+    std::string x = "<c:chartSpace xmlns:c=\"c\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/>"
+                    "<c:ser><c:tx><c:v>A_x005F_x0041_</c:v></c:tx><c:cat><c:strLit><c:ptCount val=\"2\"/>"
+                    "<c:pt idx=\"0\"><c:v>x</c:v></c:pt><c:pt idx=\"1\"><c:v>y</c:v></c:pt></c:strLit></c:cat>"
+                    "<c:val><c:numLit><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>1.5</c:v></c:pt>"
+                    "<c:pt idx=\"1\"><c:v>2e1</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea>"
+                    "</c:chart></c:chartSpace>";
+    metafile::VtChart::Data ox;
+    check(metafile::VtChart::parseOoxml(std::vector<uint8_t>(x.begin(), x.end()), ox), "OOXML chart parses");
+    check(ox.series.size() == 1 && ox.series[0] == "A_x0041_" && ox.categories.size() == 2 && ox.values[0][1] == 20,
+          "OOXML chart series, categories and values");
+    check(io::Cp949::encode(u"\uAC00A") == std::string("\xB0\xA1" "A"), "CP949 encode");
 }
 
 void testEncoders() {
