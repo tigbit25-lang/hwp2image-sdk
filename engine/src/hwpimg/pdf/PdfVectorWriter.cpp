@@ -462,12 +462,17 @@ void PdfVectorWriter::writeFont(const FontEntry& f) {
 
 std::vector<uint8_t> PdfVectorWriter::finish() {
     if (pageIds_.empty()) throw HwpException(ErrorCode::InvalidArgument, "PDF needs at least one page");
-    for (const auto& entry : fonts_) writeFont(entry.second);
+    // 글꼴 개체 순서는 개체 번호 순 (포인터 주소 순이면 실행마다 PDF 바이트가 달라진다).
+    std::vector<const FontEntry*> fonts;
+    for (const auto& entry : fonts_) fonts.push_back(&entry.second);
+    std::sort(fonts.begin(), fonts.end(),
+              [](const FontEntry* a, const FontEntry* b) { return a->objectId < b->objectId; });
+    for (const FontEntry* f : fonts) writeFont(*f);
 
     std::string res = "<< /ProcSet [/PDF /Text /ImageC /ImageB]";
     if (!fonts_.empty()) {
         res += " /Font <<";
-        for (const auto& entry : fonts_) res += " " + entry.second.name + " " + std::to_string(entry.second.objectId) + " 0 R";
+        for (const FontEntry* f : fonts) res += " " + f->name + " " + std::to_string(f->objectId) + " 0 R";
         res += " >>";
     }
     if (!imageNames_.empty()) {
