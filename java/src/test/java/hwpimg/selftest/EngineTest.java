@@ -41,6 +41,7 @@ import hwpimg.hwp3.Hwp3Parser;
 import hwpimg.hwp3.Johab;
 import hwpimg.io.Cp949;
 import hwpimg.io.Deflate;
+import hwpimg.io.FileUtil;
 import hwpimg.io.Inflate;
 import hwpimg.layout.PageLayout;
 import hwpimg.layout.Paginator;
@@ -498,6 +499,29 @@ public final class EngineTest {
             threw = e.code() == ErrorCode.UNSUPPORTED_FORMAT;
         }
         check(threw, "unknown image format rejected");
+    }
+
+    /** 열리지 않았거나 아직 다 읽히지 않은(전부 0) 파일은 형식 오류가 아니라 입출력 오류로 보고한다. */
+    private static void testUnreadFileIsIoError() {
+        String path = FileUtil.tempFile("hwpimg_unread_test.hwp");
+        FileUtil.writeAll(path, new ByteList(4096, 0));
+        ErrorCode code = ErrorCode.INTERNAL;
+        try {
+            DocumentLoader.loadFile(path, "");
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            code = e.code();
+        }
+        check(code == ErrorCode.IO_ERROR, "all-zero file reported as an I/O error");
+        FileUtil.remove(path);
+        code = ErrorCode.INTERNAL;
+        try {
+            DocumentLoader.loadFile(path, "");
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            code = e.code();
+        }
+        check(code == ErrorCode.IO_ERROR, "missing file reported as an I/O error");
     }
 
     /** Share of pixels that are not white. */
@@ -1321,6 +1345,7 @@ public final class EngineTest {
     @Test
     public void runAll() {
         testInflate();
+        testUnreadFileIsIoError();
         testXml();
         testUtf();
         testDeflateRoundTrip();

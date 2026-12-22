@@ -117,7 +117,7 @@ public final class ParagraphRenderer {
         for (int k = 0; k < it.fieldText.length(); ) {
             int[] units = {1};
             int cp = TextPainter.codePointAt(it.fieldText, k, units);
-            CharStyle st = ctx.style(shapeId, RenderContext.langOf(cp));
+            CharStyle st = ctx.styleFor(shapeId, cp);
             double w = LineLayout.advance(st, cp, st.size);
             double cx = x + (it.width - w * it.squeeze) / 2;
             dev.drawChar(st.fonts, cp, cx, base, st.size, st.scaleX * it.squeeze, st.color, 0);
@@ -288,7 +288,7 @@ public final class ParagraphRenderer {
             for (int k = 0; k < ruby.text.length(); ) {
                 int[] units = {1};
                 int cp = TextPainter.codePointAt(ruby.text, k, units);
-                CharStyle st = ctx.style(shapeId, RenderContext.langOf(cp));
+                CharStyle st = ctx.styleFor(shapeId, cp);
                 total += LineLayout.advance(st, cp, st.size * ratio);
                 k += units[0];
             }
@@ -299,7 +299,7 @@ public final class ParagraphRenderer {
             for (int k = 0; k < ruby.text.length(); ) {
                 int[] units = {1};
                 int cp = TextPainter.codePointAt(ruby.text, k, units);
-                CharStyle st = ctx.style(shapeId, RenderContext.langOf(cp));
+                CharStyle st = ctx.styleFor(shapeId, cp);
                 pen += dev.drawChar(st.fonts, cp, pen, base, st.size * ratio, st.scaleX, st.color, 0);
                 k += units[0];
             }

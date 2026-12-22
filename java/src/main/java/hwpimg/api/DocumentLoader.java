@@ -34,8 +34,42 @@ public final class DocumentLoader {
         throw new HwpException(ErrorCode.UNSUPPORTED_FORMAT, "Input is not an HWP 5.0, HWPX or HWP 3.x document");
     }
 
+    // 읽은 내용이 비었거나 앞부분이 전부 0이면 파일을 아직 제대로 읽지 못한 것으로 본다
+    // (백신 검사·복사 중·클라우드 파일 내려받기 중 등).
+    private static boolean looksUnread(ByteList data) {
+        int n = Math.min(data.size(), 4096);
+        for (int i = 0; i < n; ++i) {
+            if (data.get(i) != 0) return false;
+        }
+        return true;
+    }
+
     public static Document loadFile(String utf8Path, String password) {
-        return load(FileUtil.readAll(utf8Path), password);
+        // 처음 여는 순간 다른 프로그램(백신 검사 등)이 파일을 붙잡고 있으면 내용이 덜 읽혀
+        // "지원하지 않는 형식"으로 잘못 보고될 수 있다. 형식·손상 오류가 나면 잠깐 기다렸다
+        // 다시 읽어 보고, 내용이 바뀌었으면 한 번 더 해석한다. 내용이 그대로면 원래 오류를 낸다.
+        ByteList data = FileUtil.readAll(utf8Path);
+        for (int attempt = 0; ; ++attempt) {
+            try {
+                if (looksUnread(data)) {
+                    throw new HwpException(ErrorCode.IO_ERROR, "File content could not be read yet: " + utf8Path);
+                }
+                return load(data, password);
+            } catch (RuntimeException error) {
+                HwpException e = HwpException.of(error);
+                boolean retryable = e.code() == ErrorCode.UNSUPPORTED_FORMAT || e.code() == ErrorCode.CORRUPT_FILE
+                        || e.code() == ErrorCode.IO_ERROR;
+                if (!retryable || attempt >= 2) {
+                    throw error;
+                }
+                FileUtil.sleep(200 * (attempt + 1));
+                ByteList again = FileUtil.readAll(utf8Path);
+                if (again.equals(data) && !looksUnread(data)) {
+                    throw error;
+                }
+                data = again;
+            }
+        }
     }
 
     private DocumentLoader() {}

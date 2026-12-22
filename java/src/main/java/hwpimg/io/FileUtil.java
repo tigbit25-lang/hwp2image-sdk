@@ -32,8 +32,39 @@ public final class FileUtil {
         }
     }
 
-    /** 파일 전체를 읽습니다. */
+    /**
+     * 파일 전체를 읽습니다. 다른 프로그램(백신 검사 등)이 잠깐 잠그고 있으면 읽기가 실패할 수 있어
+     * 짧게 기다리며 두 번 더 시도합니다. 파일이 없으면 바로 실패합니다.
+     */
     public static ByteList readAll(String path) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return readOnce(path);
+            } catch (HwpException e) {
+                if (attempt >= 2 || !exists(path)) throw e;
+                sleep(200 * (attempt + 1));
+            }
+        }
+    }
+
+    private static boolean exists(String path) {
+        try {
+            return Files.exists(toPath(path));
+        } catch (HwpException | SecurityException e) {
+            return false;
+        }
+    }
+
+    /** {@code millis} 동안 쉽니다. 중단 요청을 받으면 표시를 남기고 바로 돌아옵니다. */
+    public static void sleep(int millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static ByteList readOnce(String path) {
         Path p = toPath(path);
         try {
             if (Files.size(p) > MAX_FILE_SIZE) throw new HwpException(ErrorCode.IO_ERROR, "File too large or unreadable: " + path);
@@ -49,6 +80,20 @@ public final class FileUtil {
             out.write(data.a, 0, data.size());
         } catch (IOException | SecurityException e) {
             throw new HwpException(ErrorCode.IO_ERROR, "Cannot write file: " + path, e);
+        }
+    }
+
+    /** 임시 폴더 안의 {@code name} 경로. */
+    public static String tempFile(String name) {
+        return Paths.get(System.getProperty("java.io.tmpdir"), name).toString();
+    }
+
+    /** 파일이 있으면 지웁니다. 지우지 못해도 오류를 내지 않습니다. */
+    public static void remove(String path) {
+        try {
+            Files.deleteIfExists(toPath(path));
+        } catch (IOException | SecurityException e) {
+            // 임시 파일이 남을 뿐이므로 무시합니다.
         }
     }
 

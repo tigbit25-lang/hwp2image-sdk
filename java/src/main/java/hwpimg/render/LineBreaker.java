@@ -162,7 +162,7 @@ public final class LineBreaker {
         for (int k = 0; k < n; ) {
             int[] units = {1};
             int cp = TextPainter.codePointAt(para.text, k, units);
-            CharStyle st = ctx.style(para.charShapeAt(k), RenderContext.langOf(cp));
+            CharStyle st = ctx.styleFor(para.charShapeAt(k), cp);
             heights.set(k, st.size);
             if (cp == Document.OBJECT_CHAR) {
                 if (objIdx < objects.size()) {

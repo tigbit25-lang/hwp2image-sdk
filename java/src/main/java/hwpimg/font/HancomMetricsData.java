@@ -16,6 +16,7 @@ import java.util.ArrayList;
  */
 final class HancomMetricsData {
     static final int FONT_COUNT;
+    static final String[] FONT_NAMES;
     static final int[] HANGUL_WIDTH;
     static final int[] OFFSETS;
     static final int[] CODE_POINTS;
@@ -26,6 +27,7 @@ final class HancomMetricsData {
     static final int[] ALIAS_BOLD;
 
     static {
+        ArrayList<String> names = new ArrayList<>();
         IntList hangul = new IntList();
         IntList offsets = IntList.values(0);
         IntList codes = new IntList();
@@ -38,6 +40,7 @@ final class HancomMetricsData {
         for (String line : text.split("\r?\n")) {
             String[] f = line.split("\t");
             if (f[0].equals("font")) {
+                names.add(f[1]);
                 hangul.add(Integer.parseInt(f[2]));
                 for (String pair : f.length > 3 ? f[3].split(" ") : new String[0]) {
                     int c = pair.indexOf(':');
@@ -52,6 +55,7 @@ final class HancomMetricsData {
             }
         }
         FONT_COUNT = hangul.size();
+        FONT_NAMES = names.toArray(new String[0]);
         HANGUL_WIDTH = hangul.a;
         OFFSETS = offsets.a;
         CODE_POINTS = codes.a;

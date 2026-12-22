@@ -181,7 +181,7 @@ public final class LineLayout {
         for (int k = 0; k < text.length(); ) {
             int[] units = {1};
             int cp = TextPainter.codePointAt(text, k, units);
-            CharStyle st = ctx.style(charShapeId, RenderContext.langOf(cp));
+            CharStyle st = ctx.styleFor(charShapeId, cp);
             w = Math.max(w, charWidth(st, cp));
             k += units[0];
         }
@@ -275,7 +275,7 @@ public final class LineLayout {
                 fieldIdx++;
             } else {
                 it.kind = CHAR;
-                it.style = ctx.style(shapeId, RenderContext.langOf(cp));
+                it.style = ctx.styleFor(shapeId, cp);
                 it.width = charWidth(it.style, cp);
             }
             items.add(it);

@@ -47,6 +47,11 @@ public final class HancomMetrics {
         return -1;
     }
 
+    // True for the shared entry of Hancom's old HFT faces (한양신명조, 신명 계열 등).
+    public static boolean oldHancomFont(int font) {
+        return font >= 0 && font < HancomMetricsData.FONT_COUNT && HancomMetricsData.FONT_NAMES[font].equals("HFT");
+    }
+
     // Advance of the code point in 1/1000 em, or -1 when the table has none.
     public static int width(int font, int codePoint) {
         if (font < 0 || font >= HancomMetricsData.FONT_COUNT) return -1;
