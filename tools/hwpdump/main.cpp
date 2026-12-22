@@ -100,6 +100,11 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
                 std::printf(" %d:cs%d(%s%s%s %d%s r%d s%d%s)", run.start, run.charShapeId, name.c_str(),
                             latinName.empty() ? "" : "/", latinName.c_str(), cs.baseSize, cs.bold() ? " b" : "",
                             cs.ratios[0], cs.spacings[0], cs.italic() ? " i" : "");
+                // Latin slot ratio, spacing, relative size and offset when they differ.
+                if (cs.ratios[1] != cs.ratios[0] || cs.spacings[1] != cs.spacings[0] ||
+                    cs.relSizes[1] != cs.relSizes[0] || cs.offsets[1] != cs.offsets[0]) {
+                    std::printf("[latin r%d s%d z%d o%d]", cs.ratios[1], cs.spacings[1], cs.relSizes[1], cs.offsets[1]);
+                }
             }
             std::printf("\n");
         }
@@ -128,6 +133,9 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
                 pl = &t->placement;
                 std::printf(" %dx%d cells=%d pad=%d,%d,%d,%d pb=%d", t->rows, t->cols, static_cast<int>(t->cells.size()),
                             t->padding[0], t->padding[1], t->padding[2], t->padding[3], t->pageBreak);
+                for (const model::TableControl::Zone& z : t->zones) {
+                    std::printf(" zone r%d-%d c%d-%d bf=%d", z.row0, z.row1, z.col0, z.col1, z.borderFillId);
+                }
                 if (std::getenv("HWPDUMP_CELLS") != nullptr) {
                     for (const model::TableCell& tc : t->cells) {
                         std::printf("\n%*s    cell r%d c%d span%dx%d %dx%d pad=%d,%d,%d,%d bf=%d va=%d", depth * 2, "", tc.row,

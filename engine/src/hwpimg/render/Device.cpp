@@ -258,7 +258,7 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
         double adv = face.font().advanceWidth(glyph) * size / face.font().unitsPerEm() * scaleX;
         double bold = face.syntheticBold() ? font::GlyphCache::syntheticBoldAdvance(sizePx) / scale_ : 0.0;
         adv += bold;
-        if (glyph == 0 && (codePoint == 0x20 || codePoint == 0xA0 || codePoint == 0x3000)) return adv;
+        if (glyph == 0) return adv;  // no font has it: leave its place empty
         sink_->drawGlyph(face, glyph, codePoint, x, baseline, size, scaleX, bold, argb);
         int32_t mark = fonts.markOver(codePoint);
         if (mark != 0) {

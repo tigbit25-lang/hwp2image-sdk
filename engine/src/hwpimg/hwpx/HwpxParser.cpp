@@ -1083,6 +1083,17 @@ void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
         readCaption(*cap, table);
         collectSubLists(*cap, table, 0);
     }
+    if (const XmlElement* list = tbl.child("cellzoneList")) {
+        for (const XmlElement* zone : list->childrenNamed("cellzone")) {
+            model::TableControl::Zone z;
+            z.row0 = zone->attrInt("startRowAddr", 0);
+            z.col0 = zone->attrInt("startColAddr", 0);
+            z.row1 = zone->attrInt("endRowAddr", 0);
+            z.col1 = zone->attrInt("endColAddr", 0);
+            z.borderFillId = zone->attrInt("borderFillIDRef", 0);
+            table.zones.push_back(z);
+        }
+    }
     static const char* vAligns[3] = {"TOP", "CENTER", "BOTTOM"};
     for (const XmlElement* tr : tbl.childrenNamed("tr")) {
         for (const XmlElement* tc : tr->childrenNamed("tc")) {

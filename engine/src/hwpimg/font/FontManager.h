@@ -32,6 +32,9 @@ public:
     /// Indexes the .ttf/.ttc files in `dir` (not recursive). Returns the number of faces found.
     /// Files that cannot be read are skipped.
     int32_t addFontDirectory(const std::string& dir);
+    /// Adds the fonts installed on the computer: on Windows %WINDIR%\Fonts and the user's own
+    /// %LOCALAPPDATA%\Microsoft\Windows\Fonts. Does nothing elsewhere. Returns faces added.
+    int32_t addSystemFonts();
 
     /// Adds every face of a font file held in memory. Returns the number of faces added.
     int32_t addFontData(const std::shared_ptr<const std::vector<uint8_t>>& data);
