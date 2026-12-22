@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.render.ParagraphRenderer
 //
+// [한글] 문단과 문단 목록을 그린다.
+//
 // Draws paragraphs: one stored line at a time for the page body, or whole
 // paragraph lists for table cells, headers, footers, text boxes and notes.
 // Coordinates are HWPUNIT on the page.

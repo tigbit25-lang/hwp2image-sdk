@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.codec.PcxDecoder
 //
+// [한글] PCX 그림 읽기.
+//
 // ZSoft PCX decoder: RLE encoding, 1-bit, 4-plane EGA, 8-bit palette and 24-bit.
 #pragma once
 

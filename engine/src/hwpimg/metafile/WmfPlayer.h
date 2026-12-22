@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.metafile.WmfPlayer
 //
+// [한글] WMF 그림을 그린다.
+//
 // Plays a Windows Metafile (WMF, with or without the placeable header) into a
 // box on the page: pens, brushes, fonts, lines, polygons, rectangles,
 // ellipses, arcs, text and device-independent bitmaps.

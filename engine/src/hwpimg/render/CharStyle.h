@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.render.CharStyle
 //
+// [한글] 글자 모양을 그리기용으로 풀어 놓은 값.
+//
 // Resolved character formatting for one CharShape and language slot: the
 // font set, size and spacing in HWPUNIT, and colours as ARGB.
 #pragma once

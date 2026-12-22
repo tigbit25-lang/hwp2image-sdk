@@ -3,6 +3,8 @@
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
 // Java mapping: hwpimg.model.{FaceName, CharShape, ParaShape, TabStop, TabDef, BinDataItem, BorderFill, Style,
+//
+// [한글] 문서 정보: 글꼴, 글자 모양, 문단 모양, 테두리/배경, 그림 자료.
 //                             ParaHead, Numbering, Bullet, DocInfo}
 //
 // Document-wide formatting tables shared by HWP 5.0 and HWPX. Units:

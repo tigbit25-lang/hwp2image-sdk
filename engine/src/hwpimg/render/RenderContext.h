@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.render.RenderContext
 //
+// [한글] 그리기에 필요한 문서 단위 캐시 (글자 모양, 표 배치, 그림).
+//
 // Per-document rendering state shared by the painters: fonts, resolved
 // character styles, decoded pictures and numbering. Not thread-safe.
 #pragma once

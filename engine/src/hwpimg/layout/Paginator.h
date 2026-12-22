@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.layout.Paginator
 //
+// [한글] 문서를 쪽으로 나눈다. 한컴이 저장한 줄 정보를 따르고, 쪽을 넘는 표는 행/줄 경계에서 나눠 다음 쪽으로 잇는다. 쪽 수를 한컴과 맞추는 핵심 부분.
+//
 // Splits a document into pages. Body text follows the line segments the
 // authoring program stored: a segment whose vertical position goes back up
 // starts a new column or page. Paragraphs without stored segments are

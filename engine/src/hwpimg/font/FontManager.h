@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.font.FontManager
 //
+// [한글] 글꼴 이름으로 설치된 글꼴이나 내장 글꼴을 찾는다.
+//
 // Chooses the font for a face name from the document. Fonts added from a
 // folder or from memory win when their family name matches; otherwise the
 // embedded fonts are used: Nanum Myeongjo for serif faces (바탕, 명조, 궁서,

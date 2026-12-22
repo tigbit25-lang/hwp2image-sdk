@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.render.LineBreaker
 //
+// [한글] 저장된 줄 정보가 없거나 맞지 않는 문단의 줄을 나눈다.
+//
 // Breaks a paragraph into lines when the file carries no stored line
 // segments (some HWPX writers omit them). Greedy: breaks after spaces,
 // or between characters when a word does not fit. Vertical positions

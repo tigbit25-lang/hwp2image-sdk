@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.hwp3.Hwp3Parser
 //
+// [한글] HWP 3.x 문서를 읽어 문서 모델로 만든다.
+//
 // Reads an HWP 3.x document ("HWP Document File V3.00", Hangul 96/97) into the same
 // document model as HWP 5.0 and HWPX. Lengths in the file are hunit (1/1800 inch) and
 // become HWPUNIT (1/7200 inch) by multiplying by four. Text is 16-bit johab (see Johab).

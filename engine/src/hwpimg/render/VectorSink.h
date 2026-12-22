@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.render.VectorSink (interface)
 //
+// [한글] 벡터 PDF 로 보낼 그리기 명령.
+//
 // Receives what a Device draws as shapes, images and glyphs instead of pixels,
 // for vector output such as PDF. Coordinates are HWPUNIT (1/7200 inch) from the
 // top-left corner of the page, y downwards. Colours are ARGB.

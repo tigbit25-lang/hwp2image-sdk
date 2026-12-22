@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.codec.TiffWriter
 //
+// [한글] 여러 쪽 TIFF 저장 (LZW/PackBits 압축).
+//
 // Baseline TIFF 6.0 writer, little-endian, 8-bit RGB, one IFD per page.
 // Compression: none, LZW (with horizontal predictor) or PackBits.
 // Pages are encoded as they are added, so only one page bitmap is in memory.

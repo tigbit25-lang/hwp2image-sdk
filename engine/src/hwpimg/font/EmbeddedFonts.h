@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.font.EmbeddedFonts
 //
+// [한글] DLL 에 넣은 대체 글꼴.
+//
 // Process-wide, lazily inflated copies of the fonts built into the library.
 // Shared by every document so the data is decompressed only once.
 #pragma once

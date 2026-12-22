@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.render.BorderPainter
 //
+// [한글] 테두리와 배경 칠하기.
+//
 // Paints a BorderFill: background (solid colour or picture) and the four
 // border lines of a box.
 #pragma once

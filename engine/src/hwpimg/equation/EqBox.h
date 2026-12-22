@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.equation.EqBox
 //
+// [한글] 수식 조판 상자 (너비, 높이, 기준선).
+//
 // Laid-out equation part: size around its baseline and the glyphs and lines
 // to draw, relative to its origin (left end of the baseline; y grows down).
 #pragma once

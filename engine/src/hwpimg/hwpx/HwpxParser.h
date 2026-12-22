@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.hwpx.HwpxParser
 //
+// [한글] HWPX (ZIP + XML) 문서를 읽어 문서 모델로 만든다.
+//
 // Reads an HWPX package (OWPML, KS X 6101) into the same document model as HWP 5.0.
 #pragma once
 
