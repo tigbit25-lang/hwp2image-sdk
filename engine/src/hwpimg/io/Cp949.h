@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // Java mapping: hwpimg.io.Cp949
 //
 // Decodes code page 949 (Korean Windows ANSI, a superset of EUC-KR) to UTF-16.

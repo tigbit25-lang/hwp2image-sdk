@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // Java mapping: hwpimg.codec.BmpDecoder
 //
 // Windows bitmap decoder: OS/2 and Windows headers, 1/4/8/16/24/32 bits per
