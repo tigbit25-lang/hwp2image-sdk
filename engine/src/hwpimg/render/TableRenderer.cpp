@@ -60,16 +60,19 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
     if (emptyRows != nullptr) {
         std::vector<double> saved = b;
         std::vector<bool> savedKnown = known;
+        // 행마다 칸이 있는지(rowAny), 모두 높이 없는 한 칸짜리인지(rowZero) 미리 센다.
+        std::vector<char> rowAny(static_cast<size_t>(count), 0), rowZero(static_cast<size_t>(count), 1);
+        for (size_t k = 0; k < starts.size(); k++) {
+            if (starts[k] < 0 || starts[k] >= count) continue;
+            rowAny[static_cast<size_t>(starts[k])] = 1;
+            if (!(sizes[k] <= 0 && spans[k] == 1)) rowZero[static_cast<size_t>(starts[k])] = 0;
+        }
         for (int32_t i = 1; i <= count; i++) {
             if (known[static_cast<size_t>(i)]) continue;
             if (!known[static_cast<size_t>(i) - 1]) break;
-            bool any = false;
-            bool zero = true;
-            for (size_t k = 0; k < starts.size(); k++) {
-                if (starts[k] != i - 1) continue;
-                any = true;
-                zero = zero && sizes[k] <= 0 && spans[k] == 1;
-            }
+            if (!topEmpty && (emptyRows->size() + 1) * 3 > static_cast<size_t>(count)) break;  // 어차피 되돌린다
+            bool any = rowAny[static_cast<size_t>(i) - 1] != 0;
+            bool zero = rowZero[static_cast<size_t>(i) - 1] != 0;
             if (!any || !zero) break;
             b[static_cast<size_t>(i)] = b[static_cast<size_t>(i) - 1];
             known[static_cast<size_t>(i)] = true;
@@ -93,14 +96,18 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
         if (none) propagate();
     }
     // Unknown boundaries: interpolate between known neighbours.
+    // 빈 구간마다 끝(hi)을 한 번만 찾아 고르게 나눈다 (행이 수만 개여도 선형 시간).
     for (int32_t i = 1; i < count; i++) {
         if (known[static_cast<size_t>(i)]) continue;
         int32_t lo = i - 1;
         int32_t hi = i + 1;
         while (!known[static_cast<size_t>(hi)]) hi++;
-        b[static_cast<size_t>(i)] = b[static_cast<size_t>(lo)] +
-                                    (b[static_cast<size_t>(hi)] - b[static_cast<size_t>(lo)]) / (hi - lo);
-        known[static_cast<size_t>(i)] = true;
+        double step = (b[static_cast<size_t>(hi)] - b[static_cast<size_t>(lo)]) / (hi - lo);
+        for (int32_t k = i; k < hi; k++) {
+            b[static_cast<size_t>(k)] = b[static_cast<size_t>(lo)] + step * (k - lo);
+            known[static_cast<size_t>(k)] = true;
+        }
+        i = hi;
     }
     for (int32_t i = 1; i <= count; i++) {
         if (b[static_cast<size_t>(i)] < b[static_cast<size_t>(i) - 1]) b[static_cast<size_t>(i)] = b[static_cast<size_t>(i) - 1];

@@ -510,7 +510,15 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
 
     std::vector<int32_t> rawPos; // same position units as HWP 5.0 (controls take 8)
     int32_t raw = 0;
-    auto put = [&para, &rawPos, &raw](char16_t ch, int32_t width) {
+    // 안내문뿐인 누름틀(CLICK_HERE, dirty="0")의 id 들: 그 안의 글자는 인쇄되지 않으므로 넣지 않는다.
+    // raw 위치는 계속 세어 줄 정보(textpos)와의 대응은 유지한다.
+    std::vector<std::string> guideIds;
+    auto put = [&para, &rawPos, &raw, &guideIds](char16_t ch, int32_t width) {
+        if (!guideIds.empty()) {
+            para.reflow = true;
+            raw += width;
+            return;
+        }
         para.text.push_back(ch);
         rawPos.push_back(raw);
         raw += width;
@@ -574,6 +582,29 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                         for (char16_t ch : toU16(t.allText())) put(ch, 1);
                     }
                 }
+            } else if (item.is("dutmal")) {
+                // 덧말: 본문 글자는 문단 글자로 (HWP 처럼 컨트롤 한 개 = 8 위치), 덧말은 범위로.
+                model::Paragraph::Ruby ruby;
+                ruby.start = static_cast<int32_t>(para.text.size());
+                const XmlElement* mainEl = item.child("mainText");
+                const XmlElement* subEl = item.child("subText");
+                if (mainEl != nullptr) {
+                    for (char16_t ch : toU16(mainEl->allText())) {
+                        if (ch >= 32) put(ch, 0);
+                    }
+                }
+                raw += 8;
+                ruby.end = static_cast<int32_t>(para.text.size());
+                if (subEl != nullptr) {
+                    for (char16_t ch : toU16(subEl->allText())) {
+                        if (ch >= 32) ruby.text.push_back(ch);
+                    }
+                }
+                ruby.position = item.attr("posType") == "BOTTOM" ? 1 : 0;
+                ruby.sizeRatio = item.attrInt("szRatio", 0);
+                static const char* aligns[4] = {"JUSTIFY", "LEFT", "RIGHT", "CENTER"};
+                ruby.align = indexOf(item.attr("align"), aligns, 4, 3);
+                if (!ruby.text.empty() && ruby.end > ruby.start) para.rubies.push_back(ruby);
             } else if (item.is("compose")) {
                 // Overlapping characters, drawn in one character cell.
                 auto c = std::make_shared<model::GenericControl>(ControlKind::Compose, 0);
@@ -594,6 +625,19 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                 if (item.is("ctrl")) {
                     for (const auto& sub : item.children) {
                         if (sub->isText()) continue;
+                        if (sub->is("fieldBegin")) {
+                            if (!guideIds.empty() || (sub->attr("type") == "CLICK_HERE" && sub->attr("dirty") == "0")) {
+                                guideIds.push_back(sub->attr("id"));
+                            }
+                        } else if (sub->is("fieldEnd") && !guideIds.empty()) {
+                            std::string ref = sub->attr("beginIDRef");
+                            for (size_t k = guideIds.size(); k-- > 0;) {
+                                if (guideIds[k] == ref) {
+                                    guideIds.resize(k);
+                                    break;
+                                }
+                            }
+                        }
                         std::shared_ptr<Control> c2 = parseCtrl(*sub);
                         if (c2) {
                             para.controls.push_back(c2);
@@ -1140,6 +1184,20 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
                     g->textMargin[1] = tm->attrInt("right", 283);
                     g->textMargin[2] = tm->attrInt("top", 283);
                     g->textMargin[3] = tm->attrInt("bottom", 283);
+                }
+            }
+            if (el.is("textart")) {
+                // 글맵시: text 속성의 줄 구분은 ␍␊ (U+240D U+240A) 로 저장된다.
+                for (char16_t ch : toU16(el.attr("text"))) {
+                    if (ch == 0x240A || ch == u'\n') g->textArt.push_back(u'\n');
+                    else if (ch >= 32 && ch != 0x240D) g->textArt.push_back(ch);
+                }
+                if (const XmlElement* pr = el.child("textartPr")) {
+                    g->textArtFont = toU16(pr->attr("fontName"));
+                    g->textArtBold = pr->attr("fontStyle").find("\xEC\xA7\x84\xED\x95\x98\xEA\xB2\x8C") != std::string::npos;  // "진하게"
+                    g->textArtLineSpacing = pr->attrInt("lineSpacing", 120);
+                    static const char* aligns[3] = {"LEFT", "CENTER", "RIGHT"};
+                    g->textArtAlign = indexOf(pr->attr("align"), aligns, 3, 1);
                 }
             }
             collectSubLists(el, *g, 0);

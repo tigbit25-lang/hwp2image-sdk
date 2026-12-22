@@ -545,6 +545,9 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
 
     std::vector<int32_t> rawPos; // raw code-unit position of each text character
     size_t nextCtrl = 0;
+    // 안내문뿐인 누름틀 안 (필드 시작 3 ~ 필드 끝 4): 글자를 넣지 않는다 (인쇄되지 않음).
+    // 위치(pos)는 그대로 세어 글자 모양/줄 정보의 위치 대응은 유지된다.
+    int32_t guideDepth = 0;
     for (const auto& child : header.children) {
         if (child->tag != HwpTag::PARA_TEXT) continue;
         ByteReader r(buf_, child->offset, child->size);
@@ -552,6 +555,11 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
         int32_t pos = 0;
         while (pos < units) {
             int32_t ch = r.readU16();
+            if (guideDepth > 0 && ch >= 32) {
+                para.reflow = true;
+                pos++;
+                continue;
+            }
             if (ch >= 32) {
                 para.text.push_back(static_cast<char16_t>(ch));
                 rawPos.push_back(pos);
@@ -564,7 +572,7 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
                 else if (ch == 24) mapped = u'-';
                 else if (ch == 30) mapped = 0x00A0;
                 else if (ch == 31) mapped = 0x2007;
-                if (mapped != 0) {
+                if (mapped != 0 && guideDepth == 0) {
                     para.text.push_back(mapped);
                     rawPos.push_back(pos);
                 }
@@ -574,11 +582,31 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
             }
             // Inline or extended control: 8 code units.
             if (ch == 9) {
-                para.text.push_back(u'\t');
-                rawPos.push_back(pos);
+                if (guideDepth == 0) {
+                    para.text.push_back(u'\t');
+                    rawPos.push_back(pos);
+                }
+            } else if (ch == 4) {
+                if (guideDepth > 0) guideDepth--;  // 필드 끝
             } else if (isExtendedControl(ch) && nextCtrl < ctrls.size()) {
                 const std::shared_ptr<Control>& c = ctrls[nextCtrl++];
-                if (isObjectControl(*c)) {
+                if (ch == 3) {
+                    // 필드 시작: 안내문 누름틀이면 끝까지 글자를 뺀다. 다른 필드도 깊이를 맞춰 센다.
+                    const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+                    if (guideDepth > 0 || (g != nullptr && g->guideField)) guideDepth++;
+                }
+                const auto* dut = dynamic_cast<const model::GenericControl*>(c.get());
+                if (dut != nullptr && guideDepth == 0 && !dut->dutMain.empty()) {
+                    // 덧말: 본문 글자는 문단 글자로 넣고 (같은 위치), 덧말은 그 범위에 붙여 둔다.
+                    model::Paragraph::Ruby ruby = dut->dutRuby;
+                    ruby.start = static_cast<int32_t>(para.text.size());
+                    for (char16_t m : dut->dutMain) {
+                        para.text.push_back(m);
+                        rawPos.push_back(pos);
+                    }
+                    ruby.end = static_cast<int32_t>(para.text.size());
+                    if (!ruby.text.empty()) para.rubies.push_back(ruby);
+                } else if (isObjectControl(*c)) {
                     para.text.push_back(model::OBJECT_CHAR);
                     rawPos.push_back(pos);
                 } else if (model::isFieldControl(c->kind())) {
@@ -821,7 +849,25 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
     try {
         ByteReader r(buf_, ctrl.offset, ctrl.size);
         r.skip(4);
-        if (kind == ControlKind::Compose) {
+        if (id == ctrlId('t', 'd', 'u', 't')) {
+            // 덧말: 본문 [u16 길이][글자], 덧말 [u16 길이][글자], 위치, 크기 비율, 선택 사항, 스타일, 정렬 (각 u32).
+            auto readStr = [&r](std::u16string& s) {
+                int32_t len = r.remaining() >= 2 ? r.readU16() : 0;
+                for (int32_t i = 0; i < len && r.remaining() >= 2; i++) {
+                    char16_t ch = static_cast<char16_t>(r.readU16());
+                    if (ch >= 32) s.push_back(ch);
+                }
+            };
+            readStr(generic->dutMain);
+            readStr(generic->dutRuby.text);
+            if (r.remaining() >= 4) generic->dutRuby.position = static_cast<int32_t>(r.readU32());
+            if (r.remaining() >= 4) generic->dutRuby.sizeRatio = static_cast<int32_t>(r.readU32());
+            if (r.remaining() >= 8) r.skip(8);
+            if (r.remaining() >= 4) generic->dutRuby.align = static_cast<int32_t>(r.readU32());
+        } else if (id == ctrlId('%', 'c', 'l', 'k')) {
+            // 누름틀: 속성 bit 15 는 "필드 내용이 수정됨". 0 이면 안의 글자는 안내문이다.
+            if (r.remaining() >= 4) generic->guideField = (r.readU32() & 0x8000) == 0;
+        } else if (kind == ControlKind::Compose) {
             // Length, the characters, then the frame type.
             int32_t len = r.remaining() >= 2 ? r.readU16() : 0;
             for (int32_t i = 0; i < len && r.remaining() >= 2; i++) {
