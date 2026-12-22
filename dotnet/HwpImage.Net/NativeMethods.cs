@@ -8,7 +8,7 @@ namespace HwpImage
     internal static class NativeMethods
     {
         internal const string DllName = "hwpimg.dll";
-        internal const int ApiVersion = 3;
+        internal const int ApiVersion = 4;
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct HwpRenderOptions
@@ -19,6 +19,7 @@ namespace HwpImage
             public int JpegQuality;
             public int TiffCompression;
             public uint Background;
+            public int PdfVector;
         }
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]

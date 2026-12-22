@@ -92,6 +92,7 @@ std::shared_ptr<TrueTypeFont> TrueTypeFont::load(const std::shared_ptr<const std
 
     std::shared_ptr<TrueTypeFont> font(new TrueTypeFont());
     font->data_ = data;
+    font->base_ = base;
     int64_t len = 0;
 
     int64_t head = font->findTable(base, "head", len);
@@ -122,6 +123,7 @@ std::shared_ptr<TrueTypeFont> TrueTypeFont::load(const std::shared_ptr<const std
     int64_t os2 = font->findTable(base, "OS/2", len);
     if (os2 >= 0 && len >= 78) {
         font->weightClass_ = ByteReader::u16beAt(d, os2 + 4);
+        font->fsType_ = ByteReader::u16beAt(d, os2 + 8);
         int32_t fsSelection = ByteReader::u16beAt(d, os2 + 62);
         if ((fsSelection & 1) != 0) font->italic_ = true;
         if ((fsSelection & 0x20) != 0) font->bold_ = true;
@@ -279,6 +281,24 @@ bool TrueTypeFont::glyphRange(int32_t glyph, int64_t& start, int64_t& end) const
     start += glyf_;
     end += glyf_;
     return true;
+}
+
+void TrueTypeFont::components(int32_t glyph, std::vector<int32_t>& out) const {
+    int64_t p = 0, end = 0;
+    if (!glyphRange(glyph, p, end)) return;
+    const std::vector<uint8_t>& data = *data_;
+    if (ByteReader::i16beAt(data, p) >= 0) return;
+    p += 10;
+    int32_t flags = 0;
+    do {
+        if (p + 4 > end) return;
+        flags = ByteReader::u16beAt(data, p);
+        out.push_back(ByteReader::u16beAt(data, p + 2));
+        p += 4 + ((flags & 0x0001) != 0 ? 4 : 2);
+        if ((flags & 0x0008) != 0) p += 2;
+        else if ((flags & 0x0040) != 0) p += 4;
+        else if ((flags & 0x0080) != 0) p += 8;
+    } while ((flags & 0x0020) != 0);
 }
 
 void TrueTypeFont::appendOutline(int32_t glyph, raster::Path& out) const {

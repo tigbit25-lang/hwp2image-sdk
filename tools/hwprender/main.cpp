@@ -1,6 +1,8 @@
 // hwprender: renders the pages of a document to image files. Used to check the layout.
 //   hwprender <file.hwp|file.hwpx> <output-prefix> [dpi] [first-page] [last-page] [--fonts <dir>] [--list] [--password <pw>]
-// Writes <output-prefix>-NN.png (1-based page numbers).
+//             [--vector-pdf]
+// Writes <output-prefix>-NN.png (1-based page numbers), or with --vector-pdf one <output-prefix>.pdf
+// with text and shapes as vectors.
 #include "hwpimg/HwpException.h"
 #include "hwpimg/api/DocumentLoader.h"
 #include "hwpimg/api/DocumentRenderer.h"
@@ -35,10 +37,12 @@ int utf8Main(int argc, char** argv) {
     std::vector<const char*> args;
     const char* fontDir = nullptr;
     bool listPages = false;
+    bool vectorPdf = false;
     std::string password;
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--fonts") == 0 && i + 1 < argc) fontDir = argv[++i];
         else if (std::strcmp(argv[i], "--list") == 0) listPages = true;
+        else if (std::strcmp(argv[i], "--vector-pdf") == 0) vectorPdf = true;
         else if (std::strcmp(argv[i], "--password") == 0 && i + 1 < argc) password = argv[++i];
         else args.push_back(argv[i]);
     }
@@ -143,6 +147,13 @@ int utf8Main(int argc, char** argv) {
         auto t1 = std::chrono::steady_clock::now();
         std::fprintf(stderr, "%d pages, layout %.0f ms\n", count,
                      std::chrono::duration<double, std::milli>(t1 - t0).count());
+        if (vectorPdf) {
+            opt.format = api::ImageFormat::Pdf;
+            opt.vectorPdf = true;
+            if (last > count) last = count;
+            io::FileUtil::writeAll(std::string(args[1]) + ".pdf", renderer.renderVectorPdf(first - 1, last - 1, opt));
+            last = 0;
+        }
         for (int32_t p = first; p <= last && p <= count; p++) {
             raster::Bitmap bmp = renderer.renderPage(p - 1, opt);
             char name[32];

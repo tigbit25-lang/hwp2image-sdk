@@ -14,6 +14,7 @@ struct RenderOptions {
     int32_t jpegQuality = 90;
     int32_t tiffCompression = 1;   // 0 none, 1 LZW, 2 PackBits
     int32_t background = -1;       // ARGB, default opaque white
+    bool vectorPdf = false;        // PDF: text, lines and shapes as vectors instead of page pictures
 
     /// Throws HwpException(InvalidArgument) when a value is out of range.
     void validate() const;

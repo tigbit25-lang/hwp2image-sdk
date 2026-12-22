@@ -28,6 +28,7 @@ namespace HwpImage.TestApp
         private readonly NumericUpDown _dpi = new NumericUpDown();
         private readonly NumericUpDown _quality = new NumericUpDown();
         private readonly ComboBox _tiff = new ComboBox();
+        private readonly CheckBox _vectorPdf = new CheckBox();
         private readonly Label _fontDirLabel = new Label();
 
         // Document tab
@@ -131,6 +132,11 @@ namespace HwpImage.TestApp
             _tiff.SelectedIndex = 1;
             _tiff.Width = 80;
             bar.Controls.Add(_tiff);
+
+            _vectorPdf.Text = "벡터 PDF";
+            _vectorPdf.AutoSize = true;
+            _vectorPdf.Margin = new Padding(8, 6, 2, 0);
+            bar.Controls.Add(_vectorPdf);
 
             bar.Controls.Add(MakeButton("현재 쪽 저장...", (s, e) => SaveCurrentPage()));
             bar.Controls.Add(MakeButton("전체 저장...", (s, e) => SaveAllPages()));
@@ -267,7 +273,8 @@ namespace HwpImage.TestApp
                 Format = overrideFormat ?? (ImageFormat)_format.SelectedIndex,
                 Dpi = (int)_dpi.Value,
                 JpegQuality = (int)_quality.Value,
-                TiffCompression = (TiffCompression)_tiff.SelectedIndex
+                TiffCompression = (TiffCompression)_tiff.SelectedIndex,
+                VectorPdf = _vectorPdf.Checked
             };
         }
 

@@ -28,6 +28,10 @@ public:
     void pageSize(int32_t pageIndex, int32_t dpi, int32_t& width, int32_t& height);
     /// Renders a page (0-based). Throws HwpException(InvalidArgument) for a bad index.
     raster::Bitmap renderPage(int32_t pageIndex, const RenderOptions& options);
+    /// Vector PDF of pages first..last (0-based, inclusive): text as embedded fonts, lines and
+    /// shapes as paths. `options.dpi` sets hairline width and the resolution of effects drawn as
+    /// pictures (gradients).
+    std::vector<uint8_t> renderVectorPdf(int32_t first, int32_t last, const RenderOptions& options);
 
 private:
     void ensureLayout();
