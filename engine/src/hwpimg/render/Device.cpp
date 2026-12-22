@@ -256,13 +256,24 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
     double sizePx = size * scale_;
     if (sink_ != nullptr) {
         if (font::TextPainter::isInvisible(codePoint)) return 0;
+        if (fonts.drawsBoxed(codePoint)) {
+            using font::TextPainter;
+            int32_t syllable = font::FontSet::boxedSyllable(codePoint);
+            double em = size * scaleX;
+            double small = size * TextPainter::BOXED_SCALE;
+            double inner = TextPainter::advance(fonts, syllable, small * scale_, scaleX) / scale_;
+            drawChar(fonts, syllable, x + (em - inner) / 2, baseline - size * TextPainter::BOXED_RISE, small,
+                     scaleX, argb);
+            sink_->fillPath(TextPainter::boxPath(x, baseline, size, scaleX), raster::Rasterizer::NONZERO, argb);
+            return em;
+        }
         int32_t glyph = 0;
         int32_t faceIndex = fonts.find(codePoint, glyph);
         const font::FontFace& face = fonts.faces()[static_cast<size_t>(faceIndex)];
         double adv = face.font().advanceWidth(glyph) * size / face.font().unitsPerEm() * scaleX;
         double bold = face.syntheticBold() ? font::GlyphCache::syntheticBoldAdvance(sizePx) / scale_ : 0.0;
         adv += bold;
-        if (glyph == 0 && (codePoint == 0x20 || codePoint == 0xA0 || codePoint == 0x3000)) return adv;
+        if (glyph == 0) return adv;  // no font has it: leave its place empty
         sink_->drawGlyph(face, glyph, codePoint, x, baseline, size, scaleX, bold, argb);
         int32_t mark = fonts.markOver(codePoint);
         if (mark != 0) {

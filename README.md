@@ -80,7 +80,7 @@ build/hwprender samples/sample.hwp /tmp/out/doc 96 --vector-pdf   # 벡터 PDF �
 | 돋움, 굴림, 고딕, 맑은 고딕, Arial 등 | 나눔고딕 일반/굵게 |
 | 위 글꼴에 없는 한자·기호 | Noto Serif KR 부분집합 |
 
-`HwpDocument.SetFontDirectory(@"C:\Windows\Fonts")`(C API `hwpimg_set_font_dir`)로 글꼴 폴더를 지정하면 문서에 적힌 이름과 같은 글꼴(.ttf/.ttc)을 먼저 씁니다. 굵게·기울임 글꼴이 없으면 윤곽을 두껍게 하거나 기울여 흉내 냅니다. 내장 글꼴은 압축해 약 6.4MB가 DLL에 더해지며, `-DHWPIMG_EMBED_FONTS=OFF`로 빼고 빌드할 수 있습니다.
+기본으로는 PC에 설치된 글꼴(`%WINDIR%\Fonts`와 사용자 글꼴 폴더)에서 문서에 적힌 이름과 같은 글꼴(.ttf/.ttc)을 먼저 찾아 쓰고, 없는 글꼴만 내장 글꼴로 그립니다. 그래서 한컴 오피스와 가장 비슷하게 나옵니다. `HwpDocument.SetFontDirectory(폴더)`(C API `hwpimg_set_font_dir`)로 다른 폴더를 지정할 수 있고, 빈 문자열을 주면 내장 글꼴만 씁니다(어느 PC에서나 같은 결과). `hwprender`는 `--fonts 폴더` 또는 `--builtin-fonts`로 고릅니다. 어떤 글꼴에도 없는 글자는 빈 자리로 두고, 글꼴의 "없는 글자" 네모는 그리지 않습니다. 굵게·기울임 글꼴이 없으면 윤곽을 두껍게 하거나 기울여 흉내 냅니다. 내장 글꼴은 압축해 약 6.4MB가 DLL에 더해지며, `-DHWPIMG_EMBED_FONTS=OFF`로 빼고 빌드할 수 있습니다.
 
 ## 테스트 프로그램 (Windows)
 

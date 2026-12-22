@@ -36,13 +36,17 @@ struct HwpDoc {
 namespace {
 
 thread_local std::u16string g_lastError;
-// Fonts are process-wide: the embedded fonts plus the folder from hwpimg_set_font_dir.
+// Fonts are process-wide: the embedded fonts plus the fonts installed on the computer, or the
+// folder from hwpimg_set_font_dir instead (an empty folder: embedded fonts only).
 std::mutex g_fontLock;
 std::shared_ptr<font::FontManager> g_fonts;
 
 std::shared_ptr<font::FontManager> fonts() {
     std::lock_guard<std::mutex> lock(g_fontLock);
-    if (!g_fonts) g_fonts = std::make_shared<font::FontManager>();
+    if (!g_fonts) {
+        g_fonts = std::make_shared<font::FontManager>();
+        g_fonts->addSystemFonts();
+    }
     return g_fonts;
 }
 

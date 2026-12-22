@@ -650,13 +650,15 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                 ns.lineColor = static_cast<int32_t>(r.readU32() & 0xFFFFFF);
             }
             if (c->tag == HwpTag::PAGE_BORDER_FILL && c->size >= 14 && !pageBorderRead) {
-                // The first record holds both pages: attr (bit 0 paper, 1/2 header/footer
-                // inside), offsets left, right, top, bottom, border fill id.
+                // The first record holds both pages: attr (bit 0 reference, 1/2 header/footer
+                // inside), offsets left, right, top, bottom, border fill id. Hancom measures the
+                // offsets from the body when bit 0 is set (HWPX textBorder="PAPER") and from the
+                // paper edge when it is clear, as its own output shows.
                 pageBorderRead = true;
                 ByteReader r(buf_, c->offset, c->size);
                 int64_t attr = r.readU32();
                 model::PageBorder& pb = sec->pageBorder;
-                pb.paper = (attr & 1) != 0;
+                pb.paper = (attr & 1) == 0;
                 pb.headerInside = (attr & 2) != 0;
                 pb.footerInside = (attr & 4) != 0;
                 for (int32_t k = 0; k < 4; k++) pb.offset[k] = r.readI16();
@@ -1097,6 +1099,18 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
         for (int32_t k = 0; k < 4; k++) table.padding[k] = r.readI16();
         for (int32_t k = 0; k < table.rows && r.remaining() >= 2; k++) r.readI16();
         if (r.remaining() >= 2) table.borderFillId = r.readU16();
+        // Cell zones (5.0.1 and later): count, then start row/column, end row/column, border
+        // fill (row first, as the same tables saved as HWPX show).
+        int32_t zones = r.remaining() >= 2 ? r.readU16() : 0;
+        for (int32_t k = 0; k < zones && r.remaining() >= 10; k++) {
+            model::TableControl::Zone z;
+            z.row0 = r.readU16();
+            z.col0 = r.readU16();
+            z.row1 = r.readU16();
+            z.col1 = r.readU16();
+            z.borderFillId = r.readU16();
+            table.zones.push_back(z);
+        }
     }
     i++;
     while (i < ch.size()) {

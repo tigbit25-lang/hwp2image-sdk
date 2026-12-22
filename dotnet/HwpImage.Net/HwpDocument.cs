@@ -71,9 +71,11 @@ namespace HwpImage
         }
 
         /// <summary>
-        /// Sets a folder of .ttf/.ttc fonts (for example C:\Windows\Fonts) that is searched first,
-        /// by font name, when rendering (process-wide). Fonts built into the DLL are used for any
-        /// face not found there. Pass an empty string to use only the built-in fonts.
+        /// Sets a folder of .ttf/.ttc fonts that is searched first, by font name, when rendering
+        /// (process-wide). By default the fonts installed on the computer are used, so documents
+        /// look as they do in Hancom Office; this replaces them with one folder. Pass an empty
+        /// string to use only the fonts built into the DLL (the same output on every computer).
+        /// Fonts built into the DLL are used for any face not found.
         /// </summary>
         public static void SetFontDirectory(string directory)
         {

@@ -34,6 +34,11 @@ public:
     static bool isInvisible(int32_t codePoint);
     /// Check mark (1) or cross (2) inside the box at (x, y, w, h) as a filled outline.
     static raster::Path markPath(int32_t mark, double x, double y, double w, double h);
+    /// Square outline of a boxed syllable whose pen is at (x, baseline); `em` is the font size.
+    static raster::Path boxPath(double x, double baseline, double em, double scaleX);
+    /// Size factor and pen offsets of the syllable inside a boxed mark, as fractions of the em.
+    static constexpr double BOXED_SCALE = 0.68;
+    static constexpr double BOXED_RISE = 0.10;
     static void drawMark(raster::Canvas& canvas, int32_t mark, double x, double y, double w, double h, int32_t argb);
 
     static double drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, const FontSet& fonts,

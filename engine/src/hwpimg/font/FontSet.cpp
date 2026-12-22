@@ -38,6 +38,45 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2610, 0x25A1},  // BALLOT BOX -> WHITE SQUARE
     {0x2611, 0x25A1},  // BALLOT BOX WITH CHECK -> WHITE SQUARE (the check is drawn over it)
     {0x2612, 0x25A1},  // BALLOT BOX WITH X -> WHITE SQUARE (the cross is drawn over it)
+    {0x2794, 0x2192},  // dingbat right arrows -> RIGHTWARDS ARROW
+    {0x2798, 0x2198},
+    {0x2799, 0x2192},
+    {0x279A, 0x2197},
+    {0x279B, 0x2192},
+    {0x279C, 0x2192},
+    {0x279D, 0x2192},
+    {0x279E, 0x2192},
+    {0x279F, 0x2192},
+    {0x27A0, 0x2192},
+    {0x27A1, 0x2192},
+    {0x27A5, 0x21B3},
+    {0x27A6, 0x21B1},
+    {0x27A7, 0x25B6},
+    {0x27A8, 0x2192},
+    {0x27A9, 0x21E8},
+    {0x27AA, 0x21E8},
+    {0x27AB, 0x2192},
+    {0x27AC, 0x2192},
+    {0x27AD, 0x21E8},
+    {0x27AE, 0x21E8},
+    {0x27AF, 0x21E8},
+    {0x27B1, 0x21E8},
+    {0x27B2, 0x2192},
+    {0x27B3, 0x2192},
+    {0x27B5, 0x2192},
+    {0x27B8, 0x2192},
+    {0x27BA, 0x2192},
+    {0x27BB, 0x2192},
+    {0x27BC, 0x2192},
+    {0x27BD, 0x2192},
+    {0x27BE, 0x21E8},
+    {0x2B05, 0x2190},  // heavy arrows -> arrows
+    {0x2B06, 0x2191},
+    {0x2B07, 0x2193},
+    {0x2764, 0x2665},  // HEAVY BLACK HEART -> BLACK HEART SUIT
+    {0x2765, 0x2665},  // ROTATED HEAVY BLACK HEART BULLET
+    {0x2763, 0x2665},  // HEAVY HEART EXCLAMATION MARK ORNAMENT
+    {0xF003B, 0x2193},  // Hancom private use: heavy down arrow
 };
 }
 
@@ -49,14 +88,37 @@ int32_t FontSet::symbolLookAlike(int32_t codePoint) {
         case 0x6E: return 0x25A0;  // black square
         case 0x6F: case 0x70: case 0x71: case 0x72: case 0xA8: return 0x25A1;  // white square
         case 0x75: case 0x76: case 0x77: return 0x25C6;  // black diamond
+        case 0x9E: return 0x00B7;  // middle dot
         case 0x9F: return 0x2022;  // bullet
         case 0xA7: return 0x25AA;  // small black square
         case 0xD8: case 0xE0: case 0xE8: return 0x25B6;  // arrow heads
+        case 0xE7: return 0x2190;  // heavy arrows: left, up, down
+        case 0xE9: return 0x2191;
+        case 0xEA: return 0x2193;
+        case 0xEF: return 0x21E6;  // white arrows: left, right, up, down
+        case 0xF0: return 0x21E8;
+        case 0xF1: return 0x21E7;
+        case 0xF2: return 0x21E9;
         case 0xFC: return 0x2713;  // check mark
         case 0xFD: return 0x2612;  // ballot box with x
         case 0xFE: return 0x2611;  // ballot box with check
         default: return 0;
     }
+}
+
+int32_t FontSet::boxedSyllable(int32_t codePoint) {
+    switch (codePoint) {
+        case 0xF00C3: return 0xBA85;  // noun
+        case 0xF00CC: return 0xBD80;  // adverb
+        case 0xF00E4: return 0xC804;  // determiner
+        case 0xF00E5: return 0xC811;  // affix
+        case 0xF00F0: return 0xD615;  // adjective
+        default: return 0;
+    }
+}
+
+bool FontSet::drawsBoxed(int32_t codePoint) const {
+    return boxedSyllable(codePoint) != 0 && !hasGlyph(codePoint);
 }
 
 bool FontSet::hasGlyph(int32_t codePoint) const {

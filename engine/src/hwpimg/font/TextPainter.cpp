@@ -14,7 +14,9 @@ namespace hwpimg {
 namespace font {
 
 bool TextPainter::isInvisible(int32_t cp) {
-    return cp < 0x20 || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F);
+    // Controls, zero-width marks, object placeholders and interlinear annotation marks.
+    return cp < 0x20 || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F) ||
+           (cp >= 0xFFF9 && cp <= 0xFFFB);
 }
 
 raster::Path TextPainter::markPath(int32_t mark, double x, double y, double w, double h) {
@@ -44,6 +46,27 @@ raster::Path TextPainter::markPath(int32_t mark, double x, double y, double w, d
     return p;
 }
 
+raster::Path TextPainter::boxPath(double x, double baseline, double em, double scaleX) {
+    double w = em * scaleX;
+    double x0 = x + w * 0.05;
+    double x1 = x + w * 0.95;
+    double y0 = baseline - em * 0.84;
+    double y1 = baseline + em * 0.10;
+    double t = std::max(0.5, em * 0.05);
+    raster::Path p;
+    p.moveTo(x0, y0);
+    p.lineTo(x1, y0);
+    p.lineTo(x1, y1);
+    p.lineTo(x0, y1);
+    p.close();
+    p.moveTo(x0 + t, y0 + t);
+    p.lineTo(x0 + t, y1 - t);
+    p.lineTo(x1 - t, y1 - t);
+    p.lineTo(x1 - t, y0 + t);
+    p.close();
+    return p;
+}
+
 void TextPainter::drawMark(raster::Canvas& canvas, int32_t mark, double x, double y, double w, double h,
                            int32_t argb) {
     canvas.fillPath(markPath(mark, x, y, w, h), raster::Rasterizer::NONZERO, argb);
@@ -64,6 +87,7 @@ int32_t TextPainter::codePointAt(const std::u16string& text, size_t index, int32
 
 double TextPainter::advance(const FontSet& fonts, int32_t codePoint, double sizePx, double scaleX) {
     if (isInvisible(codePoint)) return 0;
+    if (fonts.drawsBoxed(codePoint)) return sizePx * scaleX;
     int32_t glyph = 0;
     int32_t faceIndex = fonts.find(codePoint, glyph);
     const FontFace& face = fonts.faces()[faceIndex];
@@ -88,12 +112,24 @@ double TextPainter::drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, con
                                   int32_t codePoint, double x, double baselineY, double sizePx,
                                   double scaleX, int32_t argb) {
     if (isInvisible(codePoint)) return 0;
+    if (fonts.drawsBoxed(codePoint)) {
+        // Hancom's boxed part-of-speech mark: the syllable, smaller, inside a square.
+        double em = sizePx * scaleX;
+        int32_t syllable = FontSet::boxedSyllable(codePoint);
+        double inner = advance(fonts, syllable, sizePx * BOXED_SCALE, scaleX);
+        drawCodePoint(canvas, cache, fonts, syllable, x + (em - inner) / 2, baselineY - sizePx * BOXED_RISE,
+                      sizePx * BOXED_SCALE, scaleX, argb);
+        canvas.fillPath(boxPath(x, baselineY, sizePx, scaleX), raster::Rasterizer::NONZERO, argb);
+        return em;
+    }
     int32_t glyph = 0;
     int32_t faceIndex = fonts.find(codePoint, glyph);
     const FontFace& face = fonts.faces()[faceIndex];
     double adv = face.font().advanceWidth(glyph) * sizePx / face.font().unitsPerEm() * scaleX;
     if (face.syntheticBold()) adv += GlyphCache::syntheticBoldAdvance(sizePx);
     if (codePoint == 0x20 || codePoint == 0xA0 || codePoint == 0x3000) return adv;
+    // No font has the character: leave its place empty rather than draw a font's "missing" box.
+    if (glyph == 0) return adv;
 
     double fx = std::floor(x);
     int32_t sub = static_cast<int32_t>(std::floor((x - fx) * GlyphCache::SUBPIXEL_STEPS));

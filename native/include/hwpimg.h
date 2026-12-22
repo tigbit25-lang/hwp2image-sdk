@@ -88,9 +88,11 @@ HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_memory_with_password(const uint8
                                                                      const char16_t* password, HwpDoc** outDoc);
 HWPIMG_API void HWPIMG_CALL hwpimg_close(HwpDoc* doc);
 
-/* Folder with .ttf/.ttc files (TrueType outlines) searched first by font name when
-   rendering, e.g. C:\Windows\Fonts. Fonts built into the DLL are used for any face
-   not found there. An empty string goes back to the built-in fonts only. */
+/* Fonts searched first by font name when rendering. By default these are the fonts
+   installed on the computer (%WINDIR%\Fonts and the user's own fonts folder), so
+   documents look as they do in Hancom Office. This call replaces them with the .ttf/.ttc
+   files of one folder; an empty string uses only the fonts built into the DLL (the same
+   output on every computer). Fonts built into the DLL are used for any face not found. */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_set_font_dir(const char16_t* dir);
 
 /* Number of pages after layout (the document is laid out on first use). */

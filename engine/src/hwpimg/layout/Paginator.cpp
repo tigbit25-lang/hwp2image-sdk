@@ -780,8 +780,13 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore - ownFloatRoom(para, vp - regionTop_));
             }
             // Text stored just below the last rows of a table continued here: the rows came out
-            // a little taller than stored, so the text moves down instead of to another page.
-            if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + 2000 > prevBottom_) {
+            // a little taller than stored (or the repeated title rows were not counted), so the
+            // text moves down instead of to another page.
+            double repeated = 0;
+            if (pages_.back().lines.empty() && column_ == 0 && !pages_.back().blocks.empty()) {
+                repeated = pages_.back().blocks.back().headerHeight;
+            }
+            if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + repeated + 2000 > prevBottom_) {
                 shift_ += prevBottom_ - vp;
                 vp = prevBottom_;
             }

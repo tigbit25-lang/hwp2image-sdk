@@ -672,7 +672,7 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
             if (type != "BOTH" && type != "ODD") continue;
             model::PageBorder& pb = sec->pageBorder;
             pb.borderFillId = pbf->attrInt("borderFillIDRef", 0);
-            pb.paper = pbf->attr("textBorder") == "PAPER";
+            pb.paper = pbf->attr("textBorder") != "PAPER";  // "PAPER" places it from the body, see HwpParser
             pb.headerInside = pbf->attr("headerInside") == "1";
             pb.footerInside = pbf->attr("footerInside") == "1";
             if (const XmlElement* o = pbf->child("offset")) {
@@ -1086,6 +1086,17 @@ void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
     if (const XmlElement* cap = tbl.child("caption")) {
         readCaption(*cap, table);
         collectSubLists(*cap, table, 0);
+    }
+    if (const XmlElement* list = tbl.child("cellzoneList")) {
+        for (const XmlElement* zone : list->childrenNamed("cellzone")) {
+            model::TableControl::Zone z;
+            z.row0 = zone->attrInt("startRowAddr", 0);
+            z.col0 = zone->attrInt("startColAddr", 0);
+            z.row1 = zone->attrInt("endRowAddr", 0);
+            z.col1 = zone->attrInt("endColAddr", 0);
+            z.borderFillId = zone->attrInt("borderFillIDRef", 0);
+            table.zones.push_back(z);
+        }
     }
     static const char* vAligns[3] = {"TOP", "CENTER", "BOTTOM"};
     for (const XmlElement* tr : tbl.childrenNamed("tr")) {

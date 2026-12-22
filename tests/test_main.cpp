@@ -757,6 +757,12 @@ void testBallotBoxMark() {
     check(empty > 0, "an empty ballot box is drawn");
     check(ink(0x2611) > empty + 40, "a checked ballot box shows its check mark");
     check(ink(0x2612) > empty + 40, "a crossed ballot box shows its cross");
+
+    // Hancom's boxed part-of-speech marks (private use) are drawn as a square with the syllable inside.
+    int32_t syllable = ink(0xBA85);
+    int32_t boxed = ink(0xF00C3);
+    check(syllable > 0 && boxed > syllable, "a boxed syllable mark shows a square and its syllable");
+    check(std::abs(font::TextPainter::advance(*set, 0xF00C3, 48, 1.0) - 48) < 0.01, "a boxed mark is one em wide");
 }
 
 void testParallelColumns() {
