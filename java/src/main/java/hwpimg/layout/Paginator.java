@@ -54,6 +54,9 @@ public final class Paginator {
     private ArrayList<PageLayout.Note> carriedNotes = new ArrayList<>();
     // objects that go to the top of the next page
     private ArrayList<PendingObject> pendingObjects = new ArrayList<>();
+    // 종이/쪽 기준 개체가 이미 놓인 줄을 덮지만 저장된 줄은 이 쪽에 이어지는 문단: 한컴은
+    // 글줄은 이 쪽에 두고 개체만 다음 쪽(같은 위치)으로 보낸다.
+    private Paragraph carryCoverObjects = null;
     // Master pages in force: every page, even pages, odd pages (kept from earlier sections
     // until a section defines its own).
     private ArrayList<Paragraph>[] masterPages = Lists.nullLists(3); // footnotes continued on the next page
@@ -137,6 +140,7 @@ public final class Paginator {
         public Control control = null;
         public double x = 0;
         public int zOrder = 0;
+        public double y = -1; // page position to keep (paper- or page-relative objects), or -1: top of the body
     }
 
     public Paginator(RenderContext ctx) { this.ctx = ctx; }
@@ -395,6 +399,9 @@ public final class Paginator {
             ObjectPlacement pl = LineLayout.placementOf(o.control);
             if (pl == null) continue;
             double top = used > 0 ? used + pl.outerMargin[2] : 0;
+            if (o.y >= 0) {
+                top = Math.max(top, o.y - pg.bodyY);
+            }
             PageLayout.Block b = new PageLayout.Block();
             b.control = o.control;
             b.x = o.x;
@@ -943,8 +950,15 @@ public final class Paginator {
         }
         // An object of this paragraph placed on the paper that no text can go beside, over lines
         // already on this page: Hancom moves the paragraph and its object to the next page.
+        // When the stored layout keeps the paragraph's first line on this page right after the
+        // previous one, Hancom keeps the line here and moves only the object to the next page.
+        carryCoverObjects = null;
         if ((para.breakType & 5) == 0 && columnHasContent && objectCoversPlacedLines(para)) {
-            nextColumn();
+            if (storedLineStays(para)) {
+                carryCoverObjects = para;
+            } else {
+                nextColumn();
+            }
         }
         if (newColumnDef) {
             regionStartPage = pages.size() - 1;
@@ -1199,7 +1213,14 @@ public final class Paginator {
                         paraTop = Math.max(regionTop, vp[0] - ps.spacingBefore - ownFloatRoom(para,
                                 vp[0] - regionTop));
                     }
-                    if (afterSlice && seg.vertPos > 0 && vp[0] < prevBottom && vp[0] + 2000 > prevBottom) {
+                    // 새 쪽에 이어진 표 조각 위에 제목 행이 반복되면 그만큼 저장 위치보다 아래로 밀린다
+                    // (위의 같은 규칙과 똑같이 반복된 제목 행 높이를 더해 준다).
+                    double carriedHeader = 0;
+                    if (Lists.back(pages).lines.isEmpty() && !Lists.back(pages).blocks.isEmpty()) {
+                        carriedHeader = Lists.back(Lists.back(pages).blocks).headerHeight;
+                    }
+                    if (afterSlice && seg.vertPos > 0 && vp[0] < prevBottom && vp[0] + carriedHeader
+                            + 2000 > prevBottom) {
                         shift += prevBottom - vp[0];
                         vp[0] = prevBottom;
                     }
@@ -1351,9 +1372,7 @@ public final class Paginator {
             if (pl == null || pl.treatAsChar() || pl.vertAlign() != 0) continue;
             int rel = pl.vertRelTo();
             if (rel != 0 && rel != 1) continue;
-            boolean blocks = pl.textWrap() == 1 || (pl.textWrap() == 0 && pl.width + pl.outerMargin[0]
-                    + pl.outerMargin[1] > columnWidth() - FULL_WIDTH_SLACK);
-            if (!blocks) continue;
+            if (!coversText(pl, columnWidth())) continue;
             double top = (rel == 0 ? pl.vertOffset - page.bodyY : pl.vertOffset) - pl.outerMargin[2];
             double bottom = top + pl.outerMargin[2] + pl.height + pl.outerMargin[3];
             int covered = 0;
@@ -1367,6 +1386,22 @@ public final class Paginator {
             if (covered >= 2) return true;
         }
         return false;
+    }
+
+    private static boolean coversText(ObjectPlacement pl, double columnWidth) {
+        // 글이 옆으로 갈 수 없는 개체: 위아래 배치이거나, 어울림이라도 단 너비를 거의 다 차지한다.
+        return pl.textWrap() == 1 || (pl.textWrap() == 0 && pl.width + pl.outerMargin[0]
+                + pl.outerMargin[1] > columnWidth - FULL_WIDTH_SLACK);
+    }
+
+    private boolean storedLineStays(Paragraph para) {
+        // 저장된 첫 줄이 앞 줄 바로 뒤(이 쪽 안)에 있으면 한컴이 그 줄을 이 쪽에 둔 것이다.
+        if (flowAll || ctx.synthesized(para) || columnCount != 1 || parallel) return false;
+        ArrayList<LineSeg> segs = ctx.lineSegs(para, columnWidth());
+        if (segs.isEmpty()) return false;
+        double vp = segs.get(0).vertPos + shift;
+        return vp + BACKWARD_TOLERANCE >= prevBottom && vp + segs.get(0).lineHeight <= Lists.back(pages).bodyHeight
+                - notesHeight;
     }
 
     /** The paragraph holds only objects placed above and below text (and blanks). */
@@ -1638,6 +1673,16 @@ public final class Paginator {
             y[0] += capY[0];
             int wrap = pl.textWrap();
             y[0] = turnedPictureTop(para, c, pl, paraTop, y[0]);
+            if (para == carryCoverObjects && pageIndex + 1 == pages.size() && pl.vertAlign() == 0
+                    && (pl.vertRelTo() == 0 || pl.vertRelTo() == 1) && coversText(pl, columnWidth())) {
+                PendingObject o = new PendingObject();
+                o.control = c;
+                o.x = x[0];
+                o.y = y[0];
+                o.zOrder = pl.zOrder;
+                pendingObjects.add(o);
+                continue;
+            }
             PageLayout.Block b = new PageLayout.Block();
             b.control = c;
             b.x = x[0];
