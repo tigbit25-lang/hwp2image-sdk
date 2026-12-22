@@ -1168,7 +1168,11 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
         ByteReader r(buf_, rec.offset, rec.size);
         int32_t count = r.readU16();
         int64_t listAttr = r.readU32();
-        cell.header = (r.readU16() & 0x4) != 0;
+        // Bit 0: the cell has its own margins ("hasMargin" in HWPX); without it the table's
+        // inner margins apply (see TableControl::applyTableMargins).
+        int32_t cellFlags = r.readU16();
+        bool ownMargins = (cellFlags & 0x1) != 0;
+        cell.header = (cellFlags & 0x4) != 0;
         cell.vertAlign = static_cast<int32_t>((listAttr >> 21) & 0x3);
         if (r.remaining() >= 26) {
             cell.col = r.readU16();
@@ -1189,6 +1193,8 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
             if (cell.height > 0 && cell.padding[2] + cell.padding[3] >= cell.height) bad = true;
             if (bad) {
                 for (int32_t k = 0; k < 4; k++) cell.padding[k] = table.padding[k];
+            } else if (!ownMargins) {
+                model::applyTableMargins(cell, table);
             }
         }
         i++;
