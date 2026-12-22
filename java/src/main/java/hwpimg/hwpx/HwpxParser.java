@@ -79,6 +79,7 @@ public final class HwpxParser {
             "DISTRIBUTE_SPACE"};
     private static final String[] SPACING_TYPES = {"PERCENT", "FIXED", "BETWEEN_LINES", "AT_LEAST"};
     private static final String[] HEADINGS = {"NONE", "OUTLINE", "NUMBER", "BULLET"};
+    private static final String[] PARSE_PARAGRAPH_ALIGNS = {"JUSTIFY", "LEFT", "RIGHT", "CENTER"};
     private static final String[] FRAMES = {"CHAR", "SHAPE_CIRCLE", "SHAPE_REVERSAL_CIRCLE", "SHAPE_RECTANGLE",
             "SHAPE_REVERSAL_RECTANGLE"};
     private static final String[] TYPES = {"BOTH", "EVEN", "ODD", "LAST_PAGE", "OPTIONAL_PAGE"};
@@ -119,6 +120,7 @@ public final class HwpxParser {
     private static final String[] SHAPES = {"rect", "ellipse", "arc", "polygon", "curve", "line", "connectLine",
             "textart", "equation"};
     private static final String[] V_ALIGNS = {"TOP", "CENTER", "BOTTOM"};
+    private static final String[] PARSE_OBJECT_ALIGNS = {"LEFT", "CENTER", "RIGHT"};
     private static final String[] PARSE_TABLE_V_ALIGNS = {"TOP", "CENTER", "BOTTOM"};
 
     private ZipReader zip;
@@ -705,7 +707,15 @@ public final class HwpxParser {
         }
         IntList rawPos = new IntList(); // same position units as HWP 5.0 (controls take 8)
         int[] raw = {0};
+        // 안내문뿐인 누름틀(CLICK_HERE, dirty="0")의 id 들: 그 안의 글자는 인쇄되지 않으므로 넣지 않는다.
+        // raw 위치는 계속 세어 줄 정보(textpos)와의 대응은 유지한다.
+        ArrayList<String> guideIds = new ArrayList<>();
         PutFn put = (ch, width) -> {
+            if (!guideIds.isEmpty()) {
+                para.reflow = true;
+                raw[0] += width;
+                return;
+            }
             para.text += ch;
             rawPos.add(raw[0]);
             raw[0] += width;
@@ -749,8 +759,8 @@ public final class HwpxParser {
                         XmlElement t = tPtr;
                         if (t.isText()) {
                             String chars = toU16(t.text);
-                            for (int k = 0; k < chars.length(); k++) {
-                                char ch = chars.charAt(k);
+                            for (int k2 = 0; k2 < chars.length(); k2++) {
+                                char ch = chars.charAt(k2);
                                 put.call(ch, 1);
                             }
                         } else if (t.is("tab")) {
@@ -770,18 +780,50 @@ public final class HwpxParser {
                         } else {
                             // markpen, insertBegin, titleMark, ... : keep their text, if any
                             String chars = toU16(t.allText());
-                            for (int k = 0; k < chars.length(); k++) {
-                                char ch = chars.charAt(k);
+                            for (int k2 = 0; k2 < chars.length(); k2++) {
+                                char ch = chars.charAt(k2);
                                 put.call(ch, 1);
                             }
                         }
+                    }
+                } else if (item.is("dutmal")) {
+                    // 덧말: 본문 글자는 문단 글자로 (HWP 처럼 컨트롤 한 개 = 8 위치), 덧말은 범위로.
+                    Paragraph.Ruby ruby = new Paragraph.Ruby();
+                    ruby.start = para.text.length();
+                    XmlElement mainEl = item.child("mainText");
+                    XmlElement subEl = item.child("subText");
+                    if (mainEl != null) {
+                        String chars = toU16(mainEl.allText());
+                        for (int k2 = 0; k2 < chars.length(); k2++) {
+                            char ch = chars.charAt(k2);
+                            if (ch >= 32) {
+                                put.call(ch, 0);
+                            }
+                        }
+                    }
+                    raw[0] += 8;
+                    ruby.end = para.text.length();
+                    if (subEl != null) {
+                        String chars = toU16(subEl.allText());
+                        for (int k2 = 0; k2 < chars.length(); k2++) {
+                            char ch = chars.charAt(k2);
+                            if (ch >= 32) {
+                                ruby.text += ch;
+                            }
+                        }
+                    }
+                    ruby.position = item.attr("posType", "").equals("BOTTOM") ? 1 : 0;
+                    ruby.sizeRatio = item.attrInt("szRatio", 0);
+                    ruby.align = indexOf(item.attr("align", ""), PARSE_PARAGRAPH_ALIGNS, 4, 3);
+                    if (!ruby.text.isEmpty() && ruby.end > ruby.start) {
+                        para.rubies.add(ruby);
                     }
                 } else if (item.is("compose")) {
                     // Overlapping characters, drawn in one character cell.
                     GenericControl c = new GenericControl(ControlKind.COMPOSE, 0);
                     String chars = toU16(item.attr("composeText", ""));
-                    for (int k = 0; k < chars.length(); k++) {
-                        char ch = chars.charAt(k);
+                    for (int k2 = 0; k2 < chars.length(); k2++) {
+                        char ch = chars.charAt(k2);
                         if (ch >= 32) {
                             c.composeText += ch;
                         }
@@ -798,6 +840,20 @@ public final class HwpxParser {
                     if (item.is("ctrl")) {
                         for (XmlElement sub : item.children) {
                             if (sub.isText()) continue;
+                            if (sub.is("fieldBegin")) {
+                                if (!guideIds.isEmpty() || (sub.attr("type", "").equals("CLICK_HERE")
+                                        && sub.attr("dirty", "").equals("0"))) {
+                                    guideIds.add(sub.attr("id", ""));
+                                }
+                            } else if (sub.is("fieldEnd") && !guideIds.isEmpty()) {
+                                String ref = sub.attr("beginIDRef", "");
+                                for (int k = guideIds.size(); k-- > 0; ) {
+                                    if (guideIds.get(k).equals(ref)) {
+                                        Lists.resize(guideIds, k, () -> "");
+                                        break;
+                                    }
+                                }
+                            }
                             Control c2 = parseCtrl(sub);
                             if (c2 != null) {
                                 para.controls.add(c2);
@@ -1407,6 +1463,25 @@ public final class HwpxParser {
                         g.textMargin[1] = tm.attrInt("right", 283);
                         g.textMargin[2] = tm.attrInt("top", 283);
                         g.textMargin[3] = tm.attrInt("bottom", 283);
+                    }
+                }
+                if (el.is("textart")) {
+                    // 글맵시: text 속성의 줄 구분은 ␍␊ (U+240D U+240A) 로 저장된다.
+                    String chars = toU16(el.attr("text", ""));
+                    for (int k = 0; k < chars.length(); k++) {
+                        char ch = chars.charAt(k);
+                        if (ch == 0x240A || ch == '\n') {
+                            g.textArt += '\n';
+                        } else if (ch >= 32 && ch != 0x240D) {
+                            g.textArt += ch;
+                        }
+                    }
+                    XmlElement pr = el.child("textartPr");
+                    if (pr != null) {
+                        g.textArtFont = toU16(pr.attr("fontName", ""));
+                        g.textArtBold = pr.attr("fontStyle", "").indexOf("진하게") != -1; // "진하게"
+                        g.textArtLineSpacing = pr.attrInt("lineSpacing", 120);
+                        g.textArtAlign = indexOf(pr.attr("align", ""), PARSE_OBJECT_ALIGNS, 3, 1);
                     }
                 }
                 collectSubLists(el, g, 0);

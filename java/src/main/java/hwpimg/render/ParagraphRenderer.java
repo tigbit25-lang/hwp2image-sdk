@@ -235,8 +235,8 @@ public final class ParagraphRenderer {
                         double size = note ? st.size * 0.6 : st.size;
                         double base = baseline + st.baselineShift - (note ? st.size * 0.35 : 0);
                         double pen = x;
-                        for (int k = 0; k < it.fieldText.length(); k++) {
-                            char c = it.fieldText.charAt(k);
+                        for (int k2 = 0; k2 < it.fieldText.length(); k2++) {
+                            char c = it.fieldText.charAt(k2);
                             pen += dev.drawChar(st.fonts, c, pen, base, size, st.scaleX * it.squeeze, st.color, 0);
                         }
                         break;
@@ -266,6 +266,40 @@ public final class ParagraphRenderer {
                     }
                 default:
                     break;
+            }
+        }
+        // 덧말: 이 줄에 있는 본문 글자 범위 위(아래)에 작은 글자로 가운데 맞춰 그린다.
+        for (Paragraph.Ruby ruby : para.rubies) {
+            double minX = 1e18;
+            double maxX = -1e18;
+            double mainSize = 0;
+            for (LineLayout.Item it : items) {
+                if (it.kind != LineLayout.CHAR || it.index < ruby.start || it.index >= ruby.end) continue;
+                minX = Math.min(minX, left + it.x);
+                maxX = Math.max(maxX, left + it.x + it.width);
+                mainSize = Math.max(mainSize, it.style.size);
+            }
+            if (mainSize <= 0) continue;
+            int shapeId = para.charShapeAt(ruby.start);
+            double ratio = (ruby.sizeRatio > 0 ? ruby.sizeRatio : 50) / 100.0;
+            double total = 0;
+            for (int k = 0; k < ruby.text.length(); ) {
+                int[] units = {1};
+                int cp = TextPainter.codePointAt(ruby.text, k, units);
+                CharStyle st = ctx.style(shapeId, RenderContext.langOf(cp));
+                total += LineLayout.advance(st, cp, st.size * ratio);
+                k += units[0];
+            }
+            double pen = ruby.align == 1 ? minX : ruby.align == 2 ? maxX - total : (minX + maxX - total) / 2;
+            double size = mainSize * ratio;
+            double base = ruby.position == 1 ? baseline + mainSize * 0.12 + size * 0.88 : baseline - mainSize * 0.88
+                    - size * 0.12;
+            for (int k = 0; k < ruby.text.length(); ) {
+                int[] units = {1};
+                int cp = TextPainter.codePointAt(ruby.text, k, units);
+                CharStyle st = ctx.style(shapeId, RenderContext.langOf(cp));
+                pen += dev.drawChar(st.fonts, cp, pen, base, st.size * ratio, st.scaleX, st.color, 0);
+                k += units[0];
             }
         }
     }

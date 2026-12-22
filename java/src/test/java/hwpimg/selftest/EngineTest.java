@@ -854,6 +854,25 @@ public final class EngineTest {
         }
     }
 
+    private static void testGuideTextReflow() {
+        // 누름틀 안내문을 뺀 문단은 저장된 줄 나눔 대신 줄을 새로 나눈다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Paragraph para = new Paragraph();
+        para.text = "AB";
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 10000;
+        para.lineSegs.add(seg);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(!ctx.synthesized(para), "stored lines used");
+        para.reflow = true;
+        RenderContext ctx2 = new RenderContext(doc, fonts);
+        check(ctx2.synthesized(para), "guide text removed: lines broken again");
+    }
+
     private static void testCellPictureGrowsRow() {
         // A picture placed above and below text in a cell, taller than the stored cell height, grows
         // the row as far as the table's stored height allows.
@@ -1321,6 +1340,7 @@ public final class EngineTest {
         testEquations();
         testMetafiles();
         testEndnotes();
+        testGuideTextReflow();
         testSplitListPositions();
         testImageAdjust();
         testObjectNumbers();

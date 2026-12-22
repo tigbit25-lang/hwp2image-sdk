@@ -369,6 +369,7 @@ public final class VtChart {
         int dblIdx = idx.call("VtDouble");
         int valIdx = idx.call("VtValue");
         int objIdx = idx.call("VtObject");
+        int intIdx = idx.call("VtInteger");
         int grid = find(c, Str.nul("VtDataGrid"), 0);
         if (grid == -1) return false;
         int o = find(c, Str.nul("VtObject"), grid);
@@ -407,6 +408,11 @@ public final class VtChart {
                 cell.present = true;
                 cell.v = leDouble(c, p[0]);
                 p[0] += 10;
+            } else if (type == intIdx && p[0] + 4 <= c.size()) {
+                // 정수 값: 부호 있는 32비트 하나 (오래된 차트는 정수로 저장하기도 한다).
+                cell.present = true;
+                cell.v = (double) le32(c, p[0]);
+                p[0] += 4;
             } else {
                 break;
             }

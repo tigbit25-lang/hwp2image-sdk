@@ -84,16 +84,22 @@ public final class TableRenderer {
         if (emptyRows != null) {
             DoubleList saved = b[0].copy();
             BoolList savedKnown = known[0].copy();
+            // 행마다 칸이 있는지(rowAny), 모두 높이 없는 한 칸짜리인지(rowZero) 미리 센다.
+            ArrayList<Character> rowAny = Lists.filled(count, () -> (char) 0);
+            ArrayList<Character> rowZero = Lists.filled(count, () -> (char) 1);
+            for (int k = 0; k < starts.size(); k++) {
+                if (starts.get(k) < 0 || starts.get(k) >= count) continue;
+                rowAny.set(starts.get(k), (char) 1);
+                if (!(sizes.get(k) <= 0 && spans.get(k) == 1)) {
+                    rowZero.set(starts.get(k), (char) 0);
+                }
+            }
             for (int i = 1; i <= count; i++) {
                 if (known[0].get(i)) continue;
                 if (!known[0].get(i - 1)) break;
-                boolean any = false;
-                boolean zero = true;
-                for (int k = 0; k < starts.size(); k++) {
-                    if (starts.get(k) != i - 1) continue;
-                    any = true;
-                    zero = zero && sizes.get(k) <= 0 && spans.get(k) == 1;
-                }
+                if (!topEmpty && (emptyRows.size() + 1) * 3 > count) break; // 어차피 되돌린다
+                boolean any = rowAny.get(i - 1) != 0;
+                boolean zero = rowZero.get(i - 1) != 0;
                 if (!any || !zero) break;
                 b[0].set(i, b[0].get(i - 1));
                 known[0].set(i, true);
@@ -123,6 +129,7 @@ public final class TableRenderer {
             }
         }
         // Unknown boundaries: interpolate between known neighbours.
+        // 빈 구간마다 끝(hi)을 한 번만 찾아 고르게 나눈다 (행이 수만 개여도 선형 시간).
         for (int i = 1; i < count; i++) {
             if (known[0].get(i)) continue;
             int lo = i - 1;
@@ -130,8 +137,12 @@ public final class TableRenderer {
             while (!known[0].get(hi)) {
                 hi++;
             }
-            b[0].set(i, b[0].get(lo) + (b[0].get(hi) - b[0].get(lo)) / (hi - lo));
-            known[0].set(i, true);
+            double step = (b[0].get(hi) - b[0].get(lo)) / (hi - lo);
+            for (int k = i; k < hi; k++) {
+                b[0].set(k, b[0].get(lo) + step * (k - lo));
+                known[0].set(k, true);
+            }
+            i = hi;
         }
         for (int i = 1; i <= count; i++) {
             if (b[0].get(i) < b[0].get(i - 1)) {

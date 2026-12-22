@@ -35,7 +35,7 @@ final class HancomMetricsData {
         IntList bold = new IntList();
         ByteList data = FileUtil.readResource(HancomMetricsData.class, "hancom-metrics.txt");
         String text = data == null ? "" : data.utf8(0, data.size());
-        for (String line : text.split("\n")) {
+        for (String line : text.split("\r?\n")) {
             String[] f = line.split("\t");
             if (f[0].equals("font")) {
                 hangul.add(Integer.parseInt(f[2]));
