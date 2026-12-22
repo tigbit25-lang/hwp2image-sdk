@@ -3,6 +3,8 @@
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
 // Java mapping: hwpimg.model.{Paragraph, CharShapeRun, LineSeg, Control, TableControl, TableCell,
+//
+// [한글] 문서 모델: 구역, 문단, 표, 그림, 도형 등.
 //                             SectionDefControl, ParagraphListControl, PictureControl, ShapeGeometry, PageDef, Section, Document}
 #pragma once
 

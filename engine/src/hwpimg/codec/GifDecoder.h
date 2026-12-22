@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.codec.GifDecoder
 //
+// [한글] GIF 그림 읽기 (첫 장면).
+//
 // GIF87a/89a decoder (first frame): global/local colour tables, transparency
 // from the graphic control extension, interlacing and LZW decompression.
 #pragma once

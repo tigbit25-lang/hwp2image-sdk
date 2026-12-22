@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.api.ImageExporter
 //
+// [한글] 그린 쪽 그림을 PNG/JPEG/TIFF/PDF 파일이나 버퍼로 저장한다.
+//
 // Turns rendered page bitmaps into PNG, JPEG, TIFF or PDF bytes.
 // Single images: encode(). Multi-page TIFF/PDF: begin(), addPage() per page, finish().
 #pragma once

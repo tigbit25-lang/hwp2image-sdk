@@ -5,6 +5,15 @@
 /*
  * hwpimg C API - HWP/HWPX to image (PNG, JPEG, TIFF, PDF) conversion.
  *
+ * [한글 설명] 한글 문서(HWP 5.0, HWPX, HWP 3.x)를 쪽 단위 그림(PNG, JPEG, TIFF)이나
+ * PDF로 바꾸는 C API 입니다. C# 래퍼(HwpImage.Net)는 이 함수들을 P/Invoke 로 부릅니다.
+ *  - 문자열은 모두 UTF-16(char16_t, C# string 과 같음)이고 끝에 NUL 이 있어야 합니다.
+ *  - 모든 함수는 HwpImgResult 를 돌려줍니다. 실패하면 hwpimg_last_error() 가
+ *    그 스레드의 마지막 오류 문장을 돌려줍니다.
+ *  - 라이브러리가 돌려준 버퍼는 반드시 hwpimg_free_buffer() 로 해제합니다.
+ *  - 내부 예외는 모두 함수 경계에서 잡아 오류 코드로 바꾸므로, 손상된 문서를 넣어도
+ *    호출한 프로그램이 죽지 않습니다.
+ *
  * All strings are UTF-16 (char16_t, same as C# string / Java String), NUL-terminated.
  * Every function returns an HwpImgResult; on failure hwpimg_last_error() returns a
  * message for the calling thread. Buffers returned by the library must be released
@@ -34,8 +43,12 @@ extern "C" {
 #  define HWPIMG_CALL
 #endif
 
+/* API 버전: 구조체나 함수가 추가될 때마다 올라갑니다. */
 #define HWPIMG_API_VERSION 4
 
+/* 결과 코드: 0 성공, 1 잘못된 인수, 2 파일 입출력 오류, 3 한글 문서가 아님,
+   4 손상된 파일, 5 암호가 걸린 문서, 6 지원하지 않는 기능, 7 쪽 번호 범위 밖,
+   8 암호가 틀림, 99 내부 오류. */
 typedef int32_t HwpImgResult;
 #define HWPIMG_OK 0
 #define HWPIMG_E_INVALID_ARGUMENT 1
@@ -48,20 +61,31 @@ typedef int32_t HwpImgResult;
 #define HWPIMG_E_WRONG_PASSWORD 8
 #define HWPIMG_E_INTERNAL 99
 
+/* 출력 형식 */
 #define HWPIMG_FORMAT_PNG 0
 #define HWPIMG_FORMAT_JPEG 1
 #define HWPIMG_FORMAT_TIFF 2
 #define HWPIMG_FORMAT_PDF 3
 
+/* TIFF 압축: 없음, LZW(기본), PackBits */
 #define HWPIMG_TIFF_NONE 0
 #define HWPIMG_TIFF_LZW 1
 #define HWPIMG_TIFF_PACKBITS 2
 
+/* hwpimg_render_text 의 글꼴 모양: 진하게, 기울임 */
 #define HWPIMG_STYLE_BOLD 1
 #define HWPIMG_STYLE_ITALIC 2
 
+/* 열린 문서 핸들. hwpimg_open_* 로 얻고 hwpimg_close 로 닫습니다.
+   한 핸들을 여러 스레드에서 불러도 안전합니다 (핸들 안에서 차례로 처리). 여러 문서를 동시에
+   빨리 변환하려면 문서마다 따로 엽니다. */
 typedef struct HwpDoc HwpDoc;
 
+/* 변환 옵션. hwpimg_default_options 로 기본값을 채운 뒤 필요한 것만 바꿉니다.
+   structSize 는 sizeof(HwpRenderOptions): 예전 버전으로 만든 프로그램도 그대로 동작하게 합니다.
+   format 출력 형식, dpi 해상도(기본 96), jpegQuality JPEG 품질 1~100(기본 90),
+   tiffCompression TIFF 압축, background 배경색 0xAARRGGBB(기본 흰색),
+   pdfVector PDF 를 글자/선/도형 그대로(1, 글꼴 포함·글자 검색 가능) 또는 쪽 그림으로(0) 저장. */
 typedef struct HwpRenderOptions {
     int32_t structSize;      /* sizeof(HwpRenderOptions), for forward compatibility */
     int32_t format;          /* HWPIMG_FORMAT_* */
@@ -74,45 +98,60 @@ typedef struct HwpRenderOptions {
                                 Added in API version 4; older callers pass a smaller structSize. */
 } HwpRenderOptions;
 
+/* 이 DLL 의 API 버전 (HWPIMG_API_VERSION) */
 HWPIMG_API int32_t HWPIMG_CALL hwpimg_api_version(void);
+/* options 를 기본값으로 채웁니다 (structSize 포함). */
 HWPIMG_API void HWPIMG_CALL hwpimg_default_options(HwpRenderOptions* options);
 
+/* 파일 경로 또는 메모리에서 문서를 엽니다. 형식(HWP 5.0, HWPX, HWP 3.x)은 내용으로 판별합니다. */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_file(const char16_t* path, HwpDoc** outDoc);
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_memory(const uint8_t* data, int32_t length, HwpDoc** outDoc);
-/* Password-protected documents (HWP 5.0, HWPX): the open functions above return
+/* 암호 문서: 위 함수는 HWPIMG_E_ENCRYPTED 를 돌려주므로 아래 함수로 암호와 함께 엽니다.
+   암호가 틀리면 HWPIMG_E_WRONG_PASSWORD. 암호가 없는 문서는 암호를 무시합니다.
+   Password-protected documents (HWP 5.0, HWPX): the open functions above return
    HWPIMG_E_ENCRYPTED; open them with the password instead. HWPIMG_E_WRONG_PASSWORD
    means it did not match. The password is ignored for documents without one. */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_file_with_password(const char16_t* path, const char16_t* password,
                                                                    HwpDoc** outDoc);
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_memory_with_password(const uint8_t* data, int32_t length,
                                                                      const char16_t* password, HwpDoc** outDoc);
+/* 문서를 닫고 메모리를 돌려줍니다. NULL 이면 아무것도 하지 않습니다. */
 HWPIMG_API void HWPIMG_CALL hwpimg_close(HwpDoc* doc);
 
-/* Fonts searched first by font name when rendering. By default these are the fonts
+/* 글꼴 폴더 지정: 기본은 컴퓨터에 설치된 글꼴(%WINDIR%\Fonts, 사용자 글꼴)을 먼저 찾아
+   한컴오피스와 같은 모양으로 그립니다. 폴더를 주면 그 폴더의 .ttf/.ttc 만 쓰고, 빈 문자열이면
+   DLL 에 들어 있는 글꼴만 써서 어느 컴퓨터에서나 같은 결과를 냅니다. 찾지 못한 글꼴은
+   DLL 내장 글꼴로 대신합니다.
+   Fonts searched first by font name when rendering. By default these are the fonts
    installed on the computer (%WINDIR%\Fonts and the user's own fonts folder), so
    documents look as they do in Hancom Office. This call replaces them with the .ttf/.ttc
    files of one folder; an empty string uses only the fonts built into the DLL (the same
    output on every computer). Fonts built into the DLL are used for any face not found. */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_set_font_dir(const char16_t* dir);
 
-/* Number of pages after layout (the document is laid out on first use). */
+/* 쪽 수 (처음 부를 때 쪽 나누기를 합니다). 쪽 수는 한컴오피스 인쇄 쪽 수에 맞춥니다.
+   Number of pages after layout (the document is laid out on first use). */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_page_count(HwpDoc* doc, int32_t* outCount);
 
-/* Plain text of the whole document. Release with hwpimg_free_buffer. */
+/* 문서 전체의 글자. hwpimg_free_buffer 로 해제합니다.
+   Plain text of the whole document. Release with hwpimg_free_buffer. */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_extract_text(HwpDoc* doc, char16_t** outText, int32_t* outLength);
 
-/* Renders one page; `page` is 0-based. HWPIMG_E_PAGE_OUT_OF_RANGE for a bad index. */
+/* 한 쪽을 파일 또는 메모리 버퍼로 변환합니다. page 는 0부터 셉니다.
+   Renders one page; `page` is 0-based. HWPIMG_E_PAGE_OUT_OF_RANGE for a bad index. */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_render_page_to_file(HwpDoc* doc, int32_t page,
                                                                const HwpRenderOptions* options,
                                                                const char16_t* outPath);
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_render_page_to_buffer(HwpDoc* doc, int32_t page,
                                                                  const HwpRenderOptions* options,
                                                                  uint8_t** outBuffer, int32_t* outLength);
-/* All pages into one file: multi-page TIFF or PDF (PNG/JPEG are rejected). */
+/* 모든 쪽을 한 파일로: 여러 쪽 TIFF 또는 PDF (PNG/JPEG 는 HWPIMG_E_INVALID_ARGUMENT).
+   All pages into one file: multi-page TIFF or PDF (PNG/JPEG are rejected). */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_export_all(HwpDoc* doc, const HwpRenderOptions* options,
                                                       const char16_t* outPath);
 
-/* Test helper: draws `text` (lines separated by '\n') with the named font, size in points
+/* 시험용: 지정한 글꼴로 글자를 그려 어떤 글꼴이 쓰이는지 확인합니다.
+   Test helper: draws `text` (lines separated by '\n') with the named font, size in points
    and HWPIMG_STYLE_* flags, and returns one image in options->format. Uses the same fonts
    as page rendering, so it shows which font a face name resolves to. Release with
    hwpimg_free_buffer. */
@@ -121,7 +160,9 @@ HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_render_text(const char16_t* text, con
                                                        const HwpRenderOptions* options,
                                                        uint8_t** outBuffer, int32_t* outLength);
 
+/* 라이브러리가 돌려준 버퍼 해제 */
 HWPIMG_API void HWPIMG_CALL hwpimg_free_buffer(void* buffer);
+/* 이 스레드의 마지막 오류 문장 (다음 호출 전까지 유효) */
 HWPIMG_API const char16_t* HWPIMG_CALL hwpimg_last_error(void);
 
 #ifdef __cplusplus

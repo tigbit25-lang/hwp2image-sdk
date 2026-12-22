@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.equation.EqLayout
 //
+// [한글] 수식 트리를 상자로 조판한다.
+//
 // Lays out an EqNode tree into an EqBox. Sizes are in HWPUNIT; the metrics
 // (glyph box 0.87/0.15 em, fraction gaps, script shifts) follow the boxes the
 // Hancom equation editor stores for its equations.

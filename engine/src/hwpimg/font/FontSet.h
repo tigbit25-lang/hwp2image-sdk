@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.font.FontSet
 //
+// [한글] 한 글꼴 이름에 대한 글꼴 묶음 (없는 글자는 다음 글꼴로).
+//
 // The font chosen for a face name and style, followed by fallback fonts that
 // are tried, in order, for characters the first font does not have.
 #pragma once

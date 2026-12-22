@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.layout.PageLayout (Line, Block, Note -> nested classes)
 //
+// [한글] 쪽 나누기 결과: 쪽마다 줄과 개체의 위치.
+//
 // What goes on one page: body lines (stored line segments with their page
 // position), floating objects (with a row range for split tables),
 // footnotes, header/footer and page-number settings. HWPUNIT throughout.

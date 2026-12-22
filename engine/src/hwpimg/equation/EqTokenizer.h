@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.equation.EqTokenizer
 //
+// [한글] 수식 스크립트를 낱말로 나눈다.
+//
 // Splits an HWP equation script into tokens. Blanks only separate tokens;
 // spacing in the output comes from ~ and `.
 #pragma once

@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.crypto.HwpCrypto
 //
+// [한글] HWP 5.0 암호 문서 풀기.
+//
 // Stream decryption for HWP 5.0 files:
 //  - distribution (read-only) documents keep their sections in ViewText/SectionN,
 //    led by a DISTRIBUTE_DOC_DATA record that hides an AES-128 key; the rest of

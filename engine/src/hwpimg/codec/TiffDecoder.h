@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.codec.TiffDecoder
 //
+// [한글] TIFF 그림 읽기.
+//
 // TIFF decoder (first image): little/big endian, strips and tiles, no
 // compression, LZW, PackBits and Deflate, horizontal predictor, bilevel,
 // greyscale, palette, RGB(A) and CMYK, 1 to 16 bits per sample, chunky or

@@ -4,6 +4,8 @@
 
 // Java mapping: java.io.RandomAccessFile (read-only use)
 //
+// [한글] 파일 임의 위치 읽기.
+//
 // Keeps one file open for several positioned reads.
 #pragma once
 

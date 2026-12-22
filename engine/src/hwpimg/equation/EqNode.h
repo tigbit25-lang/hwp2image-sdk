@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.equation.EqNode
 //
+// [한글] 수식 구문 트리의 마디.
+//
 // Parsed equation tree.
 #pragma once
 

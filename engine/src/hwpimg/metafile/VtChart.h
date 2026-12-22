@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.metafile.VtChart
 //
+// [한글] 차트 자료를 읽어 그림(WMF)으로 그린다.
+//
 // 미리보기 그림이 없는 옛 차트 개체(OLE 안의 "Contents" 스트림, VtChart 직렬화 형식)를
 // 읽어 간단한 차트 그림(WMF)을 만든다.
 //  - 한글 예전 버전이 넣은 차트에는 \x02OlePres000 미리보기가 없는 경우가 있다.
