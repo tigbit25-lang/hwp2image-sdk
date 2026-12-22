@@ -79,8 +79,14 @@ private:
         const model::Control* control = nullptr;
         double x = 0;
         int32_t zOrder = 0;
+        double y = -1;  // page position to keep (paper- or page-relative objects), or -1: top of the body
     };
     std::vector<PendingObject> pendingObjects_;  // objects that go to the top of the next page
+    // 종이/쪽 기준 개체가 이미 놓인 줄을 덮지만 저장된 줄은 이 쪽에 이어지는 문단: 한컴은
+    // 글줄은 이 쪽에 두고 개체만 다음 쪽(같은 위치)으로 보낸다.
+    const model::Paragraph* carryCoverObjects_ = nullptr;
+    bool storedLineStays(const model::Paragraph& para);
+    static bool coversText(const model::ObjectPlacement& pl, double columnWidth);
     // Master pages in force: every page, even pages, odd pages (kept from earlier sections
     // until a section defines its own).
     const std::vector<model::Paragraph>* masterPages_[3] = {nullptr, nullptr, nullptr};  // footnotes continued on the next page
