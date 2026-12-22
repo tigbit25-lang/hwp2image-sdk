@@ -231,49 +231,7 @@ void Paginator::addPage() {
     afterSlice_ = false;
     splitAnchor_ = nullptr;
 
-    // Rows of a split table continue at the top of the new page, which they fill. A table that
-    // ends there leaves the rest of the page to the next waiting table.
-    double used = 0;
-    while (!pending_.empty()) {
-        Pending p = pending_.front();
-        PageLayout& pg = pages_.back();
-        const render::TableGeometry& g = render::TableRenderer::geometry(ctx_, *p.table);
-        double gap = 0;
-        if (used > 0) {
-            gap = p.table->placement.outerMargin[2];
-            if (used + gap + 1000 > pg.bodyHeight) break;
-        }
-        // Title rows repeat above the continued rows when the table asks and they leave room.
-        double header = render::TableRenderer::headerHeight(ctx_, *p.table);
-        if (header > pg.bodyHeight / 2 || p.sliceTop < header) header = 0;
-        // Footnotes carried over from the previous page keep their place at the bottom.
-        double space = pg.bodyHeight - used - gap - header - notesHeight_;
-        double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
-        if (used > 0 && end <= p.sliceTop + 1) break;
-        pending_.erase(pending_.begin());
-        tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop + header);
-        PageLayout::Block b;
-        b.control = p.table;
-        b.x = p.x;
-        b.y = pg.bodyY + used + gap;
-        b.headerHeight = header;
-        b.sliceTop = p.sliceTop;
-        b.sliceBottom = end;
-        b.zOrder = p.zOrder;
-        pg.blocks.push_back(b);
-        bool done = end >= g.rowY.back() - 1;
-        // Text stored below the last rows may share this page.
-        columnHasContent_ = true;
-        afterSlice_ = done;
-        prevBottom_ = used + gap + end - b.sliceTop + header;
-        prevTop_ = 0;
-        if (!done) {
-            p.sliceTop = end;
-            pending_.insert(pending_.begin(), p);
-            break;
-        }
-        used = prevBottom_ + p.table->placement.outerMargin[3];
-    }
+    double used = placePending();
     // Pictures and drawings that did not fit on the previous page come next.
     std::vector<PendingObject> objects;
     objects.swap(pendingObjects_);
@@ -293,6 +251,65 @@ void Paginator::addPage() {
         prevTop_ = 0;
         used = prevBottom_ + pl->outerMargin[3];
     }
+}
+
+double Paginator::placePending(bool columnOnly) {
+    // Rows of a split table continue at the top of the new page, which they fill. A table that
+    // ends there leaves the rest of the page to the next waiting table.
+    double used = 0;
+    while (!pending_.empty()) {
+        Pending p = pending_.front();
+        if (columnOnly && p.columnOffset < 0) break;
+        PageLayout& pg = pages_.back();
+        const render::TableGeometry& g = render::TableRenderer::geometry(ctx_, *p.table);
+        double gap = 0;
+        if (used > 0) {
+            gap = p.table->placement.outerMargin[2];
+            if (used + gap + 1000 > pg.bodyHeight) break;
+        }
+        // Title rows repeat above the continued rows when the table asks and they leave room.
+        double header = render::TableRenderer::headerHeight(ctx_, *p.table);
+        if (header > pg.bodyHeight / 2 || p.sliceTop < header) header = 0;
+        // Footnotes carried over from the previous page keep their place at the bottom.
+        double space = pg.bodyHeight - used - gap - header - notesHeight_;
+        double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
+        if (used > 0 && end <= p.sliceTop + 1) break;
+        pending_.erase(pending_.begin());
+        tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop + header);
+        PageLayout::Block b;
+        b.control = p.table;
+        b.x = p.columnOffset >= 0 ? columnX() + p.columnOffset : p.x;
+        b.y = pg.bodyY + used + gap;
+        b.headerHeight = header;
+        b.sliceTop = p.sliceTop;
+        b.sliceBottom = end;
+        b.zOrder = p.zOrder;
+        pg.blocks.push_back(b);
+        bool done = end >= g.rowY.back() - 1;
+        // Text stored below the last rows may share this page.
+        columnHasContent_ = true;
+        afterSlice_ = done;
+        prevBottom_ = used + gap + end - b.sliceTop + header;
+        prevTop_ = 0;
+        if (!done) {
+            p.sliceTop = end;
+            pending_.insert(pending_.begin(), p);
+            // On a page of several columns the rows go on at the top of the next column.
+            if (p.columnOffset >= 0 && !parallel_ && column_ + 1 < columnCount_) {
+                column_++;
+                columnHasContent_ = false;
+                prevBottom_ = regionTop_;
+                prevTop_ = -1;
+                flow_ = regionTop_;
+                shift_ = regionTop_;
+                used = 0;
+                continue;
+            }
+            break;
+        }
+        used = prevBottom_ + p.table->placement.outerMargin[3];
+    }
+    return used;
 }
 
 int32_t Paginator::pageParity(const PageLayout& page) {
@@ -346,6 +363,10 @@ void Paginator::nextColumn() {
         prevTop_ = -1;
         flow_ = regionTop_;
         shift_ = regionTop_;
+        // Rows of a table split in the previous column continue at the top of this one.
+        bool columnTables = false;
+        for (const Pending& p : pending_) columnTables = columnTables || p.columnOffset >= 0;
+        if (columnTables) placePending(true);
     } else {
         newPage();
     }
@@ -662,8 +683,13 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         const std::vector<model::LineSeg>& endSegs = ctx_.lineSegs(para, columnWidth());
         emptyEnd = endSegs.size() == 1 && nextLineY_ + endSegs[0].lineHeight > pages_.back().bodyHeight - notesHeight_;
     }
-    if ((para.breakType & 5) != 0 && hasContent && !emptyEnd) newPage();
-    else if ((para.breakType & 8) != 0 && parallel_ && column_ + 1 < columnCount_) parallelColumnBreak();
+    if ((para.breakType & 5) != 0 && hasContent && !emptyEnd) {
+        newPage();
+        // The rest of a table split before the break fills the new page; the text after the
+        // break starts on the page after it, as Hancom prints it.
+        int32_t guard = 0;
+        while (!pages_.back().blocks.empty() && pages_.back().lines.empty() && guard++ < MAX_PAGES) newPage();
+    } else if ((para.breakType & 8) != 0 && parallel_ && column_ + 1 < columnCount_) parallelColumnBreak();
     else if ((para.breakType & 8) != 0 && columnHasContent_) nextColumn();
     else if ((para.breakType & 2) != 0 && hasContent) startColumnRegion(para);
     // An object of this paragraph placed on the paper that no text can go beside, over lines
@@ -793,7 +819,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             // a little taller than stored (or the repeated title rows were not counted), so the
             // text moves down instead of to another page.
             double repeated = 0;
-            if (pages_.back().lines.empty() && column_ == 0 && !pages_.back().blocks.empty()) {
+            bool columnLines = false;  // lines already in this column
+            for (const PageLayout::Line& l : pages_.back().lines) columnLines = columnLines || std::fabs(l.x - columnX()) < 1;
+            if (!columnLines && !pages_.back().blocks.empty()) {
                 repeated = pages_.back().blocks.back().headerHeight;
             }
             if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + repeated + 2000 > prevBottom_) {
@@ -1307,6 +1335,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     p.x = x;
                     p.sliceTop = b.sliceBottom;
                     p.zOrder = b.zOrder;
+                    if (columnCount_ > 1 && !parallel_ && pl->width <= columnWidth() + 300) p.columnOffset = x - colX;
                     pending_.push_back(p);
                     if (wrap == 1 && pageIndex + 1 == pages_.size()) {
                         splitTop_ = y - page.bodyY;
