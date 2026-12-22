@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
+package hwpimg.render;
+
+import hwpimg.font.FontSet;
+
+/**
+ * Resolved character formatting for one CharShape and language slot: the
+ * font set, size and spacing in HWPUNIT, and colours as ARGB.
+ */
+public final class CharStyle {
+    public FontSet fonts;
+    public double size = 1000; // HWPUNIT (= 1/100 pt)
+    public double scaleX = 1.0; // 장평
+    public double spacing = 0; // 자간, HWPUNIT added after each character
+    public double baselineShift = 0; // HWPUNIT, positive moves the glyph down
+    public int color = 0; // ARGB
+    public boolean underline = false;
+    public boolean underlineAbove = false;
+    public int underlineColor = 0;
+    public boolean strike = false;
+    public int strikeColor = 0;
+    public int shadeColor = 0; // ARGB, alpha 0 = none
+    public int metrics = -1; // HancomMetrics font index, -1 = use the font's own advances
+}

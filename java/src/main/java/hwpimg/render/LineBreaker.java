@@ -1,0 +1,288 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
+package hwpimg.render;
+
+import hwpimg.font.TextPainter;
+import hwpimg.model.Caption;
+import hwpimg.model.Control;
+import hwpimg.model.ControlKind;
+import hwpimg.model.Document;
+import hwpimg.model.GenericControl;
+import hwpimg.model.Lang;
+import hwpimg.model.LineSeg;
+import hwpimg.model.LineSpacingType;
+import hwpimg.model.ObjectPlacement;
+import hwpimg.model.ParaShape;
+import hwpimg.model.Paragraph;
+import hwpimg.model.TableControl;
+import hwpimg.util.BoolList;
+import hwpimg.util.DoubleList;
+import hwpimg.util.MathUtil;
+
+import java.util.ArrayList;
+
+/**
+ * Breaks a paragraph into lines when the file carries no stored line
+ * segments (some HWPX writers omit them). Greedy: breaks after spaces,
+ * or between characters when a word does not fit. Vertical positions
+ * start at the paragraph's spacing-before and grow by line height plus
+ * line spacing.
+ */
+public final class LineBreaker {
+    private static boolean isHangul(int c) {
+        return (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F);
+    }
+
+    private static boolean isIdeograph(int c) {
+        return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0xF900 && c <= 0xFAFF)
+                || (c >= 0x3040 && c <= 0x30FF) || (c >= 0x3300 && c <= 0x33FF);
+    }
+
+    private static boolean isLatinLetter(int c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                || (c >= 0xC0 && c <= 0x24F);
+    }
+
+    // Characters that may not begin a line (closing marks and punctuation).
+    private static boolean startForbidden(int c) {
+        switch (c) {
+            case ')':
+            case ']':
+            case '}':
+            case ',':
+            case '.':
+            case ':':
+            case ';':
+            case '!':
+            case '?':
+            case '%':
+            case 0x2019:
+            case 0x201D:
+            case 0x3001:
+            case 0x3002:
+            case 0x3009:
+            case 0x300B:
+            case 0x300D:
+            case 0x300F:
+            case 0x3011:
+            case 0x3015:
+            case 0xFF09:
+            case 0xFF0C:
+            case 0xFF0E:
+            case 0xFF1A:
+            case 0xFF1B:
+            case 0xFF01:
+            case 0xFF1F:
+            case 0xFF05:
+            case 0x00B7:
+            case 0x2026:
+            case 0x2025:
+            case 0x00B0:
+            case 0x2032:
+            case 0x2033:
+            case 0x2103:
+            case 0x30FB:
+            case 0x318D:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // Characters that may not end a line (opening marks).
+    private static boolean endForbidden(int c) {
+        switch (c) {
+            case '(':
+            case '[':
+            case '{':
+            case 0x2018:
+            case 0x201C:
+            case 0x3008:
+            case 0x300A:
+            case 0x300C:
+            case 0x300E:
+            case 0x3010:
+            case 0x3014:
+            case 0xFF08:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // True when a line may end just before text[k], given the paragraph's break units.
+    // namespace
+    public static boolean canBreakBefore(String text, int k, int latinUnit, int otherUnit) {
+        if (k == 0 || k >= text.length()) return false;
+        int c = text.charAt(k);
+        int prev = text.charAt(k - 1);
+        if (c >= 0xDC00 && c <= 0xDFFF) return false; // inside a surrogate pair
+        if (prev == ' ' || prev == 0x3000) return true;
+        if (startForbidden(c) || endForbidden(prev)) return false;
+        boolean cl = isLatinLetter(c);
+        boolean pl = isLatinLetter(prev);
+        if (cl && pl) return latinUnit == 2;
+        if (isIdeograph(c) || isIdeograph(prev)) return true;
+        if (isHangul(c) || isHangul(prev)) return otherUnit == 1;
+        return false;
+    }
+
+    /** Line spacing added after a line of height `lineHeight` for a paragraph shape. */
+    public static double lineSpacing(ParaShape ps, double lineHeight) {
+        switch (ps.lineSpacingType) {
+            case FIXED:
+                return Math.max(0.0, ps.lineSpacing - lineHeight);
+            case BETWEEN_LINES:
+                return ps.lineSpacing;
+            case AT_LEAST:
+                return Math.max(0.0, ps.lineSpacing - lineHeight);
+            default:
+                return lineHeight * (ps.lineSpacing - 100) / 100.0;
+        }
+    }
+
+    public static ArrayList<LineSeg> breakLines(RenderContext ctx, Paragraph para, double width) {
+        ParaShape ps = ctx.paraShape(para.paraShapeId);
+        double segWidth = Math.max(1.0, width - ps.leftMargin - ps.rightMargin);
+        ArrayList<Control> objects = new ArrayList<>();
+        ArrayList<Control> fields = new ArrayList<>();
+        LineLayout.inlineControls(para, objects, fields);
+        // Widths and heights per UTF-16 index (second half of a surrogate pair gets 0).
+        int n = para.text.length();
+        DoubleList widths = new DoubleList(n, 0.0);
+        DoubleList heights = new DoubleList(n, 0.0);
+        BoolList isObject = new BoolList(n, false);
+        int objIdx = 0;
+        int fieldIdx = 0;
+        double defaultHeight = ctx.style(para.charShapeAt(0), Lang.LANG_HANGUL).size;
+        for (int k = 0; k < n; ) {
+            int[] units = {1};
+            int cp = TextPainter.codePointAt(para.text, k, units);
+            CharStyle st = ctx.style(para.charShapeAt(k), RenderContext.langOf(cp));
+            heights.set(k, st.size);
+            if (cp == Document.OBJECT_CHAR) {
+                if (objIdx < objects.size()) {
+                    ObjectPlacement pl = LineLayout.placementOf(objects.get(objIdx));
+                    if (pl != null && pl.treatAsChar()) {
+                        widths.set(k, pl.width + pl.outerMargin[0] + pl.outerMargin[1]);
+                        double objH = pl.height;
+                        if (objects.get(objIdx).kind() == ControlKind.TABLE) {
+                            // Rows grow to fit their text.
+                            TableControl table = (TableControl) objects.get(objIdx);
+                            objH = Math.max(objH, TableRenderer.geometry(ctx, table).rowY.back());
+                        }
+                        Caption cap = objects.get(objIdx).caption;
+                        if (cap.list >= 0 && cap.list < objects.get(objIdx).lists.size()
+                                && (cap.side == 2 || cap.side == 3)) {
+                            objH += ParagraphRenderer.listHeight(ctx, objects.get(objIdx).lists.get(cap.list),
+                                    pl.width) + cap.gap;
+                        }
+                        heights.set(k, objH + pl.outerMargin[2] + pl.outerMargin[3]);
+                        isObject.set(k, true);
+                    } else {
+                        heights.set(k, 0);
+                    }
+                }
+                objIdx++;
+            } else if (cp == '\t') {
+                widths.set(k, 4000.0);
+            } else if (cp == Document.FIELD_CHAR) {
+                if (fieldIdx < fields.size() && fields.get(fieldIdx).kind() == ControlKind.COMPOSE) {
+                    GenericControl g = (GenericControl) fields.get(fieldIdx);
+                    widths.set(k, LineLayout.composeWidth(ctx, para.charShapeAt(k), g.composeText));
+                }
+                fieldIdx++;
+            } else if (cp != '\n' && cp != '\r') {
+                widths.set(k, LineLayout.charWidth(st, cp));
+            }
+            k += units[0];
+        }
+        ArrayList<LineSeg> segs = new ArrayList<>();
+        double y = ps.spacingBefore;
+        int lineStart = 0;
+        boolean first = true;
+        double condense = ps.minSpace() / 100.0;
+        int latinUnit = ps.latinBreakUnit();
+        int otherUnit = ps.nonLatinBreakUnit();
+        RenderContext.ParaHeadText head = ctx.paraHead(para);
+        double headWidth = head != null ? ctx.paraHeadWidth(para, head) : 0.0;
+        while (true) {
+            double indentOff = first ? Math.max(0, ps.indent) : Math.max(0, -ps.indent);
+            if (!first && head != null && head.head != null && head.head.autoIndent) {
+                indentOff = Math.max(indentOff, Math.max(0, ps.indent) + headWidth);
+            }
+            double avail = segWidth - indentOff - (first ? headWidth : 0.0);
+            double w = 0; // width of the line so far
+            double shrink = 0; // how much its inner spaces may shrink
+            boolean hasText = false; // spaces before the first character never shrink
+            int k = lineStart;
+            int lastBreak = 0; // index the line may end before, 0 = none
+            while (k < n) {
+                char c = para.text.charAt(k);
+                if (c == '\n' || c == '\r') {
+                    k++;
+                    break;
+                }
+                boolean space = c == ' ' || c == 0x3000;
+                if (!space && k > lineStart && canBreakBefore(para.text, k, latinUnit, otherUnit)) {
+                    lastBreak = k;
+                }
+                if (!space && k > lineStart && w + widths.get(k) - shrink > avail + 0.5) {
+                    if (lastBreak > lineStart) {
+                        k = lastBreak;
+                    }
+                    break;
+                }
+                w += widths.get(k);
+                if (space) {
+                    if (hasText) {
+                        shrink += widths.get(k) * condense;
+                    }
+                } else if (widths.get(k) > 0) {
+                    hasText = true;
+                }
+                k++;
+                if (space) {
+                    lastBreak = k;
+                }
+            }
+            double h = 0;
+            double textH = 0; // tallest text, without objects: percent line spacing follows it
+            for (int i = lineStart; i < k; i++) {
+                h = Math.max(h, heights.get(i));
+                if (!isObject.get(i)) {
+                    textH = Math.max(textH, heights.get(i));
+                }
+            }
+            if (h <= 0) {
+                h = defaultHeight;
+            }
+            if (textH <= 0) {
+                textH = defaultHeight;
+            }
+            LineSeg seg = new LineSeg();
+            seg.textStart = lineStart;
+            seg.vertPos = (int) MathUtil.lround(y);
+            seg.lineHeight = (int) MathUtil.lround(h);
+            seg.textHeight = seg.lineHeight;
+            seg.baselineGap = (int) MathUtil.lround(h * 0.85);
+            seg.lineSpacing = (int) MathUtil.lround(ps.lineSpacingType == LineSpacingType.PERCENT
+                    ? lineSpacing(ps, textH) : lineSpacing(ps, h));
+            seg.columnStart = ps.leftMargin;
+            seg.segmentWidth = (int) MathUtil.lround(segWidth);
+            segs.add(seg.copy());
+            y += seg.lineHeight + seg.lineSpacing;
+            first = false;
+            if (k >= n) break;
+            if (k <= lineStart) {
+                k = lineStart + 1; // always make progress
+            }
+            lineStart = k;
+        }
+        return segs;
+    }
+
+    private LineBreaker() {}
+}

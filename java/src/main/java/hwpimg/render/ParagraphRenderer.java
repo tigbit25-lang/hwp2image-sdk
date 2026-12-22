@@ -1,0 +1,677 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
+package hwpimg.render;
+
+import hwpimg.font.TextPainter;
+import hwpimg.model.Caption;
+import hwpimg.model.Control;
+import hwpimg.model.ControlKind;
+import hwpimg.model.Document;
+import hwpimg.model.GenericControl;
+import hwpimg.model.Lang;
+import hwpimg.model.LineSeg;
+import hwpimg.model.ObjectPlacement;
+import hwpimg.model.Paragraph;
+import hwpimg.model.TableControl;
+import hwpimg.util.DoubleList;
+import hwpimg.util.IntList;
+import hwpimg.util.Lists;
+
+import java.util.ArrayList;
+
+/**
+ * Draws paragraphs: one stored line at a time for the page body, or whole
+ * paragraph lists for table cells, headers, footers, text boxes and notes.
+ * Coordinates are HWPUNIT on the page.
+ */
+public final class ParagraphRenderer {
+    // Share of an inline object's height that sits above the baseline (HWP lays
+    // treat-as-char objects out like a glyph with an 85 % ascent).
+    private static final double OBJECT_ASCENT = 0.85;
+
+    /** A floating object of a list and where it goes. */
+    public static class FloatSpot {
+        public Control control;
+        public double x;
+        public double y;
+        public double height;
+        public boolean stacked; // moved below another object it may not overlap
+
+        public FloatSpot() {}
+
+        public FloatSpot(Control control, double x, double y, double height, boolean stacked) {
+            this.control = control;
+            this.x = x;
+            this.y = y;
+            this.height = height;
+            this.stacked = stacked;
+        }
+    }
+
+    private static boolean isNote(Control c) {
+        return c != null && (c.kind() == ControlKind.FOOTNOTE || c.kind() == ControlKind.ENDNOTE);
+    }
+
+    /**
+     * Overlapping characters (e.g. a box and a check mark): each centred in the shared cell,
+     * with the circle or rectangle frame the control asks for.
+     */
+    private static void drawCompose(RenderContext ctx, Device dev, Paragraph para, LineLayout.Item it, double x,
+            double base) {
+        int shapeId = para.charShapeAt(it.index);
+        CharStyle main = it.style;
+        int[] frame = {1};
+        int number = LineLayout.circledNumber(it.fieldText, frame);
+        if (number >= 0) {
+            // Circled number: a thin circle with the digits squeezed inside.
+            CharStyle st = ctx.style(shapeId, Lang.LANG_LATIN);
+            double size = st.size;
+            double cx = x + it.width / 2;
+            double cy = base - size * 0.36;
+            double rad = size * 0.44 * it.squeeze;
+            double pen = Math.max(8.0, size * 0.045);
+            if (frame[0] == 3) {
+                double l = cx - rad;
+                double t = cy - rad;
+                double r = cx + rad;
+                double b = cy + rad;
+                dev.drawLine(l, t, r, t, pen, st.color, Device.LINE_SOLID);
+                dev.drawLine(r, t, r, b, pen, st.color, Device.LINE_SOLID);
+                dev.drawLine(r, b, l, b, pen, st.color, Device.LINE_SOLID);
+                dev.drawLine(l, b, l, t, pen, st.color, Device.LINE_SOLID);
+            } else {
+                int steps = 48;
+                double pi = 3.14159265358979323846;
+                for (int i = 0; i < steps; i++) {
+                    double a0 = 2 * pi * i / steps;
+                    double a1 = 2 * pi * (i + 1) / steps;
+                    dev.drawLine(cx + rad * Math.cos(a0), cy + rad * Math.sin(a0), cx + rad * Math.cos(a1),
+                            cy + rad * Math.sin(a1), pen, st.color, Device.LINE_SOLID);
+                }
+            }
+            StringBuilder digits = new StringBuilder();
+            String chars = String.valueOf(number);
+            for (int k2 = 0; k2 < chars.length(); k2++) {
+                char c = chars.charAt(k2);
+                digits.append(c);
+            }
+            double dsize = size * (digits.length() > 2 ? 0.5 : 0.6);
+            double total = 0;
+            for (int k2 = 0; k2 < digits.length(); k2++) {
+                char c = digits.charAt(k2);
+                total += LineLayout.advance(st, c, dsize);
+            }
+            double fit = Math.min(1.0, rad * 1.6 / Math.max(1.0, total));
+            double pen2 = cx - total * fit / 2;
+            double dbase = cy + dsize * 0.36;
+            for (int k2 = 0; k2 < digits.length(); k2++) {
+                char c = digits.charAt(k2);
+                pen2 += dev.drawChar(st.fonts, c, pen2, dbase, dsize, st.scaleX * fit, st.color, 0);
+            }
+            return;
+        }
+        for (int k = 0; k < it.fieldText.length(); ) {
+            int[] units = {1};
+            int cp = TextPainter.codePointAt(it.fieldText, k, units);
+            CharStyle st = ctx.style(shapeId, RenderContext.langOf(cp));
+            double w = LineLayout.advance(st, cp, st.size);
+            double cx = x + (it.width - w * it.squeeze) / 2;
+            dev.drawChar(st.fonts, cp, cx, base, st.size, st.scaleX * it.squeeze, st.color, 0);
+            k += units[0];
+        }
+        GenericControl g = it.control instanceof GenericControl ? (GenericControl) it.control : null;
+        if (g == null || g.composeFrame == 0) return;
+        double size = main.size;
+        double side = Math.max(it.width, size);
+        double cx = x + it.width / 2;
+        double cy = base - size * 0.35;
+        double pen = Math.max(10.0, size * 0.05);
+        if (g.composeFrame == 3 || g.composeFrame == 4) {
+            double l = cx - side / 2;
+            double t = cy - side / 2;
+            double r = cx + side / 2;
+            double b = cy + side / 2;
+            dev.drawLine(l, t, r, t, pen, main.color, Device.LINE_SOLID);
+            dev.drawLine(r, t, r, b, pen, main.color, Device.LINE_SOLID);
+            dev.drawLine(r, b, l, b, pen, main.color, Device.LINE_SOLID);
+            dev.drawLine(l, b, l, t, pen, main.color, Device.LINE_SOLID);
+        } else if (g.composeFrame == 1 || g.composeFrame == 2) {
+            int steps = 48;
+            double pi = 3.14159265358979323846;
+            double rad = side / 2;
+            for (int i = 0; i < steps; i++) {
+                double a0 = 2 * pi * i / steps;
+                double a1 = 2 * pi * (i + 1) / steps;
+                dev.drawLine(cx + rad * Math.cos(a0), cy + rad * Math.sin(a0), cx + rad * Math.cos(a1),
+                        cy + rad * Math.sin(a1), pen, main.color, Device.LINE_SOLID);
+            }
+        }
+    }
+
+    /**
+     * Draws line `segIndex` of `para`. `areaX` is the left edge of the column or cell
+     * (the segment's columnStart is added), `lineTop` the top of the line.
+     */
+    // namespace
+    public static void drawLine(RenderContext ctx, Device dev, Paragraph para, ArrayList<LineSeg> segs, int segIndex,
+            double areaX, double lineTop, double areaWidth) {
+        if (segIndex < 0 || segIndex >= segs.size()) return;
+        LineSeg seg = segs.get(segIndex);
+        ArrayList<LineLayout.Item> items = LineLayout.layout(ctx, para, segs, segIndex, areaWidth);
+        double left = areaX + seg.columnStart;
+        // Some writers store a baseline at half the line height (vertically centred
+        // paragraphs); keep the text's ascent inside the line like Hangul does.
+        double maxSize = 0;
+        for (LineLayout.Item it : items) {
+            if (it.kind == LineLayout.CHAR && it.style != null) {
+                maxSize = Math.max(maxSize, it.style.size);
+            }
+        }
+        double baseline = lineTop + Math.max((double) seg.baselineGap, maxSize * 0.8);
+        double lineHeight = seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight;
+        // Highlighter pen and character shading first, then text and decorations.
+        if (!para.highlights.isEmpty()) {
+            for (LineLayout.Item it : items) {
+                if (it.kind == LineLayout.BREAK || it.width <= 0) continue;
+                int pen = para.highlightAt(it.index);
+                if (pen < 0 || (pen & 0xFFFFFF) == 0xFFFFFF) continue; // white pen marks nothing
+                dev.fillRect(left + it.x, lineTop, it.width, lineHeight, RenderContext.colorRef(pen));
+            }
+        }
+        for (LineLayout.Item it : items) {
+            if (it.style != null && ((it.style.shadeColor >> 24) & 0xFF) != 0 && it.width > 0
+                    && it.kind != LineLayout.BREAK) {
+                dev.fillRect(left + it.x, lineTop, it.width, lineHeight, it.style.shadeColor);
+            }
+        }
+        for (LineLayout.Item it : items) {
+            CharStyle st = it.style;
+            double x = left + it.x;
+            switch (it.kind) {
+                case LineLayout.CHAR:
+                    {
+                        double base = baseline + st.baselineShift;
+                        dev.drawChar(st.fonts, it.codePoint, x, base, st.size, st.scaleX * it.squeeze, st.color,
+                                it.width);
+                        if (st.underline) {
+                            double uy = st.underlineAbove ? base - st.size * 0.9 : base + st.size * 0.12;
+                            dev.drawLine(x, uy, x + it.width, uy, Math.max(10.0, st.size * 0.05), st.underlineColor,
+                                    Device.LINE_SOLID);
+                        }
+                        if (st.strike) {
+                            double sy = base - st.size * 0.3;
+                            dev.drawLine(x, sy, x + it.width, sy, Math.max(10.0, st.size * 0.05), st.strikeColor,
+                                    Device.LINE_SOLID);
+                        }
+                        break;
+                    }
+                case LineLayout.TAB:
+                    if (it.leader != 0 && it.width > st.size) {
+                        // Leader from a little after the text to a little before the next text.
+                        double from = x + st.size * 0.3;
+                        double to = x + it.width - st.size * 0.3;
+                        double ly = baseline + st.baselineShift - st.size * 0.05;
+                        if (it.leader == Device.LINE_DOT) {
+                            double dot = Math.max(st.size * 0.08, 1.0 / dev.scale());
+                            double step = st.size * 0.25;
+                            double first = Math.ceil(from / step) * step; // aligned dots line up across lines
+                            for (double dx = first; dx + dot <= to; dx += step) {
+                                dev.fillRect(dx, ly - dot, dot, dot, st.color);
+                            }
+                        } else {
+                            dev.drawLine(from, ly, to, ly, 12, st.color, it.leader);
+                        }
+                    }
+                    break;
+                case LineLayout.FIELD:
+                    {
+                        if (it.control != null && it.control.kind() == ControlKind.COMPOSE) {
+                            drawCompose(ctx, dev, para, it, x, baseline + st.baselineShift);
+                            break;
+                        }
+                        boolean note = isNote(it.control);
+                        double size = note ? st.size * 0.6 : st.size;
+                        double base = baseline + st.baselineShift - (note ? st.size * 0.35 : 0);
+                        double pen = x;
+                        for (int k = 0; k < it.fieldText.length(); k++) {
+                            char c = it.fieldText.charAt(k);
+                            pen += dev.drawChar(st.fonts, c, pen, base, size, st.scaleX * it.squeeze, st.color, 0);
+                        }
+                        break;
+                    }
+                case LineLayout.OBJECT:
+                    {
+                        if (it.control == null) break;
+                        ObjectPlacement pl = LineLayout.placementOf(it.control);
+                        if (pl == null || !pl.treatAsChar()) break;
+                        double boxH = pl.height + pl.outerMargin[2] + pl.outerMargin[3];
+                        // A caption above or below the object is part of the character box.
+                        double capAbove = 0;
+                        Caption cap = it.control.caption;
+                        if (cap.list >= 0 && cap.list < it.control.lists.size() && (cap.side == 2 || cap.side == 3)) {
+                            double capH = listHeight(ctx, it.control.lists.get(cap.list), pl.width) + cap.gap;
+                            boxH += capH;
+                            if (cap.side == 2) {
+                                capAbove = capH;
+                            }
+                        }
+                        // An object taller than the text ascent starts at the line top (the line was
+                        // made tall enough for it).
+                        double top = Math.max(lineTop, baseline - boxH * OBJECT_ASCENT) + pl.outerMargin[2]
+                                + capAbove;
+                        ObjectRenderer.draw(ctx, dev, it.control, x + pl.outerMargin[0], top);
+                        break;
+                    }
+                default:
+                    break;
+            }
+        }
+    }
+
+    /** Offset of the line holding `control`'s anchor from the paragraph's first line. */
+    public static double anchorOffset(RenderContext ctx, Paragraph para, Control control, double width) {
+        // Objects placed above and below text that are anchored after the first line go below the
+        // lines before their anchor: their offset counts from the top of the anchor's line.
+        ArrayList<LineSeg> segs = ctx.lineSegs(para, width);
+        if (segs.size() < 2) return 0;
+        ArrayList<Control> objects = new ArrayList<>();
+        ArrayList<Control> fields = new ArrayList<>();
+        LineLayout.inlineControls(para, objects, fields);
+        int idx = 0;
+        for (int k = 0; k < para.text.length(); k++) {
+            if (para.text.charAt(k) != Document.OBJECT_CHAR) continue;
+            if (idx < objects.size() && objects.get(idx) == control) {
+                int line = 0;
+                while (line + 1 < segs.size() && segs.get(line + 1).textStart <= k) {
+                    line++;
+                }
+                return (double) (segs.get(line).vertPos - segs.get(0).vertPos);
+            }
+            idx++;
+        }
+        return 0;
+    }
+
+    /**
+     * Positions of the floating objects anchored in `para`. Objects kept with the text that may
+     * not overlap stack below each other, as Hancom places them.
+     */
+    public static ArrayList<FloatSpot> floatSpots(RenderContext ctx, Paragraph para, double paraTop, double areaX,
+            double areaWidth) {
+        ArrayList<FloatSpot> spots = new ArrayList<>();
+        for (Control c : para.controls) {
+            ObjectPlacement pl = LineLayout.placementOf(c);
+            if (pl == null || pl.treatAsChar()) continue;
+            if (!Document.isObjectKind(c.kind())) continue;
+            FloatSpot s = new FloatSpot(c, 0, 0, (double) pl.height, false);
+            if (c.kind() == ControlKind.TABLE) {
+                s.height = TableRenderer.geometry(ctx, (TableControl) c).rowY.back();
+            }
+            double shift = pl.textWrap() == 1 && pl.vertRelTo() == 2 ? anchorOffset(ctx, para, c, areaWidth) : 0.0;
+            double[] ref = {s.x};
+            double[] ref2 = {s.y};
+            ObjectRenderer.floatPosition(ctx, pl, paraTop + shift, areaX, areaWidth, ref, ref2);
+            s.x = ref[0];
+            s.y = ref2[0];
+            if ((pl.textWrap() == 0 || pl.textWrap() == 1) && pl.vertRelTo() == 2 && ctx.depth == 0) {
+                s.y = Math.max(s.y, ctx.floatMinY);
+            }
+            // Only square-wrapped objects: the stored lines already place objects above and below text.
+            if (pl.textWrap() == 0 && pl.vertRelTo() == 2 && pl.flowWithText() && !pl.allowOverlap()) {
+                for (int pass = 0; pass < 16; pass++) {
+                    boolean moved = false;
+                    for (FloatSpot o : spots) {
+                        ObjectPlacement op = LineLayout.placementOf(o.control);
+                        if (op.allowOverlap() || !op.flowWithText() || op.vertRelTo() != 2) continue;
+                        if (op.textWrap() != 0) continue;
+                        boolean across = s.x - pl.outerMargin[0] < o.x + op.width + op.outerMargin[1]
+                                && o.x - op.outerMargin[0] < s.x + pl.width + pl.outerMargin[1];
+                        boolean down = s.y - pl.outerMargin[2] < o.y + o.height + op.outerMargin[3]
+                                && o.y - op.outerMargin[2] < s.y + s.height + pl.outerMargin[3];
+                        if (across && down) {
+                            s.y = o.y + o.height + op.outerMargin[3] + pl.outerMargin[2];
+                            s.stacked = true;
+                            moved = true;
+                        }
+                    }
+                    if (!moved) break;
+                }
+            }
+            spots.add(s);
+        }
+        return spots;
+    }
+
+    /**
+     * Draws the floating (not treat-as-char) objects anchored in `para` whose layer matches:
+     * -1 any, otherwise the object's text wrap (2 behind text, 3 in front, 0/1 with text).
+     */
+    public static void drawFloats(RenderContext ctx, Device dev, Paragraph para, double paraTop, double areaX,
+            double areaWidth, int layer) {
+        ArrayList<FloatSpot> spots = floatSpots(ctx, para, paraTop, areaX, areaWidth);
+        ArrayList<FloatSpot> chosen = new ArrayList<>();
+        for (FloatSpot s : spots) {
+            int wrap = LineLayout.placementOf(s.control).textWrap();
+            int objLayer = wrap == 2 ? 2 : wrap == 3 ? 3 : 0;
+            if (layer >= 0 && objLayer != layer) continue;
+            chosen.add(s);
+        }
+        Lists.sort(chosen, (a,
+                b) -> LineLayout.placementOf(a.control).zOrder < LineLayout.placementOf(b.control).zOrder);
+        for (FloatSpot s : chosen) {
+            ObjectRenderer.draw(ctx, dev, s.control, s.x, s.y);
+        }
+    }
+
+    /**
+     * Height of a paragraph list's content (bottom of its last line).
+     * Top of every line of a list relative to its top, per paragraph (stored positions, run on
+     * past split points; flowed positions for paragraphs without stored lines).
+     * How far tables placed like characters in stored line `line` reach below the stored line
+     * height (they grew since the layout was stored); 0 when they fit.
+     */
+    public static double inlineOverflow(RenderContext ctx, Paragraph para, ArrayList<LineSeg> segs, int line) {
+        if (ctx.synthesized(para)) return 0; // broken here: line heights already include objects
+        ArrayList<Control> objects = new ArrayList<>();
+        ArrayList<Control> fields = new ArrayList<>();
+        LineLayout.inlineControls(para, objects, fields);
+        if (objects.isEmpty()) return 0;
+        int n = para.text.length();
+        int from = segs.get(line).textStart;
+        int to = line + 1 < segs.size() ? segs.get(line + 1).textStart : n;
+        double tallest = 0;
+        int o = 0;
+        for (int i = 0; i < n && i < to; i++) {
+            if (para.text.charAt(i) != Document.OBJECT_CHAR) continue;
+            Control c = o < objects.size() ? objects.get(o) : null;
+            o++;
+            if (i < from || c == null || c.kind() != ControlKind.TABLE) continue;
+            TableControl table = (TableControl) c;
+            if (!table.placement.treatAsChar()) continue;
+            tallest = Math.max(tallest, TableRenderer.geometry(ctx, table).rowY.back()
+                    + table.placement.outerMargin[2] + table.placement.outerMargin[3]);
+        }
+        return Math.max(0.0, tallest - segs.get(line).lineHeight);
+    }
+
+    /** floatTops() for one paragraph whose first line is at `top` and whose predecessor ends at `prevEnd`. */
+    public static double floatAnchorTop(RenderContext ctx, Paragraph para, double top, double prevEnd) {
+        if (ctx.synthesized(para) || para.lineSegs.isEmpty()) return top;
+        double extent = 0; // room the stored layout left above the first line for such objects
+        for (Control c : para.controls) {
+            if (!Document.isObjectKind(c.kind())) continue;
+            ObjectPlacement pl = LineLayout.placementOf(c);
+            if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
+            extent = Math.max(extent, (double) (pl.vertOffset + pl.outerMargin[2] + pl.height + pl.outerMargin[3]));
+        }
+        if (extent <= 0) return top;
+        double start = prevEnd + ctx.paraShape(para.paraShapeId).spacingBefore;
+        // Only when the gap is the room for these objects (not for an earlier object beside the text).
+        double gap = top - start;
+        return gap >= extent - 100 && gap <= extent + 1000 ? start : top;
+    }
+
+    /**
+     * Where the floating objects of each paragraph of a list are placed from (relative to the
+     * list's top), given lineTops(): the first line's top, or where the paragraph began when the
+     * stored layout put its first line below a table placed above and below text anchored in it.
+     */
+    public static DoubleList floatTops(RenderContext ctx, ArrayList<Paragraph> paras, double width,
+            ArrayList<DoubleList> tops) {
+        DoubleList out = new DoubleList();
+        double flow = 0;
+        for (int k = 0; k < paras.size(); k++) {
+            ArrayList<LineSeg> segs = ctx.lineSegs(paras.get(k), width);
+            out.add(segs.isEmpty() ? flow : floatAnchorTop(ctx, paras.get(k), tops.get(k).get(0), flow));
+            if (!segs.isEmpty()) {
+                LineSeg last = Lists.back(segs);
+                flow = tops.get(k).back() + last.lineHeight + Math.max(0, last.lineSpacing)
+                        + ctx.paraShape(paras.get(k).paraShapeId).spacingAfter;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Marks the stored lines of a list stale when they run over a table above and below text;
+     * true when it did.
+     */
+    public static boolean discardStaleLines(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
+        // Stored lines that run over a table placed above and below text in an earlier paragraph
+        // were laid out for other cell sizes (written by another program): the list is laid out
+        // again here, as Hancom does.
+        double floatBottom = 0;
+        double prevEnd = 0;
+        double lastVp = -1e18;
+        boolean stale = false;
+        for (Paragraph para : paras) {
+            if (ctx.synthesized(para) || para.lineSegs.isEmpty()) continue;
+            ArrayList<LineSeg> segs = ctx.lineSegs(para, width);
+            if (segs.get(0).vertPos + 1 < lastVp) {
+                // Positions start again where the authoring program split the list across pages.
+                floatBottom = 0;
+                prevEnd = 0;
+            } else if (segs.get(0).vertPos + 1 < floatBottom) {
+                stale = true;
+                break;
+            }
+            lastVp = Lists.back(segs).vertPos;
+            double anchor = floatAnchorTop(ctx, para, segs.get(0).vertPos, prevEnd);
+            prevEnd = Lists.back(segs).vertPos + Lists.back(segs).lineHeight
+                    + Math.max(0, Lists.back(segs).lineSpacing) + ctx.paraShape(para.paraShapeId).spacingAfter;
+            for (Control c : para.controls) {
+                if (c.kind() != ControlKind.TABLE) continue;
+                TableControl table = (TableControl) c;
+                ObjectPlacement pl = table.placement;
+                if (pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
+                floatBottom = Math.max(floatBottom, anchor + anchorOffset(ctx, para, table, width) + pl.vertOffset
+                        + pl.outerMargin[2] + TableRenderer.geometry(ctx, table).rowY.back() + pl.outerMargin[3]);
+            }
+        }
+        if (!stale) return false;
+        for (Paragraph para : paras) {
+            ctx.discardStoredLines(para);
+        }
+        return true;
+    }
+
+    /**
+     * Columns set by a column definition at the start of a list (e.g. a text box laid out in two
+     * columns): count and gap, 1 when there is none.
+     */
+    private static void listColumns(ArrayList<Paragraph> paras, int[] count, double[] gap) {
+        count[0] = 1;
+        gap[0] = 0;
+        if (paras.isEmpty()) return;
+        for (Control c : paras.get(0).controls) {
+            GenericControl g = c instanceof GenericControl ? (GenericControl) c : null;
+            if (g != null && g.kind() == ControlKind.COLUMN_DEF && g.columnCount > 1) {
+                count[0] = Math.min(g.columnCount, 255);
+                gap[0] = g.columnGap;
+            }
+        }
+    }
+
+    /**
+     * Top of each line of a list; `columns`, when given, receives each line's column (lists laid
+     * out in columns start a column where their stored positions start again).
+     */
+    // namespace
+    public static ArrayList<DoubleList> lineTops(RenderContext ctx, ArrayList<Paragraph> paras, double width,
+            IntList columnsOut) {
+        // Lines laid out again go below the tables placed above and below text before them.
+        boolean relaid = discardStaleLines(ctx, paras, width);
+        ArrayList<DoubleList> tops = new ArrayList<>();
+        double flow = 0; // bottom of the previous paragraph, for paragraphs without stored lines
+        double base = 0; // shift of stored positions after a split point
+        double lastVp = -1e18; // previous stored position
+        double lastEnd = 0; // where the line after the previous one starts
+        double floatBottom = 0; // bottom of tables placed above and below text in earlier paragraphs
+        double prevFlow = 0; // bottom of the previous paragraph
+        int[] columns = {1};
+        double[] columnGap = {0};
+        listColumns(paras, columns, columnGap);
+        int column = 0;
+        if (columnsOut != null) {
+            columnsOut.clear();
+        }
+        for (Paragraph para : paras) {
+            ArrayList<LineSeg> segs = ctx.lineSegs(para, width);
+            DoubleList t = new DoubleList();
+            boolean synth = ctx.synthesized(para);
+            for (LineSeg seg : segs) {
+                double top = 0;
+                if (synth) {
+                    if (relaid && t.isEmpty() && flow < floatBottom) {
+                        flow = floatBottom;
+                    }
+                    top = flow + seg.vertPos;
+                    if (columnsOut != null) {
+                        columnsOut.add(column);
+                    }
+                } else {
+                    // Stored positions start again at 0 where the authoring program split the list
+                    // across pages (e.g. a table cell continued on the next page): run them on.
+                    // A restart below a table placed above and below text goes below that table.
+                    // In a list laid out in columns, a restart begins the next column instead.
+                    // A paragraph starting at the same stored position as the one before it is a
+                    // restart too there.
+                    boolean restart = seg.vertPos + 1 < lastVp || (columns[0] > 1 && t.isEmpty()
+                            && seg.vertPos <= lastVp);
+                    if (restart && column + 1 < columns[0]) {
+                        column++;
+                        base = 0;
+                    } else if (seg.vertPos + 1 < lastVp) {
+                        base = Math.max(lastEnd, t.isEmpty() ? floatBottom : 0.0) - seg.vertPos;
+                    }
+                    if (columnsOut != null) {
+                        columnsOut.add(column);
+                    }
+                    top = base + seg.vertPos;
+                    lastVp = seg.vertPos;
+                }
+                // A table in the line that grew past the stored line height pushes what follows.
+                double extra = inlineOverflow(ctx, para, segs, t.size());
+                base += extra;
+                lastEnd = top + seg.lineHeight + extra + Math.max(0, seg.lineSpacing);
+                t.add(top);
+            }
+            double anchor = t.isEmpty() ? flow : floatAnchorTop(ctx, para, t.get(0), prevFlow);
+            if (!segs.isEmpty()) {
+                LineSeg last = Lists.back(segs);
+                flow = t.back() + last.lineHeight + Math.max(0, last.lineSpacing)
+                        + ctx.paraShape(para.paraShapeId).spacingAfter;
+            }
+            prevFlow = flow;
+            if (!t.isEmpty()) {
+                for (Control c : para.controls) {
+                    if (c.kind() != ControlKind.TABLE) continue;
+                    TableControl table = (TableControl) c;
+                    ObjectPlacement pl = table.placement;
+                    if (pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
+                    floatBottom = Math.max(floatBottom, anchor + anchorOffset(ctx, para, table, width) + pl.vertOffset
+                            + pl.outerMargin[2] + TableRenderer.geometry(ctx, table).rowY.back() + pl.outerMargin[3]);
+                }
+            }
+            tops.add(t);
+        }
+        return tops;
+    }
+
+    /**
+     * Draws a paragraph list with its top-left corner at (x, y), including the floating
+     * objects anchored in it.
+     */
+    public static void drawList(RenderContext ctx, Device dev, ArrayList<Paragraph> paras, double x, double y,
+            double width) {
+        IntList lineColumn = new IntList();
+        ArrayList<DoubleList> tops = lineTops(ctx, paras, width, lineColumn);
+        DoubleList anchors = floatTops(ctx, paras, width, tops);
+        int[] columns = {1};
+        double[] columnGap = {0};
+        listColumns(paras, columns, columnGap);
+        double columnWidth = (width - columnGap[0] * (columns[0] - 1)) / columns[0];
+        int n = 0;
+        for (int k = 0; k < paras.size(); k++) {
+            Paragraph para = paras.get(k);
+            ArrayList<LineSeg> segs = ctx.lineSegs(para, width);
+            DoubleList t = tops.get(k);
+            double paraTop = y + anchors.get(k);
+            drawFloats(ctx, dev, para, paraTop, x, width, 2);
+            for (int i = 0; i < segs.size(); i++, n++) {
+                double cx = x;
+                if (columns[0] > 1 && n < lineColumn.size()) {
+                    cx += lineColumn.get(n) * (columnWidth + columnGap[0]);
+                }
+                drawLine(ctx, dev, para, segs, i, cx, y + t.get(i), columns[0] > 1 ? columnWidth : width);
+            }
+            drawFloats(ctx, dev, para, paraTop, x, width, 0);
+            drawFloats(ctx, dev, para, paraTop, x, width, 3);
+        }
+    }
+
+    /**
+     * Bottom of the objects of the list placed beside or above and below the text of their
+     * paragraph (they can reach below the last line).
+     */
+    public static double floatExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
+        // How far objects placed beside or above and below the text of their paragraph reach.
+        ArrayList<DoubleList> tops = lineTops(ctx, paras, width, null);
+        DoubleList anchors = floatTops(ctx, paras, width, tops);
+        double bottom = 0;
+        for (int k = 0; k < paras.size(); k++) {
+            for (Control c : paras.get(k).controls) {
+                if (!Document.isObjectKind(c.kind())) continue;
+                ObjectPlacement pl = LineLayout.placementOf(c);
+                if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2) continue;
+                int wrap = pl.textWrap();
+                if (wrap != 0 && wrap != 1) continue;
+                bottom = Math.max(bottom, anchors.get(k) + pl.vertOffset + pl.height + pl.outerMargin[3]);
+            }
+        }
+        return bottom;
+    }
+
+    public static double listHeight(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
+        ArrayList<DoubleList> tops = lineTops(ctx, paras, width, null);
+        DoubleList anchors = floatTops(ctx, paras, width, tops);
+        double bottom = 0;
+        for (int k = 0; k < paras.size(); k++) {
+            ArrayList<LineSeg> segs = ctx.lineSegs(paras.get(k), width);
+            for (int i = 0; i < segs.size(); i++) {
+                bottom = Math.max(bottom, tops.get(k).get(i) + segs.get(i).lineHeight);
+            }
+            // Tables floating in the list above and below its text make the list as tall as they reach.
+            double paraTop = anchors.get(k);
+            for (Control c : paras.get(k).controls) {
+                if (c.kind() != ControlKind.TABLE) continue;
+                TableControl table = (TableControl) c;
+                ObjectPlacement pl = table.placement;
+                if (pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
+                double h = TableRenderer.geometry(ctx, table).rowY.back();
+                // Only tables that grew past their stored size: the stored cell heights already
+                // hold the others as the authoring program placed them.
+                if (h <= pl.height + 1) continue;
+                bottom = Math.max(bottom, paraTop + pl.vertOffset + pl.outerMargin[2] + h + pl.outerMargin[3]);
+            }
+            // Objects pushed below each other reach past the stored layout.
+            ArrayList<FloatSpot> spots = floatSpots(ctx, paras.get(k), paraTop, 0, width);
+            boolean anyStacked = false;
+            for (FloatSpot s : spots) {
+                anyStacked = anyStacked || s.stacked;
+            }
+            if (anyStacked) {
+                for (FloatSpot s : spots) {
+                    ObjectPlacement pl = LineLayout.placementOf(s.control);
+                    if (pl.vertRelTo() != 2 || !pl.flowWithText()) continue;
+                    bottom = Math.max(bottom, s.y + s.height + pl.outerMargin[3]);
+                }
+            }
+        }
+        return bottom;
+    }
+
+    private ParagraphRenderer() {}
+}

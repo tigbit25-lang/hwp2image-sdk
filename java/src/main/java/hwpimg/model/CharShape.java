@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
+package hwpimg.model;
+
+public final class CharShape {
+    public int[] faceIds = {0, 0, 0, 0, 0, 0, 0};
+    public int[] ratios = {100, 100, 100, 100, 100, 100, 100}; // width %, 50..200
+    public int[] spacings = {0, 0, 0, 0, 0, 0, 0}; // letter spacing %, -50..50
+    public int[] relSizes = {100, 100, 100, 100, 100, 100, 100}; // relative size %
+    public int[] offsets = {0, 0, 0, 0, 0, 0, 0}; // vertical offset %
+    public int baseSize = 1000; // 1/100 pt
+    public long attr = 0;
+    public int textColor = 0;
+    public int underlineColor = 0;
+    public int shadeColor = -1;
+    public int shadowColor = 0;
+    public int strikeColor = 0;
+    public int borderFillId = 0;
+
+    public boolean italic() { return (attr & 0x1) != 0; }
+    public boolean bold() { return (attr & 0x2) != 0; }
+    public int underlineType() { return (int) ((attr >> 2) & 0x3); } // 0 none,1 below,3 above
+    public int underlineShape() { return (int) ((attr >> 4) & 0xF); }
+    public boolean superscript() { return (attr & (1L << 15)) != 0; }
+    public boolean subscript() { return (attr & (1L << 16)) != 0; }
+
+    // Strikeout type; Hancom also sets these bits on plain text and then stores a shape id
+    // (bits 26-29) that is not a line type, so such text has no strikeout.
+    public int strikeout() {
+        if (((attr >> 26) & 0xF) > 12) return 0;
+        return (int) ((attr >> 18) & 0x7);
+    }
+
+    /** Deep copy (C++ value semantics). */
+    public CharShape copy() {
+        CharShape c = new CharShape();
+        c.faceIds = faceIds.clone();
+        c.ratios = ratios.clone();
+        c.spacings = spacings.clone();
+        c.relSizes = relSizes.clone();
+        c.offsets = offsets.clone();
+        c.baseSize = baseSize;
+        c.attr = attr;
+        c.textColor = textColor;
+        c.underlineColor = underlineColor;
+        c.shadeColor = shadeColor;
+        c.shadowColor = shadowColor;
+        c.strikeColor = strikeColor;
+        c.borderFillId = borderFillId;
+        return c;
+    }
+}

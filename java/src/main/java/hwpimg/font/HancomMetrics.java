@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
+package hwpimg.font;
+
+/**
+ * Advance widths of the fonts Hancom Office lays documents out with. The
+ * embedded fallback fonts are narrower than these, so lines broken with them
+ * hold more text than Hancom's and page counts drift. Widths come from the
+ * generated table in HancomMetricsData.h.
+ */
+public final class HancomMetrics {
+    private static String compact(String s) {
+        StringBuilder out = new StringBuilder();
+        for (int k = 0; k < s.length(); k++) {
+            char c = s.charAt(k);
+            if (c == ' ') continue;
+            out.append(c >= 'A' && c <= 'Z' ? (char) (c - 'A' + 'a') : c);
+        }
+        return out.toString();
+    }
+
+    // Font index for an HWP face name, or -1 when the face is not known.
+    // namespace
+    public static int find(String face, boolean bold) {
+        if (face.isEmpty()) return -1;
+        String key = compact(face);
+        for (int i = 0; i < HancomMetricsData.ALIAS_COUNT; ++i) {
+            if (!compact(HancomMetricsData.ALIAS_FACES[i]).equals(key)) continue;
+            if (bold && HancomMetricsData.ALIAS_BOLD[i] >= 0) return HancomMetricsData.ALIAS_BOLD[i];
+            return HancomMetricsData.ALIAS_REGULAR[i];
+        }
+        // Other Korean faces: Hancom gives their spaces half an em.
+        boolean korean = false;
+        for (int k = 0; k < face.length(); k++) {
+            char c = face.charAt(k);
+            korean = korean || (c >= 0xAC00 && c <= 0xD7A3);
+        }
+        if (korean) {
+            for (int i = 0; i < HancomMetricsData.ALIAS_COUNT; ++i) {
+                if (HancomMetricsData.ALIAS_FACES[i].equals("#KR")) return HancomMetricsData.ALIAS_REGULAR[i];
+            }
+        }
+        return -1;
+    }
+
+    // Advance of the code point in 1/1000 em, or -1 when the table has none.
+    public static int width(int font, int codePoint) {
+        if (font < 0 || font >= HancomMetricsData.FONT_COUNT) return -1;
+        int lo = HancomMetricsData.OFFSETS[font];
+        int hi = HancomMetricsData.OFFSETS[font + 1] - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            int c = HancomMetricsData.CODE_POINTS[mid];
+            if (c == codePoint) return HancomMetricsData.WIDTHS[mid];
+            if (c < codePoint) {
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if (codePoint >= 0xAC00 && codePoint <= 0xD7A3 && HancomMetricsData.HANGUL_WIDTH[font] > 0) {
+            return HancomMetricsData.HANGUL_WIDTH[font];
+        }
+        return -1;
+    }
+
+    private HancomMetrics() {}
+}

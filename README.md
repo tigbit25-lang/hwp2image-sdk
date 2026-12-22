@@ -136,6 +136,18 @@ catch (HwpImageException e) when (e.Code == ErrorCode.Encrypted) { doc = HwpDocu
 
 배포 시 `HwpImage.Net.dll` 옆에 `x64\hwpimg.dll`, `x86\hwpimg.dll`을 두면 래퍼가 프로세스 비트에 맞는 DLL을 로드합니다.
 
+## Java 판 (JAR)
+
+같은 엔진을 순수 Java로 옮긴 판이 [`java/`](java/README.md)에 있습니다. DLL 없이 `hwp2image.jar` 하나로
+Java 8 이상에서 실행되고, 결과는 C++, C# 판과 같습니다.
+
+```
+mvn -f java/pom.xml package
+java -jar java/target/hwp2image.jar 문서.hwp --format pdf --out 결과
+```
+
+엔진을 고칠 때는 C++ 판과 Java 판을 함께 고쳐야 합니다.
+
 ## 지원 범위와 한계
 
 | 구분 | 지원 |
@@ -168,6 +180,7 @@ engine/src/hwpimg/   엔진 (Java 패키지 hwpimg.* 와 1:1)
   render/            PageRenderer, ParagraphRenderer, TableRenderer, ObjectRenderer, ShapeRenderer, Device
   api/               DocumentLoader, DocumentRenderer, TextExtractor, ImageExporter
 native/              C API (hwpimg.dll)
+java/                순수 Java 판 (Maven 프로젝트, hwp2image.jar)
 dotnet/              HwpImage.Net (C# 래퍼), HwpImage.Sample (콘솔), HwpImage.TestApp (WinForms 테스트 프로그램)
 tools/hwpdump/       디버깅용 덤프 도구 (--layout: 줄·개체·도형 정보)
 tools/hwprender/     쪽을 PNG로 그리는 도구 (hwprender 파일 접두어 [dpi] [첫쪽] [끝쪽] [--list])
