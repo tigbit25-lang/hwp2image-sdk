@@ -442,6 +442,18 @@ void HwpParser::parseBinDataStreams() {
                 break;
             }
         }
+        if (found.empty()) {
+            // 확장자가 없거나 다른 이름: 같은 번호의 스트림 (BIN0001, BIN0001.xxx).
+            std::snprintf(name, sizeof(name), "BIN%04X", b.storageId);
+            std::string stem = toLowerAscii(std::string("BinData/") + name);
+            for (const std::string& p : paths) {
+                std::string lp = toLowerAscii(p);
+                if (lp == stem || (lp.size() > stem.size() && lp.compare(0, stem.size(), stem) == 0 && lp[stem.size()] == '.')) {
+                    found = p;
+                    break;
+                }
+            }
+        }
         if (found.empty()) continue;
         std::vector<uint8_t> raw = cfb_.readStream(found);
         if (!passwordKey_.empty()) raw = crypto::HwpCrypto::decryptHwp5Stream(raw, passwordKey_);
@@ -901,7 +913,16 @@ std::shared_ptr<Control> HwpParser::parseShapeComponent(const Record& component,
             p->ole = true;
             parseShapeHeader(component, p->geometry, depth);
             ByteReader r(buf_, c->offset, c->size);
-            if (r.remaining() >= 14) {
+            if (c->size == 24) {
+                // 속성을 2바이트로 쓴 변형 (일부 편집기가 만든 파일): 속성, 크기 x/y, BinData 번호, 테두리.
+                r.readU16();
+                r.readI32();
+                r.readI32();
+                p->binDataId = r.readU16();
+                p->geometry.lineColor = static_cast<int32_t>(r.readU32());
+                p->geometry.lineWidth = r.readI32();
+                p->geometry.lineType = static_cast<int32_t>(r.readU32() & 0x3F);
+            } else if (r.remaining() >= 14) {
                 r.readU32();  // property
                 r.readI32();  // extent x
                 r.readI32();  // extent y

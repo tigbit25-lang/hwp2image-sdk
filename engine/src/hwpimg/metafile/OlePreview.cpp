@@ -61,6 +61,13 @@ std::vector<uint8_t> presentation(const std::vector<uint8_t>& s) {
     if (o >= s.size()) return std::vector<uint8_t>();
     std::vector<uint8_t> data = tail(s, o);
     if (size > 0 && size < data.size()) data.resize(size);
+    // 등록 이름 형식("PNG" 등)으로 저장된 그림 파일 미리보기 (새 버전 한글의 차트 등).
+    if (data.size() > 8) {
+        bool png = data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G';
+        bool jpg = data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF;
+        bool gif = data[0] == 'G' && data[1] == 'I' && data[2] == 'F' && data[3] == '8';
+        if (png || jpg || gif) return data;
+    }
     if (format == 3 || format == 14 || format == 8 || format == 2 || format == 0) {
         if (WmfPlayer::isWmf(data) || EmfPlayer::isEmf(data)) return data;
         if (format == 8 && data.size() > 40 && le32(data, 0) >= 12 && le32(data, 0) <= 124) return data;
