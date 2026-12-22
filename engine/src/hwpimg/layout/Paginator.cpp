@@ -240,6 +240,7 @@ void Paginator::addPage() {
         const model::ObjectPlacement* pl = render::LineLayout::placementOf(*o.control);
         if (pl == nullptr) continue;
         double top = used > 0 ? used + pl->outerMargin[2] : 0;
+        if (o.y >= 0) top = std::max(top, o.y - pg.bodyY);
         PageLayout::Block b;
         b.control = o.control;
         b.x = o.x;
@@ -703,7 +704,13 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
     else if ((para.breakType & 2) != 0 && hasContent) startColumnRegion(para);
     // An object of this paragraph placed on the paper that no text can go beside, over lines
     // already on this page: Hancom moves the paragraph and its object to the next page.
-    if ((para.breakType & 5) == 0 && columnHasContent_ && objectCoversPlacedLines(para)) nextColumn();
+    // When the stored layout keeps the paragraph's first line on this page right after the
+    // previous one, Hancom keeps the line here and moves only the object to the next page.
+    carryCoverObjects_ = nullptr;
+    if ((para.breakType & 5) == 0 && columnHasContent_ && objectCoversPlacedLines(para)) {
+        if (storedLineStays(para)) carryCoverObjects_ = &para;
+        else nextColumn();
+    }
     if (newColumnDef) {
         regionStartPage_ = pages_.size() - 1;
         regionFirstTop_ = regionTop_;
@@ -909,7 +916,13 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 vp = seg.vertPos + regionTop_;
                 ownTablesMove();
                 if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore - ownFloatRoom(para, vp - regionTop_));
-                if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + 2000 > prevBottom_) {
+                // 새 쪽에 이어진 표 조각 위에 제목 행이 반복되면 그만큼 저장 위치보다 아래로 밀린다
+                // (위의 같은 규칙과 똑같이 반복된 제목 행 높이를 더해 준다).
+                double carriedHeader = 0;
+                if (pages_.back().lines.empty() && !pages_.back().blocks.empty()) {
+                    carriedHeader = pages_.back().blocks.back().headerHeight;
+                }
+                if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + carriedHeader + 2000 > prevBottom_) {
                     shift_ += prevBottom_ - vp;
                     vp = prevBottom_;
                 }
@@ -1050,10 +1063,7 @@ bool Paginator::objectCoversPlacedLines(const model::Paragraph& para) const {
         if (pl == nullptr || pl->treatAsChar() || pl->vertAlign() != 0) continue;
         int32_t rel = pl->vertRelTo();
         if (rel != 0 && rel != 1) continue;
-        bool blocks = pl->textWrap() == 1 ||
-                      (pl->textWrap() == 0 &&
-                       pl->width + pl->outerMargin[0] + pl->outerMargin[1] > columnWidth() - FULL_WIDTH_SLACK);
-        if (!blocks) continue;
+        if (!coversText(*pl, columnWidth())) continue;
         double top = (rel == 0 ? pl->vertOffset - page.bodyY : pl->vertOffset) - pl->outerMargin[2];
         double bottom = top + pl->outerMargin[2] + pl->height + pl->outerMargin[3];
         int32_t covered = 0;
@@ -1065,6 +1075,21 @@ bool Paginator::objectCoversPlacedLines(const model::Paragraph& para) const {
         if (covered >= 2) return true;
     }
     return false;
+}
+
+bool Paginator::coversText(const model::ObjectPlacement& pl, double columnWidth) {
+    // 글이 옆으로 갈 수 없는 개체: 위아래 배치이거나, 어울림이라도 단 너비를 거의 다 차지한다.
+    return pl.textWrap() == 1 ||
+           (pl.textWrap() == 0 && pl.width + pl.outerMargin[0] + pl.outerMargin[1] > columnWidth - FULL_WIDTH_SLACK);
+}
+
+bool Paginator::storedLineStays(const model::Paragraph& para) {
+    // 저장된 첫 줄이 앞 줄 바로 뒤(이 쪽 안)에 있으면 한컴이 그 줄을 이 쪽에 둔 것이다.
+    if (flowAll_ || ctx_.synthesized(para) || columnCount_ != 1 || parallel_) return false;
+    const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, columnWidth());
+    if (segs.empty()) return false;
+    double vp = segs[0].vertPos + shift_;
+    return vp + BACKWARD_TOLERANCE >= prevBottom_ && vp + segs[0].lineHeight <= pages_.back().bodyHeight - notesHeight_;
 }
 
 bool Paginator::anchorOnlyPara(const model::Paragraph& para) {
@@ -1299,6 +1324,16 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         y += capY;
         int32_t wrap = pl->textWrap();
         y = turnedPictureTop(para, *c, *pl, paraTop, y);
+        if (&para == carryCoverObjects_ && pageIndex + 1 == pages_.size() && pl->vertAlign() == 0 &&
+            (pl->vertRelTo() == 0 || pl->vertRelTo() == 1) && coversText(*pl, columnWidth())) {
+            PendingObject o;
+            o.control = c.get();
+            o.x = x;
+            o.y = y;
+            o.zOrder = pl->zOrder;
+            pendingObjects_.push_back(o);
+            continue;
+        }
         PageLayout::Block b;
         b.control = c.get();
         b.x = x;
