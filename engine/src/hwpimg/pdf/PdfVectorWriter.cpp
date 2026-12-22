@@ -5,6 +5,7 @@
 #include "hwpimg/pdf/PdfVectorWriter.h"
 
 #include "hwpimg/HwpException.h"
+#include "hwpimg/codec/JpegDecoder.h"
 #include "hwpimg/codec/PngEncoder.h"
 #include "hwpimg/font/FontSubsetter.h"
 #include "hwpimg/font/GlyphCache.h"
@@ -231,6 +232,25 @@ int32_t PdfVectorWriter::imageObject(const raster::Bitmap& image) {
         if (((p >> 24) & 0xFF) != 0xFF) {
             alpha = true;
             break;
+        }
+    }
+    const std::shared_ptr<const std::vector<uint8_t>>& jpeg = image.jpegSource();
+    if (!alpha && jpeg) {
+        // The picture came from a JPEG file: embed those bytes (DCTDecode). This keeps the
+        // file small and skips the slow re-compression of large photos.
+        std::string space = codec::JpegDecoder::pdfColorSpace(*jpeg);
+        if (!space.empty()) {
+            int32_t id = beginObject();
+            out_.ascii("<< /Type /XObject /Subtype /Image /Width " + std::to_string(w) + " /Height " +
+                       std::to_string(ht) + " /ColorSpace " + space +
+                       " /BitsPerComponent 8 /Filter /DCTDecode /Length " + std::to_string(jpeg->size()) +
+                       " >>\nstream\n");
+            out_.bytes(*jpeg);
+            out_.ascii("\nendstream");
+            endObject();
+            images_[key] = id;
+            imageNames_[id] = "/Im" + std::to_string(id);
+            return id;
         }
     }
     int32_t maskId = 0;
