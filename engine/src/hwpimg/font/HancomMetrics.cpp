@@ -42,6 +42,11 @@ int32_t HancomMetrics::find(const std::u16string& face, bool bold) {
     return -1;
 }
 
+bool HancomMetrics::oldHancomFont(int32_t font) {
+    return font >= 0 && font < hancom_metrics::FONT_COUNT &&
+           std::u16string(hancom_metrics::FONT_NAMES[font]) == u"HFT";
+}
+
 int32_t HancomMetrics::width(int32_t font, int32_t codePoint) {
     if (font < 0 || font >= hancom_metrics::FONT_COUNT) return -1;
     int32_t lo = hancom_metrics::OFFSETS[font];

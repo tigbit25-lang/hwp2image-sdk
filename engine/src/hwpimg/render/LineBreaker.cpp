@@ -104,7 +104,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     for (size_t k = 0; k < n;) {
         int32_t units = 1;
         int32_t cp = font::TextPainter::codePointAt(para.text, k, units);
-        const CharStyle& st = ctx.style(para.charShapeAt(static_cast<int32_t>(k)), RenderContext::langOf(cp));
+        const CharStyle& st = ctx.styleFor(para.charShapeAt(static_cast<int32_t>(k)), cp);
         heights[k] = st.size;
         if (cp == model::OBJECT_CHAR) {
             if (objIdx < objects.size()) {

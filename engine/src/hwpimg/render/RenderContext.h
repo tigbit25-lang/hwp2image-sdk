@@ -34,6 +34,11 @@ public:
 
     /// Style of `charShapeId` for characters of language `lang`.
     const CharStyle& style(int32_t charShapeId, int32_t lang);
+    /// Style used for code point `codePoint` in `charShapeId`. Like style(id, langOf(cp)),
+    /// except that a space takes the Hangul slot when the Hangul face is an old HFT face:
+    /// Hancom then spaces words by that face's half-em space, not by the Latin face's space.
+    /// (한글 글꼴이 옛 HFT 글꼴이면 빈칸은 영문 글꼴이 아니라 그 글꼴의 반 칸 폭을 쓴다.)
+    const CharStyle& styleFor(int32_t charShapeId, int32_t codePoint);
 
     /// Decoded picture for a BinData id, or null when it is missing or not a supported raster image.
     std::shared_ptr<const raster::Bitmap> image(int32_t binDataId);
@@ -127,6 +132,7 @@ private:
     const model::Document& doc_;
     font::FontManager& fonts_;
     std::map<int64_t, CharStyle> styles_;
+    std::map<int32_t, bool> hftSpace_;
     std::map<const model::Control*, int32_t> objectNumbers_;
     bool objectNumbersReady_ = false;
     void countObjectNumbers(const std::vector<model::Paragraph>& paras, int32_t* next);
