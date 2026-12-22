@@ -69,6 +69,19 @@ struct Paragraph {
         int32_t color = 0;
     };
     std::vector<Highlight> highlights;
+    /// 덧말: 본문 글자 [start, end) 위(또는 아래)에 작게 붙는 글자 (루비).
+    struct Ruby {
+        int32_t start = 0;
+        int32_t end = 0;
+        std::u16string text;     // 덧말 글자
+        int32_t position = 0;    // 0 위, 1 아래
+        int32_t sizeRatio = 0;   // 본문 글자 크기에 대한 % (0 이면 기본 50%)
+        int32_t align = 3;       // 0 양쪽, 1 왼쪽, 2 오른쪽, 3 가운데
+    };
+    std::vector<Ruby> rubies;
+    /// 저장된 줄 나눔(lineSegs)이 글자와 더 이상 맞지 않음: 인쇄하지 않는 누름틀 안내문을
+    /// 뺐을 때처럼. 이때는 줄을 새로 나눈다 (한컴도 인쇄할 때 다시 흘린다).
+    bool reflow = false;
 
     /// Highlighter colour at a text index, or -1.
     int32_t highlightAt(int32_t index) const {
@@ -394,6 +407,19 @@ public:
     // (0 none, 1 circle, 2 filled circle, 3 rectangle, 4 filled rectangle, other shapes as none).
     std::u16string composeText;
     int32_t composeFrame = 0;
+    // 누름틀(click-here) 필드 시작: 사용자가 아직 내용을 넣지 않아 필드 안 글자가
+    // 안내문(Direction)뿐인 경우 true. 한컴은 이 안내문을 화면에만 보이고 인쇄하지 않는다.
+    bool guideField = false;
+    // 덧말(tdut): 본문 글자와 덧말 글자, 위치/크기/정렬 (Paragraph::Ruby 와 같은 뜻).
+    std::u16string dutMain;
+    Paragraph::Ruby dutRuby;
+    // 글맵시(textart): 줄바꿈('\n')으로 나뉜 글자, 글꼴 이름, 진하게, 줄 간격(%), 정렬(0 왼쪽, 1 가운데, 2 오른쪽).
+    // 모양(물결, 곡선 등)은 그리지 않고 글자를 개체 상자에 꽉 차게 늘려 그린다.
+    std::u16string textArt;
+    std::u16string textArtFont;
+    bool textArtBold = false;
+    int32_t textArtLineSpacing = 120;
+    int32_t textArtAlign = 1;
 };
 
 /// Equation object: script in the HWP equation language, drawn by equation::EquationRenderer.

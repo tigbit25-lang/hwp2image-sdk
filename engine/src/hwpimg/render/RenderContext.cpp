@@ -170,7 +170,7 @@ bool RenderContext::tallInlineObject(const model::Paragraph& para) {
 
 bool RenderContext::storedLinesUsable(const model::Paragraph& para, const model::DocInfo& info) {
     const std::vector<model::LineSeg>& segs = para.lineSegs;
-    if (segs.empty()) return false;
+    if (segs.empty() || para.reflow) return false;
     int32_t n = static_cast<int32_t>(para.text.size());
     int32_t breaks = 0;
     for (int32_t i = 0; i + 1 < n; i++) {
