@@ -18,6 +18,8 @@ import hwpimg.util.IntList;
 import hwpimg.util.MathUtil;
 
 /**
+ * [한글] 그리기 대상 (비트맵 또는 벡터 PDF) 의 공통 인터페이스.
+ *
  * Drawing target for the page renderer. Takes coordinates in HWPUNIT
  * (1/7200 inch) and converts them to device pixels for one resolution.
  * Keeps a stack of clip rectangles. A device made with a VectorSink sends

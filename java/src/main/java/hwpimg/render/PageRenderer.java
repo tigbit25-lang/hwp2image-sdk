@@ -25,6 +25,8 @@ import hwpimg.util.Str;
 import java.util.ArrayList;
 
 /**
+ * [한글] 쪽 하나를 그린다 (바탕쪽, 머리말, 본문, 각주).
+ *
  * Paints one laid-out page into a bitmap: objects behind the text, header
  * and footer, floating objects, body lines, objects in front of the text,
  * footnotes and the page number.

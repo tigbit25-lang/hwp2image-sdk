@@ -14,6 +14,8 @@ import hwpimg.util.MathUtil;
 import hwpimg.util.Str;
 
 /**
+ * [한글] EMF 그림을 그린다.
+ *
  * Plays an Enhanced Metafile (EMF) into a box on the page: world transform,
  * window/viewport mapping, paths, pens, brushes, fonts, Unicode text and
  * device-independent bitmaps. EMF+ records in comments are skipped; the GDI

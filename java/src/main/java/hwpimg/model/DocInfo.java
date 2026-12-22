@@ -9,6 +9,9 @@ import hwpimg.util.Lists;
 import java.util.ArrayList;
 
 /**
+ * [한글] 문서 정보: 글꼴, 글자 모양, 문단 모양, 테두리/배경, 그림 자료.
+ *                             ParaHead, Numbering, Bullet, DocInfo}
+ *
  * Document-wide formatting tables shared by HWP 5.0 and HWPX. Units:
  *   * lengths are HWPUNIT (1/7200 inch) unless noted,
  *   * font sizes are 1/100 pt,

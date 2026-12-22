@@ -11,6 +11,8 @@ import hwpimg.util.ByteList;
 import hwpimg.util.IntList;
 
 /**
+ * [한글] PCX 그림 읽기.
+ *
  * ZSoft PCX decoder: RLE encoding, 1-bit, 4-plane EGA, 8-bit palette and 24-bit.
  */
 public final class PcxDecoder {

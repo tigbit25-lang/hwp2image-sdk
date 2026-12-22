@@ -5,6 +5,8 @@
 package hwpimg.equation;
 
 /**
+ * [한글] 수식 스크립트의 낱말.
+ *
  * One token of an HWP equation script.
  */
 public final class EqToken {

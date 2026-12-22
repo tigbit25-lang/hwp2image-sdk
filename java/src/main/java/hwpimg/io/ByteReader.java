@@ -9,6 +9,8 @@ import hwpimg.HwpException;
 import hwpimg.util.ByteList;
 
 /**
+ * [한글] 바이트 배열에서 리틀엔디언 정수를 읽는다 (범위 검사).
+ *
  * Little-endian reader over a byte buffer. This is the ONLY place that turns
  * raw bytes into numbers, so the rest of the engine never touches unsigned
  * arithmetic (Java has no unsigned types). Values that may exceed the int32

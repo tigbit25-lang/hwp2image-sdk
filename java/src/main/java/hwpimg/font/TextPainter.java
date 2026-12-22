@@ -11,6 +11,8 @@ import hwpimg.raster.Rasterizer;
 import hwpimg.util.MathUtil;
 
 /**
+ * [한글] 글자 한 개를 글꼴 묶음으로 그린다.
+ *
  * Measures and draws runs of text with a FontSet: one glyph per Unicode code
  * point (surrogate pairs are combined), advances from hmtx, no kerning or
  * shaping. Pen positions keep quarter-pixel precision.

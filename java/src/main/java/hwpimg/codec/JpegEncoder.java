@@ -10,6 +10,8 @@ import hwpimg.util.DoubleList;
 import hwpimg.util.IntList;
 
 /**
+ * [한글] JPEG 저장.
+ *
  * Baseline JPEG (ITU-T T.81) with JFIF header, standard Huffman tables (Annex K)
  * and IJG-style quality scaling. Chroma is subsampled 2x2 below quality 90 and
  * kept at full resolution from 90 up, which keeps small text sharp.

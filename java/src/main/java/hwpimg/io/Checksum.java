@@ -6,6 +6,9 @@ package hwpimg.io;
 
 import hwpimg.util.ByteList;
 
+/**
+ * [한글] CRC32/Adler32.
+ */
 public final class Checksum {
     private static final CrcTable CRC_TABLE = new CrcTable();
 

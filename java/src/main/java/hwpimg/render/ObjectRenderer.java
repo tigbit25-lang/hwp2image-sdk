@@ -26,6 +26,8 @@ import hwpimg.util.DoubleList;
 import java.util.ArrayList;
 
 /**
+ * [한글] 그림, 도형, 차트, 글맵시 등 개체를 그린다.
+ *
  * Draws tables, pictures and text boxes, and works out where floating
  * objects go from their placement (relative to the paper, page, column or
  * paragraph, with alignment and offsets).

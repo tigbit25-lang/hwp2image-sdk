@@ -37,6 +37,8 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
+ * [한글] 글자/선/도형을 그대로 넣는 벡터 PDF 쓰기 (글꼴 포함).
+ *
  * PDF 1.4 writer for vector pages: shapes become PDF paths, pictures image
  * XObjects (stored once however often they are drawn), and text real glyphs of
  * subset TrueType fonts embedded as CID fonts with a ToUnicode map, so the text

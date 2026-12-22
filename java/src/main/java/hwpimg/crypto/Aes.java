@@ -9,6 +9,8 @@ import hwpimg.HwpException;
 import hwpimg.util.ByteList;
 
 /**
+ * [한글] AES 복호화 (암호 문서용).
+ *
  * AES block cipher (FIPS-197) with 128- and 256-bit keys, written from the
  * specification. Used for HWP distribution documents (AES-128 ECB), HWP 5.0
  * password documents (AES-128 CFB-1) and HWPX password packages (AES-256 CBC).

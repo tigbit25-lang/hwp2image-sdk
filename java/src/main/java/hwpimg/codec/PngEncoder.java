@@ -12,6 +12,8 @@ import hwpimg.util.IntList;
 import hwpimg.util.Lists;
 
 /**
+ * [한글] PNG 저장.
+ *
  * PNG writer (ISO/IEC 15948): 8-bit RGB, or RGBA when the bitmap has transparency.
  * Each row gets the adaptive filter with the smallest sum of absolute values.
  */

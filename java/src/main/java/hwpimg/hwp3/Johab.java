@@ -8,6 +8,8 @@ import hwpimg.io.Cp949;
 import hwpimg.util.ByteList;
 
 /**
+ * [한글] 조합형 한글 코드를 유니코드로 바꾼다.
+ *
  * HWP 3.x stores text as 16-bit "hchar" codes: KSSM johab (상용조합형) Hangul with the
  * top bit set, johab-coded symbols and hanja (converted to KS X 1001 and decoded with
  * the CP949 table), and Hancom's private 0x0080-0x7FFF area for symbols and hanja laid

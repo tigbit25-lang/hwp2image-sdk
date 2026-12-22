@@ -26,6 +26,8 @@ import hwpimg.util.IntList;
 import java.util.ArrayList;
 
 /**
+ * [한글] 한 줄 안의 글자/개체 위치를 정한다.
+ *
  * Places the characters of one stored line segment: advances from the
  * fonts, tab stops, inline objects and fields, then alignment (justify,
  * centre, right, distribute). When the text measures wider than the

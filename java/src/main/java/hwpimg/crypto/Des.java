@@ -7,6 +7,8 @@ package hwpimg.crypto;
 import hwpimg.util.ByteList;
 
 /**
+ * [한글] DES 복호화 (옛 암호 문서용).
+ *
  * DES block cipher (FIPS 46-3), written from the specification. Used for HWP 3.x password
  * documents, which encrypt the compressed body with DES in ECB mode.
  */

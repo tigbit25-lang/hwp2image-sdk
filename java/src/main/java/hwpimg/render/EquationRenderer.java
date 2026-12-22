@@ -13,6 +13,8 @@ import hwpimg.font.FontSet;
 import hwpimg.model.EquationControl;
 
 /**
+ * [한글] 수식을 그린다.
+ *
  * Draws an equation object: parses its script, lays it out and fits the
  * result into the object's box with the stored baseline.
  */

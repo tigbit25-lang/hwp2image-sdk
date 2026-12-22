@@ -13,6 +13,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
+ * [한글] 글리프 윤곽 캐시.
+ *
  * Rasterized glyph masks keyed by font, glyph, pixel size, horizontal scale,
  * quarter-pixel horizontal offset and synthetic style. Mask positions are
  * relative to the pen position (integer x, baseline y).

@@ -7,6 +7,9 @@ package hwpimg.api;
 import hwpimg.ErrorCode;
 import hwpimg.HwpException;
 
+/**
+ * [한글] 변환 옵션(형식, DPI, JPEG 품질, TIFF 압축, 배경색, 벡터 PDF 여부).
+ */
 public final class RenderOptions {
     public ImageFormat format = ImageFormat.PNG;
     public int dpi = 96;

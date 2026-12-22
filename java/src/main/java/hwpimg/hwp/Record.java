@@ -11,6 +11,8 @@ import hwpimg.util.Lists;
 import java.util.ArrayList;
 
 /**
+ * [한글] HWP 5.0 레코드 (태그, 레벨, 크기) 트리.
+ *
  * One record of a DocInfo/BodyText stream. `children` holds the records whose
  * level is exactly one deeper and that follow this record.
  */

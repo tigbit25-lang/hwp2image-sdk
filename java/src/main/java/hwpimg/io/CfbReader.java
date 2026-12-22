@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
+ * [한글] 복합 문서(CFB/OLE) 읽기: HWP 5.0 과 OLE 개체의 저장 형식.
+ *
  * Read-only reader for the Compound File Binary format (MS-CFB, "OLE2"),
  * the container used by HWP 5.0. Supports v3 (512-byte) and v4 (4096-byte)
  * sectors, the mini stream, and DIFAT chains.

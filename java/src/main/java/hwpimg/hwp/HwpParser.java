@@ -54,6 +54,8 @@ import hwpimg.util.Str;
 import java.util.ArrayList;
 
 /**
+ * [한글] HWP 5.0 (CFB) 문서를 읽어 문서 모델로 만든다.
+ *
  * Reads an HWP 5.0 file (CFB container) into the shared document model.
  */
 public final class HwpParser {

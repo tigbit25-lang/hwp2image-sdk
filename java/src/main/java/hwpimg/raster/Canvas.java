@@ -5,6 +5,8 @@
 package hwpimg.raster;
 
 /**
+ * [한글] 비트맵에 선/도형/그림을 그린다.
+ *
  * Drawing surface over a Bitmap: fills paths, rectangles, lines and coverage
  * masks with a solid ARGB colour using source-over compositing.
  */

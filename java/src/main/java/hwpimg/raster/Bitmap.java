@@ -10,6 +10,8 @@ import hwpimg.util.ByteList;
 import hwpimg.util.IntList;
 
 /**
+ * [한글] ARGB 비트맵.
+ *
  * 32-bit ARGB image (0xAARRGGBB per pixel, not premultiplied), rows top to bottom.
  * Stored as int so it maps directly to a Java int[].
  */

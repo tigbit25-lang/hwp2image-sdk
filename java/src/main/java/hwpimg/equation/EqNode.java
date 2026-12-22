@@ -7,6 +7,8 @@ package hwpimg.equation;
 import java.util.ArrayList;
 
 /**
+ * [한글] 수식 구문 트리의 마디.
+ *
  * Parsed equation tree.
  */
 public final class EqNode {

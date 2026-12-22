@@ -10,6 +10,8 @@ import hwpimg.raster.Bitmap;
 import hwpimg.util.ByteList;
 
 /**
+ * [한글] 그림 형식을 내용으로 판별해 알맞은 디코더로 읽는다.
+ *
  * Picks the decoder from the file signature: PNG, JPEG, GIF, TIFF, PCX or BMP/DIB.
  */
 public final class ImageDecoder {

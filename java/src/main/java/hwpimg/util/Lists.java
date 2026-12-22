@@ -44,6 +44,22 @@ public final class Lists {
         return r;
     }
 
+    /** 오름차순 목록에 {@code x}와 같은 값이 있는지. */
+    public static boolean binarySearch(DoubleList v, double x) {
+        int first = 0;
+        int count = v.size();
+        while (count > 0) {
+            int half = count / 2;
+            if (v.get(first + half) < x) {
+                first += half + 1;
+                count -= half + 1;
+            } else {
+                count = half;
+            }
+        }
+        return first < v.size() && !(x < v.get(first));
+    }
+
     /** {@code d}에서 {@code what}(한 글자가 한 바이트)이 처음 나오는 위치. 없으면 -1. */
     public static int indexOf(ByteList d, String what, int from) {
         for (int i = from; i + what.length() <= d.size(); i++) {

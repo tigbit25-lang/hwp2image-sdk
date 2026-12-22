@@ -5,6 +5,8 @@
 package hwpimg.model;
 
 /**
+ * [한글] 도형 변환 행렬 계산.
+ *
  * Small helpers for the 2x3 affine matrices of shape objects, stored as
  * {a, b, tx, c, d, ty}: x' = a*x + b*y + tx, y' = c*x + d*y + ty.
  */

@@ -8,6 +8,10 @@ import hwpimg.util.MathUtil;
 
 import java.util.ArrayList;
 
+/**
+ * [한글] 문서 모델: 구역, 문단, 표, 그림, 도형 등.
+ *                             SectionDefControl, ParagraphListControl, PictureControl, ShapeGeometry, PageDef, Section, Document}
+ */
 public final class Document {
     /** Character placed in Paragraph.text where an object control (table, picture, ...) sits. */
     public static final char OBJECT_CHAR = (char) 0xFFFC;

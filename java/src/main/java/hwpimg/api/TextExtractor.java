@@ -15,6 +15,8 @@ import hwpimg.model.TableControl;
 import java.util.ArrayList;
 
 /**
+ * [한글] 문서 전체의 글자를 문단 순서대로 뽑는다 (표, 글상자, 머리말 포함).
+ *
  * Plain-text dump of a document model. Used to verify the parsers (phase 1)
  * and handy for SDK users who also need the text.
  */

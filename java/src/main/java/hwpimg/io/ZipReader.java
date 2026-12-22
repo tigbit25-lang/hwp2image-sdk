@@ -13,6 +13,8 @@ import hwpimg.util.Pair;
 import java.util.ArrayList;
 
 /**
+ * [한글] ZIP 읽기 (HWPX).
+ *
  * Minimal read-only ZIP reader (stored and DEFLATE entries) for HWPX packages.
  */
 public final class ZipReader {

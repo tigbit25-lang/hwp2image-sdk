@@ -37,6 +37,8 @@ import java.util.IdentityHashMap;
 import java.util.Set;
 
 /**
+ * [한글] 문서를 쪽으로 나눈다. 한컴이 저장한 줄 정보를 따르고, 쪽을 넘는 표는 행/줄 경계에서 나눠 다음 쪽으로 잇는다. 쪽 수를 한컴과 맞추는 핵심 부분.
+ *
  * Splits a document into pages. Body text follows the line segments the
  * authoring program stored: a segment whose vertical position goes back up
  * starts a new column or page. Paragraphs without stored segments are
@@ -435,6 +437,16 @@ public final class Paginator {
             // Footnotes carried over from the previous page keep their place at the bottom.
             double space = pg.bodyHeight - used - gap - header - notesHeight;
             double end = TableRenderer.cut(ctx, p.table, p.sliceTop, space, pg.bodyHeight);
+            // 한컴은 이어지는 쪽에서 행 경계로 자를 때 표 아래 바깥 여백까지 남긴다 (마지막 조각이 아닐 때).
+            // 행 안을 자르는 경우는 그대로 둔다.
+            double margin = Math.max(0, p.table.placement.outerMargin[3]);
+            if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
+                double reduced = TableRenderer.cut(ctx, p.table, p.sliceTop, space - margin, pg.bodyHeight);
+                boolean rowEdge = Lists.binarySearch(g.rowY, reduced) && Lists.binarySearch(g.rowY, end);
+                if (rowEdge && reduced > p.sliceTop + 1) {
+                    end = reduced;
+                }
+            }
             if (used > 0 && end <= p.sliceTop + 1) break;
             pending.remove(0);
             tableNotes(p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop

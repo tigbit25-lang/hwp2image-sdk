@@ -11,6 +11,8 @@ import hwpimg.util.FloatList;
 import hwpimg.util.IntList;
 
 /**
+ * [한글] 경로를 안티에일리어싱으로 칠한다.
+ *
  * Anti-aliased scanline rasterizer. Curves are flattened into line segments;
  * each segment adds its exact signed area to an accumulation buffer, and a
  * running sum along every row yields the coverage of each pixel (the

@@ -9,6 +9,8 @@ import hwpimg.util.Lists;
 import java.util.ArrayList;
 
 /**
+ * [한글] 한글 수식 스크립트를 구문 트리로 읽는다.
+ *
  * Builds an EqNode tree from the tokens of an HWP equation script
  * (Hancom equation editor syntax: over, sqrt, root of, ^, _, left/right,
  * matrix, cases, pile, eqalign, sum/int with from/to, decorations, rm/it/bold).

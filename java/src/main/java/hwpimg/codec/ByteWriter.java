@@ -6,6 +6,9 @@ package hwpimg.codec;
 
 import hwpimg.util.ByteList;
 
+/**
+ * [한글] 바이트 배열에 정수/문자열을 쓰는 도우미.
+ */
 public final class ByteWriter {
     private ByteList buf = new ByteList();
 

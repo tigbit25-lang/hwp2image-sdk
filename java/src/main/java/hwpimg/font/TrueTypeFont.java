@@ -15,6 +15,8 @@ import hwpimg.util.IntList;
 import java.util.ArrayList;
 
 /**
+ * [한글] TrueType/OpenType 글꼴 읽기.
+ *
  * Reader for TrueType outline fonts (.ttf) and collections (.ttc), written
  * from the OpenType specification. Reads the tables needed for rendering:
  * head, maxp, hhea, hmtx, OS/2, name, cmap (formats 4 and 12), loca and glyf

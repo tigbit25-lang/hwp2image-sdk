@@ -7,6 +7,8 @@ package hwpimg.equation;
 import hwpimg.util.Str;
 
 /**
+ * [한글] 수식 기호 이름과 유니코드 글자 대응표.
+ *
  * Names of the HWP equation language: symbols (Greek letters, operators,
  * arrows), big operators and function names.
  */

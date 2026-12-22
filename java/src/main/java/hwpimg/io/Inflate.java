@@ -10,6 +10,8 @@ import hwpimg.util.ByteList;
 import hwpimg.util.IntList;
 
 /**
+ * [한글] Deflate 압축 풀기 (손상된 자료도 가능한 만큼).
+ *
  * DEFLATE (RFC 1951) decoder written from the specification, so the engine
  * needs no zlib. HWP 5.0 streams and HWPX (ZIP) entries use raw DEFLATE;
  * PNG images embedded in documents use the zlib wrapper (RFC 1950).

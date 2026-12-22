@@ -16,6 +16,8 @@ import hwpimg.util.Lists;
 import java.util.ArrayList;
 
 /**
+ * [한글] JPEG 그림 읽기 (기본/점진, CMYK 포함).
+ *
  * JPEG decoder written from ITU-T T.81: baseline and extended sequential
  * (8-bit) and progressive Huffman coding, any sampling factors, restart
  * intervals, greyscale, YCbCr, and Adobe CMYK/YCCK. Arithmetic coding and

@@ -14,6 +14,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
+ * [한글] 벡터 PDF 에 넣을 글꼴에서 쓴 글자만 남긴다.
+ *
  * Builds a stand-alone TrueType font holding only the outlines of the glyphs a
  * document uses, for embedding in PDF output. Glyph numbers are kept (unused
  * glyphs become empty), so a PDF can address glyphs by their original index.

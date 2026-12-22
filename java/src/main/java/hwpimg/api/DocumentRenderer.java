@@ -19,6 +19,8 @@ import hwpimg.util.ByteList;
 import java.util.ArrayList;
 
 /**
+ * [한글] 문서 한 개의 쪽 나누기 결과를 들고 쪽마다 그림(래스터) 또는 벡터 PDF로 그린다.
+ *
  * Lays a loaded document out into pages once and renders pages on demand.
  * Not thread-safe: callers serialise access to one instance.
  */

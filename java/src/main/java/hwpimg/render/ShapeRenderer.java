@@ -12,6 +12,8 @@ import hwpimg.util.DoubleList;
 import hwpimg.util.IntList;
 
 /**
+ * [한글] 선, 사각형, 타원, 다각형, 곡선을 그린다.
+ *
  * Draws drawing objects (line, rectangle, ellipse, arc, polygon, curve):
  * builds the outline in the shape's own coordinates, maps it onto the page
  * and paints the fill and the outline.

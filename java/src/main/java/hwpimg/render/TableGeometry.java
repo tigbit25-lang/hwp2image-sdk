@@ -7,6 +7,8 @@ package hwpimg.render;
 import hwpimg.util.DoubleList;
 
 /**
+ * [한글] 표의 열/행 경계 위치.
+ *
  * Column and row boundaries of a table, in HWPUNIT from its top-left corner.
  */
 public final class TableGeometry {
