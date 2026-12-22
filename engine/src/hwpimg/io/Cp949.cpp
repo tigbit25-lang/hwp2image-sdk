@@ -5,6 +5,8 @@
 // Java mapping: hwpimg.io.Cp949
 #include "hwpimg/io/Cp949.h"
 
+#include <vector>
+
 namespace hwpimg {
 namespace io {
 
@@ -32,6 +34,37 @@ std::u16string Cp949::decode(const uint8_t* data, size_t length) {
             }
         }
         out.push_back(u'\uFFFD');
+    }
+    return out;
+}
+
+std::string Cp949::encode(const std::u16string& text) {
+    // 역표: UTF-16 -> 두 바이트 코드. 정적 지역 변수 초기화는 스레드 안전하다.
+    struct Reverse {
+        std::vector<uint16_t> code;
+        Reverse() : code(0x10000, 0) {
+            for (int32_t i = TABLE_SIZE - 1; i >= 0; i--) {
+                uint16_t u = TABLE[i];
+                if (u == 0) continue;
+                int32_t lead = 0x81 + i / 190, trail = 0x41 + i % 190;
+                code[u] = static_cast<uint16_t>((lead << 8) | trail);
+            }
+        }
+    };
+    static const Reverse reverse;
+    std::string out;
+    for (char16_t c : text) {
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(c));
+            continue;
+        }
+        uint16_t code = reverse.code[c];
+        if (code == 0) {
+            out.push_back('?');
+            continue;
+        }
+        out.push_back(static_cast<char>(code >> 8));
+        out.push_back(static_cast<char>(code & 0xFF));
     }
     return out;
 }

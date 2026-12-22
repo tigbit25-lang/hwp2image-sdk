@@ -261,6 +261,12 @@ std::vector<uint8_t> CfbReader::read(const std::string& path, bool salvage, bool
         complete = false;
         damaged_ = true;
     }
+    if (size64 > 0x7FFFFFFF) {
+        if (!salvage) throw HwpException(ErrorCode::CorruptFile, "CFB stream too large: " + path);
+        size64 = 0x7FFFFFFF;
+        complete = false;
+        damaged_ = true;
+    }
     int32_t size = static_cast<int32_t>(size64);
     std::vector<uint8_t> out;
     out.reserve(static_cast<size_t>(size));
@@ -273,6 +279,7 @@ std::vector<uint8_t> CfbReader::read(const std::string& path, bool salvage, bool
             }
             int32_t take = size - static_cast<int32_t>(out.size());
             if (take > miniSectorSize_) take = miniSectorSize_;
+            if (take <= 0) break;  // 손상된 크기: 음수 범위로 복사하지 않는다
             int32_t from = static_cast<int32_t>(off);
             out.insert(out.end(), miniStream_.begin() + from, miniStream_.begin() + from + take);
             if (static_cast<int32_t>(out.size()) >= size) break;
@@ -283,6 +290,7 @@ std::vector<uint8_t> CfbReader::read(const std::string& path, bool salvage, bool
             int32_t off = sectorOffset(s);
             int32_t take = size - static_cast<int32_t>(out.size());
             if (take > sectorSize_) take = sectorSize_;
+            if (take <= 0) break;
             out.insert(out.end(), data_.begin() + off, data_.begin() + off + take);
             if (static_cast<int32_t>(out.size()) >= size) break;
         }

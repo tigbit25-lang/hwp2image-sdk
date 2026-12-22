@@ -54,6 +54,8 @@ public:
 
     /// OLE 개체 바이트(앞 4바이트 길이가 붙어 있어도 됨)에서 차트를 읽는다. 차트가 아니면 false.
     static bool parse(const std::vector<uint8_t>& oleData, Data& out);
+    /// HWPX 의 OOXML 차트 부분(c:chartSpace)에서 차트를 읽는다. 그릴 값이 없으면 false.
+    static bool parseOoxml(const std::vector<uint8_t>& xml, Data& out);
     /// `width` x `height` (HWPUNIT) 상자에 맞춘 차트 WMF. 그릴 값이 없으면 빈 벡터.
     static std::vector<uint8_t> toWmf(const Data& data, double width, double height);
     /// parse + toWmf. 차트가 아니면 빈 벡터.

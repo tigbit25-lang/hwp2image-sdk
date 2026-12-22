@@ -7,6 +7,8 @@
 
 #include "hwpimg/HwpException.h"
 #include "hwpimg/io/CfbReader.h"
+#include "hwpimg/io/Cp949.h"
+#include "hwpimg/xml/XmlElement.h"
 
 #include <algorithm>
 #include <cmath>
@@ -413,7 +415,178 @@ void range(const VtChart::Data& d, size_t from, size_t to, double& mn, double& m
     if (mx < 0) mx = 0;
 }
 
+// ---- OOXML 차트 ----
+
+std::u16string utf8To16(const std::string& s) {
+    std::u16string out;
+    for (size_t i = 0; i < s.size();) {
+        uint8_t b = static_cast<uint8_t>(s[i]);
+        uint32_t cp = 0;
+        size_t n = 1;
+        if (b < 0x80) cp = b;
+        else if ((b >> 5) == 6) { cp = b & 0x1F; n = 2; }
+        else if ((b >> 4) == 14) { cp = b & 0x0F; n = 3; }
+        else if ((b >> 3) == 30) { cp = b & 0x07; n = 4; }
+        else { i++; continue; }
+        if (i + n > s.size()) break;
+        for (size_t k = 1; k < n; k++) cp = (cp << 6) | (static_cast<uint8_t>(s[i + k]) & 0x3F);
+        i += n;
+        if (cp >= 0x10000) out.push_back(u'?');
+        else out.push_back(static_cast<char16_t>(cp));
+    }
+    return out;
+}
+
+// OOXML 글자 이스케이프 _xHHHH_ 풀기 (_x005F_ 는 밑줄 자체).
+std::u16string unescapeOoxml(const std::u16string& s) {
+    std::u16string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] == u'_' && i + 6 < s.size() && s[i + 1] == u'x' && s[i + 6] == u'_') {
+            uint32_t v = 0;
+            bool hex = true;
+            for (size_t k = 2; k < 6; k++) {
+                char16_t c = s[i + k];
+                int32_t d = (c >= u'0' && c <= u'9') ? c - u'0' : (c >= u'a' && c <= u'f') ? c - u'a' + 10
+                          : (c >= u'A' && c <= u'F') ? c - u'A' + 10 : -1;
+                if (d < 0) hex = false;
+                v = v * 16 + static_cast<uint32_t>(d < 0 ? 0 : d);
+            }
+            if (hex) {
+                out.push_back(static_cast<char16_t>(v));
+                i += 6;
+                continue;
+            }
+        }
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+std::string cp949(const std::string& utf8) {
+    return io::Cp949::encode(unescapeOoxml(utf8To16(utf8)));
+}
+
+// 값 목록: strLit/strCache/numLit/numCache 의 c:pt (idx 순).
+std::vector<std::string> points(const xml::XmlElement* el) {
+    std::vector<std::string> out;
+    if (el == nullptr) return out;
+    const xml::XmlElement* holder = nullptr;
+    for (const char* n : {"strLit", "numLit", "strRef", "numRef", "multiLvlStrRef"}) {
+        if ((holder = el->child(n)) != nullptr) break;
+    }
+    if (holder == nullptr) return out;
+    for (const char* n : {"strCache", "numCache", "multiLvlStrCache"}) {
+        if (const xml::XmlElement* c = holder->child(n)) {
+            holder = c;
+            break;
+        }
+    }
+    int32_t count = 0;
+    if (const xml::XmlElement* pc = holder->child("ptCount")) count = pc->attrInt("val", 0);
+    std::vector<const xml::XmlElement*> pts = holder->childrenNamed("pt");
+    if (pts.empty()) {
+        // 여러 단계 항목: 첫 단계(lvl)의 점들.
+        if (const xml::XmlElement* lvl = holder->child("lvl")) pts = lvl->childrenNamed("pt");
+    }
+    count = std::max(count, static_cast<int32_t>(pts.size()));
+    count = std::min(count, VtChart::MAX_CELLS);
+    out.assign(static_cast<size_t>(count), std::string());
+    for (size_t i = 0; i < pts.size(); i++) {
+        int32_t idx = pts[i]->attrInt("idx", static_cast<int32_t>(i));
+        const xml::XmlElement* v = pts[i]->child("v");
+        if (idx >= 0 && idx < count && v != nullptr) out[static_cast<size_t>(idx)] = v->allText();
+    }
+    return out;
+}
+
+double toNumber(const std::string& s) {
+    if (s.empty()) return NO_VALUE;
+    char* end = nullptr;
+    double v = std::strtod(s.c_str(), &end);
+    if (end == s.c_str() || !std::isfinite(v)) return NO_VALUE;
+    return v;
+}
+
+std::string seriesName(const xml::XmlElement& ser) {
+    const xml::XmlElement* tx = ser.child("tx");
+    if (tx == nullptr) return std::string();
+    if (const xml::XmlElement* v = tx->child("v")) return v->allText();
+    std::vector<std::string> p = points(tx);
+    if (!p.empty()) return p[0];
+    return tx->allText();
+}
+
+int32_t ooxmlType(const xml::XmlElement& chart) {
+    std::string n = chart.localName();
+    if (n == "barChart" || n == "bar3DChart") {
+        const xml::XmlElement* dir = chart.child("barDir");
+        bool horizontal = dir != nullptr && dir->attr("val") == "bar";
+        return horizontal ? VtChart::HBAR : VtChart::BAR;
+    }
+    if (n == "pieChart" || n == "pie3DChart" || n == "doughnutChart" || n == "ofPieChart") return VtChart::PIE;
+    if (n == "areaChart" || n == "area3DChart") return VtChart::AREA;
+    if (n.size() > 5 && n.compare(n.size() - 5, 5, "Chart") == 0) return VtChart::LINE;
+    return -1;
+}
+
 } // namespace
+
+bool VtChart::parseOoxml(const std::vector<uint8_t>& xmlBytes, Data& out) {
+    std::shared_ptr<xml::XmlElement> root;
+    try {
+        bool damaged = false;
+        root = xml::XmlParser::parseSalvage(xmlBytes, damaged);
+    } catch (const HwpException&) {
+        return false;
+    }
+    if (!root) return false;
+    const xml::XmlElement* plot = root->find("plotArea");
+    if (plot == nullptr) return false;
+    out = Data();
+    // 차트 종류별 묶음: 막대가 먼저 오면 혼합(막대 + 꺾은선)으로 그린다.
+    std::vector<const xml::XmlElement*> groups;
+    for (const auto& c : plot->children) {
+        if (!c->isText() && ooxmlType(*c) >= 0) groups.push_back(c.get());
+    }
+    if (groups.empty()) return false;
+    out.type = ooxmlType(*groups[0]);
+    if (groups.size() > 1 && out.type == BAR) out.type = COMBINATION;
+    bool anyValue = false;
+    for (const xml::XmlElement* g : groups) {
+        bool scatter = g->localName() == "scatterChart" || g->localName() == "bubbleChart";
+        for (const xml::XmlElement* ser : g->childrenNamed("ser")) {
+            if (static_cast<int32_t>(out.series.size()) >= MAX_SERIES) break;
+            std::vector<std::string> cats = points(ser->child(scatter ? "xVal" : "cat"));
+            std::vector<std::string> vals = points(ser->child(scatter ? "yVal" : "val"));
+            if (out.categories.empty()) {
+                for (const std::string& c : cats) {
+                    double x = scatter ? toNumber(c) : NO_VALUE;
+                    out.categories.push_back(std::isnan(x) ? cp949(c) : number(x, x == std::floor(x) ? 0 : 2));
+                }
+            }
+            std::vector<double> v;
+            for (const std::string& x : vals) {
+                v.push_back(toNumber(x));
+                anyValue = anyValue || !std::isnan(v.back());
+            }
+            out.series.push_back(cp949(seriesName(*ser)));
+            out.values.push_back(std::move(v));
+        }
+    }
+    size_t n = 0;
+    for (const std::vector<double>& v : out.values) n = std::max(n, v.size());
+    while (out.categories.size() < n) out.categories.push_back(std::to_string(out.categories.size() + 1));
+    for (std::vector<double>& v : out.values) v.resize(out.categories.size(), NO_VALUE);
+    // 제목: c:title 의 글자 (자동 제목이 지워진 경우는 없음).
+    const xml::XmlElement* chart = root->find("chart");
+    const xml::XmlElement* title = chart != nullptr ? chart->child("title") : nullptr;
+    if (title != nullptr) {
+        std::string t;
+        if (const xml::XmlElement* tx = title->child("tx")) t = tx->allText();
+        out.title = cp949(t);
+    }
+    return anyValue && !out.categories.empty();
+}
 
 bool VtChart::parse(const std::vector<uint8_t>& oleData, Data& out) {
     std::vector<uint8_t> c = contents(oleData);
