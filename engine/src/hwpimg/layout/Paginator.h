@@ -34,7 +34,15 @@ private:
         double x = 0;
         double sliceTop = 0;  // table coordinate where this page's part starts
         int32_t zOrder = 0;
+        // Offset from its column's left edge, for a table that fits in one column of a page
+        // of several: its rows continue in the next column. -1: at x on the next page.
+        double columnOffset = -1;
     };
+    /// Places the waiting parts of split tables at the top of the current column, going on
+    /// into the next columns of the page while rows remain. Returns how far down the current
+    /// column the finished tables reach (0 when none finished there).
+    /// With columnOnly, only tables that continue column by column are placed.
+    double placePending(bool columnOnly = false);
 
     void startSection(int32_t index, const model::Section& section);
     void newPage();
