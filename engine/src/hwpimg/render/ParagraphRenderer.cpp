@@ -212,6 +212,37 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                 break;
         }
     }
+    // 덧말: 이 줄에 있는 본문 글자 범위 위(아래)에 작은 글자로 가운데 맞춰 그린다.
+    for (const model::Paragraph::Ruby& ruby : para.rubies) {
+        double minX = 1e18, maxX = -1e18, mainSize = 0;
+        for (const LineLayout::Item& it : items) {
+            if (it.kind != LineLayout::CHAR || it.index < ruby.start || it.index >= ruby.end) continue;
+            minX = std::min(minX, left + it.x);
+            maxX = std::max(maxX, left + it.x + it.width);
+            mainSize = std::max(mainSize, it.style->size);
+        }
+        if (mainSize <= 0) continue;
+        int32_t shapeId = para.charShapeAt(ruby.start);
+        double ratio = (ruby.sizeRatio > 0 ? ruby.sizeRatio : 50) / 100.0;
+        double total = 0;
+        for (size_t k = 0; k < ruby.text.size();) {
+            int32_t units = 1;
+            int32_t cp = font::TextPainter::codePointAt(ruby.text, k, units);
+            const CharStyle& st = ctx.style(shapeId, RenderContext::langOf(cp));
+            total += LineLayout::advance(st, cp, st.size * ratio);
+            k += static_cast<size_t>(units);
+        }
+        double pen = ruby.align == 1 ? minX : ruby.align == 2 ? maxX - total : (minX + maxX - total) / 2;
+        double size = mainSize * ratio;
+        double base = ruby.position == 1 ? baseline + mainSize * 0.12 + size * 0.88 : baseline - mainSize * 0.88 - size * 0.12;
+        for (size_t k = 0; k < ruby.text.size();) {
+            int32_t units = 1;
+            int32_t cp = font::TextPainter::codePointAt(ruby.text, k, units);
+            const CharStyle& st = ctx.style(shapeId, RenderContext::langOf(cp));
+            pen += dev.drawChar(*st.fonts, cp, pen, base, st.size * ratio, st.scaleX, st.color);
+            k += static_cast<size_t>(units);
+        }
+    }
 }
 
 double ParagraphRenderer::anchorOffset(RenderContext& ctx, const model::Paragraph& para, const model::Control& control,

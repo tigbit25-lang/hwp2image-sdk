@@ -4,6 +4,8 @@
 
 #include "hwpimg/render/ObjectRenderer.h"
 
+#include "hwpimg/font/HancomMetrics.h"
+#include "hwpimg/font/TextPainter.h"
 #include "hwpimg/metafile/EmfPlayer.h"
 #include "hwpimg/metafile/WmfPlayer.h"
 
@@ -101,6 +103,60 @@ void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control&
     ctx.depth--;
 }
 
+namespace {
+/// 글맵시: 줄마다 상자 높이를 나눠 갖고, 글자를 상자 너비에 맞게 가로로 늘린다.
+/// 색은 채우기 색 (없으면 선 색, 그것도 없으면 검정).
+void drawTextArt(RenderContext& ctx, Device& dev, const model::GenericControl& g, const double* box) {
+    std::vector<std::u16string> lines(1);
+    for (char16_t ch : g.textArt) {
+        if (ch == u'\n') lines.emplace_back();
+        else lines.back().push_back(ch);
+    }
+    if (box[2] <= 0 || box[3] <= 0) return;
+    double spacing = std::max(100, std::min(400, g.textArtLineSpacing)) / 100.0;
+    double n = static_cast<double>(lines.size());
+    // n 줄 + (n-1) 줄 간격 여백이 상자 높이를 채운다.
+    double size = box[3] / (n + (n - 1) * (spacing - 1));
+    CharStyle st;
+    st.fonts = ctx.fonts().resolve(g.textArtFont, g.textArtBold, false);
+    st.metrics = font::HancomMetrics::find(g.textArtFont, g.textArtBold);
+    st.size = size;
+    const model::BorderFill& f = g.geometry.fill;
+    int32_t color = (f.fillType & 1) != 0 && f.backgroundColor != -1 ? f.backgroundColor
+                    : g.geometry.lineType != 0 ? g.geometry.lineColor : 0;
+    st.color = RenderContext::colorRef(color);
+    if ((st.color >> 24) == 0) st.color = raster::Bitmap::argb(255, 0, 0, 0);
+    double widest = 0;
+    std::vector<double> widths;
+    for (const std::u16string& line : lines) {
+        double w = 0;
+        for (size_t k = 0; k < line.size();) {
+            int32_t units = 1;
+            int32_t cp = font::TextPainter::codePointAt(line, k, units);
+            w += LineLayout::advance(st, cp, size);
+            k += static_cast<size_t>(units);
+        }
+        widths.push_back(w);
+        widest = std::max(widest, w);
+    }
+    if (widest <= 0) return;
+    double scale = box[2] / widest;  // 가장 긴 줄이 상자 너비를 채운다
+    for (size_t i = 0; i < lines.size(); i++) {
+        double w = widths[i] * scale;
+        double x = box[0] + (g.textArtAlign == 0 ? 0 : g.textArtAlign == 2 ? box[2] - w : (box[2] - w) / 2);
+        double base = box[1] + static_cast<double>(i) * size * spacing + size * 0.86;
+        for (size_t k = 0; k < lines[i].size();) {
+            int32_t units = 1;
+            int32_t cp = font::TextPainter::codePointAt(lines[i], k, units);
+            double adv = LineLayout::advance(st, cp, size) * scale;
+            dev.drawChar(*st.fonts, cp, x, base, size, scale, st.color, adv);
+            x += adv;
+            k += static_cast<size_t>(units);
+        }
+    }
+}
+} // namespace
+
 void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::GenericControl& g, const double* m,
                                double groupX, double groupY) {
     ShapeRenderer::draw(ctx, dev, g.geometry, m);
@@ -110,6 +166,7 @@ void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::Gen
         box[2] = g.placement.width;
         box[3] = g.placement.height;
     }
+    if (!g.textArt.empty()) drawTextArt(ctx, dev, g, box);
     for (size_t li = 0; li < g.lists.size(); li++) {
         if (static_cast<int32_t>(li) == g.caption.list) continue;  // drawn outside the box
         const std::vector<model::Paragraph>& list = g.lists[li];
