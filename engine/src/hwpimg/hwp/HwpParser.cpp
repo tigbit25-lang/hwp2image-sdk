@@ -1093,6 +1093,18 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
         for (int32_t k = 0; k < 4; k++) table.padding[k] = r.readI16();
         for (int32_t k = 0; k < table.rows && r.remaining() >= 2; k++) r.readI16();
         if (r.remaining() >= 2) table.borderFillId = r.readU16();
+        // Cell zones (5.0.1 and later): count, then start row/column, end row/column, border
+        // fill (row first, as the same tables saved as HWPX show).
+        int32_t zones = r.remaining() >= 2 ? r.readU16() : 0;
+        for (int32_t k = 0; k < zones && r.remaining() >= 10; k++) {
+            model::TableControl::Zone z;
+            z.row0 = r.readU16();
+            z.col0 = r.readU16();
+            z.row1 = r.readU16();
+            z.col1 = r.readU16();
+            z.borderFillId = r.readU16();
+            table.zones.push_back(z);
+        }
     }
     i++;
     while (i < ch.size()) {

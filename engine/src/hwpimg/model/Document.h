@@ -244,6 +244,13 @@ public:
     int32_t pageBreak = 1;
     bool repeatHeader = false;  // title rows (leading rows of header cells) repeat on each page
     std::vector<TableCell> cells;
+    /// Cell zones (셀 영역): a border fill given to a block of cells, whose background is drawn
+    /// over the cells' own.
+    struct Zone {
+        int32_t row0 = 0, col0 = 0, row1 = 0, col1 = 0;  // inclusive
+        int32_t borderFillId = 0;
+    };
+    std::vector<Zone> zones;
 };
 
 /// Drawing data of a shape object: its outline, line and fill, and where its own

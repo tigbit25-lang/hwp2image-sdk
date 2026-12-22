@@ -10,7 +10,9 @@ namespace hwpimg {
 namespace font {
 
 bool TextPainter::isInvisible(int32_t cp) {
-    return cp < 0x20 || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F);
+    // Controls, zero-width marks, object placeholders and interlinear annotation marks.
+    return cp < 0x20 || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F) ||
+           (cp >= 0xFFF9 && cp <= 0xFFFB);
 }
 
 raster::Path TextPainter::markPath(int32_t mark, double x, double y, double w, double h) {
@@ -90,6 +92,8 @@ double TextPainter::drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, con
     double adv = face.font().advanceWidth(glyph) * sizePx / face.font().unitsPerEm() * scaleX;
     if (face.syntheticBold()) adv += GlyphCache::syntheticBoldAdvance(sizePx);
     if (codePoint == 0x20 || codePoint == 0xA0 || codePoint == 0x3000) return adv;
+    // No font has the character: leave its place empty rather than draw a font's "missing" box.
+    if (glyph == 0) return adv;
 
     double fx = std::floor(x);
     int32_t sub = static_cast<int32_t>(std::floor((x - fx) * GlyphCache::SUBPIXEL_STEPS));
