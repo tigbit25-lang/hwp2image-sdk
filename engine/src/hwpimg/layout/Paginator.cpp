@@ -683,8 +683,13 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         const std::vector<model::LineSeg>& endSegs = ctx_.lineSegs(para, columnWidth());
         emptyEnd = endSegs.size() == 1 && nextLineY_ + endSegs[0].lineHeight > pages_.back().bodyHeight - notesHeight_;
     }
-    if ((para.breakType & 5) != 0 && hasContent && !emptyEnd) newPage();
-    else if ((para.breakType & 8) != 0 && parallel_ && column_ + 1 < columnCount_) parallelColumnBreak();
+    if ((para.breakType & 5) != 0 && hasContent && !emptyEnd) {
+        newPage();
+        // The rest of a table split before the break fills the new page; the text after the
+        // break starts on the page after it, as Hancom prints it.
+        int32_t guard = 0;
+        while (!pages_.back().blocks.empty() && pages_.back().lines.empty() && guard++ < MAX_PAGES) newPage();
+    } else if ((para.breakType & 8) != 0 && parallel_ && column_ + 1 < columnCount_) parallelColumnBreak();
     else if ((para.breakType & 8) != 0 && columnHasContent_) nextColumn();
     else if ((para.breakType & 2) != 0 && hasContent) startColumnRegion(para);
     // An object of this paragraph placed on the paper that no text can go beside, over lines
