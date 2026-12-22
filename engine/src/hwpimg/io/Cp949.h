@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.io.Cp949
 //
+// [한글] CP949(완성형) 와 유니코드 변환.
+//
 // Decodes code page 949 (Korean Windows ANSI, a superset of EUC-KR) to UTF-16.
 #pragma once
 

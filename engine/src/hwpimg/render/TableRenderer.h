@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.render.TableRenderer
 //
+// [한글] 표 배치 계산, 쪽 경계에서 자를 위치 계산, 표 그리기.
+//
 // Draws a table: column and row boundaries are solved from the cell sizes,
 // then cell backgrounds, cell paragraphs (with vertical alignment) and
 // borders. A range of rows can be drawn on its own for tables split across

@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.raster.AlphaMask
 //
+// [한글] 오려내기용 투명도 가면.
+//
 // 8-bit coverage image placed at (x, y) in device pixels. Produced by the
 // rasterizer and composited onto a Bitmap by Canvas.
 #pragma once

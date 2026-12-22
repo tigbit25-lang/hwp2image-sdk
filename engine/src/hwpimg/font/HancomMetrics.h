@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.font.HancomMetrics
 //
+// [한글] 한컴오피스가 쓰는 글자 너비 표 (줄 나눔을 한컴과 맞추기 위해).
+//
 // Advance widths of the fonts Hancom Office lays documents out with. The
 // embedded fallback fonts are narrower than these, so lines broken with them
 // hold more text than Hancom's and page counts drift. Widths come from the

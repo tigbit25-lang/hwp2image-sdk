@@ -4,6 +4,8 @@
 
 // Java mapping: hwpimg.raster.Path
 //
+// [한글] 그리기 경로 (직선, 곡선).
+//
 // Vector path made of move/line/quadratic/cubic/close commands in double
 // coordinates. Glyph outlines and (later) drawing objects are built as paths
 // and filled by Rasterizer.

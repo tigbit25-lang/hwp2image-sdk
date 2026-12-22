@@ -3,6 +3,8 @@
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
 // Java mapping: hwpimg.api.RenderOptions, hwpimg.api.ImageFormat
+//
+// [한글] 변환 옵션(형식, DPI, JPEG 품질, TIFF 압축, 배경색, 벡터 PDF 여부).
 #pragma once
 
 #include <cstdint>

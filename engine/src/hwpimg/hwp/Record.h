@@ -3,6 +3,8 @@
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
 // Java mapping: hwpimg.hwp.Record, hwpimg.hwp.HwpTag
+//
+// [한글] HWP 5.0 레코드 (태그, 레벨, 크기) 트리.
 #pragma once
 
 #include <cstdint>
