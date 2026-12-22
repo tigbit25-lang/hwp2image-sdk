@@ -24,6 +24,8 @@ public:
     static int32_t find(const std::u16string& face, bool bold);
     // Advance of the code point in 1/1000 em, or -1 when the table has none.
     static int32_t width(int32_t font, int32_t codePoint);
+    // True for the shared entry of Hancom's old HFT faces (한양신명조, 신명 계열 등).
+    static bool oldHancomFont(int32_t font);
 };
 
 } // namespace font

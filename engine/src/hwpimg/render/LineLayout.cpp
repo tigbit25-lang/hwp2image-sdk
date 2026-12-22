@@ -116,7 +116,7 @@ double LineLayout::composeWidth(RenderContext& ctx, int32_t charShapeId, const s
     for (size_t k = 0; k < text.size();) {
         int32_t units = 1;
         int32_t cp = font::TextPainter::codePointAt(text, k, units);
-        const CharStyle& st = ctx.style(charShapeId, RenderContext::langOf(cp));
+        const CharStyle& st = ctx.styleFor(charShapeId, cp);
         w = std::max(w, charWidth(st, cp));
         k += static_cast<size_t>(units);
     }
@@ -205,7 +205,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
             fieldIdx++;
         } else {
             it.kind = CHAR;
-            it.style = &ctx.style(shapeId, RenderContext::langOf(cp));
+            it.style = &ctx.styleFor(shapeId, cp);
             it.width = charWidth(*it.style, cp);
         }
         items.push_back(std::move(it));
