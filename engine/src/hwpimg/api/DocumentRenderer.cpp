@@ -2,6 +2,7 @@
 
 #include "hwpimg/HwpException.h"
 #include "hwpimg/layout/Paginator.h"
+#include "hwpimg/pdf/PdfVectorWriter.h"
 #include "hwpimg/render/PageRenderer.h"
 
 namespace hwpimg {
@@ -44,6 +45,22 @@ raster::Bitmap DocumentRenderer::renderPage(int32_t pageIndex, const RenderOptio
     const layout::PageLayout& p = page(pageIndex);
     ctx_->totalPages = static_cast<int32_t>(pages_.size());
     return render::PageRenderer::render(*ctx_, p, options.dpi, options.background);
+}
+
+std::vector<uint8_t> DocumentRenderer::renderVectorPdf(int32_t first, int32_t last, const RenderOptions& options) {
+    options.validate();
+    page(first);
+    page(last);
+    if (last < first) throw HwpException(ErrorCode::InvalidArgument, "Page range is empty");
+    ctx_->totalPages = static_cast<int32_t>(pages_.size());
+    pdf::PdfVectorWriter writer;
+    for (int32_t i = first; i <= last; i++) {
+        const layout::PageLayout& p = page(i);
+        writer.beginPage(p.pageDef.paperWidth(), p.pageDef.paperHeight());
+        render::PageRenderer::renderVector(*ctx_, p, writer, options.dpi, options.background);
+        writer.endPage();
+    }
+    return writer.finish();
 }
 
 } // namespace api

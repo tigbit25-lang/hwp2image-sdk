@@ -40,7 +40,10 @@
 #include "hwpimg/raster/Canvas.h"
 #include "hwpimg/raster/Rasterizer.h"
 #include "hwpimg/xml/XmlElement.h"
+#include "hwpimg/font/FontSubsetter.h"
+#include "hwpimg/pdf/PdfVectorWriter.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1063,6 +1066,70 @@ void testHwp3() {
     check(!hwp3::Hwp3Parser::isHwp3(head), "non-hwp3 rejected");
 }
 
+namespace {
+bool contains(const std::vector<uint8_t>& data, const std::string& what) {
+    return std::search(data.begin(), data.end(), what.begin(), what.end()) != data.end();
+}
+} // namespace
+
+void testVectorPdf() {
+    font::FontManager fonts;
+    std::shared_ptr<font::FontSet> set = fonts.resolve(u"\uBC14\uD0D5", false, false);  // 바탕
+    int32_t glyph = 0;
+    int32_t face = set->find(0xAC00, glyph);  // 가
+    const font::FontFace& ff = set->faces()[static_cast<size_t>(face)];
+    check(glyph != 0, "font has a glyph for the vector test");
+
+    // Subset keeps the glyph's outline at the same index and is much smaller than the font.
+    std::vector<uint8_t> sub = font::FontSubsetter::subset(ff.font(), {glyph});
+    auto data = std::make_shared<const std::vector<uint8_t>>(sub);
+    std::shared_ptr<font::TrueTypeFont> back = font::TrueTypeFont::load(data, 0);
+    raster::Path a, b;
+    ff.font().appendOutline(glyph, a);
+    back->appendOutline(glyph, b);
+    check(back->numGlyphs() == ff.font().numGlyphs() && a.coords() == b.coords(), "subset font keeps the glyph");
+    check(sub.size() * 10 < ff.font().data().size(), "subset font is small");
+
+    pdf::PdfVectorWriter w;
+    w.beginPage(59528, 84188);
+    raster::Path rect;
+    rect.addRect(7200, 7200, 14400, 7200);
+    w.fillPath(rect, raster::Rasterizer::NONZERO, raster::Bitmap::argb(128, 255, 0, 0));
+    w.strokeLine(0, 0, 7200, 7200, 50, raster::Bitmap::argb(255, 0, 0, 0), {100, 100});
+    w.pushClip(0, 0, 30000, 30000, nullptr);
+    raster::Bitmap img(2, 2, raster::Bitmap::argb(255, 0, 128, 255));
+    img.set(0, 0, 0);
+    w.drawImage(img, 0, 0, 2, 2, 100, 100, 7200, 7200);
+    w.drawImage(img, 0, 0, 2, 2, 9000, 100, 7200, 7200);
+    w.popClip();
+    w.drawGlyph(ff, glyph, 0xAC00, 7200, 14400, 1000, 1.0, 0, raster::Bitmap::argb(255, 0, 0, 0));
+    w.endPage();
+    std::vector<uint8_t> out = w.finish();
+    std::string head(out.begin(), out.begin() + 8);
+    check(head == "%PDF-1.4", "vector PDF header");
+    check(contains(out, "/FontFile2") && contains(out, "/ToUnicode") && contains(out, "/Identity-H"),
+          "vector PDF embeds the font with a ToUnicode map");
+    check(contains(out, "/SMask") && contains(out, "/GS128"), "vector PDF keeps transparency");
+    size_t images = 0;
+    std::string tag = "/Subtype /Image /Width 2";
+    for (auto it = out.begin(); (it = std::search(it, out.end(), tag.begin(), tag.end())) != out.end(); ++it) images++;
+    check(images == 2, "a picture drawn twice is stored once (plus its mask)");
+}
+
+void testVectorPdfSample(const std::string& dir) {
+    try {
+        std::shared_ptr<const model::Document> doc(api::DocumentLoader::loadFile(dir + "/sample.hwp", "").release());
+        api::DocumentRenderer r(doc, std::make_shared<font::FontManager>());
+        api::RenderOptions o;
+        o.format = api::ImageFormat::Pdf;
+        o.vectorPdf = true;
+        std::vector<uint8_t> pdf = r.renderVectorPdf(0, r.pageCount() - 1, o);
+        check(contains(pdf, "/Count 3") && contains(pdf, "/FontFile2"), "sample as vector PDF");
+    } catch (const HwpException& e) {
+        check(false, e.what());
+    }
+}
+
 int main(int argc, char** argv) {
     testInflate();
     testXml();
@@ -1091,8 +1158,10 @@ int main(int argc, char** argv) {
     testCrypto();
     testLineMetrics();
     testHwp3();
+    testVectorPdf();
     if (argc > 1) {
         std::string dir = argv[1];
+        testVectorPdfSample(dir);
         testSample(dir, "sample.hwp", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");   // "가나다라"
         testSample(dir, "sample.hwpx", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");  // "가나다라"
         testRenderSample(dir, "sample.hwp", 3);

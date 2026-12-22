@@ -26,6 +26,10 @@ public:
 
     /// Draws one code point with its pen at (x, baselineY). Returns its advance.
     /// Draws a check mark (mark 1) or a cross (mark 2) inside the pixel box (x, y, w, h).
+    /// Control and zero-width characters that draw nothing and take no room.
+    static bool isInvisible(int32_t codePoint);
+    /// Check mark (1) or cross (2) inside the box at (x, y, w, h) as a filled outline.
+    static raster::Path markPath(int32_t mark, double x, double y, double w, double h);
     static void drawMark(raster::Canvas& canvas, int32_t mark, double x, double y, double w, double h, int32_t argb);
 
     static double drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, const FontSet& fonts,

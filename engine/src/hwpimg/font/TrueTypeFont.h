@@ -51,6 +51,18 @@ public:
     /// Appends the glyph outline in font units (y axis up) to `out`.
     void appendOutline(int32_t glyph, raster::Path& out) const;
 
+    // --- Raw access for embedding the font in PDF output ---
+    /// The whole font file (all faces of a collection).
+    const std::vector<uint8_t>& data() const { return *data_; }
+    /// Offset of a table of this face in data(), -1 when absent.
+    int64_t table(const char* tag, int64_t& length) const { return findTable(base_, tag, length); }
+    /// Byte range of a glyph's outline in data(); false for an empty glyph.
+    bool glyphBytes(int32_t glyph, int64_t& start, int64_t& end) const { return glyphRange(glyph, start, end); }
+    /// Glyphs a composite glyph is built from (none for a simple glyph).
+    void components(int32_t glyph, std::vector<int32_t>& out) const;
+    /// OS/2 fsType embedding permissions (0 = installable).
+    int32_t embeddingFlags() const { return fsType_; }
+
     /// Reads family (IDs 1, 16) and full (ID 4) names from a 'name' table at
     /// data[offset, offset + length). Shared with FontInfoReader.
     static void parseNames(const std::vector<uint8_t>& data, int64_t offset, int64_t length,
@@ -66,6 +78,8 @@ private:
                      int32_t depth, raster::Path& out) const;
 
     std::shared_ptr<const std::vector<uint8_t>> data_;
+    int64_t base_ = 0;
+    int32_t fsType_ = 0;
     std::vector<std::u16string> familyNames_;
     std::vector<std::u16string> fullNames_;
     bool bold_ = false;

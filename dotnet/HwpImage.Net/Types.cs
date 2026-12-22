@@ -76,6 +76,12 @@ namespace HwpImage
         /// <summary>Background colour as 0xAARRGGBB. Default opaque white.</summary>
         public int BackgroundArgb { get; set; }
 
+        /// <summary>
+        /// PDF only: when true, text, lines and shapes are written as vectors (fonts embedded,
+        /// text can be searched and copied) instead of one picture per page. Default false.
+        /// </summary>
+        public bool VectorPdf { get; set; }
+
         internal NativeMethods.HwpRenderOptions ToNative()
         {
             if (Dpi < 1 || Dpi > 1200) throw new ArgumentOutOfRangeException("Dpi", "Dpi must be between 1 and 1200.");
@@ -87,6 +93,7 @@ namespace HwpImage
             o.JpegQuality = JpegQuality;
             o.TiffCompression = (int)TiffCompression;
             o.Background = unchecked((uint)BackgroundArgb);
+            o.PdfVector = VectorPdf ? 1 : 0;
             return o;
         }
     }

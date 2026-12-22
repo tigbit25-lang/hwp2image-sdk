@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
 namespace hwpimg {
 namespace render {
@@ -18,6 +19,9 @@ const double BORDER_WIDTHS_MM[16] = {0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5,
 Device::Device(raster::Bitmap& target, font::GlyphCache& glyphs, double dpi)
     : canvas_(target), glyphs_(glyphs), scale_(dpi / HWPUNIT_PER_INCH) {}
 
+Device::Device(VectorSink& sink, font::GlyphCache& glyphs, double dpi)
+    : canvas_(unused_), sink_(&sink), glyphs_(glyphs), scale_(dpi / HWPUNIT_PER_INCH) {}
+
 double Device::borderWidth(int32_t index) {
     if (index < 0) index = 0;
     if (index > 15) index = 15;
@@ -26,6 +30,13 @@ double Device::borderWidth(int32_t index) {
 
 void Device::fillRect(double x, double y, double w, double h, int32_t argb) {
     if (((argb >> 24) & 0xFF) == 0) return;
+    if (sink_ != nullptr) {
+        if (!(w > 0) || !(h > 0)) return;
+        raster::Path p;
+        p.addRect(x, y, w, h);
+        sink_->fillPath(p, raster::Rasterizer::NONZERO, argb);
+        return;
+    }
     canvas_.fillRect(x * scale_, y * scale_, w * scale_, h * scale_, argb);
 }
 
@@ -36,6 +47,10 @@ void Device::fillGradient(double x, double y, double w, double h, const std::vec
         fillRect(x, y, w, h, colors[0]);
         return;
     }
+    if (sink_ != nullptr) {
+        vectorGradient(nullptr, x, y, w, h, colors, type, angle, centerX, centerY, 255);
+        return;
+    }
     gradient(x, y, w, h, colors, type, angle, centerX, centerY, nullptr, 255);
 }
 
@@ -43,6 +58,10 @@ void Device::fillGradientPath(const raster::Path& path, double x, double y, doub
                               const std::vector<int32_t>& colors, int32_t type, int32_t angle, int32_t centerX,
                               int32_t centerY, int32_t opacity) {
     if (colors.empty() || !(w > 0) || !(h > 0) || opacity <= 0) return;
+    if (sink_ != nullptr) {
+        vectorGradient(&path, x, y, w, h, colors, type, angle, centerX, centerY, opacity);
+        return;
+    }
     if (canvas_.clipX1() <= canvas_.clipX0() || canvas_.clipY1() <= canvas_.clipY0()) return;
     raster::AlphaMask mask =
         raster::Rasterizer::fill(path.transformed(scale_, 0, 0, scale_, 0, 0), raster::Rasterizer::NONZERO,
@@ -116,6 +135,10 @@ void Device::fillPath(const raster::Path& path, int32_t argb) {
 
 void Device::fillPath(const raster::Path& path, int32_t argb, int32_t fillRule) {
     if (((argb >> 24) & 0xFF) == 0) return;
+    if (sink_ != nullptr) {
+        sink_->fillPath(path, fillRule, argb);
+        return;
+    }
     canvas_.fillPath(path.transformed(scale_, 0, 0, scale_, 0, 0), fillRule, argb);
 }
 
@@ -165,6 +188,10 @@ void Device::patternLine(double x1, double y1, double x2, double y2, double w, i
 
 void Device::drawLine(double x1, double y1, double x2, double y2, double width, int32_t argb, int32_t type) {
     if (type == LINE_NONE || ((argb >> 24) & 0xFF) == 0) return;
+    if (sink_ != nullptr) {
+        vectorLine(x1, y1, x2, y2, width, argb, type);
+        return;
+    }
     double ax = x1 * scale_, ay = y1 * scale_, bx = x2 * scale_, by = y2 * scale_;
     double w = width * scale_;
     switch (type) {
@@ -213,18 +240,48 @@ void Device::drawLine(double x1, double y1, double x2, double y2, double width, 
 
 void Device::drawImage(const raster::Bitmap& image, double sx, double sy, double sw, double sh,
                        double x, double y, double w, double h) {
+    if (sink_ != nullptr) {
+        if (w > 0 && h > 0 && sw > 0 && sh > 0) sink_->drawImage(image, sx, sy, sw, sh, x, y, w, h);
+        return;
+    }
     canvas_.drawBitmap(image, sx, sy, sw, sh, x * scale_, y * scale_, w * scale_, h * scale_);
 }
 
 double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
                         double scaleX, int32_t argb) {
     double sizePx = size * scale_;
+    if (sink_ != nullptr) {
+        if (font::TextPainter::isInvisible(codePoint)) return 0;
+        int32_t glyph = 0;
+        int32_t faceIndex = fonts.find(codePoint, glyph);
+        const font::FontFace& face = fonts.faces()[static_cast<size_t>(faceIndex)];
+        double adv = face.font().advanceWidth(glyph) * size / face.font().unitsPerEm() * scaleX;
+        double bold = face.syntheticBold() ? font::GlyphCache::syntheticBoldAdvance(sizePx) / scale_ : 0.0;
+        adv += bold;
+        if (glyph == 0 && (codePoint == 0x20 || codePoint == 0xA0 || codePoint == 0x3000)) return adv;
+        sink_->drawGlyph(face, glyph, codePoint, x, baseline, size, scaleX, bold, argb);
+        int32_t mark = fonts.markOver(codePoint);
+        if (mark != 0) {
+            raster::Path outline = font::GlyphCache::glyphPath(face, glyph, size, scaleX, x);
+            std::vector<double> b;
+            if (outline.bounds(b)) {
+                double top = baseline + b[1];
+                sink_->fillPath(font::TextPainter::markPath(mark, b[0], top, b[2] - b[0], b[3] - b[1]),
+                                raster::Rasterizer::NONZERO, argb);
+            }
+        }
+        return adv;
+    }
     double adv = font::TextPainter::drawCodePoint(canvas_, glyphs_, fonts, codePoint, x * scale_,
                                                   baseline * scale_, sizePx, scaleX, argb);
     return adv / scale_;
 }
 
 void Device::pushClip(double x, double y, double w, double h) {
+    if (sink_ != nullptr) {
+        sink_->pushClip(x, y, w, h, nullptr);
+        return;
+    }
     clips_.push_back(canvas_.clipX0());
     clips_.push_back(canvas_.clipY0());
     clips_.push_back(canvas_.clipX1());
@@ -238,10 +295,80 @@ void Device::pushClip(double x, double y, double w, double h) {
 }
 
 void Device::popClip() {
+    if (sink_ != nullptr) {
+        sink_->popClip();
+        return;
+    }
     if (clips_.size() < 4) return;
     size_t n = clips_.size();
     canvas_.setClip(clips_[n - 4], clips_[n - 3], clips_[n - 2], clips_[n - 1]);
     clips_.resize(n - 4);
+}
+
+void Device::vectorLine(double x1, double y1, double x2, double y2, double width, int32_t argb, int32_t type) {
+    // Hairlines stay visible: at least one pixel at the device's nominal resolution.
+    double w = std::max(width, 1.0 / scale_ * 0.5);
+    std::vector<double> dash;
+    // Dash lengths in line widths, at least a pixel at the nominal resolution as on bitmaps.
+    double unit = std::max(w, 1.0 / scale_);
+    auto pattern = [&dash, unit](std::initializer_list<double> units) {
+        for (double u : units) dash.push_back(u * unit);
+    };
+    switch (type) {
+        case LINE_DASH: pattern({4, 2}); break;
+        case LINE_LONG_DASH: pattern({8, 3}); break;
+        case LINE_DOT:
+        case LINE_CIRCLE: pattern({1, 1}); break;
+        case LINE_DASH_DOT: pattern({5, 2, 1, 2}); break;
+        case LINE_DASH_DOT_DOT: pattern({5, 2, 1, 2, 1, 2}); break;
+        case LINE_DOUBLE:
+        case LINE_THIN_THICK:
+        case LINE_THICK_THIN:
+        case LINE_THIN_THICK_THIN: {
+            double len = std::sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+            if (!(len > 0)) return;
+            double nx = -(y2 - y1) / len;
+            double ny = (x2 - x1) / len;
+            double hair = 1.0 / scale_;
+            double total = std::max(3 * hair, w);
+            double thin = std::max(hair, total / 4);
+            double thick = type == LINE_DOUBLE ? thin : std::max(hair, total / 2);
+            double first = type == LINE_THICK_THIN ? thick : thin;
+            double second = type == LINE_THIN_THICK ? thick : thin;
+            double o1 = -total / 2 + first / 2;
+            double o2 = total / 2 - second / 2;
+            sink_->strokeLine(x1 + nx * o1, y1 + ny * o1, x2 + nx * o1, y2 + ny * o1, first, argb, dash);
+            sink_->strokeLine(x1 + nx * o2, y1 + ny * o2, x2 + nx * o2, y2 + ny * o2, second, argb, dash);
+            if (type == LINE_THIN_THICK_THIN) sink_->strokeLine(x1, y1, x2, y2, thin, argb, dash);
+            return;
+        }
+        default: break;
+    }
+    sink_->strokeLine(x1, y1, x2, y2, w, argb, dash);
+}
+
+void Device::vectorGradient(const raster::Path* path, double x, double y, double w, double h,
+                            const std::vector<int32_t>& colors, int32_t type, int32_t angle, int32_t centerX,
+                            int32_t centerY, int32_t opacity) {
+    // PDF shadings do not match Hancom's colour ramps: draw the gradient as a picture at the
+    // device's nominal resolution (at most 2000 pixels a side).
+    std::vector<double> box = {x, y, x + w, y + h};
+    if (path != nullptr && !path->bounds(box)) return;
+    double bw = box[2] - box[0];
+    double bh = box[3] - box[1];
+    if (!(bw > 0) || !(bh > 0)) return;
+    double s = std::min(scale_, 2000.0 / std::max(bw, bh));
+    int32_t pw = std::max(1, static_cast<int32_t>(std::ceil(bw * s)));
+    int32_t ph = std::max(1, static_cast<int32_t>(std::ceil(bh * s)));
+    raster::Bitmap bmp(pw, ph, 0);
+    Device tmp(bmp, glyphs_, s * HWPUNIT_PER_INCH);
+    if (path != nullptr) {
+        raster::Path local = path->transformed(1, 0, 0, 1, -box[0], -box[1]);
+        tmp.fillGradientPath(local, x - box[0], y - box[1], w, h, colors, type, angle, centerX, centerY, opacity);
+    } else {
+        tmp.fillGradient(0, 0, w, h, colors, type, angle, centerX, centerY);
+    }
+    sink_->drawImage(bmp, 0, 0, pw, ph, box[0], box[1], pw / s, ph / s);
 }
 
 } // namespace render

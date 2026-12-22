@@ -168,6 +168,20 @@ raster::Bitmap PageRenderer::render(RenderContext& ctx, const layout::PageLayout
     }
     raster::Bitmap bmp(w, h, background);
     Device dev(bmp, ctx.fonts().glyphCache(), dpi);
+    paint(ctx, dev, page);
+    return bmp;
+}
+
+void PageRenderer::renderVector(RenderContext& ctx, const layout::PageLayout& page, VectorSink& sink, int32_t dpi,
+                                int32_t background) {
+    Device dev(sink, ctx.fonts().glyphCache(), dpi);
+    if (((background >> 24) & 0xFF) != 0 && (background & 0xFFFFFF) != 0xFFFFFF) {
+        dev.fillRect(0, 0, page.pageDef.paperWidth(), page.pageDef.paperHeight(), background);
+    }
+    paint(ctx, dev, page);
+}
+
+void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayout& page) {
     const model::PageDef& pd = page.pageDef;
     ctx.pageNumber = page.pageNumber;
     ctx.paperWidth = pd.paperWidth();
@@ -235,7 +249,6 @@ raster::Bitmap PageRenderer::render(RenderContext& ctx, const layout::PageLayout
         }
     }
     drawPageNumber(ctx, dev, page);
-    return bmp;
 }
 
 } // namespace render
