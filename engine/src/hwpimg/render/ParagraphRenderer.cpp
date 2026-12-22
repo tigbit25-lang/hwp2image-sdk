@@ -4,6 +4,8 @@
 
 #include "hwpimg/render/ParagraphRenderer.h"
 
+#include "hwpimg/render/BorderPainter.h"
+
 #include "hwpimg/font/TextPainter.h"
 #include "hwpimg/render/LineBreaker.h"
 #include "hwpimg/render/LineLayout.h"
@@ -519,6 +521,48 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
     return tops;
 }
 
+namespace {
+/// 표 칸·글상자 안 문단의 배경(문단 모양의 테두리/배경). 같은 테두리/배경을 쓰는 이어진
+/// 문단들을 첫 줄 위부터 마지막 줄 아래까지 한 상자로 칠한다. 한컴은 칸 안 문단의 배경색만
+/// 칠하고 테두리 선은 그리지 않으며, 흰색 배경은 칸 배경을 덮지 않으므로 칠하지 않는다.
+void drawListBackgrounds(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
+                         const std::vector<std::vector<double>>& tops, double x, double y, double width) {
+    auto visibleFill = [&](int32_t id) -> const model::BorderFill* {
+        const model::BorderFill* bf = ctx.borderFill(id);
+        if (bf == nullptr) return nullptr;
+        bool solid = (bf->fillType & 1) != 0 && bf->backgroundColor != -1 &&
+                     (bf->backgroundColor & 0xFFFFFF) != 0xFFFFFF && bf->alpha < 255;
+        bool other = (bf->fillType & 6) != 0;
+        return solid || other ? bf : nullptr;
+    };
+    size_t k = 0;
+    while (k < paras.size()) {
+        const model::ParaShape& ps = ctx.paraShape(paras[k].paraShapeId);
+        const model::BorderFill* bf = visibleFill(ps.borderFillId);
+        if (bf == nullptr || tops[k].empty()) {
+            k++;
+            continue;
+        }
+        double top = tops[k].front();
+        double bottom = top;
+        size_t j = k;
+        for (; j < paras.size(); j++) {
+            if (ctx.paraShape(paras[j].paraShapeId).borderFillId != ps.borderFillId || tops[j].empty()) break;
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(paras[j], width);
+            for (size_t i = 0; i < segs.size() && i < tops[j].size(); i++) {
+                bottom = std::max(bottom, tops[j][i] + segs[i].lineHeight);
+            }
+        }
+        double bx = x + ps.leftMargin - ps.borderSpacing[0];
+        double bw = width - ps.leftMargin - ps.rightMargin + ps.borderSpacing[0] + ps.borderSpacing[1];
+        double by = y + top - ps.borderSpacing[2];
+        double bh = bottom - top + ps.borderSpacing[2] + ps.borderSpacing[3];
+        if (bw > 0 && bh > 0) BorderPainter::fill(ctx, dev, *bf, bx, by, bw, bh);
+        k = std::max(j, k + 1);
+    }
+}
+} // namespace
+
 void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                                  double x, double y, double width) {
     std::vector<int32_t> lineColumn;
@@ -528,6 +572,7 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
     double columnGap = 0;
     listColumns(paras, columns, columnGap);
     double columnWidth = (width - columnGap * (columns - 1)) / columns;
+    if (columns == 1) drawListBackgrounds(ctx, dev, paras, tops, x, y, width);
     size_t n = 0;
     for (size_t k = 0; k < paras.size(); k++) {
         const model::Paragraph& para = paras[k];
