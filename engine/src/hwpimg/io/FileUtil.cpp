@@ -7,6 +7,8 @@
 #include "hwpimg/HwpException.h"
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 
@@ -27,7 +29,8 @@ const std::string& toPath(const std::string& utf8) {
 #endif
 } // namespace
 
-std::vector<uint8_t> FileUtil::readAll(const std::string& path) {
+namespace {
+std::vector<uint8_t> readOnce(const std::string& path) {
     std::ifstream in(toPath(path), std::ios::binary);
     if (!in) {
         throw HwpException(ErrorCode::IoError, "Cannot open file: " + path);
@@ -43,6 +46,21 @@ std::vector<uint8_t> FileUtil::readAll(const std::string& path) {
         throw HwpException(ErrorCode::IoError, "Cannot read file: " + path);
     }
     return data;
+}
+} // namespace
+
+std::vector<uint8_t> FileUtil::readAll(const std::string& path) {
+    // 다른 프로그램이 잠깐 파일을 잠그고 있으면(공유 위반) 열기/읽기가 실패할 수 있어
+    // 짧게 기다리며 두 번 더 시도한다. 파일이 없으면 기다려도 소용없으므로 바로 실패한다.
+    for (int attempt = 0;; ++attempt) {
+        try {
+            return readOnce(path);
+        } catch (const HwpException&) {
+            std::error_code ec;
+            if (attempt >= 2 || !std::filesystem::exists(toPath(path), ec)) throw;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200 * (attempt + 1)));
+        }
+    }
 }
 
 void FileUtil::writeAll(const std::string& path, const std::vector<uint8_t>& data) {

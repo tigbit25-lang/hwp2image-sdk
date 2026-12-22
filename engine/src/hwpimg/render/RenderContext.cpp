@@ -139,6 +139,29 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang) {
     return styles_.emplace(key, s).first->second;
 }
 
+const CharStyle& RenderContext::styleFor(int32_t charShapeId, int32_t codePoint) {
+    int32_t lang = langOf(codePoint);
+    if (codePoint == 0x20) {
+        auto it = hftSpace_.find(charShapeId);
+        if (it == hftSpace_.end()) {
+            bool hft = false;
+            const model::DocInfo& info = doc_.docInfo;
+            if (charShapeId >= 0 && charShapeId < static_cast<int32_t>(info.charShapes.size())) {
+                const model::CharShape& cs = info.charShapes[static_cast<size_t>(charShapeId)];
+                int32_t hid = cs.faceIds[model::LANG_HANGUL];
+                const std::vector<model::FaceName>& hf = info.faceNames[model::LANG_HANGUL];
+                if (hid >= 0 && hid < static_cast<int32_t>(hf.size())) {
+                    hft = font::HancomMetrics::oldHancomFont(
+                        font::HancomMetrics::find(hf[static_cast<size_t>(hid)].name, cs.bold()));
+                }
+            }
+            it = hftSpace_.emplace(charShapeId, hft).first;
+        }
+        if (it->second) lang = model::LANG_HANGUL;
+    }
+    return style(charShapeId, lang);
+}
+
 const model::ParaShape& RenderContext::paraShape(int32_t id) const {
     const std::vector<model::ParaShape>& v = doc_.docInfo.paraShapes;
     if (id >= 0 && id < static_cast<int32_t>(v.size())) return v[static_cast<size_t>(id)];
