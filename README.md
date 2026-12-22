@@ -12,7 +12,7 @@ HWP 5.0 / HWPX 문서를 PNG, JPEG, TIFF, PDF로 변환하는 Windows용 SDK입�
 | --- | --- | --- |
 | 0. 기반 | CMake 빌드, C API DLL, C# 래퍼, 테스트, CI | 완료 |
 | 1. 파일 읽기 | CFB, Inflate, HWP 5.0 파서, ZIP, XML, HWPX 파서, 텍스트 추출 | 완료 |
-| 2. 인코더 | Deflate 압축기, PNG, JPEG(baseline), TIFF(무압축/LZW/PackBits, 다중 페이지), PDF(쪽 이미지) | 완료 |
+| 2. 인코더 | Deflate 압축기, PNG, JPEG(baseline), TIFF(무압축/LZW/PackBits, 다중 페이지), PDF(쪽 이미지 또는 벡터: 글꼴 부분 내장, 글자 검색·복사 가능) | 완료 |
 | 3. 글꼴·래스터 | TrueType/TTC 파서, 안티앨리어싱 래스터라이저, 글리프 캐시, 내장 글꼴과 글꼴 대체 | 완료 |
 | 4. 조판·렌더링 | 문단, 줄·쪽 나누기, 다단, 표(쪽 넘김 분할), 그림, 글상자, 도형, 머리말·꼬리말, 각주, 쪽 번호 | 완료 |
 | 5. API 연결 | C API `render_page`·`export_all`, C# `RenderPage`·`SavePage`·`SavePages`·`SaveAll`, 테스트 프로그램 미리보기 | 완료 |
@@ -64,6 +64,7 @@ build/hwpdump samples/sample.hwp --records BodyText/Section0   # 레코드 트�
 build/imgtest /tmp/out                          # 시험 이미지를 PNG/JPEG/TIFF/PDF로 저장
 build/fonttest /tmp/out/fonts.png [글꼴 폴더]     # 내장 글꼴 견본
 build/hwprender samples/sample.hwp /tmp/out/p 96   # 모든 쪽을 /tmp/out/p-01.png ... 로
+build/hwprender samples/sample.hwp /tmp/out/doc 96 --vector-pdf   # 벡터 PDF 한 파일 /tmp/out/doc.pdf
 ```
 
 ## 글꼴
@@ -111,8 +112,14 @@ using (var doc = HwpDocument.Open(@"C:\in\sample.hwp"))
     // 여러 쪽 TIFF, PDF 한 파일
     doc.SaveAll(@"C:\out\all.tif", new RenderOptions { Format = ImageFormat.Tiff });
     doc.SaveAll(@"C:\out\doc.pdf", new RenderOptions { Format = ImageFormat.Pdf });
+
+    // 벡터 PDF: 글자는 글꼴을 부분 내장한 진짜 글자(검색·복사 가능), 선·도형은 벡터,
+    // 그림은 원본 해상도. 그러데이션만 Dpi 해상도의 그림으로 들어갑니다.
+    doc.SaveAll(@"C:\out\doc-vector.pdf", new RenderOptions { Format = ImageFormat.Pdf, VectorPdf = true });
 }
 ```
+
+벡터 PDF는 C API에서 `HwpRenderOptions.pdfVector = 1`입니다(API 버전 4에서 추가, 이전 크기의 구조체도 그대로 받습니다). 사용 허락 정보(OS/2 fsType)가 내장을 막은 글꼴은 글자 모양을 윤곽선으로 그려 넣습니다.
 
 암호가 걸린 문서는 `HwpDocument.Open(path)`가 `HwpImageException`(`ErrorCode.Encrypted`)을 던지므로, 호출하는 쪽에서 암호를 받아 `HwpDocument.Open(path, password)`로 엽니다. 암호가 틀리면 `ErrorCode.WrongPassword`입니다(C API `hwpimg_open_file_with_password`, `hwpimg_open_memory_with_password`). 테스트 프로그램은 이때 암호 입력 창을 띄웁니다.
 

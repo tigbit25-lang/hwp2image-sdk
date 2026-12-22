@@ -8,11 +8,14 @@
 #include "hwpimg/layout/PageLayout.h"
 #include "hwpimg/raster/Bitmap.h"
 #include "hwpimg/render/RenderContext.h"
+#include "hwpimg/render/VectorSink.h"
 
 #include <cstdint>
 
 namespace hwpimg {
 namespace render {
+
+class Device;
 
 class PageRenderer {
 public:
@@ -21,6 +24,13 @@ public:
     static int32_t pixelHeight(const layout::PageLayout& page, int32_t dpi);
 
     static raster::Bitmap render(RenderContext& ctx, const layout::PageLayout& page, int32_t dpi, int32_t background);
+    /// Sends the page to a vector sink (PDF); `dpi` sets the size of hairlines and of effects
+    /// drawn as pictures.
+    static void renderVector(RenderContext& ctx, const layout::PageLayout& page, VectorSink& sink, int32_t dpi,
+                             int32_t background);
+
+private:
+    static void paint(RenderContext& ctx, Device& dev, const layout::PageLayout& page);
 };
 
 } // namespace render

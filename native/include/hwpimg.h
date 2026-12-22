@@ -30,7 +30,7 @@ extern "C" {
 #  define HWPIMG_CALL
 #endif
 
-#define HWPIMG_API_VERSION 3
+#define HWPIMG_API_VERSION 4
 
 typedef int32_t HwpImgResult;
 #define HWPIMG_OK 0
@@ -65,6 +65,9 @@ typedef struct HwpRenderOptions {
     int32_t jpegQuality;     /* 1..100, default 90 */
     int32_t tiffCompression; /* HWPIMG_TIFF_*, default LZW */
     uint32_t background;     /* 0xAARRGGBB, default 0xFFFFFFFF (white) */
+    int32_t pdfVector;       /* PDF only: 1 = text, lines and shapes as vectors (fonts embedded,
+                                text searchable), 0 = each page as one picture. Default 0.
+                                Added in API version 4; older callers pass a smaller structSize. */
 } HwpRenderOptions;
 
 HWPIMG_API int32_t HWPIMG_CALL hwpimg_api_version(void);

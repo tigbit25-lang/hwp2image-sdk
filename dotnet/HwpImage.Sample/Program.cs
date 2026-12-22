@@ -59,11 +59,14 @@ namespace HwpImageSample
 
                     string name = Path.GetFileNameWithoutExtension(input);
                     int pages = doc.PageCount;
-                    // One PNG (150 dpi) and one JPEG per page, then all pages as TIFF and PDF.
+                    // One PNG (150 dpi) and one JPEG per page, then all pages as TIFF, PDF and vector PDF.
                     doc.SavePages(outDir, name, new RenderOptions { Format = ImageFormat.Png, Dpi = 150 });
                     doc.SavePages(outDir, name, new RenderOptions { Format = ImageFormat.Jpeg, JpegQuality = 90 });
                     doc.SaveAll(Path.Combine(outDir, name + ".tif"), new RenderOptions { Format = ImageFormat.Tiff });
                     doc.SaveAll(Path.Combine(outDir, name + ".pdf"), new RenderOptions { Format = ImageFormat.Pdf, Dpi = 150 });
+                    // Vector PDF: text stays text (searchable), lines and shapes stay sharp at any zoom.
+                    doc.SaveAll(Path.Combine(outDir, name + "-vector.pdf"),
+                                new RenderOptions { Format = ImageFormat.Pdf, VectorPdf = true });
                     Console.WriteLine("Wrote " + pages + " page(s) to " + outDir);
                 }
                 return 0;

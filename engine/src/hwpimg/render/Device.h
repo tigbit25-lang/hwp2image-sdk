@@ -2,7 +2,9 @@
 //
 // Drawing target for the page renderer. Takes coordinates in HWPUNIT
 // (1/7200 inch) and converts them to device pixels for one resolution.
-// Keeps a stack of clip rectangles.
+// Keeps a stack of clip rectangles. A device made with a VectorSink sends
+// shapes, images and glyphs to the sink instead (vector PDF); `dpi` then only
+// sets the size of hairlines and of effects drawn as pictures.
 #pragma once
 
 #include "hwpimg/font/FontSet.h"
@@ -11,6 +13,7 @@
 #include "hwpimg/raster/Bitmap.h"
 #include "hwpimg/raster/Canvas.h"
 #include "hwpimg/raster/Path.h"
+#include "hwpimg/render/VectorSink.h"
 
 #include <cstdint>
 #include <vector>
@@ -35,6 +38,10 @@ public:
     static constexpr int32_t LINE_THIN_THICK_THIN = 11;
 
     Device(raster::Bitmap& target, font::GlyphCache& glyphs, double dpi);
+    Device(VectorSink& sink, font::GlyphCache& glyphs, double dpi);
+
+    /// True when drawing goes to a VectorSink.
+    bool isVector() const { return sink_ != nullptr; }
 
     /// Device pixels per HWPUNIT.
     double scale() const { return scale_; }
@@ -78,7 +85,14 @@ private:
     void patternLine(double x1, double y1, double x2, double y2, double widthPx, int32_t argb,
                      const std::vector<double>& pattern);
 
+    void vectorLine(double x1, double y1, double x2, double y2, double width, int32_t argb, int32_t type);
+    void vectorGradient(const raster::Path* path, double x, double y, double w, double h,
+                        const std::vector<int32_t>& colors, int32_t type, int32_t angle, int32_t centerX,
+                        int32_t centerY, int32_t opacity);
+
+    raster::Bitmap unused_{1, 1, 0};  // canvas target of a vector device
     raster::Canvas canvas_;
+    VectorSink* sink_ = nullptr;
     font::GlyphCache& glyphs_;
     double scale_;
     std::vector<int32_t> clips_;

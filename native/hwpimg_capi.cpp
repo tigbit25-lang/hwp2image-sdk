@@ -11,6 +11,7 @@
 #include "hwpimg/font/FontManager.h"
 #include "hwpimg/io/FileUtil.h"
 
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -88,12 +89,15 @@ std::u16string stringOf(const char16_t* p) {
 api::RenderOptions optionsOf(const HwpRenderOptions* o) {
     api::RenderOptions r;
     if (o == nullptr) return r;
-    require(o->structSize >= static_cast<int32_t>(sizeof(HwpRenderOptions)), "options->structSize is too small");
+    // API version 3 callers pass the structure without pdfVector.
+    const int32_t v3Size = static_cast<int32_t>(offsetof(HwpRenderOptions, pdfVector));
+    require(o->structSize >= v3Size, "options->structSize is too small");
     r.format = static_cast<api::ImageFormat>(o->format);
     r.dpi = o->dpi;
     r.jpegQuality = o->jpegQuality;
     r.tiffCompression = o->tiffCompression;
     r.background = static_cast<int32_t>(o->background);
+    if (o->structSize >= static_cast<int32_t>(sizeof(HwpRenderOptions))) r.vectorPdf = o->pdfVector != 0;
     require(o->format >= 0 && o->format <= 3, "options->format is not a HWPIMG_FORMAT_* value");
     r.validate();
     return r;
@@ -133,6 +137,7 @@ void HWPIMG_CALL hwpimg_default_options(HwpRenderOptions* o) {
     o->jpegQuality = 90;
     o->tiffCompression = HWPIMG_TIFF_LZW;
     o->background = 0xFFFFFFFFu;
+    o->pdfVector = 0;
 }
 
 HwpImgResult HWPIMG_CALL hwpimg_open_file(const char16_t* path, HwpDoc** outDoc) {
@@ -224,8 +229,12 @@ HwpImgResult HWPIMG_CALL hwpimg_render_page_to_file(HwpDoc* doc, int32_t page, c
         std::vector<uint8_t> bytes;
         {
             std::lock_guard<std::mutex> lock(doc->lock);
-            raster::Bitmap bmp = rendererOf(*doc).renderPage(page, o);
-            bytes = api::ImageExporter::encode(bmp, o);
+            if (o.format == api::ImageFormat::Pdf && o.vectorPdf) {
+                bytes = rendererOf(*doc).renderVectorPdf(page, page, o);
+            } else {
+                raster::Bitmap bmp = rendererOf(*doc).renderPage(page, o);
+                bytes = api::ImageExporter::encode(bmp, o);
+            }
         }
         io::FileUtil::writeAll(pathOf(outPath), bytes);
     });
@@ -239,6 +248,10 @@ HwpImgResult HWPIMG_CALL hwpimg_render_page_to_buffer(HwpDoc* doc, int32_t page,
         *outLength = 0;
         api::RenderOptions o = optionsOf(options);
         std::lock_guard<std::mutex> lock(doc->lock);
+        if (o.format == api::ImageFormat::Pdf && o.vectorPdf) {
+            toBuffer(rendererOf(*doc).renderVectorPdf(page, page, o), outBuffer, outLength);
+            return;
+        }
         raster::Bitmap bmp = rendererOf(*doc).renderPage(page, o);
         toBuffer(api::ImageExporter::encode(bmp, o), outBuffer, outLength);
     });
@@ -254,6 +267,12 @@ HwpImgResult HWPIMG_CALL hwpimg_export_all(HwpDoc* doc, const HwpRenderOptions* 
         {
             std::lock_guard<std::mutex> lock(doc->lock);
             api::DocumentRenderer& r = rendererOf(*doc);
+            if (o.format == api::ImageFormat::Pdf && o.vectorPdf) {
+                int32_t pages = r.pageCount();
+                bytes = r.renderVectorPdf(0, pages - 1, o);
+                io::FileUtil::writeAll(pathOf(outPath), bytes);
+                return;
+            }
             api::ImageExporter exporter(o);
             int32_t count = r.pageCount();
             for (int32_t i = 0; i < count; i++) exporter.addPage(r.renderPage(i, o));

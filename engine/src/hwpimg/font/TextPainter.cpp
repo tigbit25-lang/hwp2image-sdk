@@ -9,17 +9,14 @@
 namespace hwpimg {
 namespace font {
 
-namespace {
-bool isInvisible(int32_t cp) {
+bool TextPainter::isInvisible(int32_t cp) {
     return cp < 0x20 || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F);
 }
-}
 
-void TextPainter::drawMark(raster::Canvas& canvas, int32_t mark, double x, double y, double w, double h,
-                           int32_t argb) {
+raster::Path TextPainter::markPath(int32_t mark, double x, double y, double w, double h) {
     // A check mark or a cross inside the box at (x, y, w, h) in pixels, as thick strokes.
     double t = std::max(1.0, std::min(w, h) * 0.12);
-    auto stroke = [&canvas, argb, t](raster::Path& p, double x1, double y1, double x2, double y2) {
+    auto stroke = [t](raster::Path& p, double x1, double y1, double x2, double y2) {
         double dx = x2 - x1;
         double dy = y2 - y1;
         double len = std::sqrt(dx * dx + dy * dy);
@@ -40,7 +37,12 @@ void TextPainter::drawMark(raster::Canvas& canvas, int32_t mark, double x, doubl
         stroke(p, x + w * 0.25, y + h * 0.25, x + w * 0.75, y + h * 0.75);
         stroke(p, x + w * 0.75, y + h * 0.25, x + w * 0.25, y + h * 0.75);
     }
-    canvas.fillPath(p, raster::Rasterizer::NONZERO, argb);
+    return p;
+}
+
+void TextPainter::drawMark(raster::Canvas& canvas, int32_t mark, double x, double y, double w, double h,
+                           int32_t argb) {
+    canvas.fillPath(markPath(mark, x, y, w, h), raster::Rasterizer::NONZERO, argb);
 }
 
 int32_t TextPainter::codePointAt(const std::u16string& text, size_t index, int32_t& units) {
