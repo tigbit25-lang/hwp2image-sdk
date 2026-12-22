@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // Java mapping: hwpimg.codec.PdfWriter
 //
 // PDF 1.4 writer that places one image per page, sized to the page at the given DPI.

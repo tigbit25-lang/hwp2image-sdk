@@ -1,3 +1,7 @@
+# Copyright (c) 2026 Wonki Moon
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 """Builds fonts/NotoSerifKR-Fallback.ttf (developer tool, not used at runtime).
 
 The SDK embeds the Nanum fonts unmodified. They cover Hangul and Latin but no

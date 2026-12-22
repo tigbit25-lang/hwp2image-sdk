@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // fonttest: draws a font specimen with the embedded fonts (and an optional
 // font folder) to a PNG, for checking the TrueType reader and rasterizer.
 //   fonttest <output.png> [font-dir]

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // C API over the engine. This is the only translation unit that knows about DLL
 // exports; it contains no Windows API calls.
 #include "hwpimg.h"

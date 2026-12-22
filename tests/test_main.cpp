@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // Minimal self-contained test runner (no third-party test framework).
 //   hwpimg_tests <samples-dir>
 #include "hwpimg/HwpException.h"

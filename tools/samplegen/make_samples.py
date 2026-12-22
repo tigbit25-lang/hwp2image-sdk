@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Wonki Moon
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 """Writes the test samples in samples/: the same short document as HWP 5.0 and HWPX.
 
     python3 tools/samplegen/make_samples.py [out-dir]
