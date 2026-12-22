@@ -72,6 +72,7 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2764, 0x2665},  // HEAVY BLACK HEART -> BLACK HEART SUIT
     {0x2765, 0x2665},  // ROTATED HEAVY BLACK HEART BULLET
     {0x2763, 0x2665},  // HEAVY HEART EXCLAMATION MARK ORNAMENT
+    {0xF003B, 0x2193},  // Hancom private use: heavy down arrow
 };
 }
 
@@ -99,6 +100,21 @@ int32_t FontSet::symbolLookAlike(int32_t codePoint) {
         case 0xFE: return 0x2611;  // ballot box with check
         default: return 0;
     }
+}
+
+int32_t FontSet::boxedSyllable(int32_t codePoint) {
+    switch (codePoint) {
+        case 0xF00C3: return 0xBA85;  // noun
+        case 0xF00CC: return 0xBD80;  // adverb
+        case 0xF00E4: return 0xC804;  // determiner
+        case 0xF00E5: return 0xC811;  // affix
+        case 0xF00F0: return 0xD615;  // adjective
+        default: return 0;
+    }
+}
+
+bool FontSet::drawsBoxed(int32_t codePoint) const {
+    return boxedSyllable(codePoint) != 0 && !hasGlyph(codePoint);
 }
 
 bool FontSet::hasGlyph(int32_t codePoint) const {
