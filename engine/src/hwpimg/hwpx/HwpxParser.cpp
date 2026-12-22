@@ -480,9 +480,20 @@ void HwpxParser::parseSection(const XmlElement& sec, model::Section& section) {
 
 std::vector<model::Paragraph> HwpxParser::parseParagraphs(const XmlElement& container) {
     std::vector<model::Paragraph> out;
-    for (const XmlElement* p : container.childrenNamed("p")) {
-        out.push_back(parseParagraph(*p));
+    if (nesting_ >= MAX_NESTING) {
+        doc_.damaged = true;  // objects nested deeper than any real document: bounds the stack
+        return out;
     }
+    nesting_++;
+    for (const XmlElement* p : container.childrenNamed("p")) {
+        try {
+            out.push_back(parseParagraph(*p));
+        } catch (...) {
+            nesting_--;
+            throw;
+        }
+    }
+    nesting_--;
     return out;
 }
 

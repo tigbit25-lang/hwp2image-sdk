@@ -59,6 +59,8 @@ private:
     model::Document& doc_;
     std::vector<uint8_t> buf_;  // stream currently being parsed (records point into it)
     bool compressed_ = true;
+    static const int32_t MAX_NESTING = 32;
+    int32_t nesting_ = 0;  // depth of paragraph lists inside objects, bounded against stack overflow
     bool distribution_ = false;
     std::vector<uint8_t> passwordKey_;  // AES-128 key of a password document, else empty
 };

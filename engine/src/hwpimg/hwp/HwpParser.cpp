@@ -481,8 +481,17 @@ void HwpParser::parseSection(const std::vector<uint8_t>& stream, model::Section&
 std::vector<model::Paragraph> HwpParser::parseParagraphRun(const std::vector<std::shared_ptr<Record>>& siblings,
                                                            size_t& index, int32_t maxCount) {
     std::vector<model::Paragraph> out;
+    int32_t taken = 0;
+    nesting_++;
     while (index < siblings.size() && siblings[index]->tag == HwpTag::PARA_HEADER) {
-        if (maxCount >= 0 && static_cast<int32_t>(out.size()) >= maxCount) break;
+        if (maxCount >= 0 && taken >= maxCount) break;
+        taken++;
+        // Objects nested deeper than any real document are left out: this bounds the stack.
+        if (nesting_ > MAX_NESTING) {
+            doc_.damaged = true;
+            index++;
+            continue;
+        }
         try {
             out.push_back(parseParagraph(*siblings[index]));
         } catch (const HwpException&) {
@@ -490,6 +499,7 @@ std::vector<model::Paragraph> HwpParser::parseParagraphRun(const std::vector<std
         }
         index++;
     }
+    nesting_--;
     return out;
 }
 
