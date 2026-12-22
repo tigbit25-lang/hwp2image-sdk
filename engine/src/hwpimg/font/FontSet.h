@@ -35,6 +35,13 @@ public:
     /// a bullet, or 0 when it is not one of the common bullet shapes.
     static int32_t symbolLookAlike(int32_t codePoint);
 
+    /// Hangul syllable shown inside a square for Hancom's boxed part-of-speech marks in the
+    /// private use area (U+F00C3 and others), or 0 when `codePoint` is not one of them.
+    static int32_t boxedSyllable(int32_t codePoint);
+
+    /// True when `codePoint` is drawn as a boxed syllable because no font has its glyph.
+    bool drawsBoxed(int32_t codePoint) const;
+
 private:
     std::vector<FontFace> faces_;
 };

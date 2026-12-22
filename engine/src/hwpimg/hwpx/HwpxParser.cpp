@@ -668,7 +668,7 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
             if (type != "BOTH" && type != "ODD") continue;
             model::PageBorder& pb = sec->pageBorder;
             pb.borderFillId = pbf->attrInt("borderFillIDRef", 0);
-            pb.paper = pbf->attr("textBorder") == "PAPER";
+            pb.paper = pbf->attr("textBorder") != "PAPER";  // "PAPER" places it from the body, see HwpParser
             pb.headerInside = pbf->attr("headerInside") == "1";
             pb.footerInside = pbf->attr("footerInside") == "1";
             if (const XmlElement* o = pbf->child("offset")) {
