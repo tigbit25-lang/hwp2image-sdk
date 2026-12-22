@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace hwpimg {
@@ -23,6 +24,12 @@ class JpegDecoder {
 public:
     static bool isJpeg(const std::vector<uint8_t>& data);
     static std::unique_ptr<raster::Bitmap> decode(const std::vector<uint8_t>& data);
+
+    /// PDF colour space ("/DeviceGray" or "/DeviceRGB") under which a PDF reader's DCTDecode
+    /// filter shows this file exactly as decode() does, or an empty string when the file
+    /// must be re-encoded instead (CMYK, 12-bit, or colour-transform flags a reader reads
+    /// differently).
+    static std::string pdfColorSpace(const std::vector<uint8_t>& data);
 };
 
 } // namespace codec
