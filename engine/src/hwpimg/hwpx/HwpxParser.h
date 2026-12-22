@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // Java mapping: hwpimg.hwpx.HwpxParser
 //
 // Reads an HWPX package (OWPML, KS X 6101) into the same document model as HWP 5.0.

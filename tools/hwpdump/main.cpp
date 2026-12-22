@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // hwpdump: prints document info and extracted text. Used to check the parsers.
 //   hwpdump <file.hwp|file.hwpx> [--info]
 #include "hwpimg/HwpException.h"

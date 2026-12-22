@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // Java mapping: hwpimg.codec.GifDecoder
 //
 // GIF87a/89a decoder (first frame): global/local colour tables, transparency

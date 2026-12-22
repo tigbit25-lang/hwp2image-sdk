@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
 // Java mapping: hwpimg.font.FontManager
 //
 // Chooses the font for a face name from the document. Fonts added from a
