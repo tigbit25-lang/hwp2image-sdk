@@ -771,6 +771,25 @@ void testEndnotes() {
     }
 }
 
+void testGuideTextReflow() {
+    // 누름틀 안내문을 뺀 문단은 저장된 줄 나눔 대신 줄을 새로 나눈다.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Paragraph para;
+    para.text = u"AB";
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10000;
+    para.lineSegs.push_back(seg);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(!ctx.synthesized(para), "stored lines used");
+    para.reflow = true;
+    render::RenderContext ctx2(doc, fonts);
+    check(ctx2.synthesized(para), "guide text removed: lines broken again");
+}
+
 void testCellPictureGrowsRow() {
     // A picture placed above and below text in a cell, taller than the stored cell height, grows
     // the row as far as the table's stored height allows.
@@ -1232,6 +1251,7 @@ int main(int argc, char** argv) {
     testEquations();
     testMetafiles();
     testEndnotes();
+    testGuideTextReflow();
     testSplitListPositions();
     testImageAdjust();
     testObjectNumbers();

@@ -133,6 +133,7 @@ bool readGrid(const std::vector<uint8_t>& c, const std::map<std::string, uint32_
         return it == cls.end() ? 0xFFFFFFFFu : it->second;
     };
     uint32_t strIdx = idx("VtString"), dblIdx = idx("VtDouble"), valIdx = idx("VtValue"), objIdx = idx("VtObject");
+    uint32_t intIdx = idx("VtInteger");
     size_t grid = find(c, std::string("VtDataGrid\0", 11), 0);
     if (grid == std::string::npos) return false;
     size_t o = find(c, std::string("VtObject\0", 9), grid);
@@ -171,6 +172,11 @@ bool readGrid(const std::vector<uint8_t>& c, const std::map<std::string, uint32_
             cell.present = true;
             cell.v = leDouble(c, p);
             p += 10;
+        } else if (type == intIdx && p + 4 <= c.size()) {
+            // 정수 값: 부호 있는 32비트 하나 (오래된 차트는 정수로 저장하기도 한다).
+            cell.present = true;
+            cell.v = static_cast<double>(static_cast<int32_t>(le32(c, p)));
+            p += 4;
         } else {
             break;
         }
