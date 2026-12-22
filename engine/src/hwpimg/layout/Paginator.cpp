@@ -273,6 +273,15 @@ double Paginator::placePending(bool columnOnly) {
         // Footnotes carried over from the previous page keep their place at the bottom.
         double space = pg.bodyHeight - used - gap - header - notesHeight_;
         double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
+        // 한컴은 이어지는 쪽에서 행 경계로 자를 때 표 아래 바깥 여백까지 남긴다 (마지막 조각이 아닐 때).
+        // 행 안을 자르는 경우는 그대로 둔다.
+        double margin = std::max(0, p.table->placement.outerMargin[3]);
+        if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
+            double reduced = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space - margin, pg.bodyHeight);
+            bool rowEdge = std::binary_search(g.rowY.begin(), g.rowY.end(), reduced) &&
+                           std::binary_search(g.rowY.begin(), g.rowY.end(), end);
+            if (rowEdge && reduced > p.sliceTop + 1) end = reduced;
+        }
         if (used > 0 && end <= p.sliceTop + 1) break;
         pending_.erase(pending_.begin());
         tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop + header);
