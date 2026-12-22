@@ -33,6 +33,7 @@
 #include "hwpimg/api/ImageExporter.h"
 #include "hwpimg/api/TextSampleRenderer.h"
 #include "hwpimg/codec/ImageDecoder.h"
+#include "hwpimg/codec/JpegDecoder.h"
 #include "hwpimg/codec/JpegEncoder.h"
 #include "hwpimg/codec/PngEncoder.h"
 #include "hwpimg/codec/TiffWriter.h"
@@ -373,6 +374,17 @@ void testDecoders() {
     double mse = se / (opaque.pixels().size() * 3.0);
     double psnr = 10 * std::log10(255.0 * 255.0 / (mse > 0 ? mse : 1e-9));
     check(jpg->width() == 61 && psnr > 35, "JPEG encode -> decode PSNR above 35 dB");
+    {
+        // A vector PDF embeds a YCbCr JPEG as it is; a changed bitmap drops its JPEG source.
+        std::vector<uint8_t> file = codec::JpegEncoder::encode(opaque, 95, 96);
+        check(codec::JpegDecoder::pdfColorSpace(file) == "/DeviceRGB", "JPEG embeds in PDF as DeviceRGB");
+        check(codec::JpegDecoder::pdfColorSpace(bytes({1, 2, 3})).empty(), "non-JPEG is not embedded");
+        raster::Bitmap copy = *jpg;
+        copy.setJpegSource(std::make_shared<const std::vector<uint8_t>>(file));
+        check(copy.jpegSource() != nullptr, "bitmap keeps its JPEG source");
+        copy.set(0, 0, 0);
+        check(copy.jpegSource() == nullptr, "editing pixels drops the JPEG source");
+    }
 
     bool threw = false;
     try {

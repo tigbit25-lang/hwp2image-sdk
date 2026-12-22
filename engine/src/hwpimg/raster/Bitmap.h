@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace hwpimg {
@@ -22,10 +23,22 @@ public:
     int32_t height() const { return height_; }
 
     int32_t get(int32_t x, int32_t y) const { return pixels_[static_cast<size_t>(y) * width_ + x]; }
-    void set(int32_t x, int32_t y, int32_t argb) { pixels_[static_cast<size_t>(y) * width_ + x] = argb; }
+    void set(int32_t x, int32_t y, int32_t argb) {
+        jpeg_.reset();
+        pixels_[static_cast<size_t>(y) * width_ + x] = argb;
+    }
 
     const std::vector<int32_t>& pixels() const { return pixels_; }
-    std::vector<int32_t>& pixels() { return pixels_; }
+    /// Writable pixels: the bitmap no longer matches its JPEG source afterwards.
+    std::vector<int32_t>& pixels() {
+        jpeg_.reset();
+        return pixels_;
+    }
+
+    /// The JPEG file this bitmap was decoded from, when it can be embedded in a PDF as it is
+    /// (8-bit greyscale or YCbCr); null otherwise or once the pixels were changed.
+    const std::shared_ptr<const std::vector<uint8_t>>& jpegSource() const { return jpeg_; }
+    void setJpegSource(std::shared_ptr<const std::vector<uint8_t>> jpeg) { jpeg_ = std::move(jpeg); }
 
     /// Packs 0..255 components into 0xAARRGGBB as a signed int (Java int).
     static int32_t argb(int32_t a, int32_t r, int32_t g, int32_t b) {
@@ -43,6 +56,7 @@ private:
     int32_t width_;
     int32_t height_;
     std::vector<int32_t> pixels_;
+    std::shared_ptr<const std::vector<uint8_t>> jpeg_;
 };
 
 } // namespace raster

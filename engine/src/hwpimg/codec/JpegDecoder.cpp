@@ -218,8 +218,30 @@ void idctBlock(const int32_t* in, const int32_t* q, uint8_t* out, int32_t stride
     }
     double tmp[64];
     double deq[64];
-    for (int32_t i = 0; i < 64; i++) deq[i] = static_cast<double>(in[i]) * q[i];
+    bool acZero = true;
+    for (int32_t i = 0; i < 64; i++) {
+        deq[i] = static_cast<double>(in[i]) * q[i];
+        if (i > 0 && in[i] != 0) acZero = false;
+    }
+    if (acZero) {
+        // DC only (most blocks of smooth areas): every sample is the same. The sum below
+        // would add only exact zeros, so this gives the identical value.
+        double s = cosTable[0][0] * (cosTable[0][0] * deq[0] / 2);
+        double v = s / 2 + 128;
+        int32_t p = v < 0 ? 0 : static_cast<int32_t>(v + 0.5);
+        uint8_t px = static_cast<uint8_t>(p > 255 ? 255 : p);
+        for (int32_t y = 0; y < 8; y++) {
+            for (int32_t x = 0; x < 8; x++) out[static_cast<size_t>(y) * stride + x] = px;
+        }
+        return;
+    }
     for (int32_t y = 0; y < 8; y++) {      // rows: transform along u
+        bool rowZero = true;
+        for (int32_t u = 0; u < 8; u++) rowZero = rowZero && in[y * 8 + u] == 0;
+        if (rowZero) {
+            for (int32_t x = 0; x < 8; x++) tmp[y * 8 + x] = 0;
+            continue;
+        }
         for (int32_t x = 0; x < 8; x++) {
             double s = 0;
             for (int32_t u = 0; u < 8; u++) s += cosTable[x][u] * deq[y * 8 + u];
@@ -230,7 +252,9 @@ void idctBlock(const int32_t* in, const int32_t* q, uint8_t* out, int32_t stride
         for (int32_t y = 0; y < 8; y++) {
             double s = 0;
             for (int32_t v = 0; v < 8; v++) s += cosTable[y][v] * tmp[v * 8 + x];
-            int32_t p = static_cast<int32_t>(std::lround(s / 2 + 128));
+            // Same as lround() for every value that survives the clamp, without the call.
+            double v = s / 2 + 128;
+            int32_t p = v < 0 ? 0 : static_cast<int32_t>(v + 0.5);
             out[static_cast<size_t>(y) * stride + x] = static_cast<uint8_t>(p < 0 ? 0 : (p > 255 ? 255 : p));
         }
     }
@@ -364,36 +388,108 @@ private:
 
 // Sample of a component at full-resolution pixel (x, y). Subsampled planes are
 // interpolated linearly between sample centres (like libjpeg's "fancy" upsampling).
-int32_t sampleComponent(const Frame& f, const Component& c, int32_t x, int32_t y) {
-    int32_t stride = c.blocksPerLine * 8;
-    if (c.h == f.hMax && c.v == f.vMax) return c.pixels[static_cast<size_t>(y) * stride + x] & 0xFF;
-    int32_t cw = (f.width * c.h + f.hMax - 1) / f.hMax;
-    int32_t ch = (f.height * c.v + f.vMax - 1) / f.vMax;
-    double sx = (x + 0.5) * c.h / f.hMax - 0.5;
-    double sy = (y + 0.5) * c.v / f.vMax - 0.5;
-    if (sx < 0) sx = 0;
-    if (sy < 0) sy = 0;
-    int32_t x0 = static_cast<int32_t>(sx), y0 = static_cast<int32_t>(sy);
-    int32_t x1 = x0 + 1 < cw ? x0 + 1 : x0;
-    int32_t y1 = y0 + 1 < ch ? y0 + 1 : y0;
-    double fx = sx - x0, fy = sy - y0;
-    double a = c.pixels[static_cast<size_t>(y0) * stride + x0] & 0xFF;
-    double b = c.pixels[static_cast<size_t>(y0) * stride + x1] & 0xFF;
-    double d = c.pixels[static_cast<size_t>(y1) * stride + x0] & 0xFF;
-    double e = c.pixels[static_cast<size_t>(y1) * stride + x1] & 0xFF;
-    double v = (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy;
-    return static_cast<int32_t>(v + 0.5);
+int32_t clamp255(double v) {
+    // Same as lround() then clamping, without the library call.
+    if (v < 0) return 0;
+    int32_t i = static_cast<int32_t>(v + 0.5);
+    return i > 255 ? 255 : i;
 }
 
-int32_t clamp255(double v) {
-    int32_t i = static_cast<int32_t>(std::lround(v));
-    return i < 0 ? 0 : (i > 255 ? 255 : i);
+/// Where one output column or row reads a subsampled component: the two neighbouring
+/// samples and the weight of the second, worked out once per line instead of per pixel.
+struct SamplePos {
+    int32_t i0;
+    int32_t i1;
+    double f;
+};
+
+std::vector<SamplePos> samplePositions(int32_t outSize, int32_t factor, int32_t maxFactor, int32_t compSize) {
+    std::vector<SamplePos> pos(static_cast<size_t>(outSize));
+    for (int32_t x = 0; x < outSize; x++) {
+        double s = (x + 0.5) * factor / maxFactor - 0.5;
+        if (s < 0) s = 0;
+        int32_t i0 = static_cast<int32_t>(s);
+        pos[static_cast<size_t>(x)] = {i0, i0 + 1 < compSize ? i0 + 1 : i0, s - i0};
+    }
+    return pos;
+}
+
+/// One output row of component c, bilinear between the nearest samples.
+void sampleRow(const Frame& f, const Component& c, const std::vector<SamplePos>& xs, const SamplePos& ys, int32_t y,
+               int32_t* row) {
+    int32_t stride = c.blocksPerLine * 8;
+    if (c.h == f.hMax && c.v == f.vMax) {
+        const uint8_t* src = &c.pixels[static_cast<size_t>(y) * stride];
+        for (int32_t x = 0; x < f.width; x++) row[x] = src[x];
+        return;
+    }
+    const uint8_t* r0 = &c.pixels[static_cast<size_t>(ys.i0) * stride];
+    const uint8_t* r1 = &c.pixels[static_cast<size_t>(ys.i1) * stride];
+    double fy = ys.f;
+    for (int32_t x = 0; x < f.width; x++) {
+        const SamplePos& p = xs[static_cast<size_t>(x)];
+        double fx = p.f;
+        double a = r0[p.i0], b = r0[p.i1], d = r1[p.i0], e = r1[p.i1];
+        double v = (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy;
+        row[x] = static_cast<int32_t>(v + 0.5);
+    }
 }
 
 } // namespace
 
 bool JpegDecoder::isJpeg(const std::vector<uint8_t>& d) {
     return d.size() >= 3 && (d[0] & 0xFF) == 0xFF && (d[1] & 0xFF) == 0xD8 && (d[2] & 0xFF) == 0xFF;
+}
+
+std::string JpegDecoder::pdfColorSpace(const std::vector<uint8_t>& data) {
+    if (!isJpeg(data)) return std::string();
+    int64_t size = static_cast<int64_t>(data.size());
+    int64_t p = 2;
+    bool jfif = false;
+    int32_t adobeTransform = -1;
+    int32_t precision = 0;
+    int32_t components = 0;
+    bool rgbIds = false;
+    while (p + 4 <= size) {
+        if ((data[static_cast<size_t>(p)] & 0xFF) != 0xFF) return std::string();
+        int32_t marker = data[static_cast<size_t>(p + 1)] & 0xFF;
+        if (marker == 0xFF) {
+            p++;
+            continue;
+        }
+        p += 2;
+        if (marker == 0xDA || marker == 0xD9) break;  // SOS: the header part is over
+        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+        int32_t len = ByteReader::u16beAt(data, p);
+        int64_t seg = p + 2;
+        if (len < 2 || p + len > size) return std::string();
+        if (marker == 0xE0 && len >= 7 && data[static_cast<size_t>(seg)] == 'J' &&
+            data[static_cast<size_t>(seg + 1)] == 'F') {
+            jfif = true;
+        } else if (marker == 0xEE && len >= 14 && data[static_cast<size_t>(seg)] == 'A' &&
+                   data[static_cast<size_t>(seg + 1)] == 'd') {
+            adobeTransform = ByteReader::u8At(data, seg + 11);
+        } else if (marker == 0xC0 || marker == 0xC1 || marker == 0xC2) {
+            if (len < 8) return std::string();
+            precision = ByteReader::u8At(data, seg);
+            components = ByteReader::u8At(data, seg + 5);
+            if (components == 3 && len >= 8 + 9) {
+                rgbIds = ByteReader::u8At(data, seg + 6) == 'R' && ByteReader::u8At(data, seg + 9) == 'G' &&
+                         ByteReader::u8At(data, seg + 12) == 'B';
+            }
+        } else if (marker >= 0xC3 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+            return std::string();  // lossless or arithmetic coding
+        }
+        p += len;
+    }
+    if (precision != 8) return std::string();
+    if (components == 1) return "/DeviceGray";
+    if (components != 3) return std::string();
+    // decode() converts YCbCr when JFIF says so, else by the Adobe flag, else unless the
+    // component ids spell RGB. A PDF reader follows the Adobe flag and otherwise converts.
+    bool ours = jfif ? true : adobeTransform >= 0 ? adobeTransform != 0 : !rgbIds;
+    bool reader = adobeTransform >= 0 ? adobeTransform != 0 : true;
+    return ours == reader ? "/DeviceRGB" : std::string();
 }
 
 std::unique_ptr<raster::Bitmap> JpegDecoder::decode(const std::vector<uint8_t>& data) {
@@ -615,12 +711,25 @@ std::unique_ptr<raster::Bitmap> JpegDecoder::decode(const std::vector<uint8_t>& 
     } else if (n == 4) {
         transformYcc = adobeTransform == 2;
     }
+    // Sampling positions of each component, worked out once.
+    std::vector<std::vector<SamplePos>> colPos(n), rowPos(n);
+    for (size_t i = 0; i < n; i++) {
+        const Component& c = frame.components[i];
+        int32_t cw = (frame.width * c.h + frame.hMax - 1) / frame.hMax;
+        int32_t ch = (frame.height * c.v + frame.vMax - 1) / frame.vMax;
+        colPos[i] = samplePositions(frame.width, c.h, frame.hMax, cw);
+        rowPos[i] = samplePositions(frame.height, c.v, frame.vMax, ch);
+    }
+    std::vector<std::vector<int32_t>> rows(n, std::vector<int32_t>(static_cast<size_t>(frame.width)));
+    std::vector<int32_t>& pixels = out->pixels();
     for (int32_t y = 0; y < frame.height; y++) {
+        for (size_t i = 0; i < n; i++) {
+            sampleRow(frame, frame.components[i], colPos[i], rowPos[i][static_cast<size_t>(y)], y, rows[i].data());
+        }
+        int32_t* dst = &pixels[static_cast<size_t>(y) * frame.width];
         for (int32_t x = 0; x < frame.width; x++) {
             int32_t s[4] = {0, 0, 0, 0};
-            for (size_t i = 0; i < n; i++) {
-                s[i] = sampleComponent(frame, frame.components[i], x, y);
-            }
+            for (size_t i = 0; i < n; i++) s[i] = rows[i][static_cast<size_t>(x)];
             int32_t r, g, b;
             if (n == 1 || n == 2) {
                 r = g = b = s[0];
@@ -653,7 +762,7 @@ std::unique_ptr<raster::Bitmap> JpegDecoder::decode(const std::vector<uint8_t>& 
                     }
                 }
             }
-            out->set(x, y, raster::Bitmap::argb(255, r, g, b));
+            dst[x] = raster::Bitmap::argb(255, r, g, b);
         }
     }
     return out;

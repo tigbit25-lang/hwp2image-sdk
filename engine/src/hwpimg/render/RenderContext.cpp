@@ -13,6 +13,7 @@
 
 #include "hwpimg/HwpException.h"
 #include "hwpimg/codec/ImageDecoder.h"
+#include "hwpimg/codec/JpegDecoder.h"
 #include "hwpimg/render/LineBreaker.h"
 #include "hwpimg/render/LineLayout.h"
 
@@ -432,6 +433,10 @@ std::shared_ptr<const raster::Bitmap> RenderContext::image(int32_t binDataId) {
                     imagePixels_ = 0;
                 }
                 imagePixels_ += px;
+                // A vector PDF can embed the JPEG file itself instead of re-compressing pixels.
+                if (!codec::JpegDecoder::pdfColorSpace(*bytes).empty()) {
+                    bmp->setJpegSource(std::make_shared<const std::vector<uint8_t>>(*bytes));
+                }
                 result = std::shared_ptr<const raster::Bitmap>(bmp.release());
             } catch (const HwpException&) {
                 result = nullptr;
