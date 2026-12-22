@@ -43,6 +43,9 @@ public:
     /// 미리보기가 없는 옛 차트 OLE 개체를 `width` x `height` (HWPUNIT) 상자에 맞춰 그린 WMF,
     /// 차트가 아니면 null. (같은 개체·크기는 한 번만 만든다.)
     std::shared_ptr<const std::vector<uint8_t>> chart(int32_t binDataId, double width, double height);
+    /// HWPX OOXML 차트 바이트를 상자에 맞춰 그린 WMF, 차트가 아니면 null.
+    std::shared_ptr<const std::vector<uint8_t>> ooxmlChart(const std::shared_ptr<const std::vector<uint8_t>>& xml,
+                                                           double width, double height);
 
     /// COLORREF (0x00BBGGRR) to ARGB; `none` (0xFFFFFFFF) gives transparent.
     static int32_t colorRef(int32_t colorRef);
@@ -143,6 +146,7 @@ private:
         std::shared_ptr<const std::vector<uint8_t>> wmf;
     };
     std::map<int32_t, ChartEntry> charts_;
+    std::map<const void*, ChartEntry> ooxmlCharts_;
     int64_t imagePixels_ = 0;
     model::ParaShape defaultParaShape_;
     std::map<const model::Paragraph*, std::vector<model::LineSeg>> brokenLines_;

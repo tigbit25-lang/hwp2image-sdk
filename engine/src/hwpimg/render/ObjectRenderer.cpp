@@ -204,7 +204,7 @@ void ObjectRenderer::drawMetafile(RenderContext& ctx, Device& dev, const model::
                                   double y, double w, double h) {
     std::shared_ptr<const std::vector<uint8_t>> mf = ctx.metafile(pic.binDataId);
     // 미리보기가 없는 옛 차트: 저장된 데이터로 차트를 그린다.
-    if (!mf) mf = ctx.chart(pic.binDataId, w, h);
+    if (!mf) mf = pic.chartXml ? ctx.ooxmlChart(pic.chartXml, w, h) : ctx.chart(pic.binDataId, w, h);
     if (!mf) return;
     double fx = x, fy = y, fw = w, fh = h;
     bool cropped = pic.cropRight > pic.cropLeft && pic.cropBottom > pic.cropTop && pic.originalWidth > 0
