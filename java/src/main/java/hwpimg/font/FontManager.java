@@ -8,7 +8,6 @@ import hwpimg.ErrorCode;
 import hwpimg.HwpException;
 import hwpimg.io.FileUtil;
 import hwpimg.util.ByteList;
-import hwpimg.util.Str;
 
 import java.util.ArrayList;
 import java.util.Map;
@@ -143,25 +142,6 @@ public final class FontManager {
                 }
             } catch (RuntimeException e2) {
                 // Unreadable file: skip.
-            }
-        }
-        return added;
-    }
-
-    /**
-     * Adds the fonts installed on the computer: on Windows %WINDIR%\Fonts and the user's own
-     * %LOCALAPPDATA%\Microsoft\Windows\Fonts. Does nothing elsewhere. Returns faces added.
-     */
-    public int addSystemFonts() {
-        int added = 0;
-        String[][] dirs = {{"WINDIR", "\\Fonts"}, {"LOCALAPPDATA", "\\Microsoft\\Windows\\Fonts"}};
-        for (String[] d : dirs) {
-            String base = Str.getenv(d[0]);
-            if (base.isEmpty()) continue;
-            try {
-                added += addFontDirectory(base + d[1]);
-            } catch (RuntimeException e) {
-                // Missing or unreadable folder: skip.
             }
         }
         return added;

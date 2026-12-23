@@ -115,6 +115,10 @@ public final class Paginator {
         void call();
     }
 
+    private interface BesideSquareSlicesFn {
+        boolean call();
+    }
+
     public static class Pending {
         public TableControl table = null;
         public double x = 0;
@@ -1108,15 +1112,15 @@ public final class Paginator {
                 // position as the previous line; they stay on that page. A repeated position at the
                 // very top means the previous line filled the page.
                 boolean[] stacked = {vp[0] == prevTop && vp[0] > 0};
-                boolean blankPara = para.controls.isEmpty();
+                boolean[] blankPara = {para.controls.isEmpty()};
                 for (int k2 = 0; k2 < para.text.length(); k2++) {
                     char c = para.text.charAt(k2);
-                    blankPara = blankPara && c <= 32;
+                    blankPara[0] = blankPara[0] && c <= 32;
                 }
                 // An empty line stored overlapping a line already past the bottom of the body,
                 // itself still at the very bottom, stays on that page
                 // (it prints nothing), instead of opening a page of its own.
-                if (!stacked[0] && blankPara && segs.size() == 1 && vp[0] > 0
+                if (!stacked[0] && blankPara[0] && segs.size() == 1 && vp[0] > 0
                         && vp[0] + BACKWARD_TOLERANCE < prevBottom && columnHasContent
                         && nextLineY > Lists.back(pages).bodyHeight - notesHeight && vp[0] + seg.lineHeight
                         + Math.max(0, seg.lineSpacing) > Lists.back(pages).bodyHeight - notesHeight) {
@@ -1203,11 +1207,29 @@ public final class Paginator {
                         vp[0] = prevBottom;
                     }
                 }
+                // 어울림(글 옆으로 흐름) 표의 이어진 조각만 있는 새 쪽에서, 저장된 위치가 그 쪽 맨 위부터
+                // 다시 시작하는 빈 줄은 한컴처럼 표 옆(같은 쪽)에 둔다. 빈 줄은 아무것도 찍지 않으므로
+                // 다음 쪽으로 밀면 빈 쪽만 생긴다.
+                BesideSquareSlicesFn besideSquareSlices = () -> {
+                    PageLayout pg = Lists.back(pages);
+                    if (!blankPara[0] || !pg.lines.isEmpty() || pg.blocks.isEmpty()
+                            || vp[0] + seg.lineHeight > pg.bodyHeight - notesHeight) {
+                        return false;
+                    }
+                    for (PageLayout.Block blk : pg.blocks) {
+                        ObjectPlacement bp = blk.control != null ? LineLayout.placementOf(blk.control) : null;
+                        if (blk.sliceTop <= 0 || bp == null || bp.textWrap() != 0) return false;
+                    }
+                    return true;
+                };
                 int guard = 0;
                 ownTablesMove.call();
                 while (vp[0] + BACKWARD_TOLERANCE < prevBottom && columnHasContent && !stacked[0] && guard++ < 1000) {
                     nextColumn();
                     vp[0] = seg.vertPos + regionTop;
+                    if (besideSquareSlices.call()) {
+                        stacked[0] = true;
+                    }
                     ownTablesMove.call();
                     if (j == 0) {
                         paraTop = Math.max(regionTop, vp[0] - ps.spacingBefore - ownFloatRoom(para,
@@ -1229,7 +1251,7 @@ public final class Paginator {
                 // A line stored where an earlier object placed above and below text ended up (its rows
                 // came out taller than stored) goes below the object, and the text after it follows.
                 // (An empty paragraph only leaves room; moving it could open a blank page.)
-                if (!stacked[0] && columnHasContent && !blankPara) {
+                if (!stacked[0] && columnHasContent && !blankPara[0]) {
                     int adv = seg.textHeight > 0 ? Math.min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
                     double pushed = belowFloats(vp[0], adv, para, true);
                     if (pushed > vp[0] + 1) {
@@ -1254,7 +1276,7 @@ public final class Paginator {
                 // they print nothing, as Hancom keeps them; the document's last one still moves.)
                 boolean below = runOn ? vp[0] > Lists.back(pages).bodyHeight + BACKWARD_TOLERANCE
                         : vp[0] >= Lists.back(pages).bodyHeight && (overflowing.contains(seg) ? 1 : 0) != 0
-                        && !(blankPara && segs.size() == 1 && para != lastPara);
+                        && !(blankPara[0] && segs.size() == 1 && para != lastPara);
                 if (below && columnHasContent && !stacked[0]) {
                     nextColumn();
                     shift = regionTop - seg.vertPos + (j == 0 ? ps.spacingBefore : 0);
@@ -1547,10 +1569,12 @@ public final class Paginator {
                     int advance = seg.textHeight > 0 ? Math.min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
                     if (vp + advance > Lists.back(pages).bodyHeight && columnHasContent) {
                         nextColumn();
-                        base = -seg.vertPos;
-                        vp = 0;
+                        // 새 단/쪽 맨 위에 넘어온 표가 먼저 놓였으면 그 아래에서 이어 간다.
+                        double top = columnHasContent ? Math.max(0.0, prevBottom) : 0.0;
+                        base = top - seg.vertPos;
+                        vp = top;
                         if (j == 0) {
-                            paraTop = 0;
+                            paraTop = top;
                         }
                     }
                     if (j == 0) {
@@ -1746,6 +1770,10 @@ public final class Paginator {
                         p.x = x[0];
                         p.sliceTop = 0;
                         p.zOrder = b.zOrder;
+                        // 다단에서는 다음 쪽이 아니라 다음 단 맨 위로 옮긴다 (나뉘는 표와 같은 규칙).
+                        if (columnCount > 1 && !parallel && pl.width <= columnWidth() + 300) {
+                            p.columnOffset = x[0] - colX;
+                        }
                         pending.add(p);
                         continue;
                     }

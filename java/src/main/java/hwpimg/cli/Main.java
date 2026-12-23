@@ -36,8 +36,8 @@ public final class Main {
             + "  --quality <1-100>              JPEG 품질 (기본 90)\n"
             + "  --page <번호>                  한 쪽만 (1부터)\n"
             + "  --password <암호>              암호 문서의 암호\n"
-            + "  --fonts <폴더>                 글꼴 폴더\n"
-            + "  --builtin-fonts                JAR에 든 글꼴만 사용\n"
+            + "  --fonts <폴더>                 글꼴 폴더 (없는 글꼴은 JAR에 든 글꼴로)\n"
+            + "  --builtin-fonts                JAR에 든 글꼴만 사용 (기본)\n"
             + "  --info                         변환하지 않고 쪽 수만 보기";
 
     private Main() {}

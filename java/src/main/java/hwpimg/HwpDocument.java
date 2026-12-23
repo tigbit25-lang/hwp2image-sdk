@@ -100,9 +100,9 @@ public final class HwpDocument implements Closeable {
     // ---- 글꼴 ----
 
     /**
-     * 글꼴(.ttf, .ttc)이 든 폴더를 정합니다. 프로그램 전체에 적용됩니다. 정하지 않으면 Windows에
-     * 설치된 글꼴을 쓰고, 거기에 없는 글꼴은 JAR에 들어 있는 글꼴로 그립니다. 빈 문자열을 주면
-     * JAR에 든 글꼴만 써서 어느 컴퓨터에서나 같은 결과가 나옵니다.
+     * 글꼴(.ttf, .ttc)이 든 폴더를 정합니다. 프로그램 전체에 적용됩니다. 그 폴더에 없는 글꼴은 JAR에
+     * 들어 있는 글꼴로 그립니다. 정하지 않거나 빈 문자열을 주면 JAR에 든 글꼴만 씁니다. 컴퓨터에
+     * 설치된 글꼴은 찾지 않으므로 Windows와 리눅스에서 같은 결과가 나옵니다.
      */
     public static void setFontDirectory(String directory) {
         require(directory != null, "directory must not be null");
@@ -120,9 +120,7 @@ public final class HwpDocument implements Closeable {
     private static FontManager fonts() {
         synchronized (FONT_LOCK) {
             if (sharedFonts == null) {
-                FontManager fonts = new FontManager();
-                fonts.addSystemFonts();
-                sharedFonts = fonts;
+                sharedFonts = new FontManager();
             }
             return sharedFonts;
         }
