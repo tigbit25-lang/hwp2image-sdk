@@ -205,6 +205,53 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             }
         }
     }
+    // [한글] 여러 행에 걸친 칸의 저장 높이를 맞추느라 어떤 행이 자기 칸들보다 크게 잡혔는데, 위의
+    // 단계에서 그 칸이 걸친 다른 행들이 내용 때문에 커졌다면, 그 행은 커진 만큼 다시 줄인다.
+    // (저장된 행 높이가 옛 여백 기준이라 한컴 2024가 행을 다시 키우면, 걸친 칸의 저장 높이는 이미
+    // 채워지므로 마지막 행에 몰린 여분이 남을 이유가 없다.) 줄이는 양은 그 행을 지나는 모든 걸친 칸이
+    // 저장 높이와 내용 높이를 여전히 채우는 범위로 제한한다.
+    // A row made taller than its own cells only to reach a spanning cell's stored height gives the
+    // extra back once the other rows of the span grew with their text.
+    {
+        std::vector<double> own(static_cast<size_t>(nRows), -1.0);
+        std::vector<double> spanNeed(table.cells.size(), 0.0);
+        for (size_t i = 0; i < table.cells.size(); i++) {
+            const model::TableCell& c = table.cells[i];
+            int32_t r0 = std::min(c.row, nRows);
+            int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+            if (r1 <= r0) continue;
+            double need = c.height;
+            if (c.listIndex >= 0 && c.listIndex < static_cast<int32_t>(table.lists.size())) {
+                const int32_t* pad = padding(table, c);
+                int32_t c0 = std::min(c.col, nCols);
+                int32_t c1 = std::min(c.col + c.colSpan, nCols);
+                double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+                need = std::max(need, ParagraphRenderer::listHeight(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
+                                          pad[2] + pad[3]);
+            }
+            spanNeed[i] = need;
+            if (r1 - r0 == 1 && c.height > 0) own[static_cast<size_t>(r0)] = std::max(own[static_cast<size_t>(r0)], need);
+        }
+        for (int32_t r = nRows - 1; r >= 0; r--) {
+            if (own[static_cast<size_t>(r)] < 0) continue;
+            double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
+            double excess = h - own[static_cast<size_t>(r)];
+            if (excess <= 1) continue;
+            double allowed = excess;
+            bool spanned = false;
+            for (size_t i = 0; i < table.cells.size(); i++) {
+                const model::TableCell& c = table.cells[i];
+                int32_t r0 = std::min(c.row, nRows);
+                int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+                if (r1 - r0 <= 1 || r0 > r || r1 <= r) continue;
+                spanned = true;
+                double sum = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
+                allowed = std::min(allowed, sum - spanNeed[i]);
+            }
+            if (!spanned || allowed <= 1) continue;
+            for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= allowed;
+        }
+    }
     // [한글] 높이를 저장하지 않은 행(칸 높이가 모두 0)은 표 전체 높이에서 남는 만큼을 받는다.
     // 다른 행이 내용 때문에 커져 표가 저장된 높이보다 길어지면, 그 행은 늘어난 만큼 다시 줄인다
     // (자기 내용 높이 아래로는 줄이지 않는다). 그렇지 않으면 그림 표의 설명 행이 쪽 절반만큼 커진다.
@@ -220,8 +267,8 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         }
         if (any && allZero) zeroRows++;
     }
-    // (높이 없는 행이 하나뿐인 표만. 여러 행이 높이를 나눠 갖는 표는 저장된 배치를 따른다.)
-    if (emptyRows.empty() && nRows > 1 && zeroRows == 1 && g.rowY.back() > table.placement.height + 1) {
+    // (높이 없는 행이 여러 개여도 같다. 각 행은 자기 내용 높이 아래로는 줄지 않는다.)
+    if (emptyRows.empty() && nRows > 1 && zeroRows >= 1 && g.rowY.back() > table.placement.height + 1) {
         double over = g.rowY.back() - table.placement.height;
         for (int32_t r = nRows - 1; r >= 0 && over > 1; r--) {
             bool zero = false;
