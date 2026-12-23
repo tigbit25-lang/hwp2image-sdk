@@ -1,0 +1,123 @@
+name: Open stress (manual)
+
+# [한글] 가끔 "형식 오류(3)"로 열리지 않는다는 보고를 확인하는 수동 시험.
+# 입력한 공개 문서 주소들을 실행 중에 내려받고(저장소에는 넣지 않음), 지정한 커밋들의 배포 빌드
+# (CI 산출물 HwpImageSDK-win)와 지금 커밋의 빌드로 각 문서를 여러 번 연속으로 엽니다.
+# hwprender.exe(실행 파일)와 hwpimg.dll(.NET 래퍼를 거쳐)를 둘 다 시험합니다.
+# Manual check for reports of intermittent "format error (3)" on open: downloads the given public
+# documents during the run (they are not stored in the repository) and opens each one many times
+# in a row with the published builds of the given commits and with a build of this commit, through
+# hwprender.exe and through hwpimg.dll (via the .NET wrapper).
+
+on:
+  workflow_dispatch:
+    inputs:
+      urls:
+        description: "Document URLs, separated by spaces"
+        required: true
+      runs:
+        description: "Opens per document and build"
+        default: "200"
+      commits:
+        description: "Commits whose published build to test, separated by spaces"
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  stress:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build this commit
+        run: |
+          cmake -S . -B build/win-x64 -A x64
+          cmake --build build/win-x64 --config Release
+          dotnet build dotnet/HwpImage.sln -c Release
+      - name: Fetch documents and published builds
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URLS: ${{ inputs.urls }}
+          COMMITS: ${{ inputs.commits }}
+        run: |
+          $docs = "$env:RUNNER_TEMP/docs"
+          New-Item -ItemType Directory -Force $docs | Out-Null
+          $i = 0
+          foreach ($u in ($env:URLS -split '\s+' | Where-Object { $_ })) {
+            $i++
+            $ext = [System.IO.Path]::GetExtension(([uri]$u).AbsolutePath)
+            Invoke-WebRequest -Uri $u -OutFile "$docs/doc$i$ext"
+            $h = (Get-FileHash "$docs/doc$i$ext" -Algorithm SHA256).Hash.Substring(0, 12)
+            Write-Host "doc$i$ext  $((Get-Item "$docs/doc$i$ext").Length) bytes  sha256 $h"
+          }
+          $builds = "$env:RUNNER_TEMP/builds"
+          New-Item -ItemType Directory -Force "$builds/current" | Out-Null
+          Copy-Item build/win-x64/Release/hwprender.exe "$builds/current/"
+          Copy-Item dotnet/HwpImage.TestApp/bin/Release/net48/* "$builds/current/" -Recurse
+          Copy-Item build/win-x64/Release/hwpimg.dll "$builds/current/" -Force
+          foreach ($c in ($env:COMMITS -split '\s+' | Where-Object { $_ })) {
+            $full = gh api "repos/$env:GITHUB_REPOSITORY/commits/$c" --jq .sha
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs?head_sha=$full&event=push" --jq '.workflow_runs[0].id'
+            $dir = "$builds/$c"
+            gh run download $run -R $env:GITHUB_REPOSITORY -n HwpImageSDK-win -D "$dir/pkg"
+            New-Item -ItemType Directory -Force "$dir/app" | Out-Null
+            Copy-Item "$dir/pkg/tools/hwprender.exe" "$dir/app/"
+            Copy-Item "$dir/pkg/TestApp/*" "$dir/app/" -Recurse
+            Copy-Item "$dir/pkg/bin/x64/hwpimg.dll" "$dir/app/" -Force
+            Get-Content "$dir/pkg/BUILD_INFO.txt"
+          }
+      - name: Open each document many times (exe)
+        shell: pwsh
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: |
+          $fail = 0
+          foreach ($b in Get-ChildItem "$env:RUNNER_TEMP/builds" -Directory) {
+            $exe = Get-ChildItem $b.FullName -Recurse -Filter hwprender.exe | Where-Object { $_.Directory.Name -ne 'tools' } | Select-Object -First 1
+            foreach ($d in Get-ChildItem "$env:RUNNER_TEMP/docs") {
+              $bad = 0
+              for ($i = 0; $i -lt [int]$env:RUNS; $i++) {
+                $out = & $exe.FullName $d.FullName "$env:RUNNER_TEMP/o" 10 1 1 2>&1
+                if ($LASTEXITCODE -ne 0) { $bad++; if ($bad -le 3) { Write-Host "  $($b.Name) $($d.Name) run $i : $($out | Select-String '^error')" } }
+              }
+              Write-Host "exe $($b.Name) $($d.Name): $bad of $env:RUNS failed"
+              $fail += $bad
+            }
+          }
+          Write-Host "exe total failures: $fail"
+          if ($fail -gt 0) { exit 1 }
+      - name: Open each document many times (DLL through the .NET wrapper)
+        if: always()
+        shell: powershell
+        env:
+          RUNS: ${{ inputs.runs }}
+        run: |
+          $fail = 0
+          foreach ($b in Get-ChildItem "$env:RUNNER_TEMP/builds" -Directory) {
+            $net = Get-ChildItem $b.FullName -Recurse -Filter HwpImage.Net.dll | Where-Object { $_.Directory.Name -ne 'bin' } | Select-Object -First 1
+            $dir = $net.Directory.FullName
+            $script = @"
+          `$env:PATH = '$dir;' + `$env:PATH
+          [System.IO.Directory]::SetCurrentDirectory('$dir')
+          Add-Type -Path '$($net.FullName)'
+          `$bad = 0
+          foreach (`$d in Get-ChildItem '$env:RUNNER_TEMP/docs') {
+            `$b = 0
+            for (`$i = 0; `$i -lt $env:RUNS; `$i++) {
+              try { `$doc = [HwpImage.HwpDocument]::Open(`$d.FullName); `$n = `$doc.PageCount; `$doc.Dispose() }
+              catch { `$b++; if (`$b -le 3) { Write-Host "  `$(`$d.Name) run `$i : `$(`$_.Exception.Message)" } }
+            }
+            Write-Host "dll $($b.Name) `$(`$d.Name): `$b of $env:RUNS failed"
+            `$bad += `$b
+          }
+          exit `$bad
+          "@
+            Set-Content "$env:RUNNER_TEMP/dll.ps1" $script
+            powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP/dll.ps1"
+            $fail += $LASTEXITCODE
+          }
+          Write-Host "dll total failures: $fail"
+          if ($fail -gt 0) { exit 1 }
