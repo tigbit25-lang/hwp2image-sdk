@@ -779,7 +779,11 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 anchorX = columnX();
                 // Objects of a paragraph that holds nothing but objects placed above and below
                 // text start below the ones already there instead of on top of them.
-                if (anchorOnlyPara(para)) paraTop = belowFloats(vp, 1);
+                // (그 개체는 문단 위 여백 앞, 즉 문단 맨 위에 놓인다. 저장 위치를 쓰는 경우와 같은 규칙)
+                if (anchorOnlyPara(para)) {
+                    double top = synth ? vp : std::max(regionTop_, vp - ps.spacingBefore);
+                    paraTop = belowFloats(top, 1);
+                }
                 size_t before = pages_.back().blocks.size();
                 placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
                 floatsPlaced = true;
@@ -833,6 +837,12 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
         } else {
             vp = seg.vertPos + shift_;
+            // [한글] 개체(위아래 배치 표 등)만 있는 문단은 한컴이 저장한 줄 위치에 '문단 위 여백'이
+            // 더해져 있다. 개체는 문단 맨 위(여백 앞)를 기준으로 놓이므로 그만큼 위로 올린다.
+            // 그러지 않으면 표가 여백만큼 아래로 밀려 쪽 끝에서 줄이 잘리거나 다음 쪽으로 넘어간다.
+            // Objects of a paragraph that holds only objects are placed from the paragraph's top,
+            // above its spacing before; the stored line position includes that spacing.
+            if (j == 0 && ps.spacingBefore > 0 && anchorOnlyPara(para)) paraTop = std::max(regionTop_, vp - ps.spacingBefore);
             // Empty lines that overflow the bottom of a page are stored stacked at the same
             // position as the previous line; they stay on that page. A repeated position at the
             // very top means the previous line filled the page.
