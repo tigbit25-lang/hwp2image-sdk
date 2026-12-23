@@ -811,6 +811,53 @@ void testEndnotes() {
     }
 }
 
+void testParagraphFollowsLastTablePart() {
+    // 다음 쪽으로 이어진 표의 마지막 조각 뒤 문단이 옛 저장 위치에서는 자기 표가 이 쪽에 들어가지 않지만
+    // 조각 바로 아래로 올리면 들어가면, 한컴 2024처럼 조각 바로 아래에 놓는다.
+    // The paragraph after the last part of a continued table, stored so far down that its own
+    // table would not fit on the page, follows the part directly.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto makeTable = [](int32_t rows, int32_t rowHeight) {
+        auto t = std::make_shared<model::TableControl>();
+        t->rows = rows;
+        t->cols = 1;
+        t->pageBreak = 1;  // 행 경계에서 나눔
+        t->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        t->placement.width = 10000;
+        t->placement.height = rows * rowHeight;
+        for (int32_t r = 0; r < rows; r++) {
+            model::TableCell cell;
+            cell.row = r; cell.width = 10000; cell.height = rowHeight;
+            t->cells.push_back(cell);
+        }
+        return t;
+    };
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.lineSpacing = 600;
+    seg.segmentWidth = 10000;
+    model::Paragraph owner;
+    owner.text = std::u16string(1, model::OBJECT_CHAR);
+    owner.controls.push_back(makeTable(2, 40000));  // 한 쪽에 한 행씩 들어간다
+    owner.lineSegs.push_back(seg);
+    model::Paragraph next;
+    next.text = std::u16string(1, model::OBJECT_CHAR) + u"x";
+    next.controls.push_back(makeTable(1, 20000));
+    seg.vertPos = 50000;  // 옛 행 높이로 놓였던 자리 (표가 이 쪽에 들어가지 않는다)
+    next.lineSegs.push_back(seg);
+    sec.paragraphs = {owner, next};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() == 2 && pages[1].lines.size() == 1;
+    if (ok) ok = pages[1].lines[0].y - pages[1].bodyY < 45000;
+    check(ok, "paragraph after the last part of a continued table follows it");
+}
+
 void testGuideTextReflow() {
     // 누름틀 안내문을 뺀 문단은 저장된 줄 나눔 대신 줄을 새로 나눈다.
     model::Document doc;
@@ -1366,6 +1413,7 @@ int main(int argc, char** argv) {
     testEquations();
     testMetafiles();
     testEndnotes();
+    testParagraphFollowsLastTablePart();
     testGuideTextReflow();
     testSplitListPositions();
     testSameStoredLineInParagraph();

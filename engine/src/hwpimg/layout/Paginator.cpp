@@ -975,6 +975,47 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 shift_ += prevBottom_ - vp;
                 vp = prevBottom_;
             }
+            // [한글] 이어진 표의 마지막 조각만 있는 쪽에서, 그 표를 품은 문단 바로 다음 문단이 조각 끝보다
+            // 아래(저장 위치)에 있으면 그 저장 값은 옛 행 높이로 표를 놓았을 때의 자리다. 한컴 2024는
+            // 표의 실제 끝 바로 아래(표 아래 바깥 여백 다음)에 이어 놓으므로 그 자리로 끌어올린다.
+            // (조각 끝과 차이가 작으면 문단 자체의 간격이므로 저장된 대로 둔다.)
+            // The paragraph right after a table whose last part fills the top of this page,
+            // stored further down (where the stored row heights put the table's end), follows the
+            // part directly, as Hancom 2024 lays it out. (A small gap is the paragraph's own spacing
+            // and stays as stored.)
+            if (afterSlice_ && j == 0 && !stacked && seg.vertPos > 0 && pages_.back().lines.empty() &&
+                !pages_.back().blocks.empty() && sectionParas_ != nullptr) {
+                const PageLayout::Block& last = pages_.back().blocks.back();
+                const std::vector<model::Paragraph>& all = *sectionParas_;
+                bool followsOwner = false;
+                if (!all.empty() && &para > &all.front() && &para <= &all.back()) {
+                    for (const auto& c : (&para - 1)->controls) followsOwner = followsOwner || c.get() == last.control;
+                }
+                double target = prevBottom_;
+                if (last.control != nullptr) {
+                    const model::ObjectPlacement* pl = render::LineLayout::placementOf(*last.control);
+                    if (pl != nullptr) target += std::max(0, pl->outerMargin[3]);
+                }
+                // 저장 위치에 두면 문단(줄과 문단 기준 위아래 배치 표)이 이 쪽에 다 들어가지 않지만 끌어올리면
+                // 들어갈 때만 한다. 저장 위치에서도 들어가면 저장된 대로 둔다 (그 자리가 맞는 문서가 있다).
+                // Only when the paragraph (its line and its tables placed above and below text)
+                // does not fit below the stored position but fits once moved up.
+                double need = seg.lineHeight;
+                for (const auto& c : para.controls) {
+                    if (c->kind() != model::ControlKind::Table) continue;
+                    const auto& t = static_cast<const model::TableControl&>(*c);
+                    const model::ObjectPlacement& tp = t.placement;
+                    if (tp.treatAsChar() || tp.vertRelTo() != 2 || tp.textWrap() != 1) continue;
+                    need = std::max(need, std::max(0, tp.vertOffset) + tp.outerMargin[2] +
+                                              render::TableRenderer::geometry(ctx_, t).rowY.back() + tp.outerMargin[3]);
+                }
+                double room = pages_.back().bodyHeight - notesHeight_;
+                if (followsOwner && last.sliceTop > 0 && vp > target + 2000 && vp + need > room && target + need <= room) {
+                    shift_ -= vp - target;
+                    vp = target;
+                    if (j == 0) paraTop = std::min(paraTop, std::max(regionTop_, vp - ps.spacingBefore));
+                }
+            }
             afterSlice_ = false;
             // A page that so far holds only tables carried over from the previous page: a line of
             // the paragraph that owns one of them, stored below the others, starts there as stored
