@@ -162,13 +162,13 @@ void testDeflateRoundTrip() {
 }
 
 void testCellMargins() {
-    // A cell without its own margins: the table's left/right, the smaller top/bottom.
+    // A cell without its own margins takes the table's inner margins on all four sides (Hancom 2024).
     model::TableControl t;
     t.padding[0] = 283; t.padding[1] = 283; t.padding[2] = 0; t.padding[3] = 566;
     model::TableCell c;
     c.padding[0] = 141; c.padding[1] = 141; c.padding[2] = 141; c.padding[3] = 141;
     model::applyTableMargins(c, t);
-    check(c.padding[0] == 283 && c.padding[1] == 283 && c.padding[2] == 0 && c.padding[3] == 141,
+    check(c.padding[0] == 283 && c.padding[1] == 283 && c.padding[2] == 0 && c.padding[3] == 566,
           "cell without own margins takes the table's");
 }
 
