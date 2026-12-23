@@ -445,6 +445,16 @@ void listColumns(const std::vector<model::Paragraph>& paras, int32_t& count, dou
 }
 } // namespace
 
+namespace {
+// [한글] 문단에 공백이 아닌 글자가 하나라도 있는지 (빈 줄·공백 줄은 겹쳐도 아무것도 찍히지 않는다).
+bool visibleText(const model::Paragraph& para) {
+    for (char16_t c : para.text) {
+        if (c > 32 && c != 0x3000) return true;
+    }
+    return false;
+}
+} // namespace
+
 std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                                                               const std::vector<model::Paragraph>& paras,
                                                               double width, std::vector<int32_t>* columnsOut) {
@@ -455,6 +465,10 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
     double flow = 0;       // bottom of the previous paragraph, for paragraphs without stored lines
     double base = 0;       // shift of stored positions after a split point
     double lastVp = -1e18; // previous stored position
+    int32_t lastColumnStart = -1; // previous stored line's start and width
+    int32_t lastSegWidth = -1;
+    bool lastHadControls = false; // the previous paragraph holds controls (objects, equations, fields)
+    bool lastHadText = false;     // the previous paragraph prints some text
     double lastEnd = 0;    // where the line after the previous one starts
     double floatBottom = 0; // bottom of tables placed above and below text in earlier paragraphs
     double prevFlow = 0;    // bottom of the previous paragraph
@@ -487,10 +501,20 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                     base = 0;
                 } else if (seg.vertPos + 1 < lastVp) {
                     base = std::max(lastEnd, t.empty() ? floatBottom : 0.0) - seg.vertPos;
+                } else if (t.empty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1 && visibleText(para) && lastHadText &&
+                           para.controls.empty() && !lastHadControls && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
+                    // [한글] 글자가 있는 새 문단이 글자가 있는 앞 문단의 마지막 줄과 같은 저장 위치·폭에
+                    // 있으면(저장 값이 낡음) 그대로 두면 두 줄이 겹쳐 찍힌다. 앞 줄 다음 자리로 이어
+                    // 놓는다. 개체가 있는 문단과 빈 줄은 저장된 대로 둔다.
+                    // A paragraph stored at the same position as the previous line (stale stored
+                    // positions) would print on top of it: it follows that line instead.
+                    base = lastEnd - seg.vertPos;
                 }
                 if (columnsOut != nullptr) columnsOut->push_back(column);
                 top = base + seg.vertPos;
                 lastVp = seg.vertPos;
+                lastColumnStart = seg.columnStart;
+                lastSegWidth = seg.segmentWidth;
             }
             // A table in the line that grew past the stored line height pushes what follows.
             double extra = inlineOverflow(ctx, para, segs, t.size());
@@ -504,6 +528,8 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
             flow = t.back() + last.lineHeight + std::max(0, last.lineSpacing) + ctx.paraShape(para.paraShapeId).spacingAfter;
         }
         prevFlow = flow;
+        lastHadControls = !para.controls.empty();
+        lastHadText = visibleText(para);
         if (!t.empty()) {
             for (const auto& c : para.controls) {
                 if (c->kind() != model::ControlKind::Table) continue;
