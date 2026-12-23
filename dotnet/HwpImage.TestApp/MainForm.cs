@@ -106,7 +106,7 @@ namespace HwpImage.TestApp
             bar.Controls.Add(MakeButton("내장 글꼴만", (s, e) => SetFontDirectory("")));
             _fontDirLabel.AutoSize = true;
             _fontDirLabel.Margin = new Padding(4, 8, 16, 0);
-            _fontDirLabel.Text = "글꼴: 설치된 글꼴";
+            _fontDirLabel.Text = "글꼴: 내장 글꼴";
             bar.Controls.Add(_fontDirLabel);
 
             bar.Controls.Add(MakeLabel("형식"));
