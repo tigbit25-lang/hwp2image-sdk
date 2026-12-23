@@ -274,6 +274,12 @@ double Paginator::placePending(bool columnOnly) {
         // Footnotes carried over from the previous page keep their place at the bottom.
         double space = pg.bodyHeight - used - gap - header - notesHeight_;
         double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
+        // [한글] 이 쪽에서 자른 위치가 마지막 행의 남은 줄보다 아래이고 남은 것이 얇은 빈 띠뿐이면
+        // 표는 여기서 끝난다. 저장된 행 높이의 빈 자리 때문에 빈 조각만 있는 쪽을 하나 더 만들지 않는다.
+        if (end < g.rowY.back() - 1 && p.sliceTop > 0 && g.rowY.back() - end < pg.bodyHeight / 10 &&
+            render::TableRenderer::tailBottom(ctx_, *p.table, p.sliceTop) <= end + 1) {
+            end = g.rowY.back();
+        }
         // 한컴은 이어지는 쪽에서 행 경계로 자를 때 표 아래 바깥 여백까지 남긴다 (마지막 조각이 아닐 때).
         // 행 안을 자르는 경우는 그대로 둔다.
         double margin = std::max(0, p.table->placement.outerMargin[3]);
@@ -299,7 +305,9 @@ double Paginator::placePending(bool columnOnly) {
         // Text stored below the last rows may share this page.
         columnHasContent_ = true;
         afterSlice_ = done;
-        prevBottom_ = used + gap + end - b.sliceTop + header;
+        // 마지막 조각은 남은 줄이 필요한 만큼만 자리를 차지한다 (TableRenderer::tailBottom).
+        double tail = done ? render::TableRenderer::tailBottom(ctx_, *p.table, b.sliceTop) : end;
+        prevBottom_ = used + gap + std::min(end, tail) - b.sliceTop + header;
         prevTop_ = 0;
         if (!done) {
             p.sliceTop = end;
@@ -1178,7 +1186,8 @@ double Paginator::belowFloats(double vp, double height, const model::Paragraph* 
             double h = pl->height;
             if (b.control->kind() == model::ControlKind::Table) {
                 const auto& table = static_cast<const model::TableControl&>(*b.control);
-                h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight
+                h = b.sliceBottom >= 0 ? std::min(b.sliceBottom, render::TableRenderer::tailBottom(ctx_, table, b.sliceTop)) -
+                                             b.sliceTop + b.headerHeight
                                        : render::TableRenderer::geometry(ctx_, table).rowY.back();
             }
             double top = b.y - page.bodyY - pl->outerMargin[2];
