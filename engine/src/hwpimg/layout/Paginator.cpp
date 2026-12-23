@@ -587,10 +587,54 @@ void Paginator::tableNotes(const model::TableControl& table, double from, double
         }
     };
     if (from <= 0) gatherList(table.caption.list);
+    int32_t cols = static_cast<int32_t>(g.colX.size()) - 1;
     for (const model::TableCell& cell : table.cells) {
-        double top = g.rowY[static_cast<size_t>(std::max(0, std::min(cell.row, rows)))];
-        if (top + 1 < from || top + 1 >= to) continue;
-        gatherList(cell.listIndex);
+        int32_t r0 = std::max(0, std::min(cell.row, rows));
+        int32_t r1 = std::max(0, std::min(cell.row + cell.rowSpan, rows));
+        double top = g.rowY[static_cast<size_t>(r0)];
+        double bottom = g.rowY[static_cast<size_t>(r1)];
+        bool crosses = (top + 1 < from && bottom > from + 1) || (top + 1 < to && bottom > to + 1);
+        if (!crosses) {
+            if (top + 1 < from || top + 1 >= to) continue;
+            gatherList(cell.listIndex);
+            continue;
+        }
+        // [한글] 쪽에서 나뉜 칸은 각주가 있는 줄이 이 조각에 들어간 것만 이 쪽 각주로 모은다.
+        // (예전에는 칸이 시작한 쪽에 칸 안 각주를 모두 넣어 그 쪽 본문이 줄어들었다.)
+        if (cell.listIndex < 0 || cell.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const int32_t* pad = render::TableRenderer::padding(table, cell);
+        int32_t c0 = std::min(cell.col, cols);
+        int32_t c1 = std::min(cell.col + cell.colSpan, cols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(cell.listIndex)];
+        std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx_, list, innerW);
+        for (size_t k = 0; k < list.size(); k++) {
+            const model::Paragraph& p = list[k];
+            const std::vector<model::LineSeg>& segs = ctx_.lineSegs(p, innerW);
+            std::vector<const model::Control*> objects;
+            std::vector<const model::Control*> fields;
+            render::LineLayout::inlineControls(p, objects, fields);
+            size_t f = 0;
+            size_t o = 0;
+            size_t line = 0;
+            for (size_t i = 0; i < p.text.size(); i++) {
+                char16_t ch = p.text[i];
+                if (ch != model::OBJECT_CHAR && ch != model::FIELD_CHAR) continue;
+                while (line + 1 < segs.size() && segs[line + 1].textStart <= static_cast<int32_t>(i)) line++;
+                double y = top + pad[2] + (line < tops[k].size() ? tops[k][line] : 0.0);
+                bool here = y + 1 >= (from <= 0 ? -1e18 : from) && y + 1 < to;
+                if (ch == model::OBJECT_CHAR) {
+                    if (here && o < objects.size()) gatherNotes(*objects[o], 1, notes);
+                    o++;
+                } else {
+                    if (here && f < fields.size() &&
+                        (fields[f]->kind() == model::ControlKind::Footnote || fields[f]->kind() == model::ControlKind::Endnote)) {
+                        notes.push_back(fields[f]);
+                    }
+                    f++;
+                }
+            }
+        }
     }
     for (const model::Control* c : notes) placeNote(c, contentBottom);
 }
