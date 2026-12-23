@@ -460,6 +460,13 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                                                               double width, std::vector<int32_t>* columnsOut) {
     // Lines laid out again go below the tables placed above and below text before them.
     const bool relaid = discardStaleLines(ctx, paras, width);
+    // [한글] 저장된 줄 정보가 하나도 없는 목록(다른 프로그램이 만든 문서 등)은 위아래 배치 표 아래로
+    // 다음 문단을 놓아 줄 저장 위치가 없으므로, 다시 배치한 목록처럼 표 아래에서 이어 간다.
+    // A list with no stored lines at all has no stored positions below its tables either: its
+    // paragraphs go below them, as in a list laid out again.
+    bool anyStored = false;
+    for (const model::Paragraph& p : paras) anyStored = anyStored || !p.lineSegs.empty();
+    const bool flowBelowFloats = relaid || !anyStored;
     std::vector<std::vector<double>> tops;
     tops.reserve(paras.size());
     double flow = 0;       // bottom of the previous paragraph, for paragraphs without stored lines
@@ -485,7 +492,7 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
         for (const model::LineSeg& seg : segs) {
             double top;
             if (synth) {
-                if (relaid && t.empty() && flow < floatBottom) flow = floatBottom;
+                if (flowBelowFloats && t.empty() && flow < floatBottom) flow = floatBottom;
                 top = flow + seg.vertPos;
                 if (columnsOut != nullptr) columnsOut->push_back(column);
             } else {
@@ -651,7 +658,8 @@ double ParagraphRenderer::listHeight(RenderContext& ctx, const std::vector<model
             double h = TableRenderer::geometry(ctx, table).rowY.back();
             // Only tables that grew past their stored size: the stored cell heights already
             // hold the others as the authoring program placed them.
-            if (h <= pl.height + 1) continue;
+            // (줄 정보가 저장되지 않은 문단은 칸 높이도 믿을 수 없으므로 항상 센다.)
+            if (h <= pl.height + 1 && !ctx.synthesized(paras[k])) continue;
             bottom = std::max(bottom, paraTop + pl.vertOffset + pl.outerMargin[2] + h + pl.outerMargin[3]);
         }
         // Objects pushed below each other reach past the stored layout.
