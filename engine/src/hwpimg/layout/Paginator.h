@@ -45,6 +45,7 @@ private:
     /// column the finished tables reach (0 when none finished there).
     /// With columnOnly, only tables that continue column by column are placed.
     double placePending(bool columnOnly = false);
+    bool textStoredBelow(const model::TableControl& table, double top, double bodyHeight) const;
 
     void startSection(int32_t index, const model::Section& section);
     void newPage();
@@ -156,6 +157,8 @@ private:
     const model::Control* footers_[3] = {nullptr, nullptr, nullptr};
     const model::GenericControl* pageNumberPos_ = nullptr;
     std::vector<Pending> pending_;
+    // Page on which a waiting table was put off to the next page while text flows on (see placePending).
+    size_t deferredPage_ = 0;
     int32_t nextPageNumber_ = 1;
     int32_t footnoteCount_ = 0;
     int32_t endnoteCount_ = 0;
