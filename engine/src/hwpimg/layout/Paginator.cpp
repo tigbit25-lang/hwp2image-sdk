@@ -700,7 +700,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         int32_t guard = 0;
         while (!pages_.back().blocks.empty() && pages_.back().lines.empty() && guard++ < MAX_PAGES) newPage();
     } else if ((para.breakType & 8) != 0 && parallel_ && column_ + 1 < columnCount_) parallelColumnBreak();
-    else if ((para.breakType & 8) != 0 && columnHasContent_) nextColumn();
+    else if ((para.breakType & 8) != 0 && columnHasContent_ && !(columnCount_ == 1 && onlyBlankLinesInColumn())) nextColumn();
     else if ((para.breakType & 2) != 0 && hasContent) startColumnRegion(para);
     // An object of this paragraph placed on the paper that no text can go beside, over lines
     // already on this page: Hancom moves the paragraph and its object to the next page.
@@ -909,6 +909,15 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     vp = prevBottom_;
                 }
             }
+            // 한 단 쪽에서 단 나누기 문단은 저장 위치가 0 으로 다시 시작하지만, 쪽에 빈 줄만 있으면
+            // 한컴은 새 쪽을 열지 않고 그 쪽에 둔다 (빈 줄은 아무것도 찍지 않는다).
+            if (!stacked && j == 0 && (para.breakType & 8) != 0 && columnCount_ == 1 && !parallel_ && vp >= 0 &&
+                vp + BACKWARD_TOLERANCE < prevBottom_ &&
+                !pages_.back().lines.empty() && onlyBlankLinesInColumn() &&
+                vp + seg.lineHeight <= pages_.back().bodyHeight - notesHeight_ &&
+                vp + BACKWARD_TOLERANCE >= pages_.back().lines.front().y - pages_.back().bodyY) {
+                stacked = true;  // (빈 줄보다 위로 올라가는 줄은 제외)
+            }
             int32_t guard = 0;
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
@@ -1090,6 +1099,20 @@ bool Paginator::storedLineStays(const model::Paragraph& para) {
     if (segs.empty()) return false;
     double vp = segs[0].vertPos + shift_;
     return vp + BACKWARD_TOLERANCE >= prevBottom_ && vp + segs[0].lineHeight <= pages_.back().bodyHeight - notesHeight_;
+}
+
+bool Paginator::onlyBlankLinesInColumn() const {
+    // 한 단 쪽에서 단 나누기 앞에 빈 줄만 있으면 한컴은 새 쪽을 열지 않는다 (빈 줄은 아무것도 찍지 않음).
+    const PageLayout& pg = pages_.back();
+    if (!pg.blocks.empty()) return false;
+    for (const PageLayout::Line& l : pg.lines) {
+        if (l.para == nullptr || l.noteNumber > 0) return false;
+        if (!l.para->controls.empty()) return false;
+        for (char16_t c : l.para->text) {
+            if (c > 32) return false;
+        }
+    }
+    return true;
 }
 
 bool Paginator::anchorOnlyPara(const model::Paragraph& para) {
