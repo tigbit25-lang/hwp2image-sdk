@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace hwpimg {
 namespace layout {
@@ -264,6 +265,28 @@ void Paginator::addPage() {
     }
 }
 
+bool Paginator::textStoredBelow(const model::TableControl& table, double top, double bodyHeight) const {
+    // The paragraph that owns the table stores its last line just below top (where the other
+    // table's last part ends here): the stored layout kept its text on this page and the table
+    // went on. The next paragraph is stored on this page too.
+    // [한글] 표를 품은 문단의 마지막 줄이 이 쪽의 앞 표 조각 바로 아래(top 근처)에 저장되어 있고,
+    // 다음 문단도 이 쪽 안에 저장되어 있으면, 저장된 배치는 이 쪽에 글을 두고 표를 다음 쪽으로 보냈다.
+    if (sectionParas_ == nullptr) return false;
+    const std::vector<model::Paragraph>& ps = *sectionParas_;
+    for (size_t i = 0; i + 1 < ps.size(); i++) {
+        bool own = false;
+        for (const auto& c : ps[i].controls) own = own || c.get() == &table;
+        if (!own) continue;
+        const model::Paragraph& next = ps[i + 1];
+        if (ps[i].lineSegs.empty() || next.lineSegs.empty() || ctx_.synthesized(ps[i]) || ctx_.synthesized(next)) return false;
+        double ownTop = ps[i].lineSegs.back().vertPos;
+        const model::LineSeg& seg = next.lineSegs.front();
+        return ownTop >= top - 1000 && ownTop <= top + 3000 && seg.vertPos + BACKWARD_TOLERANCE >= ownTop &&
+               seg.vertPos + seg.lineHeight <= bodyHeight;
+    }
+    return false;
+}
+
 double Paginator::placePending(bool columnOnly) {
     // Rows of a split table continue at the top of the new page, which they fill. A table that
     // ends there leaves the rest of the page to the next waiting table.
@@ -300,6 +323,17 @@ double Paginator::placePending(bool columnOnly) {
             if (rowEdge && reduced > p.sliceTop + 1) end = reduced;
         }
         if (used > 0 && end <= p.sliceTop + 1) break;
+        // [한글] 앞 표의 마지막 조각 뒤에 기다리던 다른 표가 이 쪽에 다 들어가지 않고, 저장된 배치가
+        // 그 표를 품은 문단 다음 문단을 이 쪽의 남은 자리(앞 표 조각 아래)에 두었다면, 한컴은 그 표를
+        // 다음 쪽 맨 위로 보내고 글은 이 쪽에 이어 흐르게 한다. 이 쪽은 글로 채우고, 표는 다음 쪽에서
+        // 시작한다 (newPage 가 이 표만을 위한 쪽을 바로 만들지 않도록 deferredPage_ 에 적어 둔다).
+        // A waiting table that does not fit whole below the last part of another table moves to
+        // the top of the next page when the stored layout put the paragraph after its own in the
+        // room left here; the text flows on this page meanwhile.
+        if (used > 0 && p.sliceTop <= 0 && end < g.rowY.back() - 1 && textStoredBelow(*p.table, used, pg.bodyHeight)) {
+            deferredPage_ = pages_.size();
+            break;
+        }
         pending_.erase(pending_.begin());
         tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop + header);
         PageLayout::Block b;
@@ -370,8 +404,9 @@ void Paginator::newPage() {
     }
     addPage();
     if (keep > 0 && keep < columnCount_) column_ = keep;
-    // Pages that only carry the rest of a split table.
-    while (!pending_.empty()) {
+    // Pages that only carry the rest of a split table (not when a waiting table was put off so
+    // that text fills this page first).
+    while (!pending_.empty() && deferredPage_ != pages_.size()) {
         finishPage();
         addPage();
         if (pages_.size() > static_cast<size_t>(MAX_PAGES)) break;
