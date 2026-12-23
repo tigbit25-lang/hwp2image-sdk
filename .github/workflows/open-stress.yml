@@ -10,11 +10,17 @@ name: Open stress (manual)
 # hwprender.exe and through hwpimg.dll (via the .NET wrapper).
 
 on:
+  # [한글] 수동 실행은 기본 브랜치에 이 파일이 있어야 가능하므로, 이 브랜치에 push할 때도 실행합니다.
+  # 그때는 저장소 변수(OPEN_STRESS_URLS 등)의 값을 씁니다.
+  # Manual runs need this file on the default branch, so pushes to this branch also run it,
+  # using the repository variables (OPEN_STRESS_URLS and so on) as input.
+  push:
+    branches: [ci/open-stress]
   workflow_dispatch:
     inputs:
       urls:
         description: "Document URLs, separated by spaces"
-        required: true
+        required: false
       runs:
         description: "Opens per document and build"
         default: "200"
@@ -40,8 +46,8 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          URLS: ${{ inputs.urls }}
-          COMMITS: ${{ inputs.commits }}
+          URLS: ${{ inputs.urls || vars.OPEN_STRESS_URLS }}
+          COMMITS: ${{ inputs.commits || vars.OPEN_STRESS_COMMITS }}
         run: |
           $docs = "$env:RUNNER_TEMP/docs"
           New-Item -ItemType Directory -Force $docs | Out-Null
@@ -72,7 +78,7 @@ jobs:
       - name: Open each document many times (exe)
         shell: pwsh
         env:
-          RUNS: ${{ inputs.runs }}
+          RUNS: ${{ inputs.runs || vars.OPEN_STRESS_RUNS || '200' }}
         run: |
           $fail = 0
           foreach ($b in Get-ChildItem "$env:RUNNER_TEMP/builds" -Directory) {
@@ -93,7 +99,7 @@ jobs:
         if: always()
         shell: powershell
         env:
-          RUNS: ${{ inputs.runs }}
+          RUNS: ${{ inputs.runs || vars.OPEN_STRESS_RUNS || '200' }}
         run: |
           $fail = 0
           foreach ($b in Get-ChildItem "$env:RUNNER_TEMP/builds" -Directory) {
