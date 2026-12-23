@@ -909,11 +909,28 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     vp = prevBottom_;
                 }
             }
+            // 어울림(글 옆으로 흐름) 표의 이어진 조각만 있는 새 쪽에서, 저장된 위치가 그 쪽 맨 위부터
+            // 다시 시작하는 빈 줄은 한컴처럼 표 옆(같은 쪽)에 둔다. 빈 줄은 아무것도 찍지 않으므로
+            // 다음 쪽으로 밀면 빈 쪽만 생긴다.
+            auto besideSquareSlices = [&]() {
+                const PageLayout& pg = pages_.back();
+                if (!blankPara || !pg.lines.empty() || pg.blocks.empty() ||
+                    vp + seg.lineHeight > pg.bodyHeight - notesHeight_) {
+                    return false;
+                }
+                for (const PageLayout::Block& blk : pg.blocks) {
+                    const model::ObjectPlacement* bp =
+                        blk.control != nullptr ? render::LineLayout::placementOf(*blk.control) : nullptr;
+                    if (blk.sliceTop <= 0 || bp == nullptr || bp->textWrap() != 0) return false;
+                }
+                return true;
+            };
             int32_t guard = 0;
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
                 nextColumn();
                 vp = seg.vertPos + regionTop_;
+                if (besideSquareSlices()) stacked = true;
                 ownTablesMove();
                 if (j == 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore - ownFloatRoom(para, vp - regionTop_));
                 // 새 쪽에 이어진 표 조각 위에 제목 행이 반복되면 그만큼 저장 위치보다 아래로 밀린다
