@@ -76,12 +76,13 @@ namespace HwpImage
 
         /// <summary>
         /// Sets a folder of .ttf/.ttc fonts that is searched first, by font name, when rendering
-        /// (process-wide). By default the fonts installed on the computer are used, so documents
-        /// look as they do in Hancom Office; this replaces them with one folder. Pass an empty
-        /// string to use only the fonts built into the DLL (the same output on every computer).
-        /// Fonts built into the DLL are used for any face not found.
-        /// <para>변환에 쓸 글꼴 폴더를 지정합니다(프로세스 전체). 기본은 컴퓨터에 설치된 글꼴이고,
-        /// 빈 문자열이면 DLL 내장 글꼴만 써서 어느 컴퓨터에서나 같은 결과를 냅니다.</para>
+        /// (process-wide). By default only the fonts built into the DLL are used; fonts installed
+        /// on the computer are never used, so the output is the same on every computer. Pass an
+        /// empty string to go back to the built-in fonts only. Fonts built into the DLL are used
+        /// for any face not found.
+        /// <para>변환에 쓸 글꼴 폴더를 지정합니다(프로세스 전체). 기본은 DLL 내장 글꼴만 쓰며,
+        /// 컴퓨터에 설치된 글꼴은 쓰지 않아 윈도우·리눅스 어디서나 같은 결과가 나옵니다.
+        /// 빈 문자열이면 다시 내장 글꼴만 씁니다.</para>
         /// </summary>
         public static void SetFontDirectory(string directory)
         {
