@@ -252,6 +252,48 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= allowed;
         }
     }
+    // [한글] 칸 안에서 쪽을 나누는 표(쪽 경계에서 셀 나눔)에서는, 옛 버전이 행을 여러 쪽에 나눠 놓을 때
+    // 앞 쪽 끝에 남은 빈 자리까지 행 높이에 더해 저장한다. 한컴 2024는 이 높이를 쓰지 않고 내용으로
+    // 행을 다시 잡으므로(편람류 문서의 쪽 위치로 확인), 그런 행은 내용이 필요한 높이로 줄인다.
+    // 다음 경우만 해당한다: 행의 모든 칸이 한 행짜리이고 위쪽 정렬이며, 내용이 어느 정도 길고
+    // (10000 HWPUNIT 이상), 남는 높이가 내용 높이를 넘지 않는다. 일부러 크게 잡은 빈 행이나
+    // 서식용 작은 행, 가운데/아래 정렬 칸은 저장된 높이를 그대로 쓴다.
+    // Tables that split inside cells: older versions saved a row that crossed a page with the
+    // empty space left at the bottom of that page added to its height. Hancom 2024 lays such rows
+    // out from their content, so a long top-aligned row of single-row cells whose extra height is
+    // at most its content height shrinks to what its content needs.
+    if (table.pageBreak == 2) {
+        const double minContent = 10000;
+        for (int32_t r = nRows - 1; r >= 0; r--) {
+            double need = 0;
+            bool plain = true;
+            bool any = false;
+            for (const model::TableCell& c : table.cells) {
+                int32_t r0 = std::min(c.row, nRows);
+                int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+                if (r1 <= r || r0 > r) continue;
+                any = true;
+                if (r1 - r0 != 1 || c.vertAlign != 0 || c.listIndex < 0 ||
+                    c.listIndex >= static_cast<int32_t>(table.lists.size())) {
+                    plain = false;
+                    break;
+                }
+                const int32_t* pad = padding(table, c);
+                int32_t c0 = std::min(c.col, nCols);
+                int32_t c1 = std::min(c.col + c.colSpan, nCols);
+                double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+                const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+                need = std::max(need, std::max(ParagraphRenderer::listHeight(ctx, list, innerW),
+                                               ParagraphRenderer::floatExtent(ctx, list, innerW)) +
+                                          pad[2] + pad[3]);
+            }
+            if (!any || !plain || need < minContent) continue;
+            double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
+            double excess = h - need;
+            if (excess <= 1 || excess > need) continue;
+            for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= excess;
+        }
+    }
     // [한글] 높이를 저장하지 않은 행(칸 높이가 모두 0)은 표 전체 높이에서 남는 만큼을 받는다.
     // 다른 행이 내용 때문에 커져 표가 저장된 높이보다 길어지면, 그 행은 늘어난 만큼 다시 줄인다
     // (자기 내용 높이 아래로는 줄이지 않는다). 그렇지 않으면 그림 표의 설명 행이 쪽 절반만큼 커진다.
@@ -400,10 +442,15 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
             for (size_t i = 0; i < segs.size(); i++) {
                 double a = contentTop + tops[k][i];
                 double b = a + segs[i].lineHeight;
-                // The cell keeps its bottom padding below the last line on the page.
+                // The cell keeps its bottom padding below the last line on the page, measured from
+                // the page's limit (not from a cut already moved up, which would push the lines above
+                // it off the page one after another). Lines crossing a moved cut follow it.
                 // A line taller than a page is cut through instead.
+                // [한글] 쪽 끝 줄 아래에는 칸의 아래 여백이 남아야 한다. 이 검사는 쪽 한계 기준이다.
+                // 이미 위로 옮겨진 자르는 위치를 기준으로 하면 그 위 줄들이 연달아 다음 쪽으로 밀려
+                // 쪽마다 한두 줄씩 덜 들어간다. 옮겨진 위치에 걸치는 줄은 그 위치를 따라 함께 넘어간다.
                 if (pageHeight > 0 && b - a > pageHeight) continue;
-                if (a < cutAt && b > cutAt - pad[3] && a > from + 1) cutAt = a;
+                if (a < cutAt && (b > cutAt || b > limit - pad[3]) && a > from + 1) cutAt = a;
             }
             // Floating objects that would cross the cut start the next part, unless taller than a page.
             double paraTop = contentTop + anchors[k];
