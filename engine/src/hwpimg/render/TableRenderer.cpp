@@ -325,6 +325,48 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
     return cutAt > from + 1 ? cutAt : limit;
 }
 
+double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& table, double from) {
+    // [한글] 여러 쪽으로 나뉜 마지막 행의 남은 부분 높이. 한컴은 나뉜 칸의 행 높이를 앞 쪽의 남는
+    // 자리까지 더해 저장하므로, 새 쪽에서는 남은 줄이 필요한 만큼만 차지하게 줄인다.
+    const TableGeometry& g = geometry(ctx, table);
+    double total = g.rowY.back();
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    if (from <= 0 || nRows <= 0) return total;
+    double rowTop = g.rowY[static_cast<size_t>(nRows - 1)];
+    if (!(from > rowTop + 1 && from < total - 1)) return total;
+    double bottom = from;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        if (r1 != nRows) continue;
+        double top = g.rowY[static_cast<size_t>(r0)];
+        if (top >= from) return total;  // a cell that starts below the cut: keep the row as stored
+        // (쪽에서 나뉜 칸은 정렬과 관계없이 위에서부터 채워진다 — drawSlice 참고)
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const int32_t* pad = padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        double contentTop = top + pad[2];
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, list, innerW, tops);
+        for (size_t k = 0; k < list.size(); k++) {
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                double b = contentTop + tops[k][i] + segs[i].lineHeight;
+                if (b > from) bottom = std::max(bottom, b + pad[3]);
+            }
+            double paraTop = contentTop + anchors[k];
+            for (const ParagraphRenderer::FloatSpot& sp : ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
+                if (sp.y + sp.height > from) bottom = std::max(bottom, sp.y + sp.height + pad[3]);
+            }
+        }
+    }
+    return std::min(total, bottom);
+}
+
 void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y,
                               double sliceTop, double sliceBottom) {
     const TableGeometry& g = geometry(ctx, table);
@@ -334,13 +376,16 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
     if (sliceBottom < 0 || sliceBottom > total) sliceBottom = total;
     if (sliceBottom <= sliceTop) return;
     bool partial = sliceTop > 0 || sliceBottom < total;
+    // 마지막 조각이 마지막 행 안에서 시작하면 그 행은 남은 줄 높이만큼만 그린다 (tailBottom).
+    double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop) : total;
+    double shrink = total - tail;
     double dy = y - sliceTop;
     double sliceH = sliceBottom - sliceTop;
     double width = g.colX.back();
     const double borderSlack = 60;  // keep border lines on the table's outer edges visible
     if (partial) {
         double top = sliceTop > 0 ? y : y - borderSlack;
-        double bottom = sliceBottom < total ? y + sliceH : y + sliceH + borderSlack;
+        double bottom = sliceBottom < total ? y + sliceH : y + sliceH - shrink + borderSlack;
         dev.pushClip(x - borderSlack, top, width + 2 * borderSlack, bottom - top);
     }
 
@@ -360,6 +405,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         cw = g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)];
         cy = dy + g.rowY[static_cast<size_t>(r0)];
         ch = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
+        if (shrink > 0 && r1 == rows) ch -= shrink;
     };
 
     for (const model::TableCell* c : visible) {
@@ -396,7 +442,14 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         double contentH = std::max(ParagraphRenderer::listHeight(ctx, list, innerW),
                                    ParagraphRenderer::floatExtent(ctx, list, innerW));
         double top = cy + pad[2];
-        if (contentH < innerH) {
+        // [한글] 쪽에서 나뉜 칸(조각 경계에 걸친 칸)은 가운데·아래 정렬이어도 위에서부터 채운다.
+        // 한컴은 나뉜 행 높이에 앞 쪽의 남는 자리까지 넣어 저장하므로, 정렬을 적용하면 내용이
+        // 아래로 밀려 쪽 끝 줄이 잘린다.
+        int32_t cr0 = std::min(c->row, rows);
+        int32_t cr1 = std::min(c->row + c->rowSpan, rows);
+        bool crossesCut = (sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1) ||
+                          (sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1);
+        if (contentH < innerH && !crossesCut) {
             if (c->vertAlign == 1) top += (innerH - contentH) / 2;
             else if (c->vertAlign == 2) top += innerH - contentH;
         }

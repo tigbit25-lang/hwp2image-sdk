@@ -48,6 +48,12 @@ public:
     /// boundary that fits, or inside a row too tall for a page, between two text lines.
     static double cut(RenderContext& ctx, const model::TableControl& table, double from, double space,
                       double pageHeight = 0);
+    /// Where the last part of a table ends when it starts at `from` inside its last row:
+    /// below the cells' remaining lines instead of at the stored row bottom. Hancom stores the
+    /// row of a split cell as tall as both parts including the unused room at the bottom of
+    /// the earlier page; on the new page the row takes only what its remaining lines need.
+    /// Returns the full table height when `from` is not inside the last row.
+    static double tailBottom(RenderContext& ctx, const model::TableControl& table, double from);
 
 private:
     static std::vector<double> solve(int32_t count, const std::vector<int32_t>& starts,
