@@ -779,7 +779,11 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 anchorX = columnX();
                 // Objects of a paragraph that holds nothing but objects placed above and below
                 // text start below the ones already there instead of on top of them.
-                if (anchorOnlyPara(para)) paraTop = belowFloats(vp, 1);
+                // (그 개체는 문단 위 여백 앞, 즉 문단 맨 위에 놓인다. 저장 위치를 쓰는 경우와 같은 규칙)
+                if (anchorOnlyPara(para)) {
+                    double top = synth ? vp : std::max(regionTop_, vp - ps.spacingBefore);
+                    paraTop = belowFloats(top, 1);
+                }
                 size_t before = pages_.back().blocks.size();
                 placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
                 floatsPlaced = true;
