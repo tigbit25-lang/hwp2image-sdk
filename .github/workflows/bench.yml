@@ -1,0 +1,84 @@
+name: Benchmark
+
+# DLL(C#)과 JAR(Java)를 같은 Windows 컴퓨터에서 비교한다. 한 작업(job) 안의 숫자끼리만 비교할 것:
+# 작업마다 다른 컴퓨터에서 돌 수 있다.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/project-thread-igr0qt"]
+    paths: ["tools/bench/**", ".github/workflows/bench.yml"]
+
+permissions:
+  contents: read
+
+env:
+  SDK_SHA256: 5a20cd6bfd4040757ca33a07ae906c1b8c4fd2fe25d58087a852c80be81061d7
+  JAVA_COMMIT: f26c092d4c16e8bdb5ca2ab4c6f1e8d08aaba285
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [png, jpg, tif, pdf, vpdf, parallel, cold]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.JAVA_COMMIT }}
+          path: javasrc
+      - name: Get the released DLL package
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://github.com/${{ github.repository }}/releases/download/latest/HwpImageSDK-win.zip" -OutFile sdk.zip
+          if ((Get-FileHash sdk.zip -Algorithm SHA256).Hash -ne $env:SDK_SHA256) { throw "release package is not the expected build" }
+          Expand-Archive sdk.zip sdk
+      - name: Build the JAR and both benchmark programs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:JAVA_HOME = $env:JAVA_HOME_21_X64
+          Push-Location javasrc/java; mvn -q -B package -DskipTests; if ($LASTEXITCODE) { throw "mvn" }; Pop-Location
+          mkdir jb, app64/x64, app32/x86 | Out-Null
+          & "$env:JAVA_HOME_21_X64/bin/javac" --release 8 -encoding UTF-8 -cp javasrc/java/target/hwp2image.jar -d jb tools/bench/Bench.java
+          if ($LASTEXITCODE) { throw "javac" }
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          foreach ($p in "64", "32") {
+            $arch = if ($p -eq "64") { "x64" } else { "x86" }
+            Copy-Item sdk/bin/HwpImage.Net.dll "app$p/"
+            Copy-Item "sdk/bin/$arch/hwpimg.dll" "app$p/$arch/"
+            & $csc /nologo /optimize /platform:$arch "/r:app$p\HwpImage.Net.dll" "/out:app$p\Bench.exe" tools\bench\Bench.cs
+            if ($LASTEXITCODE) { throw "csc" }
+          }
+          mkdir docs2 | Out-Null
+          Copy-Item samples/public/*.hwp, samples/sample.hwp, samples/sample.hwpx docs2/
+          python tools/bench/make_big.py bigout
+          Copy-Item bigout/sample.hwp docs2/big.hwp
+          $cp = "$PWD\javasrc\java\target\hwp2image.jar;$PWD\jb"
+          [ordered]@{
+            "dll-x64" = @("$PWD\app64\Bench.exe")
+            "jar-java21" = @("$env:JAVA_HOME_21_X64\bin\java.exe", "-cp", $cp, "Bench")
+            "jar-java8" = @("$env:JAVA_HOME_8_X64\bin\java.exe", "-cp", $cp, "Bench")
+            "dll-x86" = @("$PWD\app32\Bench.exe")
+            "jar-java21-512m-heap" = @("$env:JAVA_HOME_21_X64\bin\java.exe", "-Xmx512m", "-cp", $cp, "Bench")
+          } | ConvertTo-Json | Out-File -Encoding ascii engines.json
+          Get-Content engines.json
+      - name: Machine
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption, Version, TotalVisibleMemorySize
+          Get-CimInstance Win32_ComputerSystem | Format-List Model, TotalPhysicalMemory
+          cmd /c "`"$env:JAVA_HOME_21_X64\bin\java.exe`" -version 2>&1"
+          cmd /c "`"$env:JAVA_HOME_8_X64\bin\java.exe`" -version 2>&1"
+          (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full").Release
+      - name: Measure
+        run: python -X utf8 tools/bench/run_bench.py engines.json docs2 work ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.part }}
+          path: |
+            work/results.json
+            javasrc/java/target/hwp2image.jar
