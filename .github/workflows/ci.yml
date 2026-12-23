@@ -19,6 +19,20 @@ jobs:
           cmake --build build/win-x64 --config Release
       - name: Test x64
         run: build/win-x64/Release/hwpimg_tests.exe samples
+      - name: Open every sample 10 times in a row (intermittent open failures)
+        shell: pwsh
+        run: |
+          $exe = "build/win-x64/Release/hwprender.exe"
+          $files = Get-ChildItem samples -Recurse -Include *.hwp,*.hwpx
+          $fail = 0
+          foreach ($f in $files) {
+            for ($i = 0; $i -lt 10; $i++) {
+              $err = & $exe $f.FullName "$env:RUNNER_TEMP/open" 10 1 0 2>&1 | Select-String "^error"
+              if ($LASTEXITCODE -ne 0) { $fail++; Write-Host "$($f.Name) run $i : $err" }
+            }
+          }
+          Write-Host "files: $($files.Count), failed runs: $fail"
+          if ($fail -gt 0) { exit 1 }
       - name: Font specimens (built-in fonts and C:\Windows\Fonts)
         run: |
           mkdir out
