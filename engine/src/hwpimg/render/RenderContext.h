@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 
@@ -70,7 +71,14 @@ public:
     /// True when lineSegs() had to break the paragraph itself.
     bool synthesized(const model::Paragraph& para) const;
     /// Has lineSegs() break the paragraph here from now on (its stored lines are stale).
-    void discardStoredLines(const model::Paragraph& para) { usable_[&para] = false; }
+    void discardStoredLines(const model::Paragraph& para) {
+        usable_[&para] = false;
+        discarded_.insert(&para);
+    }
+    /// True when discardStoredLines() was called for the paragraph.
+    /// [한글] 낡은 줄 정보를 버리고 다시 배치하기로 한 문단인지. 목록을 다시 잴 때도 처음과 같이
+    /// "다시 배치한 목록"으로 다뤄야 표 높이 계산과 그리기가 같은 위치를 쓴다.
+    bool storedLinesDiscarded(const model::Paragraph& para) const { return discarded_.count(&para) != 0; }
     /// False when the stored line segments cannot belong to the paragraph's text (fewer lines
     /// than forced line breaks, or far more text on a line than its width holds): such
     /// paragraphs are broken again.
@@ -159,6 +167,7 @@ private:
     model::ParaShape defaultParaShape_;
     std::map<const model::Paragraph*, std::vector<model::LineSeg>> brokenLines_;
     std::map<const model::Paragraph*, bool> usable_;  // storedLinesUsable() results
+    std::set<const model::Paragraph*> discarded_;     // paragraphs given to discardStoredLines()
 };
 
 } // namespace render

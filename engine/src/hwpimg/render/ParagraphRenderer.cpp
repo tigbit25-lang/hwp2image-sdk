@@ -393,6 +393,15 @@ bool ParagraphRenderer::discardStaleLines(RenderContext& ctx, const std::vector<
     // Stored lines that run over a table placed above and below text in an earlier paragraph
     // were laid out for other cell sizes (written by another program): the list is laid out
     // again here, as Hancom does.
+    // A list laid out again once is laid out again every time it is measured or drawn: its
+    // paragraphs no longer have stored lines, so the check below would not find it stale again
+    // and the list would be placed differently (e.g. the table's row height measured with the
+    // list laid out again, the cell drawn with it placed the other way).
+    // [한글] 한 번 다시 배치한 목록은 그 뒤로도 늘 다시 배치한 목록이다. 줄 정보를 버린 뒤에는 아래
+    // 검사가 낡음을 다시 찾지 못해, 처음(표 높이 계산)과 나중(그리기)에 위치가 달라졌다.
+    for (const model::Paragraph& para : paras) {
+        if (ctx.storedLinesDiscarded(para)) return true;
+    }
     double floatBottom = 0;
     double prevEnd = 0;
     double lastVp = -1e18;
