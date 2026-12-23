@@ -37,6 +37,16 @@ std::vector<PageLayout> Paginator::paginate() {
         if (doc.sections[s].endnoteShape.placement == 1 || s + 1 == doc.sections.size()) {
             placeEndnotes(doc.sections[s].endnoteShape);
         }
+        // [한글] 구역 끝에서 아직 다 놓지 못한 표 조각은 이 구역의 쪽 모양으로 마저 놓는다.
+        // 다음 구역(가로 쪽 등 쪽 크기가 다를 수 있다)의 쪽으로 넘기면 쪽 높이가 달라져 쪽수가 바뀐다.
+        // A table still continuing at the end of a section goes on on pages of that section, not on
+        // pages of the next one (whose paper may differ).
+        if (s + 1 < doc.sections.size() && !pages_.empty()) {
+            while (!pending_.empty() && pages_.size() <= static_cast<size_t>(MAX_PAGES)) {
+                finishPage();
+                addPage();
+            }
+        }
     }
     if (pages_.empty()) {
         if (!doc.sections.empty()) pageDef_ = doc.sections[0].pageDef;
