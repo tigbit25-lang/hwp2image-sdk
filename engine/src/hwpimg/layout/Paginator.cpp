@@ -1448,6 +1448,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         double bottom = page.bodyY + page.bodyHeight;
         // Objects anchored to one paragraph that may not overlap stack below each other.
         bool stackedDown = false;
+        bool belowSplit = false;  // stacked below an object of the paragraph that continues on the next page
         if ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap()) {
             double w = pl->width;
             double h = blockHeight(*c, *pl);
@@ -1469,11 +1470,31 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                         y = o.y + oh + op->outerMargin[3] + pl->outerMargin[2];
                         moved = true;
                         stackedDown = true;
+                        if (o.sliceBottom >= 0 && o.control->kind() == model::ControlKind::Table &&
+                            o.sliceBottom < render::TableRenderer::geometry(
+                                                ctx_, static_cast<const model::TableControl&>(*o.control)).rowY.back() - 1) {
+                            belowSplit = true;
+                        }
                     }
                 }
                 if (!moved) break;
             }
             b.y = y;
+        }
+        // [한글] 같은 문단의 앞 표가 이 쪽에서 끝나지 않고 다음 쪽으로 이어지면, 그 아래에 쌓일 표는
+        // 앞 표가 끝난 뒤에 온다. 이 쪽 바닥(앞 표 조각 바로 아래)에 놓아 두 표가 나란히 이어지게
+        // 하지 않고, 앞 표의 남은 조각 다음 차례로 기다리게 한다.
+        // A table stacked below a table of the same paragraph that continues on the next page
+        // follows that table's last part instead of starting beside its continuation.
+        if (belowSplit && c->kind() == model::ControlKind::Table) {
+            Pending p;
+            p.table = static_cast<const model::TableControl*>(c.get());
+            p.x = x;
+            p.sliceTop = 0;
+            p.zOrder = b.zOrder;
+            if (columnCount_ > 1 && !parallel_ && pl->width <= columnWidth() + 300) p.columnOffset = x - colX;
+            pending_.push_back(p);
+            continue;
         }
         if (c->kind() == model::ControlKind::Table) {
             const auto& table = static_cast<const model::TableControl&>(*c);
