@@ -37,7 +37,6 @@ public final class Main {
             + "  --page <번호>                  한 쪽만 (1부터)\n"
             + "  --password <암호>              암호 문서의 암호\n"
             + "  --fonts <폴더>                 글꼴 폴더 (없는 글꼴은 JAR에 든 글꼴로)\n"
-            + "  --builtin-fonts                JAR에 든 글꼴만 사용 (기본)\n"
             + "  --info                         변환하지 않고 쪽 수만 보기";
 
     private Main() {}
@@ -72,7 +71,7 @@ public final class Main {
                         break;
                     case "--password": password = value(args, ++i); break;
                     case "--fonts": HwpDocument.setFontDirectory(value(args, ++i)); break;
-                    case "--builtin-fonts": HwpDocument.setFontDirectory(""); break;
+                    case "--builtin-fonts": break; // 예전 옵션. 기본이 내장 글꼴이라 할 일이 없습니다.
                     case "--info": info = true; break;
                     case "-h":
                     case "--help": out.println(USAGE); return 0;

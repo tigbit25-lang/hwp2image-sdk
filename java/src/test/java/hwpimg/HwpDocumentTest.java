@@ -12,7 +12,6 @@ import static org.junit.Assert.fail;
 import hwpimg.api.ImageFormat;
 import hwpimg.api.RenderOptions;
 
-import org.junit.BeforeClass;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -39,12 +38,6 @@ public class HwpDocumentTest {
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
-
-    @BeforeClass
-    public static void useBuiltInFonts() {
-        // 어느 컴퓨터에서나 같은 결과가 나오도록 JAR에 든 글꼴만 씁니다.
-        HwpDocument.setFontDirectory("");
-    }
 
     private static String sample(String name) { return SAMPLES.resolve(name).toString(); }
 
