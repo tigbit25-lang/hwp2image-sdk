@@ -1142,15 +1142,19 @@ const double FULL_WIDTH_SLACK = 3000;  // narrower room beside an object holds n
 double Paginator::ownFloatRoom(const model::Paragraph& para, double room) const {
     // Room the stored layout left above a paragraph's first line for its own objects placed
     // above and below text (they go above the line, at the top of the page).
-    double extent = 0;
+    // [한글] 개체마다 따로 본다. 한 문단에 위아래 배치 개체가 여럿이면(앞 표는 이 쪽, 뒤 표는 다음
+    // 쪽 등) 가장 큰 개체만 보면 저장된 첫 줄 위의 빈 자리가 어느 개체 몫인지 놓친다.
+    // Each object on its own: with several, the room above the line may belong to one of them.
+    // (Up to 2000 more than the object: the line spacing and paragraph spacing stored with it.)
+    double best = 0;
     for (const auto& c : para.controls) {
         if (!model::isObjectKind(c->kind())) continue;
         const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
         if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() != 1) continue;
-        extent = std::max(extent, static_cast<double>(pl->vertOffset + pl->outerMargin[2] + pl->height + pl->outerMargin[3]));
+        double extent = static_cast<double>(pl->vertOffset + pl->outerMargin[2] + pl->height + pl->outerMargin[3]);
+        if (extent > 0 && room >= extent - 100 && room <= extent + 2000) best = std::max(best, extent);
     }
-    if (extent <= 0 || room < extent - 100 || room > extent + 1000) return 0;
-    return extent;
+    return best;
 }
 
 bool Paginator::objectCoversPlacedLines(const model::Paragraph& para) const {
