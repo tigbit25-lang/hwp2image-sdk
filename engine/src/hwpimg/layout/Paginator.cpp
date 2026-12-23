@@ -1006,6 +1006,37 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 }
                 return true;
             };
+            // [한글] 저장된 위치가 다시 위에서 시작하는(옛 배치에서 새 쪽으로 넘어간) 문단이 글 위아래로
+            // 놓이는 나눌 수 있는 표를 품고 있고, 지금 쪽에 글줄이 있으며 남은 자리가 본문 높이의 10%
+            // 이상이고 그 자리에 표의 제목 행 다음 첫 행까지 들어가면, 한컴 2024는 새 쪽을 열지 않고 표를
+            // 여기서 시작해 나눈다. 옛 버전이 표를 다음 쪽으로 보낸 저장 위치는 따르지 않는다.
+            // A paragraph whose stored position restarts at the top (the stored layout moved it to a
+            // new page) and that holds a splittable table placed above and below text starts here
+            // when the page already has text, at least a tenth of the body is left and the table's
+            // rows past its title rows begin to fit: Hancom 2024 splits the table instead.
+            if (j == 0 && !stacked && columnHasContent_ && !pages_.back().lines.empty() &&
+                vp + BACKWARD_TOLERANCE < prevBottom_ && (para.breakType & 13) == 0) {
+                const model::TableControl* first = nullptr;
+                for (const auto& c : para.controls) {
+                    if (c->kind() != model::ControlKind::Table) continue;
+                    const auto& t = static_cast<const model::TableControl&>(*c);
+                    if (t.placement.treatAsChar() || t.placement.textWrap() != 1 || t.placement.vertRelTo() != 2) continue;
+                    first = &t;
+                    break;
+                }
+                double room = pages_.back().bodyHeight - notesHeight_ - prevBottom_ - seg.lineHeight;
+                if (first != nullptr && first->pageBreak != 0 && room > pages_.back().bodyHeight * 0.1) {
+                    const render::TableGeometry& tg = render::TableRenderer::geometry(ctx_, *first);
+                    double head = render::TableRenderer::headerHeight(ctx_, *first);
+                    double part = render::TableRenderer::cut(ctx_, *first, 0, room - first->placement.vertOffset,
+                                                             pages_.back().bodyHeight);
+                    if (tg.rowY.size() > 1 && part > head + 1 && part > tg.rowY[1] + 1) {
+                        shift_ += prevBottom_ - vp;
+                        vp = prevBottom_;
+                        paraTop = vp;
+                    }
+                }
+            }
             int32_t guard = 0;
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
