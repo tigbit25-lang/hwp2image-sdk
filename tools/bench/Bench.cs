@@ -25,6 +25,8 @@ internal static class Bench
         }
         int rounds = int.Parse(a[4]), threads = int.Parse(a[5]), failed = 0;
         Directory.CreateDirectory(outDir);
+        // 컴퓨터에 설치된 글꼴은 쓰지 않고 내장 글꼴만 쓴다. 어느 컴퓨터에서나 같은 일을 재기 위해서다.
+        HwpDocument.SetFontDirectory("");
         for (int r = 1; r <= rounds; r++)
         {
             int next = -1;

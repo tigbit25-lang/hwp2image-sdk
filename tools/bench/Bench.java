@@ -24,6 +24,8 @@ public final class Bench {
         int threads = Integer.parseInt(a[5]);
         AtomicInteger failed = new AtomicInteger();
         new File(outDir).mkdirs();
+        // 컴퓨터에 설치된 글꼴은 쓰지 않고 내장 글꼴만 쓴다. 어느 컴퓨터에서나 같은 일을 재기 위해서다.
+        HwpDocument.setFontDirectory("");
         for (int round = 1; round <= rounds; round++) {
             final int r = round;
             AtomicInteger next = new AtomicInteger();
