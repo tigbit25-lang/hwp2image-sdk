@@ -274,6 +274,12 @@ double Paginator::placePending(bool columnOnly) {
         // Footnotes carried over from the previous page keep their place at the bottom.
         double space = pg.bodyHeight - used - gap - header - notesHeight_;
         double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
+        // [한글] 이 쪽에서 자른 위치가 마지막 행의 남은 줄보다 아래이고 남은 것이 얇은 빈 띠뿐이면
+        // 표는 여기서 끝난다. 저장된 행 높이의 빈 자리 때문에 빈 조각만 있는 쪽을 하나 더 만들지 않는다.
+        if (end < g.rowY.back() - 1 && p.sliceTop > 0 && g.rowY.back() - end < pg.bodyHeight / 10 &&
+            render::TableRenderer::tailBottom(ctx_, *p.table, p.sliceTop) <= end + 1) {
+            end = g.rowY.back();
+        }
         // 한컴은 이어지는 쪽에서 행 경계로 자를 때 표 아래 바깥 여백까지 남긴다 (마지막 조각이 아닐 때).
         // 행 안을 자르는 경우는 그대로 둔다.
         double margin = std::max(0, p.table->placement.outerMargin[3]);
