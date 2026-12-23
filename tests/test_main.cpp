@@ -536,6 +536,22 @@ void testTableGeometry() {
     const render::TableGeometry& ge = render::TableRenderer::geometry(ctx, e);
     check(ge.rowY.size() == 6 && std::fabs(ge.rowY[2] - ge.rowY[1] - 1000) < 1 && std::fabs(ge.rowY[5] - 10000) < 1,
           "stored row height kept below an empty top row");
+    // 한 행의 한 행짜리 칸들이 서로 다른 높이를 저장하면 가장 큰 높이가 행 높이다
+    // (첫 칸만 100 작게 저장된 경우). One row whose cells store different heights is as tall
+    // as the tallest of them.
+    model::TableControl m;
+    m.rows = 2;
+    m.cols = 2;
+    for (int32_t r = 0; r < 2; r++) {
+        for (int32_t col = 0; col < 2; col++) {
+            model::TableCell cell;
+            cell.row = r; cell.col = col; cell.width = 1000; cell.height = col == 0 ? 1282 : 1382;
+            m.cells.push_back(cell);
+        }
+    }
+    const render::TableGeometry& gm = render::TableRenderer::geometry(ctx, m);
+    check(gm.rowY.size() == 3 && std::fabs(gm.rowY[1] - 1382) < 1 && std::fabs(gm.rowY[2] - 2764) < 1,
+          "row takes the tallest stored cell height");
     check(render::RenderContext::formatNumber(14, 2) == u"XIV" && render::RenderContext::formatNumber(3, 5) == u"c",
           "page number formats");
 }
@@ -1105,6 +1121,53 @@ void testSplitListPositions() {
     check(std::fabs(render::ParagraphRenderer::listHeight(ctx, list, 10000) - 3600) < 0.5, "split list height");
 }
 
+void testNestedTableCutAtRows() {
+    // 여러 쪽에 걸친 칸 안의 한 쪽보다 긴 표는 글만 있는 행의 위 경계에서 잘린다 (행 가운데를
+    // 가로지르지 않는다). A table taller than a page inside a page-spanning cell is cut at the top
+    // of the text row crossing the page end.
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 40;
+    inner->cols = 1;
+    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.width = 3000;
+    inner->placement.height = 40000;
+    for (int32_t r = 0; r < 40; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 3000; cell.height = 1000;
+        inner->cells.push_back(cell);
+    }
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(inner);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 4000;
+    seg.vertPos = 1600;
+    host.lineSegs.push_back(seg);
+    // 칸 맨 위의 개체는 자르는 위치 계산에서 빠지므로 앞에 글 한 줄을 둔다.
+    model::Paragraph lead;
+    lead.text = u"x";
+    seg.vertPos = 0;
+    lead.lineSegs.push_back(seg);
+    model::TableControl outer;
+    outer.rows = 1;
+    outer.cols = 1;
+    outer.pageBreak = 2;
+    outer.placement.width = 5000;
+    outer.placement.height = 45000;
+    model::TableCell big;
+    big.width = 5000; big.height = 45000; big.listIndex = 0;
+    outer.cells = {big};
+    outer.lists.push_back({lead, host});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double a = render::TableRenderer::cut(ctx, outer, 0, 10500, 20000);
+    double b = render::TableRenderer::cut(ctx, outer, 0, 10530, 20000);
+    check(std::fabs(a - b) < 0.5 && a < 10500 - 0.5, "table in a page-spanning cell is cut at its row boundary");
+}
+
 void testSameStoredLineInParagraph() {
     // A later line of one paragraph stored at the same position as the line before it (a cell
     // stored with height 0) follows that line instead of printing on top of it.
@@ -1306,6 +1369,7 @@ int main(int argc, char** argv) {
     testGuideTextReflow();
     testSplitListPositions();
     testSameStoredLineInParagraph();
+    testNestedTableCutAtRows();
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();
