@@ -393,6 +393,15 @@ bool ParagraphRenderer::discardStaleLines(RenderContext& ctx, const std::vector<
     // Stored lines that run over a table placed above and below text in an earlier paragraph
     // were laid out for other cell sizes (written by another program): the list is laid out
     // again here, as Hancom does.
+    // A list laid out again once is laid out again every time it is measured or drawn: its
+    // paragraphs no longer have stored lines, so the check below would not find it stale again
+    // and the list would be placed differently (e.g. the table's row height measured with the
+    // list laid out again, the cell drawn with it placed the other way).
+    // [한글] 한 번 다시 배치한 목록은 그 뒤로도 늘 다시 배치한 목록이다. 줄 정보를 버린 뒤에는 아래
+    // 검사가 낡음을 다시 찾지 못해, 처음(표 높이 계산)과 나중(그리기)에 위치가 달라졌다.
+    for (const model::Paragraph& para : paras) {
+        if (ctx.storedLinesDiscarded(para)) return true;
+    }
     double floatBottom = 0;
     double prevEnd = 0;
     double lastVp = -1e18;
@@ -515,6 +524,16 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                     // 놓는다. 개체가 있는 문단과 빈 줄은 저장된 대로 둔다.
                     // A paragraph stored at the same position as the previous line (stale stored
                     // positions) would print on top of it: it follows that line instead.
+                    base = lastEnd - seg.vertPos;
+                } else if (!t.empty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1 &&
+                           seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
+                    // [한글] 한 문단 안에서 다음 줄이 앞 줄과 같은 저장 위치에 있으면(저장 값이 낡음,
+                    // 예: 높이가 0으로 저장된 칸의 둘째 줄) 두 줄이 겹쳐 찍힌다. 한컴 2024는 줄을 따로
+                    // 놓으므로 앞 줄 다음 자리로 잇는다. 같은 높이에 시작 위치가 다른 조각(개체를 피해
+                    // 나뉜 한 줄)은 저장된 대로 둔다.
+                    // A later line of the same paragraph stored at the same position as the line
+                    // before it (stale stored positions) would print on top of it: it follows that
+                    // line. Pieces of one line split around an object (other start) stay as stored.
                     base = lastEnd - seg.vertPos;
                 }
                 if (columnsOut != nullptr) columnsOut->push_back(column);

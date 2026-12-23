@@ -147,6 +147,33 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
     }
     return bottom;
 }
+// [한글] 표의 y 위치에 걸친 행이 글만 담은(칸 안에 개체 없음) 한 쪽보다 짧은 행이면 그 행의 위
+// 경계, 아니면 -1. 칸 속 표를 쪽 끝에서 자를 때 쓴다 (TableRenderer::cut).
+// Top of the row crossing `y` when every cell covering it holds only text and the row is shorter
+// than a page; -1 otherwise.
+double textRowTop(RenderContext& ctx, const model::TableControl& table, double y, double pageHeight) {
+    const TableGeometry& g = TableRenderer::geometry(ctx, table);
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    auto it = std::upper_bound(g.rowY.begin(), g.rowY.end(), y);
+    if (it == g.rowY.begin() || it == g.rowY.end()) return -1;
+    double top = *(it - 1);
+    double bottom = *it;
+    if (bottom - top >= pageHeight) return -1;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        if (!(g.rowY[static_cast<size_t>(r0)] < y && g.rowY[static_cast<size_t>(r1)] > y)) continue;
+        if (g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)] >= pageHeight) return -1;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        for (const model::Paragraph& p : table.lists[static_cast<size_t>(c.listIndex)]) {
+            for (const auto& k : p.controls) {
+                if (LineLayout::placementOf(*k) != nullptr) return -1;
+            }
+        }
+        top = std::min(top, g.rowY[static_cast<size_t>(r0)]);
+    }
+    return top;
+}
 } // namespace
 
 const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::TableControl& table) {
@@ -457,7 +484,20 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
             for (const ParagraphRenderer::FloatSpot& s :
                  ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
                 if (!s.stacked && s.y <= top + pad[2] + 1) continue;
-                if (pageHeight > 0 && s.height > pageHeight) continue;
+                if (pageHeight > 0 && s.height > pageHeight) {
+                    // A table in the cell taller than a page splits at its own row boundaries
+                    // where the row crossing the cut holds only text and is shorter than a page.
+                    // Rows holding tables of their own are still cut through, as before.
+                    // [한글] 칸 안의 표가 한 쪽보다 길면, 자르는 위치에 걸친 그 표의 행이 글만 담고
+                    // 한 쪽보다 짧을 때 그 행 위 경계에서 자른다. 한컴은 칸 속 표의 글 행을 쪽 끝에서
+                    // 가로질러 자르지 않고 다음 쪽으로 넘긴다. 표를 품은 행은 전처럼 자른다.
+                    if (s.control->kind() == model::ControlKind::Table && s.y < cutAt && s.y + s.height > cutAt) {
+                        const auto& inner = static_cast<const model::TableControl&>(*s.control);
+                        double at = textRowTop(ctx, inner, cutAt - s.y, pageHeight);
+                        if (at >= 0 && s.y + at < cutAt && s.y + at > from + 1) cutAt = s.y + at;
+                    }
+                    continue;
+                }
                 if (s.y < cutAt && s.y + s.height > cutAt && s.y > from + 1) cutAt = s.y;
             }
         }

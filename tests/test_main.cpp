@@ -1105,6 +1105,33 @@ void testSplitListPositions() {
     check(std::fabs(render::ParagraphRenderer::listHeight(ctx, list, 10000) - 3600) < 0.5, "split list height");
 }
 
+void testSameStoredLineInParagraph() {
+    // A later line of one paragraph stored at the same position as the line before it (a cell
+    // stored with height 0) follows that line instead of printing on top of it.
+    // [한글] 한 문단 안 둘째 줄이 첫 줄과 같은 저장 위치이면 겹치지 않게 앞 줄 다음에 놓는다.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<model::Paragraph> list(1);
+    list[0].text = std::u16string(81, u'x');
+    int32_t vps[3] = {0, 0, 1920};
+    uint32_t starts[3] = {0, 39, 78};
+    for (int i = 0; i < 3; i++) {
+        model::LineSeg seg;
+        seg.textStart = starts[i];
+        seg.vertPos = vps[i];
+        seg.lineHeight = 1200;
+        seg.textHeight = 1200;
+        seg.lineSpacing = 720;
+        seg.segmentWidth = 40712;
+        list[0].lineSegs.push_back(seg);
+    }
+    std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx, list, 40712);
+    bool ok = tops.size() == 1 && tops[0].size() == 3 && std::fabs(tops[0][1] - 1920) < 0.5 &&
+              tops[0][2] >= tops[0][1] + 1920 - 0.5;
+    check(ok, "lines stored at the same position in one paragraph do not overlap");
+}
+
 std::vector<uint8_t> hexBytes(const char* hex) {
     std::vector<uint8_t> out;
     for (size_t i = 0; hex[i] != 0 && hex[i + 1] != 0; i += 2) {
@@ -1278,6 +1305,7 @@ int main(int argc, char** argv) {
     testEndnotes();
     testGuideTextReflow();
     testSplitListPositions();
+    testSameStoredLineInParagraph();
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();
