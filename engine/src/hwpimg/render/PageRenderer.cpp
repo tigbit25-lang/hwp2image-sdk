@@ -35,8 +35,10 @@ void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block&
             double full = TableRenderer::geometry(ctx, table).rowY.back();
             double top = std::max(0.0, b.sliceTop);
             double bottom = b.sliceBottom >= 0 ? b.sliceBottom : full;
+            bool last = bottom >= full - 1;
+            if (last && top > 0) bottom = std::min(bottom, TableRenderer::tailBottom(ctx, table, top));
             ObjectRenderer::drawCaption(ctx, dev, table, b.x, b.y, table.placement.width, bottom - top,
-                                        top <= 0, bottom >= full - 1);
+                                        top <= 0, last);
         }
     } else {
         ObjectRenderer::draw(ctx, dev, *b.control, b.x, b.y);

@@ -299,7 +299,9 @@ double Paginator::placePending(bool columnOnly) {
         // Text stored below the last rows may share this page.
         columnHasContent_ = true;
         afterSlice_ = done;
-        prevBottom_ = used + gap + end - b.sliceTop + header;
+        // 마지막 조각은 남은 줄이 필요한 만큼만 자리를 차지한다 (TableRenderer::tailBottom).
+        double tail = done ? render::TableRenderer::tailBottom(ctx_, *p.table, b.sliceTop) : end;
+        prevBottom_ = used + gap + std::min(end, tail) - b.sliceTop + header;
         prevTop_ = 0;
         if (!done) {
             p.sliceTop = end;
@@ -1178,7 +1180,8 @@ double Paginator::belowFloats(double vp, double height, const model::Paragraph* 
             double h = pl->height;
             if (b.control->kind() == model::ControlKind::Table) {
                 const auto& table = static_cast<const model::TableControl&>(*b.control);
-                h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight
+                h = b.sliceBottom >= 0 ? std::min(b.sliceBottom, render::TableRenderer::tailBottom(ctx_, table, b.sliceTop)) -
+                                             b.sliceTop + b.headerHeight
                                        : render::TableRenderer::geometry(ctx_, table).rowY.back();
             }
             double top = b.y - page.bodyY - pl->outerMargin[2];
