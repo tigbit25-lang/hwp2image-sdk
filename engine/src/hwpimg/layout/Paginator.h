@@ -86,6 +86,7 @@ private:
     // 글줄은 이 쪽에 두고 개체만 다음 쪽(같은 위치)으로 보낸다.
     const model::Paragraph* carryCoverObjects_ = nullptr;
     bool storedLineStays(const model::Paragraph& para);
+    bool onlyBlankLinesInColumn() const;
     static bool coversText(const model::ObjectPlacement& pl, double columnWidth);
     // Master pages in force: every page, even pages, odd pages (kept from earlier sections
     // until a section defines its own).
