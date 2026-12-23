@@ -118,15 +118,14 @@ HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_memory_with_password(const uint8
 /* 문서를 닫고 메모리를 돌려줍니다. NULL 이면 아무것도 하지 않습니다. */
 HWPIMG_API void HWPIMG_CALL hwpimg_close(HwpDoc* doc);
 
-/* 글꼴 폴더 지정: 기본은 컴퓨터에 설치된 글꼴(%WINDIR%\Fonts, 사용자 글꼴)을 먼저 찾아
-   한컴오피스와 같은 모양으로 그립니다. 폴더를 주면 그 폴더의 .ttf/.ttc 만 쓰고, 빈 문자열이면
-   DLL 에 들어 있는 글꼴만 써서 어느 컴퓨터에서나 같은 결과를 냅니다. 찾지 못한 글꼴은
-   DLL 내장 글꼴로 대신합니다.
-   Fonts searched first by font name when rendering. By default these are the fonts
-   installed on the computer (%WINDIR%\Fonts and the user's own fonts folder), so
-   documents look as they do in Hancom Office. This call replaces them with the .ttf/.ttc
-   files of one folder; an empty string uses only the fonts built into the DLL (the same
-   output on every computer). Fonts built into the DLL are used for any face not found. */
+/* 글꼴 폴더 지정: 기본은 DLL 에 들어 있는 글꼴만 씁니다. 컴퓨터에 설치된 글꼴(윈도우 글꼴 등)은
+   쓰지 않으므로 윈도우와 리눅스, 어느 컴퓨터에서나 같은 결과가 나옵니다. 폴더를 주면 그 폴더의
+   .ttf/.ttc 를 글꼴 이름으로 먼저 찾고, 없는 글꼴은 내장 글꼴로 그립니다. 빈 문자열이면 다시
+   내장 글꼴만 씁니다. 줄 나눔과 쪽 수는 글꼴과 관계없이 한컴 글자 폭 표로 정합니다.
+   By default only the fonts built into the DLL are used; fonts installed on the computer
+   are never used, so the output is the same on Windows and Linux. This call adds the
+   .ttf/.ttc files of one folder, searched first by font name; an empty string goes back to
+   the built-in fonts only. Fonts built into the DLL are used for any face not found. */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_set_font_dir(const char16_t* dir);
 
 /* 쪽 수 (처음 부를 때 쪽 나누기를 합니다). 쪽 수는 한컴오피스 인쇄 쪽 수에 맞춥니다.

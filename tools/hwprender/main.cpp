@@ -60,8 +60,9 @@ int utf8Main(int argc, char** argv) {
         auto t0 = std::chrono::steady_clock::now();
         std::shared_ptr<const model::Document> doc(api::DocumentLoader::loadFile(args[0], password).release());
         auto fonts = std::make_shared<font::FontManager>();
-        if (fontDir != nullptr) fonts->addFontDirectory(fontDir);
-        else if (!builtinFonts) fonts->addSystemFonts();  // installed fonts (Windows), as the DLL does
+        // Built-in fonts, plus a folder only when one is named (installed fonts are never used;
+        // --builtin-fonts is kept for old scripts and changes nothing).
+        if (fontDir != nullptr && !builtinFonts) fonts->addFontDirectory(fontDir);
         if (listPages) {
             // Which paragraphs and segments land on each page.
             render::RenderContext ctx(*doc, *fonts);
