@@ -1213,9 +1213,11 @@ void Paginator::placeEndnotes(const model::NoteShape& shape) {
                 int32_t advance = seg.textHeight > 0 ? std::min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
                 if (vp + advance > pages_.back().bodyHeight && columnHasContent_) {
                     nextColumn();
-                    base = -seg.vertPos;
-                    vp = 0;
-                    if (j == 0) paraTop = 0;
+                    // 새 단/쪽 맨 위에 넘어온 표가 먼저 놓였으면 그 아래에서 이어 간다.
+                    double top = columnHasContent_ ? std::max(0.0, prevBottom_) : 0.0;
+                    base = top - seg.vertPos;
+                    vp = top;
+                    if (j == 0) paraTop = top;
                 }
                 if (j == 0) {
                     anchorPage = pages_.size() - 1;
@@ -1394,6 +1396,8 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     p.x = x;
                     p.sliceTop = 0;
                     p.zOrder = b.zOrder;
+                    // 다단에서는 다음 쪽이 아니라 다음 단 맨 위로 옮긴다 (나뉘는 표와 같은 규칙).
+                    if (columnCount_ > 1 && !parallel_ && pl->width <= columnWidth() + 300) p.columnOffset = x - colX;
                     pending_.push_back(p);
                     continue;
                 }
