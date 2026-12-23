@@ -47,11 +47,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           URLS: ${{ inputs.urls || vars.OPEN_STRESS_URLS }}
-          COMMITS: ${{ inputs.commits || vars.OPEN_STRESS_COMMITS }}
+          COMMITS: ${{ inputs.commits || vars.OPEN_STRESS_COMMITS || '7679906 cfd041d' }}
+          ARCHIVE: ${{ inputs.urls == '' && 'https://codeload.github.com/edwardkim/rhwp/zip/c200afa55c4a8f27ba8ea7530d95bb05f072fd68' || '' }}
+          SHA256: de43607f05072840097b19a294b4455905210402cc42823545125e03567df881 8ef9de3f35690bf9d7994527f77cb02d4a4fcff447c219a78fbc2855d64be6e7 ef10261cd29325116028e4f4f3e6be1a72c675eb771bddfd8484e7fe5aa94b4e
         run: |
           $docs = "$env:RUNNER_TEMP/docs"
           New-Item -ItemType Directory -Force $docs | Out-Null
           $i = 0
+          # [한글] 주소 대신 공개 저장소 압축본과 SHA-256 목록을 주면, 해시가 맞는 파일만 골라 씁니다.
+          # Instead of URLs, a public archive and a list of SHA-256 hashes picks the matching files.
+          if ($env:ARCHIVE -and $env:SHA256) {
+            Invoke-WebRequest -Uri $env:ARCHIVE -OutFile "$env:RUNNER_TEMP/src.zip"
+            Expand-Archive "$env:RUNNER_TEMP/src.zip" "$env:RUNNER_TEMP/src"
+            $want = $env:SHA256 -split '\s+' | Where-Object { $_ }
+            foreach ($f in Get-ChildItem "$env:RUNNER_TEMP/src" -Recurse -File -Include *.hwp,*.hwpx) {
+              $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+              $k = [array]::IndexOf($want, $h)
+              if ($k -ge 0) { Copy-Item $f.FullName "$docs/doc$($k + 1)$($f.Extension)"; Write-Host "doc$($k + 1)$($f.Extension)  sha256 $($h.Substring(0, 12))" }
+            }
+            Remove-Item -Recurse "$env:RUNNER_TEMP/src", "$env:RUNNER_TEMP/src.zip"
+          }
           foreach ($u in ($env:URLS -split '\s+' | Where-Object { $_ })) {
             $i++
             $ext = [System.IO.Path]::GetExtension(([uri]$u).AbsolutePath)
