@@ -1211,6 +1211,37 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
         collectSubLists(el, *p, 0);
         return p;
     }
+    // [한글] 양식 개체(선택 상자·라디오 단추·명령 단추·입력 상자·콤보 상자·목록 상자·스크롤 막대)는 크기와 위치를
+    // 가진 개체로 읽고, 테두리(drawFrame)와 배경(backStyle OPAQUE)을 가진 사각형(라디오 단추는 타원)으로 그린다.
+    // 글자처럼 취급되면 줄에서 제 폭을 차지한다 (한컴 2024는 빈 네모 등으로 인쇄한다).
+    // Form objects are read as sized objects and drawn as a framed box (a circle for radio buttons);
+    // set in the line, they take their width there.
+    static const char* forms[] = {"checkBtn", "radioBtn", "btn", "edit", "comboBox", "listBox", "scrollBar"};
+    for (const char* f : forms) {
+        if (el.is(f)) {
+            auto g = std::make_shared<model::GenericControl>(ControlKind::Shape, 0);
+            parsePlacement(el, g->placement);
+            g->hasPlacement = true;
+            model::ShapeGeometry& sg = g->geometry;
+            sg.type = el.is("radioBtn") ? model::ShapeGeometry::ELLIPSE : model::ShapeGeometry::RECT;
+            sg.originalWidth = sg.currentWidth = g->placement.width;
+            sg.originalHeight = sg.currentHeight = g->placement.height;
+            if (el.attr("drawFrame", "1") != "0") {
+                sg.lineColor = parseColor(el.attr("foreColor"), 0);
+                if (sg.lineColor == -1) sg.lineColor = 0;
+                sg.lineWidth = 33;  // 0.12 mm
+                sg.lineType = borderType("SOLID");
+            }
+            if (el.attr("backStyle") == "OPAQUE") {
+                int32_t back = parseColor(el.attr("backColor"), 0xFFFFFF);
+                if (back != -1) {
+                    sg.fill.fillType = 1;
+                    sg.fill.backgroundColor = back;
+                }
+            }
+            return g;
+        }
+    }
     static const char* shapes[] = {"rect", "ellipse", "arc", "polygon", "curve", "line", "connectLine",
                                    "textart", "equation"};
     for (const char* s : shapes) {

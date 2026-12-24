@@ -221,6 +221,26 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     }
     TableGeometry g;
     g.colX = solve(std::max(1, cols), cs, csp, cw, table.placement.width);
+    // [한글] 표 폭보다 좁게 저장된 행의 칸이 끝 열 경계를 먼저 정해 마지막 열이 좁아졌으면, 표 전체 폭에
+    // 걸친 칸과 마지막 열에서 끝나는 칸이 함께 표 폭을 가리킬 때 끝 경계를 표 폭으로 되돌린다 (한컴 2024는
+    // 표 폭을 따른다; 마지막 열이 좁으면 칸 글이 잘린다).
+    // A narrower row that set the end boundary first: when a cell spanning the whole table and a
+    // cell ending at the last column both give the table's width, the end boundary takes it.
+    if (cols > 1 && g.colX.size() == static_cast<size_t>(cols) + 1 && table.placement.width > 0 &&
+        std::fabs(g.colX.back() - table.placement.width) > 1) {
+        bool whole = false;
+        bool last = false;
+        for (size_t i = 0; i < cs.size(); i++) {
+            if (cs[i] == 0 && csp[i] == cols && std::abs(cw[i] - table.placement.width) <= 1) whole = true;
+            if (csp[i] < cols && cs[i] + csp[i] == cols && cs[i] > 0 &&
+                std::fabs(g.colX[static_cast<size_t>(cs[i])] + cw[i] - table.placement.width) <= 1) {
+                last = true;
+            }
+        }
+        if (whole && last && g.colX[static_cast<size_t>(cols) - 1] < table.placement.width) {
+            g.colX.back() = table.placement.width;
+        }
+    }
     std::vector<int32_t> emptyRows;
     g.rowY = solve(std::max(1, rows), rs, rsp, rh, table.placement.height, &emptyRows);
     const double storedRows = g.rowY.back();  // 저장된 칸 높이로 정한 행 높이의 합
@@ -617,6 +637,70 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
             }
         }
     }
+    // [한글] 한 행 안에서 자를 때, 자르는 위치에 걸친 다른 칸의 줄이 쪽 한계 안에 다 들어가면 그 줄
+    // 아래까지 이 조각에 둔다. 한컴 2024는 나뉜 행의 칸마다 쪽에 들어가는 줄까지 그리고, 행의 앞
+    // 부분은 그중 가장 아래 줄에서 끝난다. 그 아래에 걸치는 다른 칸의 줄은 다음 조각 맨 위로
+    // 넘어가므로(drawSlice), 넘어간 줄과 그 아래 줄들이 행 안에 다 들어갈 때만 늘린다. 개체를 품은
+    // 칸이나 여러 행에 걸친 칸이 걸리면 늘리지 않는다.
+    // Cutting inside one row: a crossing line of another cell that fits within the page limit
+    // stays in this part, and the part ends below the lowest such line. Lines of other cells
+    // crossing the new cut move to the next part, so this applies only when they still fit in
+    // the row there; cells holding objects or spanning rows keep the cut as it is.
+    if (cutAt > from + 1 && cutAt < limit) {
+        auto at = std::upper_bound(g.rowY.begin(), g.rowY.end(), cutAt);
+        bool inside = at != g.rowY.begin() && at != g.rowY.end() && *(at - 1) < cutAt - 1;
+        // 칸마다 줄 위치 (위에서부터 채운 위치: 나뉜 칸은 정렬을 쓰지 않는다)
+        struct CellLines { double rowBottom; int32_t padTop, padBottom; std::vector<std::pair<double, double>> lines; };
+        std::vector<CellLines> cells;
+        for (const model::TableCell& c : table.cells) {
+            if (!inside) break;
+            int32_t r0 = std::min(c.row, nRows);
+            int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+            double top = g.rowY[static_cast<size_t>(r0)];
+            double bottom = g.rowY[static_cast<size_t>(r1)];
+            if (!(top < cutAt && bottom > cutAt)) continue;
+            if (r1 - r0 != 1) { inside = false; break; }
+            if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+            const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+            const int32_t* pad = padding(table, c);
+            int32_t c0 = std::min(c.col, nCols);
+            int32_t c1 = std::min(c.col + c.colSpan, nCols);
+            double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+            std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+            CellLines cl{bottom, pad[2], pad[3], {}};
+            for (size_t k = 0; k < list.size() && inside; k++) {
+                if (holdsObjectPara(list[k])) { inside = false; break; }
+                const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+                for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                    double a = top + pad[2] + tops[k][i];
+                    cl.lines.emplace_back(a, a + segs[i].lineHeight);
+                }
+            }
+            cells.push_back(std::move(cl));
+        }
+        double newCut = cutAt;
+        if (inside) {
+            for (const CellLines& cl : cells) {
+                for (const auto& ln : cl.lines) {
+                    if (ln.first < cutAt && ln.second > cutAt && ln.first > from + 1 &&
+                        ln.second <= limit - cl.padBottom) newCut = std::max(newCut, ln.second);
+                }
+            }
+        }
+        if (newCut > cutAt + 0.5) {
+            // 새 위치에 걸치는 줄은 다음 조각 맨 위(위 여백 아래)로 내려간다. 그 칸의 나머지 줄이 행 안에 다 들어가야 한다.
+            bool fits = true;
+            for (const CellLines& cl : cells) {
+                double shift = 0, last = 0;
+                for (const auto& ln : cl.lines) {
+                    last = std::max(last, ln.second);
+                    if (shift <= 0 && ln.first < newCut - 0.5 && ln.second > newCut + 0.5) shift = newCut + cl.padTop - ln.first;
+                }
+                if (shift > 0 && last + shift > cl.rowBottom - cl.padBottom + 0.5) fits = false;
+            }
+            if (fits) cutAt = newCut;
+        }
+    }
     // [한글] 자르는 위치가 행의 위 여백 안(그 행의 첫 줄도 안 들어감)이면 행 위 경계에서 자른다.
     // 위 여백만 앞 쪽(앞 단)에 남기면 그 행의 첫 줄 글자 윗부분이 앞 조각 끝에도 찍혀 같은 행이
     // 두 번 보인다. 한컴 2024는 그 행을 통째로 다음 쪽(다음 단)으로 넘긴다.
@@ -703,11 +787,28 @@ double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& 
         const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
         std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
         std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, list, innerW, tops);
+        // [한글] 앞 조각 끝에 걸쳐 이 조각 맨 위(위 여백 아래)로 내려 그리는 줄이 있으면 그만큼 아래로
+        // 밀린 위치로 잰다 (drawSlice 와 같은 규칙). 밀린 만큼 빼고 재면 마지막 줄이 잘린다.
+        // Lines moved down to start this part (as drawSlice draws them) are measured where drawn.
+        double shift = 0;
+        for (size_t k = 0; k < list.size() && shift <= 0; k++) {
+            if (holdsObjectPara(list[k])) continue;
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                double a = contentTop + tops[k][i];
+                double b = a + segs[i].lineHeight;
+                if (a < from - 0.5 && b > from + 0.5) {
+                    shift = from + pad[2] - a;
+                    break;
+                }
+            }
+        }
+        shift = std::max(0.0, shift);
         for (size_t k = 0; k < list.size(); k++) {
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 double b = contentTop + tops[k][i] + segs[i].lineHeight;
-                if (b > from) bottom = std::max(bottom, b + pad[3]);
+                if (b > from) bottom = std::max(bottom, b + shift + pad[3]);
             }
             double paraTop = contentTop + anchors[k];
             for (const ParagraphRenderer::FloatSpot& sp : ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
@@ -822,6 +923,9 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
             double contentTop = g.rowY[static_cast<size_t>(cr0)] + pad[2];
             double shift = 0;
+            // 개체를 품은 칸은 줄 사이 자르기를 하지 않는다 (개체가 줄 사이 빈 곳에 놓일 수 있음).
+            bool anyObject = false;
+            for (const model::Paragraph& para : list) anyObject = anyObject || holdsObject(para);
             if (sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1) {
                 for (size_t k = 0; k < list.size() && shift <= 0; k++) {
                     if (holdsObject(list[k])) continue;
@@ -839,6 +943,34 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                 if (shift > 0) {
                     top += shift;
                     clipTop = std::max(clipTop, dy + sliceTop + pad[2]);
+                } else {
+                    // [한글] 앞 조각에서 끝난 줄(아래가 조각 위 경계 이하)의 글자 아랫부분이 이 조각 맨 위에
+                    // 찍히지 않게, 그 줄과 다음 줄 사이(줄 간격 가운데)에서 자른다. 글자는 줄 높이 밖으로
+                    // 조금 나올 수 있다.
+                    // Glyphs of a line that ended in the previous part can reach a little below the
+                    // line; clip between that line and the next one.
+                    double prevBottom = -1, prevHeight = 0, nextTop = g.rowY[static_cast<size_t>(cr1)];
+                    for (size_t k = 0; k < list.size(); k++) {
+                        const bool objectPara = holdsObject(list[k]);
+                        const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+                        for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                            double a = contentTop + tops[k][i];
+                            double b = a + segs[i].lineHeight;
+                            // (개체를 품은 문단의 줄은 아래 줄로만 센다: 그 줄을 가리지 않게)
+                            if (b <= sliceTop + 0.5) {
+                                if (!objectPara && b > prevBottom) {
+                                    prevBottom = b;
+                                    prevHeight = segs[i].lineHeight;
+                                }
+                            } else {
+                                nextTop = std::min(nextTop, a);
+                            }
+                        }
+                    }
+                    if (!anyObject && prevBottom > sliceTop - pad[3] - 1 && nextTop >= prevBottom &&
+                        nextTop - prevBottom <= prevHeight + 0.5) {
+                        clipTop = std::max(clipTop, dy + (prevBottom + nextTop) / 2);
+                    }
                 }
             }
             if (sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1) {
@@ -850,6 +982,37 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                         double b = a + segs[i].lineHeight;
                         if (b - a >= sliceH) continue;
                         if (a < sliceBottom - 0.5 && b > sliceBottom + 0.5) clipBottom = std::min(clipBottom, dy + a);
+                    }
+                }
+                // [한글] 이 조각에 들어가지 않는 첫 줄(걸친 줄이나 그 아래 줄)의 글자 윗부분이 줄 높이 위로
+                // 조금 나와 조각 끝에 점처럼 찍히지 않게, 그 줄과 바로 위 줄 사이(줄 간격 가운데)에서 자른다.
+                // The first line left for the next part can reach a little above its top: clip
+                // between it and the line above.
+                double nextTop = -1, prevBottom = -1, nextHeight = 0;
+                for (size_t k = 0; k < list.size(); k++) {
+                    if (holdsObject(list[k])) continue;
+                    const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+                    for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                        double a = contentTop + std::max(0.0, shift) + tops[k][i];
+                        double b = a + segs[i].lineHeight;
+                        if (b - a >= sliceH) continue;
+                        if (b > sliceBottom + 0.5 && (nextTop < 0 || a < nextTop)) {
+                            nextTop = a;
+                            nextHeight = b - a;
+                        }
+                    }
+                }
+                if (nextTop >= 0) {
+                    // (위 줄은 개체를 품은 문단의 줄도 센다: 그 줄을 가리지 않게)
+                    for (size_t k = 0; k < list.size(); k++) {
+                        const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+                        for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                            double b = contentTop + std::max(0.0, shift) + tops[k][i] + segs[i].lineHeight;
+                            if (b <= nextTop + 0.5) prevBottom = std::max(prevBottom, b);
+                        }
+                    }
+                    if (!anyObject && prevBottom >= 0 && nextTop < sliceBottom + 0.5 && nextTop - prevBottom <= nextHeight + 0.5) {
+                        clipBottom = std::min(clipBottom, dy + (prevBottom + nextTop) / 2);
                     }
                 }
             }
