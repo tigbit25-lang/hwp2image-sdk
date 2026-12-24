@@ -2845,6 +2845,56 @@ void testLayeredObjectExtent() {
     check(square == 0, "an object placed above and below the text does not count");
 }
 
+void testNestedTableHeaderRepeats() {
+    // [한글] 바깥 표가 제목 행 반복을 끈 채 쪽에서 나뉘어도, 칸 속 표가 제목 행 반복을 켜 두었고 조각
+    // 경계가 그 표를 가로지르면 이어지는 조각 맨 위에 그 표의 제목 행을 다시 그린다 (한컴 2024).
+    // A table inside a cell repeats its title rows at the top of a continued part of the outer table.
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 10;
+    inner->cols = 1;
+    inner->pageBreak = 2;
+    inner->repeatHeader = true;
+    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.width = 30000;
+    inner->placement.height = 30000;
+    for (int32_t r = 0; r < 10; r++) {
+        model::TableCell c;
+        c.row = r; c.width = 30000; c.height = 3000; c.header = r == 0;
+        inner->cells.push_back(c);
+    }
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 30000;
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR) + u"x";
+    host.controls.push_back(inner);
+    host.lineSegs.push_back(seg);
+    auto outer = std::make_shared<model::TableControl>();
+    outer->rows = 1;
+    outer->cols = 1;
+    outer->pageBreak = 2;
+    outer->placement.attr = (2LL << 3) | (1LL << 21);
+    outer->placement.width = 30000;
+    outer->placement.height = 32000;
+    model::TableCell cell;
+    cell.width = 30000; cell.height = 32000; cell.listIndex = 0;
+    outer->cells = {cell};
+    outer->lists = {{host}};
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::TableRenderer::NestedHeader at = render::TableRenderer::nestedHeader(ctx, *outer, 15000);
+    check(at.table == inner.get() && std::abs(at.height - 3000) < 1, "a nested table repeats its title rows");
+    check(render::TableRenderer::nestedHeader(ctx, *outer, 2000).height <= 0,
+          "nothing repeats when the cut is inside the nested title rows");
+    check(render::TableRenderer::nestedHeader(ctx, *outer, 0).height <= 0, "the first part repeats nothing");
+    inner->repeatHeader = false;
+    render::RenderContext ctx2(doc, fonts);
+    check(render::TableRenderer::nestedHeader(ctx2, *outer, 15000).height <= 0,
+          "a nested table without repeat keeps its title rows once");
+}
+
 void testCellKeepsHeightForPictureBehindText() {
     // [한글] 쪽 경계에서 나뉘는 표(pageBreak 2)의 긴 행은 내용 높이로 줄이지만, 칸 속 글 뒤 그림이 닿는
     // 높이는 필요한 높이로 친다. 표지처럼 글 뒤 그림으로 만든 칸은 표의 저장 높이를 지킨다 (한컴 2024).
@@ -3456,6 +3506,7 @@ int main(int argc, char** argv) {
     testVerticalTextBoxColumns();
     testFooterBottomAlignment();
     testCellKeepsHeightForPictureBehindText();
+    testNestedTableHeaderRepeats();
     testPageBackgroundFirstPageOnPaper();
     testFooterAlignmentKeepsLayeredObjectInside();
     testSplitRowKeepsFittingLinesOfOtherCells();

@@ -390,6 +390,10 @@ double Paginator::placePending(bool columnOnly) {
         // Title rows repeat above the continued rows when the table asks and they leave room.
         double header = render::TableRenderer::headerHeight(ctx_, *p.table);
         if (header > pg.bodyHeight / 2 || p.sliceTop < header) header = 0;
+        // [한글] 칸 속 표의 제목 행이 이 조각 맨 위에 반복되면(TableRenderer::nestedHeader) 그만큼 자리가 준다.
+        // The repeated title rows of a table inside a cell take room at the top of this part too.
+        double nested = render::TableRenderer::nestedHeader(ctx_, *p.table, p.sliceTop).height;
+        header += nested;
         // Footnotes carried over from the previous page keep their place at the bottom.
         double space = pg.bodyHeight - used - gap - header - notesHeight_;
         double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
@@ -435,6 +439,7 @@ double Paginator::placePending(bool columnOnly) {
         b.x = p.columnOffset >= 0 ? columnX() + p.columnOffset : p.x;
         b.y = pg.bodyY + used + gap;
         b.headerHeight = header;
+        b.nestedHeader = nested;
         b.sliceTop = p.sliceTop;
         b.sliceBottom = end;
         b.zOrder = p.zOrder;

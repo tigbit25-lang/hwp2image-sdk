@@ -55,7 +55,11 @@ public:
         double sliceTop = 0;
         double sliceBottom = -1;
         // Title rows (0 to headerHeight) drawn above a continued slice.
+        // Includes nestedHeader: the repeated title rows of a table inside a cell, drawn by
+        // TableRenderer::drawSlice at the top of the slice itself.
+        // [한글] headerHeight 에는 칸 속 표의 반복 제목 행 높이(nestedHeader)도 들어 있다.
         double headerHeight = 0;
+        double nestedHeader = 0;
         int32_t layer = 0;    // 2 behind text, 0 with text, 3 in front of text
         int32_t zOrder = 0;
     };

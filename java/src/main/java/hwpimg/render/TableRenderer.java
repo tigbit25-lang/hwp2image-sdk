@@ -981,6 +981,58 @@ public final class TableRenderer {
     }
 
     /** 표·그림 등 개체를 품은 문단인지 (그런 줄은 개체가 줄 밖으로 나올 수 있어 따로 다룬다). */
+    /** A table inside a cell whose title rows repeat at the top of a continued part. */
+    public static final class NestedHeader {
+        public TableControl table = null; // the table inside the cell
+        public double x = 0;              // its left edge, from the outer table's left edge
+        public double height = 0;         // its title rows' height (0 = nothing repeats)
+    }
+
+    /**
+     * The title rows of a table inside a cell that a part starting at `sliceTop` cuts through,
+     * when that table repeats them and they lie wholly above the cut (Hancom 2024).
+     * [한글] 칸 속 표가 제목 행 반복을 켜 두었고 조각 위 경계가 그 표를 가로지르면(제목 행은 앞 조각에
+     * 다 있음), 이어지는 조각 맨 위에 그 표의 제목 행을 다시 그린다. 여러 개면 가장 높은 것 하나.
+     */
+    public static NestedHeader nestedHeader(RenderContext ctx, TableControl table, double sliceTop) {
+        NestedHeader out = new NestedHeader();
+        if (sliceTop <= 1) return out;
+        TableGeometry g = geometry(ctx, table);
+        int nCols = g.colX.size() - 1;
+        int nRows = g.rowY.size() - 1;
+        for (TableCell c : table.cells) {
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            double top = g.rowY.get(r0);
+            double bottom = g.rowY.get(r1);
+            if (!(top < sliceTop - 1 && bottom > sliceTop + 1)) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            int[] pad = padding(table, c);
+            int c0 = Math.min(c.col, nCols);
+            int c1 = Math.min(c.col + c.colSpan, nCols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            double contentTop = top + pad[2];
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            DoubleList anchors = ParagraphRenderer.floatTops(ctx, list, innerW, tops);
+            for (int k = 0; k < list.size(); k++) {
+                for (ParagraphRenderer.FloatSpot s : ParagraphRenderer.floatSpots(ctx, list.get(k),
+                        contentTop + anchors.get(k), g.colX.get(c0) + pad[0], innerW)) {
+                    if (s.control.kind() != ControlKind.TABLE) continue;
+                    TableControl inner = (TableControl) s.control;
+                    double head = headerHeight(ctx, inner);
+                    if (head <= 0 || s.y + head > sliceTop + 1 || s.y + s.height <= sliceTop + 1) continue;
+                    if (head > out.height) {
+                        out.table = inner;
+                        out.x = s.x;
+                        out.height = head;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
     private static boolean holdsObjectPara(Paragraph para) {
         for (Control ctl : para.controls) {
             if (ctl != null && Document.isObjectKind(ctl.kind())) return true;
@@ -1123,6 +1175,9 @@ public final class TableRenderer {
         }
         if (sliceBottom <= sliceTop) return;
         boolean partial = sliceTop > 0 || sliceBottom < total;
+        // [한글] 칸 속 표의 제목 행을 반복하면 조각 내용은 그 높이만큼 아래에 그린다 (nestedHeader).
+        final NestedHeader nested = nestedHeader(ctx, table, sliceTop);
+        y += nested.height;
         // 마지막 조각이 마지막 행 안에서 시작하면 그 행은 남은 줄 높이만큼만 그린다 (tailBottom).
         double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop) : total;
         double shrink = total - tail;
@@ -1131,7 +1186,7 @@ public final class TableRenderer {
         double width = g.colX.back();
         double borderSlack = 60; // keep border lines on the table's outer edges visible
         if (partial) {
-            double top = sliceTop > 0 ? y : y - borderSlack;
+            double top = sliceTop > 0 ? y - nested.height : y - borderSlack;
             double bottom = sliceBottom < total ? y + sliceH : y + sliceH - shrink + borderSlack;
             dev.pushClip(x - borderSlack, top, width + 2 * borderSlack, bottom - top);
         }
@@ -1226,6 +1281,8 @@ public final class TableRenderer {
             // left for the next part, which draws it from below its top padding.
             double clipTop = cy[0];
             double clipBottom = cy[0] + ch[0];
+            // 반복 제목 행 띠(조각 맨 위) 안에는 앞 조각의 내용을 그리지 않는다.
+            if (nested.height > 0 && sliceTop > g.rowY.get(cr0) + 1) clipTop = Math.max(clipTop, dy + sliceTop);
             if (crossesCut) {
                 // (개체를 품은 문단의 줄은 개체가 줄 밖으로 나올 수 있어 전처럼 자르기 영역으로만 다룬다.)
                 ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
@@ -1343,6 +1400,8 @@ public final class TableRenderer {
                 dev.popClip();
             }
         }
+        // [한글] 칸 속 표의 제목 행을 조각 맨 위(내용을 내린 띠)에 다시 그린다.
+        if (nested.height > 0) drawSlice(ctx, dev, nested.table, x + nested.x, y - nested.height, 0, nested.height);
         for (TableCell c : visible) {
             BorderFill bf = ctx.borderFill(c.borderFillId);
             if (bf == null) continue;

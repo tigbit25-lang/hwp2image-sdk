@@ -58,9 +58,11 @@ public final class PageRenderer {
     private static void drawBlock(RenderContext ctx, Device dev, PageLayout.Block b) {
         if (b.control.kind() == ControlKind.TABLE) {
             TableControl table = (TableControl) b.control;
-            if (b.headerHeight > 0) {
-                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, 0, b.headerHeight);
-                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y + b.headerHeight, b.sliceTop, b.sliceBottom);
+            // [한글] 칸 속 표의 반복 제목 행(nestedHeader)은 drawSlice 가 조각 맨 위에 그린다.
+            double own = b.headerHeight - b.nestedHeader;
+            if (own > 0) {
+                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, 0, own);
+                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom);
             } else {
                 TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom);
             }
