@@ -20,6 +20,9 @@ namespace {
 // A segment counts as moving back up the page when it starts this much above the previous bottom.
 const double BACKWARD_TOLERANCE = 1.0;
 const int32_t MAX_PAGES = 100000;
+// 행 경계에서만 나누는 표가 이어지는 쪽에서 바깥 여백 외에 더 남기는 자리 (1pt, 한컴 2024 실측).
+// Extra room a row-split table leaves free on a continuation page besides its outer margins.
+const double ROW_SPLIT_RESERVE = 100.0;
 
 } // namespace
 
@@ -315,7 +318,15 @@ double Paginator::placePending(bool columnOnly) {
         }
         // 한컴은 이어지는 쪽에서 행 경계로 자를 때 표 아래 바깥 여백까지 남긴다 (마지막 조각이 아닐 때).
         // 행 안을 자르는 경우는 그대로 둔다.
+        // [한글] 행 경계에서만 나누는 표(pageBreak 1)는 한컴 2024가 이어지는 쪽에서 표 위·아래 바깥 여백을
+        // 모두 남기고, 거기에 1pt(100 HU)를 더 남긴다. 자체 제작 시험 문서(바깥 여백 0/141/1000, 제목 행
+        // 2000/5000, 반복 켬/끔, 아래 여백 2834/5000)를 한컴 2024로 출력해 쪽마다 들어간 행 높이 합으로
+        // 역산한 값이다: 남는 자리 = 위 여백 + 아래 여백 + (83~112 HU), 칸 안 여백·테두리 굵기·세로
+        // 오프셋·문단 글자 크기와는 무관.
+        // Tables that split only at row boundaries leave both outer margins plus 1 pt free on a
+        // continuation page (measured from Hancom 2024 output of purpose-made probe documents).
         double margin = std::max(0, p.table->placement.outerMargin[3]);
+        if (p.table->pageBreak == 1) margin += std::max(0, p.table->placement.outerMargin[2]) + ROW_SPLIT_RESERVE;
         if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
             double reduced = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space - margin, pg.bodyHeight);
             bool rowEdge = std::binary_search(g.rowY.begin(), g.rowY.end(), reduced) &&
