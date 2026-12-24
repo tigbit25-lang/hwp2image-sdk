@@ -716,6 +716,53 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 if (g.rowY[static_cast<size_t>(r0)] == rowTop) topPad = std::max(topPad, static_cast<double>(padding(table, c)[2]));
             }
             if (rowTop > from + 1 && cutAt > rowTop && cutAt <= rowTop + topPad + 1) cutAt = rowTop;
+            // [한글] 행 안에서 자를 때, 걸친 칸마다 줄이 하나뿐이고 그 줄을 칸 정렬(가운데·아래)대로 놓은
+            // 자리에서 어느 칸의 줄도 자르는 위치 위에 온전히 들어가지 않으면 행을 통째로 다음 쪽으로
+            // 넘긴다. 한컴 2024는 한 줄짜리 가운데 정렬 행이 쪽 끝에 걸치면 나누지 않고 넘긴다. 줄이 여럿인
+            // 칸, 개체를 품은 칸, 여러 행에 걸친 칸이 걸리면 그대로 둔다 (줄 사이에서 나눔).
+            // Cutting inside a row whose crossing cells hold one line each: when no such line, placed
+            // with the cell's vertical alignment, fits above the cut, the whole row moves on.
+            double rowBottom = at != g.rowY.end() ? *at : rowTop;
+            if (rowTop > from + 1 && cutAt > rowTop + 1 && rowBottom > cutAt) {
+                bool anyFits = false;
+                bool simple = true;
+                for (const model::TableCell& c : table.cells) {
+                    int32_t r0 = std::min(c.row, nRows);
+                    int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+                    double top = g.rowY[static_cast<size_t>(r0)];
+                    double bottom = g.rowY[static_cast<size_t>(r1)];
+                    if (!(top < cutAt && bottom > cutAt)) continue;
+                    if (r1 - r0 != 1) { simple = false; break; }
+                    if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+                    const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+                    if (list.empty()) continue;
+                    const int32_t* pad = padding(table, c);
+                    int32_t c0 = std::min(c.col, nCols);
+                    int32_t c1 = std::min(c.col + c.colSpan, nCols);
+                    double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+                    double innerH = bottom - top - pad[2] - pad[3];
+                    double contentH = std::max(ParagraphRenderer::listHeight(ctx, list, innerW),
+                                               ParagraphRenderer::floatExtent(ctx, list, innerW));
+                    double offset = 0;
+                    if (contentH < innerH) {
+                        if (c.vertAlign == 1) offset = (innerH - contentH) / 2;
+                        else if (c.vertAlign == 2) offset = innerH - contentH;
+                    }
+                    // 줄이 둘 이상이거나 개체를 품은 칸이 걸리면 줄 사이에서 나눌 수 있으므로 이 규칙을 쓰지 않는다.
+                    size_t lineCount = 0;
+                    for (const model::Paragraph& para : list) {
+                        if (holdsObjectPara(para)) simple = false;
+                        lineCount += ctx.lineSegs(para, innerW).size();
+                    }
+                    if (lineCount > 1 || !simple) { simple = false; break; }
+                    std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+                    const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[0], innerW);
+                    if (segs.empty() || tops.empty() || tops[0].empty()) continue;
+                    double firstBottom = top + pad[2] + offset + tops[0][0] + segs[0].lineHeight;
+                    if (firstBottom <= cutAt + 0.5) { anyFits = true; break; }
+                }
+                if (simple && !anyFits) cutAt = rowTop;
+            }
         }
     }
     return cutAt > from + 1 ? cutAt : limit;

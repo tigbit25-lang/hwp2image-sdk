@@ -2486,6 +2486,49 @@ void testSplitRowKeepsFittingLinesOfOtherCells() {
     check(cut == 0 && whole == 6, "each line of the split row is drawn whole once");
 }
 
+void testCenteredOneLineRowMovesWhole() {
+    // [한글] 칸마다 한 줄뿐인 가운데 정렬 행이 쪽 끝에 걸쳐 그 줄이(정렬된 자리에서) 쪽에 다 들어가지
+    // 않으면 행을 나누지 않고 통째로 다음 쪽으로 넘긴다 (한컴 2024). 줄이 여럿인 행은 전처럼 나눈다.
+    // A row of one-line centred cells whose line does not fit above the page end moves whole.
+    auto make = [](int32_t lines) {
+        model::TableControl t;
+        t.rows = 2;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 6000;
+        for (int32_t row = 0; row < 2; row++) {
+            model::TableCell c;
+            c.row = row; c.width = 10000; c.height = 3000; c.listIndex = row; c.vertAlign = 1;
+            t.cells.push_back(c);
+            std::vector<model::Paragraph> list;
+            for (int32_t i = 0; i < (row == 1 ? lines : 1); i++) {
+                model::Paragraph p;
+                p.text = u"x";
+                model::LineSeg seg;
+                seg.vertPos = i * 1000;
+                seg.lineHeight = 1000;
+                seg.textHeight = 1000;
+                seg.segmentWidth = 9000;
+                p.lineSegs.push_back(seg);
+                list.push_back(p);
+            }
+            t.lists.push_back(list);
+        }
+        return t;
+    };
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 둘째 행 3000~6000: 가운데 정렬한 한 줄은 4000~5000 이라 쪽 끝 4600 에 걸친다.
+    model::TableControl one = make(1);
+    double at = render::TableRenderer::cut(ctx, one, 0, 4600, 40000);
+    check(std::fabs(at - 3000) < 0.5, "a centred one-line row crossing the page end moves whole");
+    model::TableControl two = make(2);
+    at = render::TableRenderer::cut(ctx, two, 0, 4600, 40000);
+    check(at > 3000.5, "a row of several lines still splits between its lines");
+}
+
 void testNestedTableCutInsideSpannedCell() {
     // [한글] 한 쪽보다 긴 칸 속 표를 행 경계에서 자를 때, 여러 행에 걸친 칸이 걸려도 그 칸 맨 위까지
     // 올리지 않고 걸친 행의 위 경계에서 자른다 (한컴 2024는 걸친 칸을 나눈다).
@@ -2805,6 +2848,7 @@ int main(int argc, char** argv) {
     testEmptyRowRestIsSkipped();
     testSplitCellDrawsWholeLines();
     testNestedTableCutInsideSpannedCell();
+    testCenteredOneLineRowMovesWhole();
     testSpannedCellLineCutAtRowEdge();
     testSplitRowKeepsFittingLinesOfOtherCells();
     testTableAvoidsEarlierParagraphTableBelow();
