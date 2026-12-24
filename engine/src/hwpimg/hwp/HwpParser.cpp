@@ -625,7 +625,7 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
             if (isCharControl(ch)) {
                 char16_t mapped = 0;
                 if (ch == 10) mapped = u'\n';
-                else if (ch == 24) mapped = u'-';
+                else if (ch == 24) mapped = 0x00AD;  // [한글] 하이픈: 줄 끝에서만 '-' 로 보이는 숨은 하이픈
                 else if (ch == 30) mapped = 0x00A0;
                 else if (ch == 31) mapped = 0x2007;
                 if (mapped != 0 && guideDepth == 0) {
@@ -1032,6 +1032,14 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                         generic->columnWidths.push_back(r.readU16());
                         generic->columnGaps.push_back(r.readU16());
                     }
+                }
+                // [한글] 이어서 속성 2(u16), 단 구분선 종류(u8)·굵기(u8)·색(u32).
+                // Then a second attribute word and the separator line's type, width and colour.
+                if (r.remaining() >= 8) {
+                    r.readU16();
+                    generic->columnLineType = r.readU8();
+                    generic->columnLineWidth = r.readU8();
+                    generic->columnLineColor = static_cast<int32_t>(r.readU32() & 0xFFFFFF);
                 }
             }
         } else if (kind == ControlKind::PageHide) {

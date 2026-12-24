@@ -40,6 +40,9 @@ public:
         int32_t lineType = 1;   // border line type
         int32_t lineWidth = 0;  // border width index
         int32_t color = 0;      // COLORREF
+        // [한글] 세로선 (단 구분선): x 에서 y 부터 length 만큼 아래로.
+        // A vertical rule (column separator) from y down by length.
+        bool vertical = false;
     };
 
     class Block {

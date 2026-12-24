@@ -128,6 +128,15 @@ private:
     // Columns of different widths: stored widths and gaps (scaled to the body width).
     std::vector<int32_t> columnWidths_;
     std::vector<int32_t> columnGaps_;
+    // [한글] 단 구분선과, 이 쪽의 지금 단 구역에 구분선을 이미 넣었는지.
+    // The column separator line, and whether this page's current column region has its rules.
+    int32_t columnLineType_ = 0;
+    int32_t columnLineWidth_ = 0;
+    int32_t columnLineColor_ = 0;
+    bool columnRegionDone_ = false;
+    /// Adds the separator lines between the columns of the current column region on this page,
+    /// from the region's top to the bottom of its lowest line or table.
+    void closeColumnRegion();
     int32_t column_ = 0;
     bool columnHasContent_ = false;
     double prevBottom_ = 0;  // bottom of the last line in the current column (body-relative)

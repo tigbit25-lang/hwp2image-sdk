@@ -76,6 +76,11 @@ public final class Paginator {
     // Columns of different widths: stored widths and gaps (scaled to the body width).
     private IntList columnWidths = new IntList();
     private IntList columnGaps = new IntList();
+    // [한글] 단 구분선과, 이 쪽의 지금 단 구역에 구분선을 이미 넣었는지.
+    private int columnLineType = 0;
+    private int columnLineWidth = 0;
+    private int columnLineColor = 0;
+    private boolean columnRegionDone = false;
     private int column = 0;
     private boolean columnHasContent = false;
     private double prevBottom = 0; // bottom of the last line in the current column (body-relative)
@@ -249,6 +254,8 @@ public final class Paginator {
         pageDef = section.pageDef.copy();
         hideFirstEmptyLine = section.hideFirstEmptyLine;
         overflowTop = false;
+        closeColumnRegion(); // 앞 구역의 단 구분선
+        columnLineType = 0;
         columnCount = 1;
         columnGap = 0;
         columnWidths.clear();
@@ -420,7 +427,50 @@ public final class Paginator {
         }
     }
 
+    // [한글] 이 쪽의 지금 단 구역에 단 구분선을 넣는다. 선은 단 사이 간격의 가운데에, 구역 위에서
+    // 구역 안 가장 아래 줄(또는 표)의 아래 끝까지 긋는다 (한컴 2024 시험지 문서로 확인).
+    private void closeColumnRegion() {
+        if (pages.isEmpty() || columnRegionDone) return;
+        columnRegionDone = true;
+        if (columnCount < 2 || columnLineType <= 0) return;
+        PageLayout pg = Lists.back(pages);
+        double top = pg.bodyY + regionTop;
+        double bottom = top;
+        for (PageLayout.Line l : pg.lines) {
+            if (l.para == null || l.noteNumber > 0 || l.y < top - 0.5) continue;
+            ArrayList<LineSeg> segs = ctx.lineSegs(l.para, l.width);
+            if (l.seg < 0 || l.seg >= segs.size()) continue;
+            bottom = Math.max(bottom, l.y + segs.get(l.seg).lineHeight);
+        }
+        for (PageLayout.Block b : pg.blocks) {
+            if (b.control == null || b.control.kind() != ControlKind.TABLE || b.y < top - 0.5) continue;
+            TableControl table = (TableControl) b.control;
+            double h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight
+                    : TableRenderer.geometry(ctx, table).rowY.back();
+            bottom = Math.max(bottom, b.y + h);
+        }
+        if (bottom <= top + 1) return;
+        int saved = column;
+        for (int k = 0; k + 1 < columnCount; k++) {
+            column = k;
+            double right = columnX() + columnWidth();
+            column = k + 1;
+            double next = columnX();
+            PageLayout.Rule rule = new PageLayout.Rule();
+            rule.vertical = true;
+            rule.x = (right + next) / 2;
+            rule.y = top;
+            rule.length = bottom - top;
+            rule.lineType = columnLineType;
+            rule.lineWidth = columnLineWidth;
+            rule.color = columnLineColor;
+            pg.rules.add(rule);
+        }
+        column = saved;
+    }
+
     private void addPage() {
+        columnRegionDone = false;
         PageLayout page = new PageLayout();
         page.sectionIndex = sectionIndex;
         page.pageNumber = nextPageNumber++;
@@ -629,6 +679,7 @@ public final class Paginator {
         if (pages.isEmpty()) return;
         PageLayout p = Lists.back(pages);
         if (p.controlsSettled) return;
+        closeColumnRegion();
         p.controlsSettled = true;
         int parity = pageParity(p);
         p.header = headers[parity] != null ? headers[parity] : headers[0];
@@ -713,6 +764,7 @@ public final class Paginator {
     private void startColumnRegion(Paragraph para) {
         // A new column definition starts below everything already on the page (in every column of
         // the previous one); its stored positions start again at 0 there.
+        closeColumnRegion();
         PageLayout pg = Lists.back(pages);
         double top = column == 0 ? nextLineY : 0;
         if (!columnHasContent) {
@@ -741,6 +793,7 @@ public final class Paginator {
         }
         column = 0;
         regionTop = top;
+        columnRegionDone = false;
         prevTop = -1;
         prevBottom = top;
         nextLineY = top;
@@ -1111,6 +1164,12 @@ public final class Paginator {
 
     // [한글] 단 정의를 적용한다 (단 수, 간격, 단 폭, 평행 단 여부).
     private void applyColumnDef(GenericControl g) {
+        // [한글] 앞 단 정의의 구분선을 먼저 마무리한다.
+        closeColumnRegion();
+        columnRegionDone = false;
+        columnLineType = g.columnLineType;
+        columnLineWidth = g.columnLineWidth;
+        columnLineColor = g.columnLineColor;
         columnCount = Math.max(1, Math.min(255, g.columnCount));
         columnGap = Math.max(0, g.columnGap);
         columnWidths = g.columnWidths.copy();

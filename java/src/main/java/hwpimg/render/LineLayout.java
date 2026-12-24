@@ -124,6 +124,8 @@ public final class LineLayout {
         // U+2007 폭(숫자 폭보다 넓은 글꼴이 있음)을 쓰면 시간표처럼 고정폭 빈칸이 많은 칸에서 글이 넘친다.
         // A fixed-width space is half the font size wide, whatever the font.
         if (codePoint == 0x2007) return size * 0.5 * style.scaleX;
+        // [한글] 숨은 하이픈은 폭이 없다 (줄 끝에서만 '-' 를 그린다).
+        if (codePoint == 0xAD) return 0;
         int w = HancomMetrics.width(style.metrics, codePoint);
         if (w >= 0) return w * size / 1000.0 * style.scaleX;
         return TextPainter.advance(style.fonts, codePoint, size, style.scaleX);

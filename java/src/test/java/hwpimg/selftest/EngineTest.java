@@ -1244,6 +1244,56 @@ public final class EngineTest {
         check(Math.abs(TextPainter.advance(set, 0xF00C3, 48, 1.0) - 48) < 0.01, "a boxed mark is one em wide");
     }
 
+    private static void testColumnSeparatorLine() {
+        // [한글] 단 구분선: 두 단 사이 간격 가운데에, 구역 위에서 가장 아래 줄 아래 끝까지 세로선.
+        Document doc = new Document();
+        doc.sections.add(new Section());
+        Section sec = doc.sections.get(0);
+        ParaFn para = (breakType, vp) -> {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            p.breakType = breakType;
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vp;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 10000;
+            p.lineSegs.add(seg);
+            return p;
+        };
+        Paragraph first = para.call(0, 0);
+        GenericControl cold = new GenericControl(ControlKind.COLUMN_DEF, Document.ctrlId('c', 'o', 'l', 'd'));
+        cold.columnCount = 2;
+        cold.columnGap = 1000;
+        cold.columnLineType = 1;
+        cold.columnLineWidth = 2;
+        first.controls.add(cold);
+        sec.paragraphs.add(first);
+        sec.paragraphs.add(para.call(8, 0)); // column break: right column
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        check(pages.size() == 1, "two columns stay on one page");
+        if (pages.size() == 1) {
+            PageLayout pg = pages.get(0);
+            int vertical = 0;
+            for (PageLayout.Rule r : pg.rules) {
+                if (!r.vertical) continue;
+                vertical++;
+                check(Math.abs(r.x - (pg.bodyX + pg.bodyWidth / 2)) < 1, "separator sits in the middle of the gap");
+                check(Math.abs(r.y - pg.bodyY) < 1 && Math.abs(r.length - 1000) < 1,
+                        "separator runs from the region top to the bottom of the lowest line");
+                check(r.lineType == 1 && r.lineWidth == 2, "separator keeps its line type and width");
+            }
+            check(vertical == 1, "one separator between two columns");
+        }
+        // Without a line type no separator is drawn.
+        cold.columnLineType = 0;
+        ArrayList<PageLayout> none = new Paginator(ctx).paginate();
+        check(!none.isEmpty() && none.get(0).rules.isEmpty(), "no separator without a line type");
+    }
+
     private static void testParallelColumns() {
         // Parallel columns: the left column runs over two pages; after a column break the right
         // column starts back on the first page, and its page break goes to the second page.
@@ -1497,6 +1547,11 @@ public final class EngineTest {
         RenderContext ctx = new RenderContext(doc, new FontManager());
         TableGeometry g = TableRenderer.geometry(ctx, table);
         check(g.rowY.size() == 3 && g.rowY.get(1) >= 20000 + 282 - 1, "a cell keeps the height of the picture behind its text");
+        // [한글] 높이를 저장한 칸은 글 앞·글 뒤 그림이 넘쳐도 저장 높이를 지킨다 (표가 아래로 밀리지 않음).
+        table.cells.get(0).height = 15000;
+        TableGeometry g2 = TableRenderer.geometry(new RenderContext(doc, new FontManager()), table);
+        check(g2.rowY.size() == 3 && Math.abs(g2.rowY.get(1) - 15000) < 1,
+                "a stored cell height is not grown for a layered picture");
     }
 
     private static void testTextBelowGrownTable() {
@@ -2299,6 +2354,11 @@ public final class EngineTest {
         check(!LineBreaker.canBreakBefore(t, 4, 0, 1), "Latin words stay whole");
         check(!LineBreaker.canBreakBefore(t, 8, 0, 1), "no line starts with a closing bracket");
         check(!LineBreaker.canBreakBefore(t, 7, 0, 1), "no line ends with an opening bracket");
+        // [한글] 숨은 하이픈(U+00AD): 폭 없이 안 보이고, 그 뒤에서 영문 단어를 나눌 수 있다.
+        String soft = "Word\u00adprocessor";
+        check(LineBreaker.canBreakBefore(soft, 5, 0, 0), "break after a soft hyphen");
+        check(!LineBreaker.canBreakBefore(soft, 4, 0, 0), "no break before a soft hyphen");
+        check(TextPainter.isInvisible(0xAD), "a soft hyphen is not drawn inside a line");
     }
 
     private static void testCrypto() {
@@ -2439,6 +2499,7 @@ public final class EngineTest {
         testTableGeometry();
         testShapeCurrentSize();
         testParallelColumns();
+        testColumnSeparatorLine();
         testBallotBoxMark();
         testCellPictureGrowsRow();
         testShapes();

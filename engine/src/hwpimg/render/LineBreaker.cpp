@@ -70,6 +70,7 @@ bool LineBreaker::canBreakBefore(const std::u16string& text, size_t k, int32_t l
     int32_t prev = text[k - 1];
     if (c >= 0xDC00 && c <= 0xDFFF) return false;  // inside a surrogate pair
     if (prev == ' ' || prev == 0x3000) return true;
+    if (prev == 0xAD) return true;  // [한글] 숨은 하이픈 뒤에서 나눌 수 있다
     if (startForbidden(c) || endForbidden(prev)) return false;
     bool cl = isLatinLetter(c);
     bool pl = isLatinLetter(prev);

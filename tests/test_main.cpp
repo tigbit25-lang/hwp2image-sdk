@@ -2001,6 +2001,57 @@ void testBallotBoxMark() {
     check(std::abs(font::TextPainter::advance(*set, 0xF00C3, 48, 1.0) - 48) < 0.01, "a boxed mark is one em wide");
 }
 
+void testColumnSeparatorLine() {
+    // [한글] 단 구분선: 두 단 사이 간격 가운데에, 구역 위에서 가장 아래 줄 아래 끝까지 세로선.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto para = [](int32_t breakType) {
+        model::Paragraph p;
+        p.text = u"x";
+        p.breakType = breakType;
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    model::Paragraph first = para(0);
+    auto cold = std::make_shared<model::GenericControl>(model::ControlKind::ColumnDef, model::ctrlId('c', 'o', 'l', 'd'));
+    cold->columnCount = 2;
+    cold->columnGap = 1000;
+    cold->columnLineType = 1;
+    cold->columnLineWidth = 2;
+    first.controls.push_back(cold);
+    sec.paragraphs.push_back(first);
+    sec.paragraphs.push_back(para(8)); // column break: right column
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 1, "two columns stay on one page");
+    if (pages.size() == 1) {
+        const layout::PageLayout& pg = pages[0];
+        int vertical = 0;
+        for (const layout::PageLayout::Rule& r : pg.rules) {
+            if (!r.vertical) continue;
+            vertical++;
+            check(std::abs(r.x - (pg.bodyX + pg.bodyWidth / 2)) < 1, "separator sits in the middle of the gap");
+            check(std::abs(r.y - pg.bodyY) < 1 && std::abs(r.length - 1000) < 1,
+                  "separator runs from the region top to the bottom of the lowest line");
+            check(r.lineType == 1 && r.lineWidth == 2, "separator keeps its line type and width");
+        }
+        check(vertical == 1, "one separator between two columns");
+    }
+    // Without a line type no separator is drawn.
+    cold->columnLineType = 0;
+    layout::Paginator plain(ctx);
+    std::vector<layout::PageLayout> none = plain.paginate();
+    check(!none.empty() && none[0].rules.empty(), "no separator without a line type");
+}
+
 void testParallelColumns() {
     // Parallel columns: the left column runs over two pages; after a column break the right
     // column starts back on the first page, and its page break goes to the second page.
@@ -2804,6 +2855,12 @@ void testCellKeepsHeightForPictureBehindText() {
     render::RenderContext ctx(doc, fonts);
     const render::TableGeometry& g = render::TableRenderer::geometry(ctx, *table);
     check(g.rowY.size() == 3 && g.rowY[1] >= 20000 + 282 - 1, "a cell keeps the height of the picture behind its text");
+    // [한글] 높이를 저장한 칸은 글 앞·글 뒤 그림이 넘쳐도 저장 높이를 지킨다 (표가 아래로 밀리지 않음).
+    // A cell with a stored height keeps it even when a picture in front of its text reaches further.
+    table->cells[0].height = 15000;
+    render::RenderContext ctx2(doc, fonts);
+    const render::TableGeometry& g2 = render::TableRenderer::geometry(ctx2, *table);
+    check(g2.rowY.size() == 3 && std::abs(g2.rowY[1] - 15000) < 1, "a stored cell height is not grown for a layered picture");
 }
 
 void testNestedSplittableTableCutBetweenLines() {
@@ -3143,6 +3200,11 @@ void testLineMetrics() {
     check(!LineBreaker::canBreakBefore(t, 4, 0, 1), "Latin words stay whole");
     check(!LineBreaker::canBreakBefore(t, 8, 0, 1), "no line starts with a closing bracket");
     check(!LineBreaker::canBreakBefore(t, 7, 0, 1), "no line ends with an opening bracket");
+    // [한글] 숨은 하이픈(U+00AD): 폭 없이 안 보이고, 그 뒤에서 영문 단어를 나눌 수 있다.
+    std::u16string soft = u"Word\u00adprocessor";
+    check(LineBreaker::canBreakBefore(soft, 5, 0, 0), "break after a soft hyphen");
+    check(!LineBreaker::canBreakBefore(soft, 4, 0, 0), "no break before a soft hyphen");
+    check(hwpimg::font::TextPainter::isInvisible(0xAD), "a soft hyphen is not drawn inside a line");
 }
 
 void testCrypto() {
@@ -3311,6 +3373,7 @@ int main(int argc, char** argv) {
     testTableGeometry();
     testShapeCurrentSize();
     testParallelColumns();
+    testColumnSeparatorLine();
     testBallotBoxMark();
     testCellPictureGrowsRow();
     testNestedInlineTableGrowsCell();

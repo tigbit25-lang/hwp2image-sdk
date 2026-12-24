@@ -604,8 +604,9 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                         put(0x00A0, 1);
                     } else if (t.is("fwSpace")) {
                         put(0x2007, 1);
-                    } else if (t.is("hyphen")) {
-                        put(u'-', 1);
+                    } else if (t.is("hypen") || t.is("hyphen")) {
+                        // [한글] 하이픈 (한컴은 hypen 으로 씀): 글자 자리 하나를 차지하고, 줄 끝에서만 '-' 로 보인다.
+                        put(0x00AD, 1);
                     } else if (t.is("markpenBegin")) {
                         markpen(t);
                     } else if (t.is("markpenEnd")) {
@@ -877,6 +878,12 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
             } else {
                 c->columnGap = c->columnGaps[0];
             }
+        }
+        // [한글] 단 구분선.
+        if (const XmlElement* line = el.child("colLine")) {
+            c->columnLineType = borderType(line->attr("type"));
+            c->columnLineWidth = borderWidth(line->attr("width"));
+            c->columnLineColor = parseColor(line->attr("color"), 0);
         }
     } else if (kind == ControlKind::PageHide) {
         static const char* flags[6] = {"hideHeader", "hideFooter", "hideMasterPage", "hideBorder", "hideFill",

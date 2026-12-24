@@ -255,8 +255,13 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
     }
     drawBlocks(ctx, dev, page, 0);
     for (const layout::PageLayout::Rule& rule : page.rules) {
-        dev.drawLine(rule.x, rule.y, rule.x + rule.length, rule.y, Device::borderWidth(rule.lineWidth),
-                     RenderContext::colorRef(rule.color), rule.lineType);
+        if (rule.vertical) {
+            dev.drawLine(rule.x, rule.y, rule.x, rule.y + rule.length, Device::borderWidth(rule.lineWidth),
+                         RenderContext::colorRef(rule.color), rule.lineType);
+        } else {
+            dev.drawLine(rule.x, rule.y, rule.x + rule.length, rule.y, Device::borderWidth(rule.lineWidth),
+                         RenderContext::colorRef(rule.color), rule.lineType);
+        }
     }
     drawParagraphBorders(ctx, dev, page);
     for (const layout::PageLayout::Line& line : page.lines) {

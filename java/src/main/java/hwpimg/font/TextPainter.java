@@ -32,8 +32,8 @@ public final class TextPainter {
      * Control and zero-width characters that draw nothing and take no room.
      */
     public static boolean isInvisible(int cp) {
-        // Controls, zero-width marks, object placeholders and interlinear annotation marks.
-        return cp < 0x20 || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F)
+        // Controls, zero-width marks, soft hyphens, object placeholders and interlinear annotation marks.
+        return cp < 0x20 || cp == 0xAD || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F)
                 || (cp >= 0xFFF9 && cp <= 0xFFFB);
     }
 
