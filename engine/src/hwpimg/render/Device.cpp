@@ -307,7 +307,20 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
     }
     double adv = font::TextPainter::drawCodePoint(canvas_, glyphs_, fonts, codePoint, x * scale_,
                                                   baseline * scale_, sizePx, scaleX, argb);
+    GlyphAudit& a = audit();
+    if (a.enabled && codePoint > 32 && !font::TextPainter::isInvisible(codePoint)) {
+        // [한글] 글자 상자: 기준선 위 0.8em ~ 아래 0.2em, 폭은 진행 폭. 자르기 영역과 겹치지 않으면 가려진 글자.
+        float x0 = static_cast<float>(x * scale_), x1 = static_cast<float>(x * scale_ + std::max(adv, sizePx * 0.3));
+        float y0 = static_cast<float>(baseline * scale_ - sizePx * 0.8), y1 = static_cast<float>(baseline * scale_ + sizePx * 0.2);
+        bool hidden = x1 <= canvas_.clipX0() || x0 >= canvas_.clipX1() || y1 <= canvas_.clipY0() || y0 >= canvas_.clipY1();
+        a.boxes.push_back({x0, y0, x1, y1, codePoint, hidden});
+    }
     return adv / scale_;
+}
+
+Device::GlyphAudit& Device::audit() {
+    static thread_local GlyphAudit a;
+    return a;
 }
 
 // [한글] 자르기 영역을 현재 영역과 겹치는 부분으로 좁히고, 이전 영역은 스택에 둔다.

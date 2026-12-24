@@ -86,6 +86,22 @@ public:
     /// Width in HWPUNIT of a border line width index (0 = 0.1 mm ... 15 = 5 mm).
     static double borderWidth(int32_t index);
 
+    /// Glyph audit for layout checks (tools only; off by default). While `enabled`, every
+    /// character the raster path draws is recorded with its box in pixels, and whether the clip
+    /// hid it entirely. Per thread. (Java: a ThreadLocal.)
+    /// [한글] 배치 점검용 글자 기록 (도구 전용, 기본은 꺼짐). 켜져 있으면 래스터로 그린 글자마다 화소 상자와
+    /// 자르기 영역에 완전히 가려졌는지를 남긴다. 칸 밖으로 잘린 글자나 겹쳐 찍힌 글자를 찾는 데 쓴다.
+    struct GlyphAudit {
+        bool enabled = false;
+        struct Box {
+            float x0, y0, x1, y1;
+            int32_t codePoint;
+            bool clipped;
+        };
+        std::vector<Box> boxes;
+    };
+    static GlyphAudit& audit();
+
 private:
     void gradient(double x, double y, double w, double h, const std::vector<int32_t>& colors, int32_t type,
                   int32_t angle, int32_t centerX, int32_t centerY, const raster::AlphaMask* mask, int32_t opacity);

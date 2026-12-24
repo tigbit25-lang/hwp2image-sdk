@@ -219,12 +219,17 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     g.colX = solve(std::max(1, cols), cs, csp, cw, table.placement.width);
     std::vector<int32_t> emptyRows;
     g.rowY = solve(std::max(1, rows), rs, rsp, rh, table.placement.height, &emptyRows);
+    const double storedRows = g.rowY.back();  // 저장된 칸 높이로 정한 행 높이의 합
     // Grow rows whose text does not fit (stored heights can be stale); single-row cells first.
     int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
     int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
     // Cells whose pictures reach below their stored height grow only when the table's own stored
     // height says the rows were taller (cell heights saved before the pictures were placed).
-    double pictureSlack = emptyRows.empty() ? table.placement.height - g.rowY.back() : 0.0;
+    // [한글] 높이를 저장하지 않은 행이 있어도 같다: 그림이 먼저 남는 높이를 쓰고, 높이 없는 행은 그
+    // 뒤에 남은 만큼만 나눠 받는다 (아래 "Rows that store no height share ..."). 그렇지 않으면 빈 행이
+    // 남는 높이를 다 가져가 칸 속 표가 잘리고 표가 아래로 밀린다.
+    // Rows that store no height take only what the pictures leave.
+    double pictureSlack = table.placement.height - g.rowY.back();
     for (int32_t pass = 0; pass < 2; pass++) {
         for (const model::TableCell& c : table.cells) {
             if ((pass == 0) != (c.rowSpan == 1)) continue;
@@ -383,6 +388,49 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             bool spanned = false;
             for (const model::TableCell& c : table.cells) spanned = spanned || (c.row < r && c.row + c.rowSpan > r);
             if (spanned) continue;
+            double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
+            double cut = std::min(over, h - need);
+            if (cut <= 1) continue;
+            for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= cut;
+            over -= cut;
+        }
+    }
+    // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이보다 크면(칸 높이가 옛 배치 그대로 남은 경우), 한컴
+    // 2024는 표 높이에 맞게 마지막 행을 그 칸들의 내용 높이까지 줄인다. 한 행짜리 칸만 있고, 걸친 칸이나
+    // 개체가 없는 행이어야 한다.
+    // Stored rows that add up to more than the table's stored height (stale cell heights): the last
+    // row, when taller than its content, shrinks until the table has its stored height.
+    // 조금(표 높이의 5% 이하) 넘친 경우만, 개체 없이 글만 담은 행만 줄인다.
+    // Only for a small excess (at most 5% of the height), and only rows holding text alone.
+    if (emptyRows.empty() && nRows > 1 && !table.placement.treatAsChar() && table.placement.height > 0 &&
+        storedRows > table.placement.height + 1 && storedRows - table.placement.height <= table.placement.height * 0.05 &&
+        g.rowY.back() > table.placement.height + 1) {
+        // 내용 때문에 커진 만큼은 그대로 두고, 저장된 칸 높이가 표 높이를 넘은 만큼만 줄인다.
+        double over = std::min(g.rowY.back(), storedRows) - table.placement.height;
+        // 마지막 행만 줄인다 (한컴 2020은 위쪽의 큰 행은 줄이지 않고 표를 나눈다).
+        // Only the last row (Hancom 2020 splits the table rather than shrink a taller row above).
+        for (int32_t r = nRows - 1; r >= nRows - 1 && over > 1; r--) {
+            double need = 0;
+            bool any = false;
+            bool spanned = false;
+            for (const model::TableCell& c : table.cells) {
+                int32_t r0 = std::min(c.row, nRows);
+                int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+                if (r1 <= r || r0 > r) continue;
+                if (r1 - r0 != 1) { spanned = true; break; }
+                any = true;
+                if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+                const int32_t* pad = padding(table, c);
+                int32_t c0 = std::min(c.col, nCols);
+                int32_t c1 = std::min(c.col + c.colSpan, nCols);
+                double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+                const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+                for (const model::Paragraph& lp : list) {
+                    for (const auto& k : lp.controls) spanned = spanned || LineLayout::placementOf(*k) != nullptr;
+                }
+                need = std::max(need, ParagraphRenderer::listHeight(ctx, list, innerW) + pad[2] + pad[3]);
+            }
+            if (!any || spanned) continue;
             double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
             double cut = std::min(over, h - need);
             if (cut <= 1) continue;
