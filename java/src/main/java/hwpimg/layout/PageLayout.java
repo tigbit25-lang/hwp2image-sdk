@@ -73,6 +73,8 @@ public final class PageLayout {
         public int lineType = 1; // border line type
         public int lineWidth = 0; // border width index
         public int color = 0; // COLORREF
+        // [한글] 세로선 (단 구분선): x 에서 y 부터 length 만큼 아래로.
+        public boolean vertical = false;
     }
 
     public static class Block {

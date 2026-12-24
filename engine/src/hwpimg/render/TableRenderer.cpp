@@ -126,10 +126,13 @@ namespace {
 /// How far pictures and drawings placed above and below the text, behind it or in front of it
 /// reach in a cell: the cell grows to hold them as far as the table's stored height allows
 /// (Hancom does, even when the stored cell height is smaller).
-/// [한글] 칸 안의 문단 기준 개체(위아래 배치, 글 뒤·글 앞)가 닿는 아래 끝. 한컴 2024는 표의 저장 높이가
-/// 허락하는 만큼 칸을 키워 개체를 담는다 (글 뒤 그림으로 만든 표지·순서도 표가 줄어 개체가 칸 밖으로
-/// 나오지 않음).
-double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
+/// `layered` false counts only objects above and below the text; true also counts pictures and
+/// drawings behind or in front of the text.
+/// [한글] 칸 안의 문단 기준 개체가 닿는 아래 끝. layered=false 는 위아래 배치만 센다: 한컴 2024는 표의
+/// 저장 높이가 허락하는 만큼 칸을 키워 그 개체를 담는다. layered=true 는 글 뒤·글 앞 그림과 그리기
+/// 개체도 센다: 이 개체들은 칸을 저장 높이보다 키우지는 않지만, 칸이 그 아래로 줄지 않게 한다 (글 뒤
+/// 그림으로 만든 표지·순서도 표).
+double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width, bool layered) {
     bool any = false;
     for (const model::Paragraph& p : paras) {
         for (const auto& c : p.controls) {
@@ -140,7 +143,7 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
             // (글 뒤·글 앞 배치는 그림과 그리기 개체만 센다. 칸 속 표는 위아래 배치일 때만.)
             if (pl != nullptr && !pl->treatAsChar() && pl->vertRelTo() == 2 &&
-                (pl->textWrap() == 1 || (pl->textWrap() >= 2 && c->kind() != model::ControlKind::Table))) {
+                (pl->textWrap() == 1 || (layered && pl->textWrap() >= 2 && c->kind() != model::ControlKind::Table))) {
                 any = true;
             }
         }
@@ -155,12 +158,14 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
                 c->kind() != model::ControlKind::Table) continue;
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
             if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() < 1) continue;
-            if (pl->textWrap() >= 2 && c->kind() == model::ControlKind::Table) continue;
+            if (pl->textWrap() >= 2 && (!layered || c->kind() == model::ControlKind::Table)) continue;
             double h = pl->height;
             if (c->kind() == model::ControlKind::Table) {
                 h = std::max(h, TableRenderer::geometry(ctx, static_cast<const model::TableControl&>(*c)).rowY.back());
             }
-            bottom = std::max(bottom, anchors[k] + std::max(0, pl->vertOffset) + h + pl->outerMargin[3]);
+            // [한글] 글 뒤·글 앞 개체는 위로 올린 만큼(음수 세로 위치) 덜 내려온다.
+            double offset = pl->textWrap() >= 2 ? pl->vertOffset : std::max(0, pl->vertOffset);
+            bottom = std::max(bottom, anchors[k] + offset + h + pl->outerMargin[3]);
         }
     }
     return bottom;
@@ -303,7 +308,14 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             double textNeed = ParagraphRenderer::listHeight(ctx, list, innerW) + pad[2] + pad[3];
             double need = textNeed;
             if (pictureSlack > 1) {
-                need = std::max(need, pictureExtent(ctx, list, innerW) + pad[2] + pad[3]);
+                need = std::max(need, pictureExtent(ctx, list, innerW, false) + pad[2] + pad[3]);
+                // [한글] 높이를 저장하지 않은 칸(저장 높이가 위아래 여백뿐)은 글 뒤·글 앞 그림까지 담게 키운다
+                // (글 뒤 그림으로 만든 표지). 높이를 저장한 칸은 그 높이를 지킨다 (한컴 2024).
+                // A cell that stores no height of its own also grows for pictures behind or in front of
+                // its text; a cell with a stored height keeps it.
+                if (c.height <= pad[2] + pad[3]) {
+                    need = std::max(need, pictureExtent(ctx, list, innerW, true) + pad[2] + pad[3]);
+                }
             }
             double have = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
             if (need > have + 1) {
@@ -401,7 +413,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 // Objects behind or in front of the text count as needed height too.
                 need = std::max(need, std::max({ParagraphRenderer::listHeight(ctx, list, innerW),
                                                 ParagraphRenderer::floatExtent(ctx, list, innerW),
-                                                pictureExtent(ctx, list, innerW)}) +
+                                                pictureExtent(ctx, list, innerW, true)}) +
                                           pad[2] + pad[3]);
             }
             if (!any || !plain || need < minContent) continue;

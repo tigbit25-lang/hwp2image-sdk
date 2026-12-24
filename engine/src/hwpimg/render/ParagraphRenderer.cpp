@@ -143,12 +143,21 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
             dev.fillRect(left + it.x, lineTop, it.width, lineHeight, it.style->shadeColor);
         }
     }
+    // [한글] 줄의 마지막 항목: 숨은 하이픈이 여기 오면 '-' 를 그린다 (한컴 2024).
+    const LineLayout::Item* lastItem = nullptr;
+    for (const LineLayout::Item& it : items) {
+        if (it.kind != LineLayout::BREAK) lastItem = &it;
+    }
     for (const LineLayout::Item& it : items) {
         const CharStyle* st = it.style;
         double x = left + it.x;
         switch (it.kind) {
             case LineLayout::CHAR: {
                 double base = baseline + st->baselineShift;
+                if (it.codePoint == 0xAD) {
+                    if (&it == lastItem) dev.drawChar(*st->fonts, u'-', x, base, st->size, st->scaleX, st->color);
+                    break;
+                }
                 dev.drawChar(*st->fonts, it.codePoint, x, base, st->size, st->scaleX * it.squeeze, st->color, it.width);
                 if (st->underline) {
                     double uy = st->underlineAbove ? base - st->size * 0.9 : base + st->size * 0.12;

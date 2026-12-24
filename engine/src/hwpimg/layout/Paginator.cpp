@@ -105,6 +105,8 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
     pageDef_ = section.pageDef;
     hideFirstEmptyLine_ = section.hideFirstEmptyLine;
     overflowTop_ = false;
+    closeColumnRegion();  // 앞 구역의 단 구분선
+    columnLineType_ = 0;
     columnCount_ = 1;
     columnGap_ = 0;
     columnWidths_.clear();
@@ -248,7 +250,51 @@ void Paginator::applyLastMaster(PageLayout& page) {
     }
 }
 
+// [한글] 이 쪽의 지금 단 구역에 단 구분선을 넣는다. 선은 단 사이 간격의 가운데에, 구역 위에서
+// 구역 안 가장 아래 줄(또는 표)의 아래 끝까지 긋는다 (한컴 2024 시험지 문서로 확인).
+// Separator lines between the columns of the current region, down to its lowest content.
+void Paginator::closeColumnRegion() {
+    if (pages_.empty() || columnRegionDone_) return;
+    columnRegionDone_ = true;
+    if (columnCount_ < 2 || columnLineType_ <= 0) return;
+    PageLayout& pg = pages_.back();
+    const double top = pg.bodyY + regionTop_;
+    double bottom = top;
+    for (const PageLayout::Line& l : pg.lines) {
+        if (l.para == nullptr || l.noteNumber > 0 || l.y < top - 0.5) continue;
+        const std::vector<model::LineSeg>& segs = ctx_.lineSegs(*l.para, l.width);
+        if (l.seg < 0 || static_cast<size_t>(l.seg) >= segs.size()) continue;
+        bottom = std::max(bottom, l.y + segs[static_cast<size_t>(l.seg)].lineHeight);
+    }
+    for (const PageLayout::Block& b : pg.blocks) {
+        if (b.control == nullptr || b.control->kind() != model::ControlKind::Table || b.y < top - 0.5) continue;
+        const auto& table = static_cast<const model::TableControl&>(*b.control);
+        double h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight
+                                      : render::TableRenderer::geometry(ctx_, table).rowY.back();
+        bottom = std::max(bottom, b.y + h);
+    }
+    if (bottom <= top + 1) return;
+    const int32_t saved = column_;
+    for (int32_t k = 0; k + 1 < columnCount_; k++) {
+        column_ = k;
+        const double right = columnX() + columnWidth();
+        column_ = k + 1;
+        const double next = columnX();
+        PageLayout::Rule rule;
+        rule.vertical = true;
+        rule.x = (right + next) / 2;
+        rule.y = top;
+        rule.length = bottom - top;
+        rule.lineType = columnLineType_;
+        rule.lineWidth = columnLineWidth_;
+        rule.color = columnLineColor_;
+        pg.rules.push_back(rule);
+    }
+    column_ = saved;
+}
+
 void Paginator::addPage() {
+    columnRegionDone_ = false;
     PageLayout page;
     page.sectionIndex = sectionIndex_;
     page.pageNumber = nextPageNumber_++;
@@ -436,6 +482,7 @@ void Paginator::finishPage() {
     if (pages_.empty()) return;
     PageLayout& p = pages_.back();
     if (p.controlsSettled) return;
+    closeColumnRegion();
     p.controlsSettled = true;
     int32_t parity = pageParity(p);
     p.header = headers_[parity] != nullptr ? headers_[parity] : headers_[0];
@@ -511,6 +558,7 @@ void Paginator::nextColumn() {
 void Paginator::startColumnRegion(const model::Paragraph& para) {
     // A new column definition starts below everything already on the page (in every column of
     // the previous one); its stored positions start again at 0 there.
+    closeColumnRegion();
     const PageLayout& pg = pages_.back();
     double top = column_ == 0 ? nextLineY_ : 0;
     if (!columnHasContent_) top = 0;
@@ -537,6 +585,7 @@ void Paginator::startColumnRegion(const model::Paragraph& para) {
     }
     column_ = 0;
     regionTop_ = top;
+    columnRegionDone_ = false;
     prevTop_ = -1;
     prevBottom_ = top;
     nextLineY_ = top;
@@ -854,6 +903,12 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
     }
     auto applyColumnDef = [&]() {
         const model::GenericControl* g = columnDef;
+        // [한글] 앞 단 정의의 구분선을 먼저 마무리한다.
+        closeColumnRegion();
+        columnRegionDone_ = false;
+        columnLineType_ = g->columnLineType;
+        columnLineWidth_ = g->columnLineWidth;
+        columnLineColor_ = g->columnLineColor;
         columnCount_ = std::max(1, std::min(255, g->columnCount));
         columnGap_ = std::max(0, g->columnGap);
         columnWidths_ = g->columnWidths;

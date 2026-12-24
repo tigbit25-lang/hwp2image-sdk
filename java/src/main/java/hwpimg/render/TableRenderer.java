@@ -170,10 +170,15 @@ public final class TableRenderer {
      * How far pictures and drawings placed above and below the text, behind it or in front of it
      * reach in a cell: the cell grows to hold them as far as the table's stored height allows
      * (Hancom does, even when the stored cell height is smaller).
+     * `layered` false counts only objects above and below the text; true also counts pictures and
+     * drawings behind or in front of the text.
      */
-    // [한글] 칸 안의 문단 기준 개체(위아래 배치, 글 뒤·글 앞)가 닿는 아래 끝. 한컴 2024는 표의 저장 높이가
-    // 허락하는 만큼 칸을 키워 개체를 담는다.
-    private static double pictureExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
+    // [한글] 칸 안의 문단 기준 개체가 닿는 아래 끝. layered=false 는 위아래 배치만 센다: 한컴 2024는 표의
+    // 저장 높이가 허락하는 만큼 칸을 키워 그 개체를 담는다. layered=true 는 글 뒤·글 앞 그림과 그리기
+    // 개체도 센다: 이 개체들은 칸을 저장 높이보다 키우지는 않지만, 칸이 그 아래로 줄지 않게 한다 (글 뒤
+    // 그림으로 만든 표지·순서도 표).
+    private static double pictureExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width,
+            boolean layered) {
         boolean any = false;
         for (Paragraph p : paras) {
             for (Control c : p.controls) {
@@ -184,7 +189,8 @@ public final class TableRenderer {
                 ObjectPlacement pl = LineLayout.placementOf(c);
                 // (글 뒤·글 앞 배치는 그림과 그리기 개체만 센다. 칸 속 표는 위아래 배치일 때만.)
                 if (pl != null && !pl.treatAsChar() && pl.vertRelTo() == 2
-                        && (pl.textWrap() == 1 || (pl.textWrap() >= 2 && c.kind() != ControlKind.TABLE))) {
+                        && (pl.textWrap() == 1
+                                || (layered && pl.textWrap() >= 2 && c.kind() != ControlKind.TABLE))) {
                     any = true;
                 }
             }
@@ -199,12 +205,14 @@ public final class TableRenderer {
                         && c.kind() != ControlKind.TABLE) continue;
                 ObjectPlacement pl = LineLayout.placementOf(c);
                 if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() < 1) continue;
-                if (pl.textWrap() >= 2 && c.kind() == ControlKind.TABLE) continue;
+                if (pl.textWrap() >= 2 && (!layered || c.kind() == ControlKind.TABLE)) continue;
                 double h = pl.height;
                 if (c.kind() == ControlKind.TABLE) {
                     h = Math.max(h, geometry(ctx, (TableControl) c).rowY.back());
                 }
-                bottom = Math.max(bottom, anchors.get(k) + Math.max(0, pl.vertOffset) + h + pl.outerMargin[3]);
+                // [한글] 글 뒤·글 앞 개체는 위로 올린 만큼(음수 세로 위치) 덜 내려온다.
+                double offset = pl.textWrap() >= 2 ? pl.vertOffset : Math.max(0, pl.vertOffset);
+                bottom = Math.max(bottom, anchors.get(k) + offset + h + pl.outerMargin[3]);
             }
         }
         return bottom;
@@ -361,7 +369,12 @@ public final class TableRenderer {
                 double textNeed = ParagraphRenderer.listHeight(ctx, list, innerW) + pad[2] + pad[3];
                 double need = textNeed;
                 if (pictureSlack > 1) {
-                    need = Math.max(need, pictureExtent(ctx, list, innerW) + pad[2] + pad[3]);
+                    need = Math.max(need, pictureExtent(ctx, list, innerW, false) + pad[2] + pad[3]);
+                    // [한글] 높이를 저장하지 않은 칸(저장 높이가 위아래 여백뿐)은 글 뒤·글 앞 그림까지 담게 키운다
+                    // (글 뒤 그림으로 만든 표지). 높이를 저장한 칸은 그 높이를 지킨다 (한컴 2024).
+                    if (c.height <= pad[2] + pad[3]) {
+                        need = Math.max(need, pictureExtent(ctx, list, innerW, true) + pad[2] + pad[3]);
+                    }
                 }
                 double have = g.rowY.get(r1) - g.rowY.get(r0);
                 if (need > have + 1) {
@@ -461,7 +474,7 @@ public final class TableRenderer {
                     ArrayList<Paragraph> list = table.lists.get(c.listIndex);
                     // [한글] 칸 속 문단 기준 개체(글 뒤·글 앞 포함)가 닿는 높이도 필요한 높이로 친다 (한컴 2024).
                     need = Math.max(need, Math.max(Math.max(ParagraphRenderer.listHeight(ctx, list, innerW),
-                            ParagraphRenderer.floatExtent(ctx, list, innerW)), pictureExtent(ctx, list, innerW))
+                            ParagraphRenderer.floatExtent(ctx, list, innerW)), pictureExtent(ctx, list, innerW, true))
                             + pad[2] + pad[3]);
                 }
                 if (!any || !plain || need < minContent) continue;

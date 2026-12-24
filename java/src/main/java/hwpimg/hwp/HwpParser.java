@@ -704,7 +704,7 @@ public final class HwpParser {
                     if (ch == 10) {
                         mapped = '\n';
                     } else if (ch == 24) {
-                        mapped = '-';
+                        mapped = (char) 0x00AD; // [한글] 하이픈: 줄 끝에서만 '-' 로 보이는 숨은 하이픈
                     } else if (ch == 30) {
                         mapped = (char) 0x00A0;
                     } else if (ch == 31) {
@@ -1184,6 +1184,13 @@ public final class HwpParser {
                             generic.columnWidths.add(r.readU16());
                             generic.columnGaps.add(r.readU16());
                         }
+                    }
+                    // [한글] 이어서 속성 2(u16), 단 구분선 종류(u8)·굵기(u8)·색(u32).
+                    if (r.remaining() >= 8) {
+                        r.readU16();
+                        generic.columnLineType = r.readU8();
+                        generic.columnLineWidth = r.readU8();
+                        generic.columnLineColor = (int) (r.readU32() & 0xFFFFFF);
                     }
                 }
             } else if (kind == ControlKind.PAGE_HIDE) {

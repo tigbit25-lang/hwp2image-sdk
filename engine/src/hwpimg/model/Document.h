@@ -411,6 +411,11 @@ public:
     // units (scaled to the body width when used); empty when all columns are the same width.
     std::vector<int32_t> columnWidths;
     std::vector<int32_t> columnGaps;
+    // ColumnDef: separator line between the columns (type 0 none, width index, COLORREF).
+    // [한글] 단 구분선: 종류(0 없음), 굵기 번호, 색.
+    int32_t columnLineType = 0;
+    int32_t columnLineWidth = 0;
+    int32_t columnLineColor = 0;
     // PageNumberPos: 0 none, 1 top-left, 2 top-centre, 3 top-right, 4 bottom-left,
     // 5 bottom-centre, 6 bottom-right, 7 outside top, 8 outside bottom, 9 inside top, 10 inside bottom.
     int32_t pageNumberPosition = 0;

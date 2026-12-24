@@ -193,6 +193,11 @@ public final class ParagraphRenderer {
                 dev.fillRect(left + it.x, lineTop, it.width, lineHeight, it.style.shadeColor);
             }
         }
+        // [한글] 줄의 마지막 항목: 숨은 하이픈이 여기 오면 '-' 를 그린다 (한컴 2024).
+        LineLayout.Item lastItem = null;
+        for (LineLayout.Item it : items) {
+            if (it.kind != LineLayout.BREAK) lastItem = it;
+        }
         for (LineLayout.Item it : items) {
             CharStyle st = it.style;
             double x = left + it.x;
@@ -200,6 +205,10 @@ public final class ParagraphRenderer {
                 case LineLayout.CHAR:
                     {
                         double base = baseline + st.baselineShift;
+                        if (it.codePoint == 0xAD) {
+                            if (it == lastItem) dev.drawChar(st.fonts, '-', x, base, st.size, st.scaleX, st.color, 0);
+                            break;
+                        }
                         dev.drawChar(st.fonts, it.codePoint, x, base, st.size, st.scaleX * it.squeeze, st.color,
                                 it.width);
                         if (st.underline) {
