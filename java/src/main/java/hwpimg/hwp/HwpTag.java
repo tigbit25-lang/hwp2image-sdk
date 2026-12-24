@@ -24,6 +24,7 @@ public final class HwpTag {
     public static final int PARA_RANGE_TAG = 0x46;
     public static final int CTRL_HEADER = 0x47;
     public static final int LIST_HEADER = 0x48;
+    public static final int FORM_OBJECT = 0x5B; // 양식 개체 속성
     public static final int PAGE_DEF = 0x49;
     public static final int FOOTNOTE_SHAPE = 0x4A;
     public static final int PAGE_BORDER_FILL = 0x4B;

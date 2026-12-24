@@ -47,6 +47,9 @@ public final class Device {
     private Bitmap unused = new Bitmap(1, 1, 0); // canvas target of a vector device
     private Canvas canvas;
     private VectorSink sink = null;
+    // [한글] 벡터 출력(sink)에서 쌓인 사각 자르기 영역 (HWPUNIT, x0 y0 x1 y1 네 개씩).
+    // 자르기 영역 밖의 글자는 PDF 글자 층에 넣지 않는다.
+    private final DoubleList sinkClips = new DoubleList();
     private GlyphCache glyphs;
     private double scale;
     private IntList clips = new IntList();
@@ -367,6 +370,24 @@ public final class Device {
             double bold = face.syntheticBold() ? GlyphCache.syntheticBoldAdvance(sizePx) / scale : 0.0;
             adv += bold;
             if (glyph[0] == 0) return adv; // no font has it: leave its place empty
+            // [한글] 자르기 영역에 전혀 안 걸리는 글자(표 조각 밖 등)는 PDF에 넣지 않는다. 넣으면 보이지
+            // 않는 글자가 글자 층에 남아 복사·검색할 때 같은 행이 두 번 나온다.
+            // Glyphs entirely outside the clip are left out of the PDF (they would stay in its text layer).
+            int nc = sinkClips.size();
+            if (nc >= 4) {
+                double gx1 = x + Math.max(adv, size * 0.3);
+                double gy0 = baseline - size * 0.8;
+                double gy1 = baseline + size * 0.2;
+                if (gx1 <= sinkClips.get(nc - 4) || x >= sinkClips.get(nc - 2) || gy1 <= sinkClips.get(nc - 3)
+                        || gy0 >= sinkClips.get(nc - 1)) {
+                    return adv;
+                }
+                // [한글] 글자 높이의 가운데가 자르기 영역 밖이면(반 넘게 잘려 조각만 보이면) 역시 넣지 않는다. 나뉜
+                // 표 행에서 다음 조각에 온전히 다시 그려지는 줄의 조각이 글자 층에 한 번 더 남지 않게 한다.
+                // A glyph whose vertical middle lies outside the clip (mostly cut away) is left out too.
+                double gm = (gy0 + gy1) / 2;
+                if (gm <= sinkClips.get(nc - 3) || gm >= sinkClips.get(nc - 1)) return adv;
+            }
             sink.drawGlyph(face, glyph[0], codePoint, x, baseline, size, scaleX, bold, argb, advance);
             int mark = fonts.markOver(codePoint);
             if (mark != 0) {
@@ -389,6 +410,21 @@ public final class Device {
     public void pushClip(double x, double y, double w, double h) {
         if (sink != null) {
             sink.pushClip(x, y, w, h, null);
+            double x0 = x;
+            double y0 = y;
+            double x1 = x + w;
+            double y1 = y + h;
+            int n = sinkClips.size();
+            if (n >= 4) {
+                x0 = Math.max(x0, sinkClips.get(n - 4));
+                y0 = Math.max(y0, sinkClips.get(n - 3));
+                x1 = Math.min(x1, sinkClips.get(n - 2));
+                y1 = Math.min(y1, sinkClips.get(n - 1));
+            }
+            sinkClips.add(x0);
+            sinkClips.add(y0);
+            sinkClips.add(x1);
+            sinkClips.add(y1);
             return;
         }
         clips.add(canvas.clipX0());
@@ -406,6 +442,7 @@ public final class Device {
     public void popClip() {
         if (sink != null) {
             sink.popClip();
+            if (sinkClips.size() >= 4) sinkClips.resize(sinkClips.size() - 4);
             return;
         }
         if (clips.size() < 4) return;

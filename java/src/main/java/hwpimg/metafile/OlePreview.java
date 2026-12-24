@@ -6,6 +6,7 @@ package hwpimg.metafile;
 
 import hwpimg.io.CfbReader;
 import hwpimg.util.ByteList;
+import hwpimg.util.MathUtil;
 
 import java.util.ArrayList;
 
@@ -80,6 +81,46 @@ public final class OlePreview {
     }
 
     // Image file signatures inside a native data stream.
+    // [한글] 꾸러미(Package) 개체의 원본 데이터 스트림에서 이름표(보통 파일 이름, CP949)를 꺼낸다.
+    // 형식: [u32 크기][u16 2][이름표 \0][원래 경로 \0]... 이름표가 없거나 이상하면 빈 문자열.
+    // 돌려주는 글은 한 글자가 한 바이트다 (WmfWriter.text 가 그대로 쓴다).
+    // The label of a packaged file in an "\x01Ole10Native" stream: [u32 size][u16 2][label\0]...
+    private static String packageLabel(ByteList s) {
+        if (s.size() < 8 || s.get(4) != 2 || s.get(5) != 0) return "";
+        StringBuilder label = new StringBuilder();
+        for (int i = 6; i < s.size() && i < 6 + 260; i++) {
+            int b = s.get(i);
+            if (b == 0) return label.toString();
+            if (b < 0x20) return "";
+            label.append((char) b);
+        }
+        return "";
+    }
+
+    // [한글] 미리보기가 없는 꾸러미 개체(첨부 PDF 등)를 한컴처럼 아이콘 자리 아래 이름표로 그리는 WMF.
+    // 단위는 1/1440 인치. 아이콘(32 화소 = 480)은 흰 자리로 두고, 그 아래 9pt 글자로 이름표를 가운데에 쓴다.
+    // 폭은 이름표 폭(한글 등 2바이트 글자는 글자 크기, 1바이트 글자는 그 절반으로 어림)에 양옆 여백을 더한다.
+    // A WMF showing a package without a preview as Hancom does: a blank icon area with the label below.
+    private static ByteList labelPicture(String label) {
+        final double size = 180; // 9pt
+        final double icon = 480; // 32 px at 96 dpi
+        final double margin = 360;
+        double width = 0;
+        for (int i = 0; i < label.length(); i++) {
+            if ((label.charAt(i) & 0xFF) >= 0x80 && i + 1 < label.length()) {
+                width += size;
+                i++;
+            } else {
+                width += size * 0.5;
+            }
+        }
+        double w = width + 2 * margin;
+        double h = icon + size * 1.8;
+        WmfWriter wmf = new WmfWriter((int) MathUtil.lround(w), (int) MathUtil.lround(h));
+        wmf.text(w / 2, icon + size * 0.9, label, size, 0, 1, false);
+        return wmf.finish();
+    }
+
     private static ByteList embeddedImage(ByteList s) {
         for (int i = 0; i + 8 < s.size() && i < 4096; i++) {
             boolean png = s.get(i) == 0x89 && s.get(i + 1) == 'P' && s.get(i + 2) == 'N' && s.get(i + 3) == 'G';
@@ -111,8 +152,12 @@ public final class OlePreview {
                 if (!pic.isEmpty()) return pic;
             }
             if (cfb.hasStream("\u0001Ole10Native")) {
-                ByteList img = embeddedImage(cfb.readStream("\u0001Ole10Native"));
+                ByteList nativeData = cfb.readStream("\u0001Ole10Native");
+                ByteList img = embeddedImage(nativeData);
                 if (!img.isEmpty()) return img;
+                // 그림이 아닌 파일을 담은 꾸러미: 이름표 그림.
+                String label = packageLabel(nativeData);
+                if (!label.isEmpty()) return labelPicture(label);
             }
             // Some writers store the metafile itself as a stream.
             for (String p : paths) {

@@ -33,6 +33,8 @@ public final class PageLayout {
     public ArrayList<Rule> rules = new ArrayList<>();
     /** Master page drawn behind the body (a list of the section definition), or null. */
     public ArrayList<Paragraph> masterPage = null;
+    /** Master page drawn over masterPage ('겹치게 하기' of a last-page or optional master), or null. */
+    public ArrayList<Paragraph> masterPageOver = null;
     public Control header = null;
     public Control footer = null;
     public GenericControl pageNumberPos = null;

@@ -90,4 +90,77 @@ public final class Document {
         if (g.lists.isEmpty() || !near.call(g.placement.width, w) || h <= g.placement.height * 1.02 + 2) return;
         g.placement.height = (int) MathUtil.lround(h);
     }
+
+    // Form object kinds (양식 개체).
+    public static final int FORM_CHECK = 1;
+    public static final int FORM_RADIO = 2;
+    public static final int FORM_BUTTON = 3;
+    public static final int FORM_EDIT = 4;
+    public static final int FORM_COMBO = 5;
+    public static final int FORM_LIST = 6;
+    public static final int FORM_SCROLL = 7;
+
+    /**
+     * [한글] 양식 개체(선택 상자, 라디오 단추, 단추, 입력 상자 등)를 그릴 수 있는 사각형 개체로 만든다.
+     * 선택 상자·라디오 단추는 한컴처럼 테두리 없이 상자 기호(☐/☑, ○/◉)와 이름(caption)을 글 상자 글로
+     * 쓰고, 나머지는 틀(drawFrame)을 그리고 이름을 안에 쓴다. 크기·위치는 placement 에 미리 읽어 둔다.
+     * Makes a form object drawable: a rectangle whose text box holds the box symbol and the
+     * caption (check box, radio button) or the caption inside a frame (others).
+     */
+    public static void makeFormBox(GenericControl g, int kind, String caption, boolean checked, int charShapeId,
+                                   int fontSize, boolean frame, int foreColor, int backColor, boolean opaque) {
+        g.hasPlacement = true;
+        ShapeGeometry sg = g.geometry;
+        sg.type = ShapeGeometry.RECT;
+        sg.originalWidth = sg.currentWidth = g.placement.width;
+        sg.originalHeight = sg.currentHeight = g.placement.height;
+        boolean button = kind == FORM_CHECK || kind == FORM_RADIO;
+        if (frame && !button) {
+            sg.lineColor = foreColor;
+            sg.lineWidth = 33; // 0.12 mm
+            sg.lineType = 1; // solid
+        }
+        if (opaque && !button) {
+            sg.fill.fillType = 1;
+            sg.fill.backgroundColor = backColor;
+        }
+        StringBuilder text = new StringBuilder();
+        if (kind == FORM_CHECK) {
+            text.append(checked ? "\u2611 " : "\u2610 ");
+        } else if (kind == FORM_RADIO) {
+            text.append(checked ? "\u25C9 " : "\u25CB ");
+        }
+        // [한글] 이름의 '&&' 는 '&' 한 글자, 홀로 쓴 '&' 는 단축키 표시라 그리지 않는다 (한컴과 같음).
+        // In a caption "&&" is one '&'; a single '&' marks a shortcut key and is not drawn.
+        for (int i = 0; i < caption.length(); i++) {
+            if (caption.charAt(i) == '&') {
+                if (i + 1 < caption.length() && caption.charAt(i + 1) == '&') {
+                    text.append('&');
+                    i++;
+                }
+                continue;
+            }
+            text.append(caption.charAt(i));
+        }
+        if (text.length() == 0) return;
+        Paragraph p = new Paragraph();
+        p.text = text.toString();
+        CharShapeRun run = new CharShapeRun();
+        run.start = 0;
+        run.charShapeId = charShapeId;
+        p.charShapeRuns.add(run);
+        // [한글] 한 줄로 저장해 둔다: 양식 개체 이름은 줄을 바꾸지 않는다(한컴 기본 wordWrap 0).
+        // Stored as one line: form captions do not wrap.
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = seg.textHeight = fontSize;
+        seg.baselineGap = fontSize * 85 / 100;
+        p.lineSegs.add(seg);
+        ArrayList<Paragraph> list = new ArrayList<>();
+        list.add(p);
+        g.lists.add(list);
+        g.textVertAlign = 1;
+        for (int i = 0; i < g.textMargin.length; i++) {
+            g.textMargin[i] = button ? 0 : 141;
+        }
+    }
 }

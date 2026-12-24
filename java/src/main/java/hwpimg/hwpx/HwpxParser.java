@@ -119,6 +119,7 @@ public final class HwpxParser {
     private static final String[] WRAPS = {"SQUARE", "TOP_AND_BOTTOM", "BEHIND_TEXT", "IN_FRONT_OF_TEXT"};
     private static final String[] SIDES = {"LEFT", "RIGHT", "TOP", "BOTTOM"};
     private static final String[] PARSE_OBJECT_EFFECTS = {"REAL_PIC", "GRAY_SCALE", "BLACK_WHITE"};
+    private static final String[] FORMS = {"checkBtn", "radioBtn", "btn", "edit", "comboBox", "listBox", "scrollBar"};
     private static final String[] SHAPES = {"rect", "ellipse", "arc", "polygon", "curve", "line", "connectLine",
             "textart", "equation"};
     private static final String[] V_ALIGNS = {"TOP", "CENTER", "BOTTOM"};
@@ -988,6 +989,9 @@ public final class HwpxParser {
                 XmlElement list = root.is("subList") ? root : root.find("subList");
                 if (list == null) continue;
                 sec.masterPageTypes.add(indexOf(root.attr("type", ""), TYPES, 5, 0));
+                // [한글] 임의 쪽의 쪽 번째(pageNumber)와 '겹치게 하기'(pageDuplicate).
+                sec.masterPageNumbers.add(root.attrInt("pageNumber", 0));
+                sec.masterPageDuplicate.add(root.attr("pageDuplicate", "").equals("1") ? 1 : 0);
                 sec.lists.add(parseParagraphs(list));
             }
             XmlElement pp = el.child("pagePr");
@@ -1460,6 +1464,31 @@ public final class HwpxParser {
             }
             collectSubLists(el, p, 0);
             return p;
+        }
+        // [한글] 양식 개체: 크기·위치, 이름(caption), 선택 여부, 글자 모양, 틀·배경 색 (Document.makeFormBox).
+        // Form objects are read as sized objects and drawn as a box with their caption.
+        for (int f = 0; f < FORMS.length; f++) {
+            if (el.is(FORMS[f])) {
+                GenericControl g = new GenericControl(ControlKind.SHAPE, 0);
+                parsePlacement(el, g.placement);
+                int fore = parseColor(el.attr("foreColor", ""), 0);
+                if (fore == -1) fore = 0;
+                int back = parseColor(el.attr("backColor", ""), 0xFFFFFF);
+                int charShape = 0;
+                XmlElement cp = el.child("formCharPr");
+                if (cp != null) charShape = cp.attrInt("charPrIDRef", 0);
+                String caption = toU16(el.attr("caption", ""));
+                if (el.is("edit")) {
+                    XmlElement t = el.child("text");
+                    if (t != null) caption = toU16(t.allText());
+                }
+                ArrayList<CharShape> shapes = doc.docInfo.charShapes;
+                int size = charShape >= 0 && charShape < shapes.size() ? shapes.get(charShape).baseSize : 1000;
+                Document.makeFormBox(g, f + 1, caption, el.attr("value", "").equals("CHECKED"), charShape, size,
+                        !el.attr("drawFrame", "1").equals("0"), fore, back == -1 ? 0xFFFFFF : back,
+                        el.attr("backStyle", "").equals("OPAQUE"));
+                return g;
+            }
         }
         for (String s : SHAPES) {
             if (el.is(s)) {

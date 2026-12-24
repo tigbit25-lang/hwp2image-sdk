@@ -178,8 +178,16 @@ void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::Gen
         double inner = std::max(0.0, box[2] - g.textMargin[0] - g.textMargin[1]);
         double top = box[1] + g.textMargin[2];
         if (g.textVertAlign != 0) {
-            double room = box[3] - g.textMargin[2] - g.textMargin[3] - ParagraphRenderer::listHeight(ctx, list, inner);
-            if (room > 0) top += g.textVertAlign == 1 ? room / 2 : room;
+            double innerH = box[3] - g.textMargin[2] - g.textMargin[3];
+            double room = innerH - ParagraphRenderer::listHeight(ctx, list, inner);
+            if (room > 0) {
+                double offset = g.textVertAlign == 1 ? room / 2 : room;
+                // [한글] 글 뒤·글 앞에 놓인 문단 기준 개체(글상자 안의 표 등)가 정렬로 내린 자리에서 글상자 아래를
+                // 넘으면, 넘지 않을 만큼만 내린다 (칸과 같은 규칙, TableRenderer::drawSlice).
+                // Objects behind or in front of the text are not pushed below the box by the alignment.
+                offset = std::min(offset, std::max(0.0, innerH - ParagraphRenderer::layeredExtent(ctx, list, inner)));
+                top += offset;
+            }
         }
         ParagraphRenderer::drawList(ctx, dev, list, box[0] + g.textMargin[0], top, inner);
     }

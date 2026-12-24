@@ -2721,6 +2721,151 @@ void testSpannedCellLineCutAtRowEdge() {
     check(std::fabs(at - 2000) < 0.5, "a spanning cell's crossing line moves the cut to the row edge");
 }
 
+void testLayeredObjectExtent() {
+    // [한글] 글 앞·글 뒤 배치로 문단 기준에 놓인 개체가 목록 맨 위에서 닿는 깊이. 칸·글상자의 가운데·아래
+    // 정렬은 이 깊이가 칸 아래를 넘지 않을 만큼만 내린다 (한컴 2024). 위아래 배치 개체는 세지 않는다.
+    // Objects in front of or behind the text reach this far; other wraps do not count.
+    auto make = [](int64_t wrap) {
+        auto box = std::make_shared<model::TableControl>();
+        box->rows = 1;
+        box->cols = 1;
+        box->placement.attr = (2LL << 3) | (wrap << 21);  // 문단 기준
+        box->placement.vertOffset = 500;
+        box->placement.width = 3000;
+        box->placement.height = 5000;
+        model::TableCell c;
+        c.width = 3000; c.height = 5000; c.listIndex = 0;
+        box->cells.push_back(c);
+        box->lists.push_back({model::Paragraph()});
+        model::Paragraph p;
+        p.text = std::u16string(1, model::OBJECT_CHAR);
+        p.controls.push_back(box);
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        return std::vector<model::Paragraph>{p};
+    };
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double front = render::ParagraphRenderer::layeredExtent(ctx, make(3), 10000);
+    check(std::fabs(front - 5500) < 0.5, "an object in front of the text reaches its offset plus height");
+    double behind = render::ParagraphRenderer::layeredExtent(ctx, make(2), 10000);
+    check(std::fabs(behind - 5500) < 0.5, "an object behind the text counts too");
+    double square = render::ParagraphRenderer::layeredExtent(ctx, make(1), 10000);
+    check(square == 0, "an object placed above and below the text does not count");
+}
+
+void testNestedSplittableTableCutBetweenLines() {
+    // [한글] 한 쪽보다 긴 칸 속 표가 행 안에서 나뉘는 표(pageBreak 2)면 쪽 끝의 행을 통째로 넘기지 않고
+    // 그 행의 줄 사이에서 자른다. 행 단위로 나뉘는 표(pageBreak 1)는 전처럼 행 위 경계에서 자른다.
+    // A nested table longer than a page that splits inside rows is cut between the lines of the row.
+    auto make = [](int32_t pageBreak) {
+        auto inner = std::make_shared<model::TableControl>();
+        inner->rows = 30;
+        inner->cols = 1;
+        inner->pageBreak = pageBreak;
+        inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        inner->placement.width = 4000;
+        inner->placement.height = 60000;
+        for (int32_t r = 0; r < 30; r++) {
+            model::TableCell c;
+            c.row = r; c.width = 4000; c.height = 2000; c.listIndex = r;
+            inner->cells.push_back(c);
+            model::Paragraph p;
+            p.text = u"xy";
+            for (int32_t i = 0; i < 2; i++) {
+                model::LineSeg seg;
+                seg.textStart = i;
+                seg.vertPos = i * 1000;
+                seg.lineHeight = 1000;
+                seg.textHeight = 1000;
+                seg.segmentWidth = 3000;
+                p.lineSegs.push_back(seg);
+            }
+            inner->lists.push_back({p});
+        }
+        model::Paragraph host;
+        host.text = std::u16string(1, model::OBJECT_CHAR);
+        host.controls.push_back(inner);
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 4000;
+        seg.vertPos = 1600;
+        host.lineSegs.push_back(seg);
+        model::Paragraph lead;  // 칸 맨 위에 붙은 개체는 자르는 위치를 옮기지 않으므로 앞 문단을 둔다
+        lead.text = u"x";
+        seg.vertPos = 0;
+        lead.lineSegs.push_back(seg);
+        model::TableControl outer;
+        outer.rows = 1;
+        outer.cols = 1;
+        outer.pageBreak = 2;
+        outer.placement.width = 5000;
+        outer.placement.height = 61000;
+        model::TableCell big;
+        big.width = 5000; big.height = 61000; big.listIndex = 0;
+        outer.cells = {big};
+        outer.lists.push_back({lead, host});
+        return outer;
+    };
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl rows = make(1);
+    model::TableControl lines = make(2);
+    double atRows = render::TableRenderer::cut(ctx, rows, 0, 13400, 20000);
+    double atLines = render::TableRenderer::cut(ctx, lines, 0, 13400, 20000);
+    check(atLines > atRows + 500 && atLines <= 13400, "a nested table splitting inside rows is cut between the row's lines");
+}
+
+void testRowWithSpanningCellMovesWhole() {
+    // [한글] 쪽 끝에 걸친 행에 그 행에서 시작해 아래로 걸친 칸이 있어도, 한 줄짜리 칸들과 걸친 칸의 첫 줄이
+    // (정렬한 자리에서) 모두 쪽에 들어가지 않으면 행을 통째로 다음 쪽으로 넘긴다 (한컴 2024).
+    // A row whose one-line cells and spanning cell's first line all miss the page end moves whole.
+    auto line = [](int32_t vp) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 2000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    model::TableControl t;
+    t.rows = 3;
+    t.cols = 2;
+    t.pageBreak = 2;
+    t.placement.width = 6000;
+    t.placement.height = 9000;
+    for (int32_t col = 0; col < 2; col++) {
+        model::TableCell c;
+        c.row = 0; c.col = col; c.width = 3000; c.height = 3000; c.listIndex = col; c.vertAlign = 1;
+        t.cells.push_back(c);
+        t.lists.push_back({line(0)});
+    }
+    model::TableCell span;  // 둘째 행에서 시작해 셋째 행까지, 세 줄 가운데 정렬 (첫 줄 4500~5500)
+    span.row = 1; span.col = 0; span.rowSpan = 2; span.width = 3000; span.height = 6000; span.listIndex = 2; span.vertAlign = 1;
+    t.cells.push_back(span);
+    t.lists.push_back({line(0), line(1000), line(2000)});
+    for (int32_t row = 1; row < 3; row++) {
+        model::TableCell c;
+        c.row = row; c.col = 1; c.width = 3000; c.height = 3000; c.listIndex = 2 + row; c.vertAlign = 1;
+        t.cells.push_back(c);
+        t.lists.push_back({line(0)});
+    }
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double at = render::TableRenderer::cut(ctx, t, 0, 4600, 40000);
+    check(std::fabs(at - 3000) < 0.5, "a row starting a spanning cell moves whole when no first line fits");
+}
+
 void testSameStoredLineInParagraph() {
     // A later line of one paragraph stored at the same position as the line before it (a cell
     // stored with height 0) follows that line instead of printing on top of it.
@@ -2979,6 +3124,9 @@ int main(int argc, char** argv) {
     testFormBoxCaption();
     testPackageWithoutPreviewShowsLabel();
     testSpannedCellLineCutAtRowEdge();
+    testLayeredObjectExtent();
+    testNestedSplittableTableCutBetweenLines();
+    testRowWithSpanningCellMovesWhole();
     testSplitRowKeepsFittingLinesOfOtherCells();
     testTableAvoidsEarlierParagraphTableBelow();
     testLineAfterOwnSplitTableFollowsIt();
