@@ -97,7 +97,7 @@ public final class PageRenderer {
     private static void drawPageBorder(RenderContext ctx, Device dev, PageLayout page) {
         ArrayList<Section> sections = ctx.document().sections;
         if (page.sectionIndex < 0 || page.sectionIndex >= sections.size()) return;
-        if ((page.hideFlags & 8) != 0) return; // border hidden on this page
+        if ((page.hideFlags & 24) == 24) return; // border and background hidden on this page
         PageBorder pb = sections.get(page.sectionIndex).pageBorder;
         BorderFill bf = ctx.borderFill(pb.borderFillId);
         if (bf == null) return;
@@ -120,8 +120,14 @@ public final class PageRenderer {
             h = bottom - top + pb.offset[2] + pb.offset[3];
         }
         if (w <= 0 || h <= 0) return;
-        BorderPainter.fill(ctx, dev, bf, x, y, w, h);
-        BorderPainter.borders(dev, bf, x, y, w, h);
+        // [한글] 배경은 채울 영역(종이 전체, 쪽 본문, 테두리 안)에, 테두리 선은 테두리 자리에 그린다.
+        // The background fills its area (paper, body or the border box); the lines go on the border.
+        if ((page.hideFlags & 16) == 0) {
+            if (pb.fillArea == 0) BorderPainter.fill(ctx, dev, bf, 0, 0, pd.paperWidth(), pd.paperHeight());
+            else if (pb.fillArea == 1) BorderPainter.fill(ctx, dev, bf, page.bodyX, page.bodyY, page.bodyWidth, page.bodyHeight);
+            else BorderPainter.fill(ctx, dev, bf, x, y, w, h);
+        }
+        if ((page.hideFlags & 8) == 0) BorderPainter.borders(dev, bf, x, y, w, h);
     }
 
     /**

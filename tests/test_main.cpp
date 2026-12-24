@@ -2904,6 +2904,39 @@ void testVerticalTextBoxColumns() {
     a.boxes.clear();
 }
 
+void testPageBackgroundFirstPageOnPaper() {
+    // [한글] 쪽 테두리/배경: 배경은 '채울 영역'이 종이면 종이 전체에, '첫 쪽에만'이면 구역 첫 쪽에만 그린다
+    // (한컴 2024). 테두리 선은 그대로 테두리 자리에 남는다.
+    // The page background fills the whole paper and only the section's first page.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::BorderFill bf;
+    bf.fillType = 1;
+    bf.backgroundColor = 0x0000FF;  // COLORREF red
+    doc.docInfo.borderFills.push_back(bf);
+    auto def = std::make_shared<model::SectionDefControl>();
+    def->firstPageOnly = 16;
+    doc.sections[0].sectionDef = def;
+    doc.sections[0].pageBorder.borderFillId = 1;
+    doc.sections[0].pageBorder.fillArea = 0;
+    model::Paragraph first;
+    first.text = u"a";
+    model::Paragraph second = first;
+    second.breakType = 4;  // new page
+    doc.sections[0].paragraphs = {first, second};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && (pages[0].hideFlags & 16) == 0 && (pages[1].hideFlags & 16) != 0,
+          "background shown on the section's first page only");
+    raster::Bitmap one = render::PageRenderer::render(ctx, pages[0], 20, raster::Bitmap::argb(255, 255, 255, 255));
+    raster::Bitmap two = render::PageRenderer::render(ctx, pages[1], 20, raster::Bitmap::argb(255, 255, 255, 255));
+    // [한글] 종이 모서리(본문·테두리 바깥)까지 채워진다.
+    check((one.get(1, 1) & 0xFFFFFF) == 0xFF0000 && (two.get(1, 1) & 0xFFFFFF) == 0xFFFFFF,
+          "background fills the paper corner on the first page only");
+}
+
 void testFooterBottomAlignment() {
     // [한글] 꼬리말 영역의 세로 정렬이 '아래'면 내용을 영역 아래 끝에 맞춘다 (한컴 2024). 꼬리말 문단에 붙은
     // 개체(표·글상자)도 함께 내려간다.
@@ -3272,6 +3305,7 @@ int main(int argc, char** argv) {
     testRowWithSpanningCellMovesWhole();
     testVerticalTextBoxColumns();
     testFooterBottomAlignment();
+    testPageBackgroundFirstPageOnPaper();
     testFooterAlignmentKeepsLayeredObjectInside();
     testSplitRowKeepsFittingLinesOfOtherCells();
     testTableAvoidsEarlierParagraphTableBelow();

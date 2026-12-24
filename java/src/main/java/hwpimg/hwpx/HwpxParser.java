@@ -974,6 +974,12 @@ public final class HwpxParser {
                 if (vis.attr("fill", "").equals("HIDE_FIRST")) {
                     sec.firstPageHide |= 16;
                 }
+                if (vis.attr("border", "").equals("SHOW_FIRST")) {
+                    sec.firstPageOnly |= 8;
+                }
+                if (vis.attr("fill", "").equals("SHOW_FIRST")) {
+                    sec.firstPageOnly |= 16;
+                }
                 if (vis.attr("hideFirstPageNum", "").equals("1")) {
                     sec.firstPageHide |= 32;
                 }
@@ -1050,6 +1056,8 @@ public final class HwpxParser {
                 pb.paper = !pbf.attr("textBorder", "").equals("PAPER");
                 pb.headerInside = pbf.attr("headerInside", "").equals("1");
                 pb.footerInside = pbf.attr("footerInside", "").equals("1");
+                String area = pbf.attr("fillArea", "");
+                pb.fillArea = area.equals("PAPER") ? 0 : area.equals("PAGE") ? 1 : 2;
                 XmlElement o = pbf.child("offset");
                 if (o != null) {
                     pb.offset[0] = o.attrInt("left", 0);

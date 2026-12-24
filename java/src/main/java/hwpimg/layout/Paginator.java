@@ -384,6 +384,9 @@ public final class Paginator {
         // [한글] 바탕쪽은 앞 구역의 마지막 쪽을 마무리한 뒤에 바꾼다. 먼저 바꾸면 앞 구역 마지막 쪽에 새
         // 구역의 바탕쪽이 찍힌다.
         // Master pages change only after the last page of the previous section is finished.
+        // [한글] 새 쪽에는 앞 구역의 '첫 쪽에만' 감춤이 붙어 있다. 구역의 첫 쪽이므로 지운다.
+        // The new page carries the previous section's first-page-only hiding; this is a first page.
+        if (sectionDef != null) Lists.back(pages).hideFlags &= ~sectionDef.firstPageOnly;
         if (section.sectionDef != null) {
             SectionDefControl def = section.sectionDef;
             for (int i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
@@ -422,6 +425,9 @@ public final class Paginator {
         page.sectionIndex = sectionIndex;
         page.pageNumber = nextPageNumber++;
         page.pageDef = pageDef.copy();
+        // [한글] 구역의 첫 쪽에만 그리는 테두리·배경은 다음 쪽부터 감춘다 (구역 첫 쪽은 startSection 이 되돌린다).
+        // Border or background shown on the section's first page only.
+        if (sectionDef != null) page.hideFlags |= sectionDef.firstPageOnly;
         PageDef pd = pageDef;
         page.bodyX = pd.marginLeft + pd.marginGutter;
         page.bodyY = pd.marginTop + pd.marginHeader;

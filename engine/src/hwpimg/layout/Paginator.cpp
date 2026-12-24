@@ -217,6 +217,9 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
     // [한글] 바탕쪽은 앞 구역의 마지막 쪽을 마무리한 뒤에 바꾼다. 먼저 바꾸면 앞 구역 마지막 쪽에 새
     // 구역의 바탕쪽이 찍힌다.
     // Master pages change only after the last page of the previous section is finished.
+    // [한글] 새 쪽에는 앞 구역의 '첫 쪽에만' 감춤이 붙어 있다. 구역의 첫 쪽이므로 지운다.
+    // The new page carries the previous section's first-page-only hiding; this is a first page.
+    if (sectionDef_ != nullptr) pages_.back().hideFlags &= ~sectionDef_->firstPageOnly;
     if (section.sectionDef != nullptr) {
         const model::SectionDefControl& def = *section.sectionDef;
         for (size_t i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
@@ -226,7 +229,9 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
         sectionDef_ = &def;
     }
     sectionFirstPage_ = pages_.size() - 1;
-    if (section.sectionDef != nullptr) pages_.back().hideFlags |= section.sectionDef->firstPageHide;
+    if (section.sectionDef != nullptr) {
+        pages_.back().hideFlags |= section.sectionDef->firstPageHide;
+    }
 }
 
 // [한글] 구역의 마지막 쪽 바탕쪽(종류 3)이 있으면 그 쪽에 쓴다. '겹치게 하기'면 원래 바탕쪽 위에 겹쳐
@@ -248,6 +253,9 @@ void Paginator::addPage() {
     page.sectionIndex = sectionIndex_;
     page.pageNumber = nextPageNumber_++;
     page.pageDef = pageDef_;
+    // [한글] 구역의 첫 쪽에만 그리는 테두리·배경은 다음 쪽부터 감춘다 (구역 첫 쪽은 startSection 이 되돌린다).
+    // Border or background shown on the section's first page only.
+    if (sectionDef_ != nullptr) page.hideFlags |= sectionDef_->firstPageOnly;
     const model::PageDef& pd = pageDef_;
     page.bodyX = pd.marginLeft + pd.marginGutter;
     page.bodyY = pd.marginTop + pd.marginHeader;

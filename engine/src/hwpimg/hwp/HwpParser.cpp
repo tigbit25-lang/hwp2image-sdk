@@ -757,6 +757,9 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                 int64_t attr = r.readU32();
                 sec->hideFirstEmptyLine = (attr & (1LL << 19)) != 0;
                 sec->firstPageHide = static_cast<int32_t>(attr & 0x3F);
+                // [한글] 8번 비트: 첫 쪽에만 테두리, 9번 비트: 첫 쪽에만 배경.
+                if ((attr & (1LL << 8)) != 0) sec->firstPageOnly |= 8;
+                if ((attr & (1LL << 9)) != 0) sec->firstPageOnly |= 16;
                 // Master pages present, stored in this order: every page, even, odd.
                 for (int32_t t = 0; t < 3; t++) {
                     if ((attr & (1LL << (29 + t))) != 0) sec->masterPageTypes.push_back(t);
@@ -804,6 +807,8 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                 pb.paper = (attr & 1) == 0;
                 pb.headerInside = (attr & 2) != 0;
                 pb.footerInside = (attr & 4) != 0;
+                // [한글] 3~4번 비트: 배경을 채울 영역 (0 종이, 1 쪽, 2 테두리).
+                pb.fillArea = static_cast<int32_t>((attr >> 3) & 0x3);
                 for (int32_t k = 0; k < 4; k++) pb.offset[k] = r.readI16();
                 pb.borderFillId = r.readU16();
             }

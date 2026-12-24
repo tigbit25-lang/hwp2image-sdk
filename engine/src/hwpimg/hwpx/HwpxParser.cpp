@@ -758,6 +758,8 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
             if (vis->attr("hideFirstMasterPage") == "1") sec->firstPageHide |= 4;
             if (vis->attr("border") == "HIDE_FIRST") sec->firstPageHide |= 8;
             if (vis->attr("fill") == "HIDE_FIRST") sec->firstPageHide |= 16;
+            if (vis->attr("border") == "SHOW_FIRST") sec->firstPageOnly |= 8;
+            if (vis->attr("fill") == "SHOW_FIRST") sec->firstPageOnly |= 16;
             if (vis->attr("hideFirstPageNum") == "1") sec->firstPageHide |= 32;
         }
         sec->outlineNumberingId = el.attrInt("outlineShapeIDRef", 0);
@@ -825,6 +827,8 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
             pb.paper = pbf->attr("textBorder") != "PAPER";  // "PAPER" places it from the body, see HwpParser
             pb.headerInside = pbf->attr("headerInside") == "1";
             pb.footerInside = pbf->attr("footerInside") == "1";
+            const std::string area = pbf->attr("fillArea");
+            pb.fillArea = area == "PAPER" ? 0 : area == "PAGE" ? 1 : 2;
             if (const XmlElement* o = pbf->child("offset")) {
                 pb.offset[0] = o->attrInt("left", 0);
                 pb.offset[1] = o->attrInt("right", 0);

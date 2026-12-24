@@ -48,6 +48,7 @@ import hwpimg.layout.Paginator;
 import hwpimg.metafile.EmfPlayer;
 import hwpimg.metafile.VtChart;
 import hwpimg.metafile.WmfPlayer;
+import hwpimg.model.BorderFill;
 import hwpimg.model.Bullet;
 import hwpimg.model.ControlKind;
 import hwpimg.model.Document;
@@ -75,6 +76,7 @@ import hwpimg.render.CharStyle;
 import hwpimg.render.Device;
 import hwpimg.render.LineBreaker;
 import hwpimg.render.LineLayout;
+import hwpimg.render.PageRenderer;
 import hwpimg.render.ParagraphRenderer;
 import hwpimg.render.RenderContext;
 import hwpimg.render.ShapeRenderer;
@@ -1409,6 +1411,38 @@ public final class EngineTest {
                 "master pages by page parity, kept across sections");
     }
 
+    private static void testPageBackgroundFirstPageOnPaper() {
+        // [한글] 쪽 배경: '채울 영역'이 종이면 종이 전체에, '첫 쪽에만'이면 구역 첫 쪽에만 그린다 (한컴 2024).
+        // The page background fills the whole paper and only the section's first page.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        BorderFill bf = new BorderFill();
+        bf.fillType = 1;
+        bf.backgroundColor = 0x0000FF; // COLORREF red
+        doc.docInfo.borderFills.add(bf);
+        SectionDefControl def = new SectionDefControl();
+        def.firstPageOnly = 16;
+        doc.sections.get(0).sectionDef = def;
+        doc.sections.get(0).pageBorder.borderFillId = 1;
+        doc.sections.get(0).pageBorder.fillArea = 0;
+        Paragraph first = new Paragraph();
+        first.text = "a";
+        Paragraph second = first.copy();
+        second.breakType = 4; // new page
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(first, second));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2 && (pages.get(0).hideFlags & 16) == 0 && (pages.get(1).hideFlags & 16) != 0,
+                "background shown on the section's first page only");
+        Bitmap one = PageRenderer.render(ctx, pages.get(0), 20, Bitmap.argb(255, 255, 255, 255));
+        Bitmap two = PageRenderer.render(ctx, pages.get(1), 20, Bitmap.argb(255, 255, 255, 255));
+        // [한글] 종이 모서리(본문·테두리 바깥)까지 채워진다.
+        check((one.get(1, 1) & 0xFFFFFF) == 0xFF0000 && (two.get(1, 1) & 0xFFFFFF) == 0xFFFFFF,
+                "background fills the paper corner on the first page only");
+    }
+
     private static void testTextBelowGrownTable() {
         // A table placed above and below text comes out taller than the stored layout had it;
         // the next paragraph moves below it instead of overlapping it.
@@ -2383,6 +2417,7 @@ public final class EngineTest {
         testObjectNumbers();
         testParaHeads();
         testMasterPages();
+        testPageBackgroundFirstPageOnPaper();
         testTextBelowGrownTable();
         testCrypto();
         testLineMetrics();
