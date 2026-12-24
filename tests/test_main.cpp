@@ -919,6 +919,47 @@ void testParagraphWithStackedTablesFollowsPart() {
     check(ok, "paragraph with stacked tables follows the last part of a table split inside a row");
 }
 
+void testRowSplitTableLeavesOuterMargins() {
+    // 행 경계에서만 나누는 표는 이어지는 쪽에서 표 위·아래 바깥 여백과 1pt(100)를 남기고 자른다.
+    // A table split at row boundaries leaves both outer margins and 1 pt free on a continuation page.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto t = std::make_shared<model::TableControl>();
+    t->rows = 300;
+    t->cols = 1;
+    t->pageBreak = 1;
+    t->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    t->placement.width = 10000;
+    t->placement.height = 300 * 500;
+    for (int i = 0; i < 4; i++) t->placement.outerMargin[i] = 141;
+    for (int32_t r = 0; r < 300; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 10000; cell.height = 500;
+        t->cells.push_back(cell);
+    }
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(t);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10000;
+    host.lineSegs.push_back(seg);
+    doc.sections[0].paragraphs = {host};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() >= 3 && !pages[1].blocks.empty();
+    if (ok) {
+        const layout::PageLayout::Block& b = pages[1].blocks.front();
+        double h = b.sliceBottom - b.sliceTop;
+        // 본문 65764 - 141 - 141 - 100 = 65382 → 500 행 130개 (65000). 아래 여백만 남기면 131개.
+        ok = b.sliceTop > 0 && std::fabs(h - 65000) < 1;
+    }
+    check(ok, "row-split table leaves both outer margins and 1 pt on a continuation page");
+}
+
 void testGuideTextReflow() {
     // 누름틀 안내문을 뺀 문단은 저장된 줄 나눔 대신 줄을 새로 나눈다.
     model::Document doc;
@@ -1476,6 +1517,7 @@ int main(int argc, char** argv) {
     testEndnotes();
     testParagraphFollowsLastTablePart();
     testParagraphWithStackedTablesFollowsPart();
+    testRowSplitTableLeavesOuterMargins();
     testGuideTextReflow();
     testSplitListPositions();
     testSameStoredLineInParagraph();
