@@ -35,6 +35,7 @@ struct HwpTag {
     static const int32_t PARA_RANGE_TAG = 0x46;
     static const int32_t CTRL_HEADER = 0x47;
     static const int32_t LIST_HEADER = 0x48;
+    static const int32_t FORM_OBJECT = 0x5B;  // 양식 개체 속성
     static const int32_t PAGE_DEF = 0x49;
     static const int32_t FOOTNOTE_SHAPE = 0x4A;
     static const int32_t PAGE_BORDER_FILL = 0x4B;

@@ -63,6 +63,7 @@ std::vector<PageLayout> Paginator::paginate() {
         addPage();
         finishPage();
     }
+    if (!pages_.empty()) applyLastMaster(pages_.back());
     return std::move(pages_);
 }
 
@@ -101,13 +102,6 @@ double Paginator::columnTotal() const {
 void Paginator::startSection(int32_t index, const model::Section& section) {
     sectionParas_ = &section.paragraphs;
     sectionIndex_ = index;
-    if (section.sectionDef != nullptr) {
-        const model::SectionDefControl& def = *section.sectionDef;
-        for (size_t i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
-            int32_t type = def.masterPageTypes[i];
-            if (type >= 0 && type < 3) masterPages_[type] = &def.lists[i];
-        }
-    }
     pageDef_ = section.pageDef;
     hideFirstEmptyLine_ = section.hideFirstEmptyLine;
     overflowTop_ = false;
@@ -213,9 +207,40 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
             }
         }
     }
-    if (pages_.empty()) addPage();
-    else newPage();
+    if (pages_.empty()) {
+        addPage();
+    } else {
+        newPage();
+        // [한글] 앞 구역의 마지막 쪽에 그 구역의 '마지막 쪽' 바탕쪽을 쓴다.
+        applyLastMaster(pages_[pages_.size() - 2]);
+    }
+    // [한글] 바탕쪽은 앞 구역의 마지막 쪽을 마무리한 뒤에 바꾼다. 먼저 바꾸면 앞 구역 마지막 쪽에 새
+    // 구역의 바탕쪽이 찍힌다.
+    // Master pages change only after the last page of the previous section is finished.
+    if (section.sectionDef != nullptr) {
+        const model::SectionDefControl& def = *section.sectionDef;
+        for (size_t i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
+            int32_t type = def.masterPageTypes[i];
+            if (type >= 0 && type < 3) masterPages_[type] = &def.lists[i];
+        }
+        sectionDef_ = &def;
+    }
+    sectionFirstPage_ = pages_.size() - 1;
     if (section.sectionDef != nullptr) pages_.back().hideFlags |= section.sectionDef->firstPageHide;
+}
+
+// [한글] 구역의 마지막 쪽 바탕쪽(종류 3)이 있으면 그 쪽에 쓴다. '겹치게 하기'면 원래 바탕쪽 위에 겹쳐
+// 그리고, 아니면 원래 바탕쪽 대신 쓴다.
+// The section's last-page master page, over or instead of the page's usual one.
+void Paginator::applyLastMaster(PageLayout& page) {
+    if (sectionDef_ == nullptr) return;
+    const model::SectionDefControl& def = *sectionDef_;
+    for (size_t i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
+        if (def.masterPageTypes[i] != 3) continue;
+        bool over = i < def.masterPageDuplicate.size() && def.masterPageDuplicate[i] != 0;
+        if (over) page.masterPageOver = &def.lists[i];
+        else page.masterPage = &def.lists[i];
+    }
 }
 
 void Paginator::addPage() {
@@ -408,6 +433,19 @@ void Paginator::finishPage() {
     p.header = headers_[parity] != nullptr ? headers_[parity] : headers_[0];
     p.footer = footers_[parity] != nullptr ? footers_[parity] : footers_[0];
     p.masterPage = masterPages_[parity] != nullptr ? masterPages_[parity] : masterPages_[0];
+    // [한글] '임의 쪽' 바탕쪽(종류 4)은 구역 안에서 지정한 번째 쪽(1부터)에 쓴다.
+    // An optional master page applies to the given page of the section (counted from 1).
+    if (sectionDef_ != nullptr && pages_.size() > sectionFirstPage_) {
+        const model::SectionDefControl& def = *sectionDef_;
+        int32_t nth = static_cast<int32_t>(pages_.size() - sectionFirstPage_);
+        for (size_t i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
+            if (def.masterPageTypes[i] != 4) continue;
+            if (i >= def.masterPageNumbers.size() || def.masterPageNumbers[i] != nth) continue;
+            bool over = i < def.masterPageDuplicate.size() && def.masterPageDuplicate[i] != 0;
+            if (over) p.masterPageOver = &def.lists[i];
+            else p.masterPage = &def.lists[i];
+        }
+    }
     p.pageNumberPos = pageNumberPos_;
 }
 

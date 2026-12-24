@@ -82,6 +82,8 @@ public:
     std::vector<Rule> rules;
     /// Master page drawn behind the body (a list of the section definition), or null.
     const std::vector<model::Paragraph>* masterPage = nullptr;
+    /// Master page drawn over masterPage ('겹치게 하기' of a last-page or optional master), or null.
+    const std::vector<model::Paragraph>* masterPageOver = nullptr;
     const model::Control* header = nullptr;
     const model::Control* footer = nullptr;
     const model::GenericControl* pageNumberPos = nullptr;

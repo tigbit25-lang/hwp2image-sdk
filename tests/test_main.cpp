@@ -1850,7 +1850,7 @@ void testHwpxFormCheckBox(const std::string& dir) {
     std::vector<uint8_t> raw = zip.read("Contents/section0.xml");
     std::string xml(raw.begin(), raw.end());
     const std::string box =
-        "<hp:checkBtn caption=\"\" value=\"UNCHECKED\" triState=\"0\" backStyle=\"OPAQUE\" foreColor=\"#000000\" "
+        "<hp:checkBtn caption=\"R&amp;&amp;D\" value=\"UNCHECKED\" triState=\"0\" backStyle=\"OPAQUE\" foreColor=\"#000000\" "
         "backColor=\"#FFFFFF\" drawFrame=\"1\"><hp:sz width=\"1250\" widthRelTo=\"ABSOLUTE\" height=\"1250\" "
         "heightRelTo=\"ABSOLUTE\" protect=\"0\"/><hp:pos treatAsChar=\"1\" affectLSpacing=\"0\" flowWithText=\"1\" "
         "allowOverlap=\"0\" holdAnchorAndSO=\"0\" vertRelTo=\"PARA\" horzRelTo=\"COLUMN\" vertAlign=\"TOP\" "
@@ -1867,7 +1867,8 @@ void testHwpxFormCheckBox(const std::string& dir) {
                 for (const auto& c : p.controls) {
                     const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
                     if (g != nullptr && g->kind() == model::ControlKind::Shape && g->placement.width == 1250 &&
-                        g->placement.treatAsChar() && g->geometry.type == model::ShapeGeometry::RECT) {
+                        g->placement.treatAsChar() && g->geometry.type == model::ShapeGeometry::RECT &&
+                        g->lists.size() == 1 && g->lists[0].size() == 1 && g->lists[0][0].text == u"\u2610 R&D") {
                         found = p.text.find(model::OBJECT_CHAR) != std::u16string::npos;
                     }
                 }
@@ -1875,7 +1876,7 @@ void testHwpxFormCheckBox(const std::string& dir) {
         }
         ok = found;
     }
-    check(ok, "an HWPX form check box is read as a box set in the line");
+    check(ok, "an HWPX form check box is read as a box symbol and its caption set in the line");
 }
 
 void testObjectAnchoredOnLaterLineStandsAboveIt() {
@@ -2159,6 +2160,38 @@ void testMasterPages() {
     check(pages.size() == 3 && pages[0].masterPage == &def->lists[1] && pages[1].masterPage == &def->lists[0] &&
               pages[2].masterPage == &def->lists[1],
           "master pages by page parity, kept across sections");
+}
+
+void testLastAndOptionalMasterPages() {
+    // [한글] '마지막 쪽' 바탕쪽은 구역의 마지막 쪽에, '임의 쪽' 바탕쪽은 구역 안 지정한 번째 쪽에 쓰고
+    // ('겹치게 하기'면 원래 바탕쪽 위에 겹침), 다음 구역의 바탕쪽은 앞 구역 마지막 쪽에 쓰지 않는다.
+    // Last-page and optional master pages; a new section's masters stay off the previous section.
+    model::Document doc;
+    doc.sections.resize(2);
+    auto def = std::make_shared<model::SectionDefControl>();
+    def->lists.resize(3);
+    def->masterPageTypes = {0, 4, 3};
+    def->masterPageNumbers = {0, 2, 0};
+    def->masterPageDuplicate = {0, 1, 0};
+    doc.sections[0].sectionDef = def;
+    auto next = std::make_shared<model::SectionDefControl>();
+    next->lists.resize(1);
+    next->masterPageTypes = {0};
+    doc.sections[1].sectionDef = next;
+    model::Paragraph first;
+    first.text = u"a";
+    model::Paragraph more = first;
+    more.breakType = 4;  // new page
+    doc.sections[0].paragraphs = {first, more, more};
+    doc.sections[1].paragraphs = {first};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 4 && pages[0].masterPage == &def->lists[0] && pages[0].masterPageOver == nullptr &&
+              pages[1].masterPage == &def->lists[0] && pages[1].masterPageOver == &def->lists[1] &&
+              pages[2].masterPage == &def->lists[2] && pages[3].masterPage == &next->lists[0],
+          "last-page and optional master pages, new section's masters start on its own page");
 }
 
 void testTextBelowGrownTable() {
@@ -2528,6 +2561,26 @@ void testPackageWithoutPreviewShowsLabel() {
     bool ok = metafile::WmfPlayer::isWmf(pic);
     std::string text(pic.begin(), pic.end());
     check(ok && text.find("notice.pdf") != std::string::npos, "a package OLE object without a preview shows its label");
+}
+
+void testFormBoxCaption() {
+    // [한글] 양식 개체: 선택된 선택 상자는 ☑, 라디오 단추는 ◉ 기호와 이름을 한 줄로 쓰고 틀은 그리지 않는다.
+    // 입력 상자는 틀을 그린다. 이름의 '&&' 는 '&', 홀로 쓴 '&' 는 빠진다.
+    // Form objects: box symbol and caption on one line; frames only for the other kinds.
+    model::GenericControl check(model::ControlKind::Shape, 0);
+    check.placement.width = 6000;
+    check.placement.height = 1500;
+    model::makeFormBox(check, model::FORM_CHECK, u"&Yes && No", true, 3, 1000, true, 0, 0xFFFFFF, true);
+    model::GenericControl radio(model::ControlKind::Shape, 0);
+    model::makeFormBox(radio, model::FORM_RADIO, u"A", false, 0, 1000, true, 0, 0xFFFFFF, true);
+    model::GenericControl edit(model::ControlKind::Shape, 0);
+    model::makeFormBox(edit, model::FORM_EDIT, u"", false, 0, 1000, true, 0, 0xFFFFFF, true);
+    bool ok = check.lists.size() == 1 && check.lists[0][0].text == u"\u2611 Yes & No" &&
+              check.lists[0][0].lineSegs.size() == 1 && check.lists[0][0].charShapeRuns[0].charShapeId == 3 &&
+              check.geometry.lineType == 0 && check.geometry.originalWidth == 6000;
+    ok = ok && radio.lists.size() == 1 && radio.lists[0][0].text == u"\u25CB A";
+    ok = ok && edit.lists.empty() && edit.geometry.lineType == 1 && edit.geometry.fill.fillType == 1;
+    ::check(ok, "form objects draw their box symbol and caption, frames only for the other kinds");
 }
 
 void testCenteredOneLineRowMovesWhole() {
@@ -2923,6 +2976,7 @@ int main(int argc, char** argv) {
     testSplitCellDrawsWholeLines();
     testNestedTableCutInsideSpannedCell();
     testCenteredOneLineRowMovesWhole();
+    testFormBoxCaption();
     testPackageWithoutPreviewShowsLabel();
     testSpannedCellLineCutAtRowEdge();
     testSplitRowKeepsFittingLinesOfOtherCells();
@@ -2936,6 +2990,7 @@ int main(int argc, char** argv) {
     testObjectNumbers();
     testParaHeads();
     testMasterPages();
+    testLastAndOptionalMasterPages();
     testTextBelowGrownTable();
     testCrypto();
     testLineMetrics();
