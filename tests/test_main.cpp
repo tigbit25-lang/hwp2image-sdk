@@ -1097,6 +1097,94 @@ void testCellPictureGrowsRow() {
     check(h2 <= 1000 + 1, "a cell picture does not grow a row past the table's stored height");
 }
 
+void testNestedInlineTableGrowsCell() {
+    // [한글] 칸 안 문단의 마지막 줄에 글자처럼 취급한 표가 있고 그 표가 저장된 줄 높이보다 크면
+    // (저장 뒤 커진 경우) 칸의 내용 높이에 그만큼 더해 바깥 행을 키운다. 그러지 않으면 안쪽 표가
+    // 한 행 높이로 잘려 나머지 행이 보이지 않는다.
+    // A table placed like a character in the last line of a cell, taller than its stored line,
+    // makes the cell content (and so the outer row) as tall as it is.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 8;
+    inner->cols = 1;
+    inner->placement.attr = 1;  // 글자처럼 취급
+    inner->placement.width = 8000;
+    inner->placement.height = 1000;
+    for (int32_t r = 0; r < 8; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 8000; cell.height = 1000;
+        inner->cells.push_back(cell);
+    }
+    model::Paragraph p;
+    p.text = std::u16string(1, model::OBJECT_CHAR);
+    p.controls.push_back(inner);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;  // 한 행 높이로 저장된 줄
+    seg.textHeight = 1000;
+    seg.segmentWidth = 9000;
+    p.lineSegs.push_back(seg);
+    auto outer = std::make_shared<model::TableControl>();
+    outer->rows = 1;
+    outer->cols = 1;
+    outer->placement.width = 10000;
+    outer->placement.height = 1000;
+    model::TableCell oc;
+    oc.width = 10000;
+    oc.height = 1000;
+    oc.listIndex = 0;
+    outer->cells.push_back(oc);
+    outer->lists.push_back({p});
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double h = render::TableRenderer::geometry(ctx, *outer).rowY.back();
+    check(h >= 8000 - 1, "a nested table placed like a character grows its cell past the stored line");
+}
+
+void testCellFloatingTableGrowsRow() {
+    // [한글] 칸 안 문단에 위아래 배치(문단 기준)로 놓인 표가 저장된 칸 높이보다 아래까지 닿고, 바깥 표의
+    // 저장 높이가 행들의 합보다 크면(표를 놓은 뒤 저장된 높이) 그 범위 안에서 행을 키운다. 그림과 같은 규칙.
+    // 그러지 않으면 안쪽 표가 칸 밖으로 잘려 첫 행만 보인다.
+    // A table placed above and below text in a cell, reaching below the stored cell height, grows
+    // the row within the outer table's stored height, as a picture does.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 4;
+    inner->cols = 1;
+    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.width = 8000;
+    inner->placement.height = 4000;
+    for (int32_t r = 0; r < 4; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 8000; cell.height = 1000;
+        inner->cells.push_back(cell);
+    }
+    model::Paragraph p;
+    p.text = std::u16string(1, model::OBJECT_CHAR);
+    p.controls.push_back(inner);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 0;
+    p.lineSegs.push_back(seg);
+    auto outer = std::make_shared<model::TableControl>();
+    outer->rows = 1;
+    outer->cols = 1;
+    outer->placement.width = 10000;
+    outer->placement.height = 6000;  // 행 합(1000)보다 큰 저장 높이
+    model::TableCell oc;
+    oc.width = 10000;
+    oc.height = 1000;
+    oc.listIndex = 0;
+    outer->cells.push_back(oc);
+    outer->lists.push_back({p});
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double h = render::TableRenderer::geometry(ctx, *outer).rowY.back();
+    check(h >= 4000 - 1 && h <= 6000 + 1, "a floating table in a cell grows its row within the table height");
+}
+
 void testBallotBoxMark() {
     // A checked ballot box the fonts lack is drawn as a square with a check mark, not an empty square.
     font::FontManager fonts;
@@ -1591,6 +1679,8 @@ int main(int argc, char** argv) {
     testParallelColumns();
     testBallotBoxMark();
     testCellPictureGrowsRow();
+    testNestedInlineTableGrowsCell();
+    testCellFloatingTableGrowsRow();
     testShapes();
     testEquations();
     testMetafiles();

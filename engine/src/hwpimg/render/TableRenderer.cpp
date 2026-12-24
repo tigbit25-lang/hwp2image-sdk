@@ -129,7 +129,10 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
     bool any = false;
     for (const model::Paragraph& p : paras) {
         for (const auto& c : p.controls) {
-            if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape) continue;
+            // [한글] 칸 안의 표도 그림과 같이 센다 (위아래 배치 표가 칸 밖으로 잘리지 않게).
+            // Tables count as pictures do.
+            if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape &&
+                c->kind() != model::ControlKind::Table) continue;
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
             if (pl != nullptr && !pl->treatAsChar() && pl->vertRelTo() == 2 && pl->textWrap() == 1) any = true;
         }
@@ -140,10 +143,15 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
     double bottom = 0;
     for (size_t k = 0; k < paras.size(); k++) {
         for (const auto& c : paras[k].controls) {
-            if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape) continue;
+            if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape &&
+                c->kind() != model::ControlKind::Table) continue;
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
             if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() != 1) continue;
-            bottom = std::max(bottom, anchors[k] + std::max(0, pl->vertOffset) + pl->height + pl->outerMargin[3]);
+            double h = pl->height;
+            if (c->kind() == model::ControlKind::Table) {
+                h = std::max(h, TableRenderer::geometry(ctx, static_cast<const model::TableControl&>(*c)).rowY.back());
+            }
+            bottom = std::max(bottom, anchors[k] + std::max(0, pl->vertOffset) + h + pl->outerMargin[3]);
         }
     }
     return bottom;

@@ -685,7 +685,13 @@ double ParagraphRenderer::listHeight(RenderContext& ctx, const std::vector<model
     double bottom = 0;
     for (size_t k = 0; k < paras.size(); k++) {
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(paras[k], width);
-        for (size_t i = 0; i < segs.size(); i++) bottom = std::max(bottom, tops[k][i] + segs[i].lineHeight);
+        // [한글] 줄 안의 글자처럼 취급한 표가 저장된 줄 높이보다 커졌으면 그만큼 아래까지 닿는다
+        // (lineTops 는 다음 줄만 밀어 주므로, 마지막 줄의 넘침은 여기서 더한다).
+        // A table in the line that grew past the stored line height reaches that far down
+        // (lineTops only pushes the lines after it).
+        for (size_t i = 0; i < segs.size(); i++) {
+            bottom = std::max(bottom, tops[k][i] + segs[i].lineHeight + inlineOverflow(ctx, paras[k], segs, i));
+        }
         // Tables floating in the list above and below its text make the list as tall as they reach.
         double paraTop = anchors[k];
         for (const auto& c : paras[k].controls) {
