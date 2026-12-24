@@ -37,7 +37,27 @@ public final class TextPainter {
                 || (cp >= 0xFFF9 && cp <= 0xFFFB);
     }
 
-    /** Check mark (1) or cross (2) inside the box at (x, y, w, h) as a filled outline. */
+    /** (ox, oy) 중심 원의 호를 from 점에서 to 점까지, 오른쪽 아래(45도)를 지나는 방향으로 잇는다. */
+    private static void arc(Path p, double r, double ox, double oy, double fx, double fy, double tx, double ty,
+            boolean first) {
+        double a0 = Math.atan2(fy - oy, fx - ox);
+        double a1 = Math.atan2(ty - oy, tx - ox);
+        double sweep = a1 - a0;
+        while (sweep < 0) sweep += 2 * Math.PI;
+        double rel = Math.PI / 4 - a0;
+        while (rel < 0) rel += 2 * Math.PI;
+        if (rel > sweep) sweep -= 2 * Math.PI;
+        int steps = 24;
+        for (int i = 0; i <= steps; i++) {
+            double a = a0 + sweep * i / steps;
+            double px = ox + r * Math.cos(a);
+            double py = oy + r * Math.sin(a);
+            if (first && i == 0) p.moveTo(px, py);
+            else p.lineTo(px, py);
+        }
+    }
+
+    /** Check mark (1), cross (2) or a shadow for a white circle (3) inside the box at (x, y, w, h). */
     public static Path markPath(int mark, double x, double y, double w, double h) {
         // A check mark or a cross inside the box at (x, y, w, h) in pixels, as thick strokes.
         double t = Math.max(1.0, Math.min(w, h) * 0.12);
@@ -55,6 +75,24 @@ public final class TextPainter {
             p.close();
         };
         Path p = new Path();
+        if (mark == 3) {
+            // [한글] 그림자 진 흰 원(❍): 원 오른쪽 아래에 같은 크기 원을 조금 비켜 놓아 생기는 초승달 모양 그림자.
+            double r = Math.min(w, h) / 2;
+            double cx = x + w / 2;
+            double cy = y + h / 2;
+            double d = r * 0.16;
+            double half = d * Math.sqrt(2.0) / 2; // 두 중심 거리의 절반
+            double chord = Math.sqrt(Math.max(0.0, r * r - half * half));
+            double mx = cx + d / 2;
+            double my = cy + d / 2;
+            double ux = chord / Math.sqrt(2.0);
+            double uy = -chord / Math.sqrt(2.0);
+            double ax = mx + ux, ay = my + uy, bx = mx - ux, by = my - uy;
+            arc(p, r, cx + d, cy + d, ax, ay, bx, by, true);
+            arc(p, r, cx, cy, bx, by, ax, ay, false);
+            p.close();
+            return p;
+        }
         if (mark == 1) {
             stroke.call(p, x + w * 0.22, y + h * 0.52, x + w * 0.43, y + h * 0.74);
             stroke.call(p, x + w * 0.40, y + h * 0.76, x + w * 0.80, y + h * 0.24);

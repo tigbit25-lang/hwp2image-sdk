@@ -102,8 +102,12 @@ int32_t RenderContext::colorRef(int32_t c) {
 // 장평, 자간, 위치 오프셋, 위/아래 첨자, 색, 밑줄·취소선·음영. 결과는 캐시한다.
 // 그 언어의 글꼴 이름이 비어 있으면 한글 글꼴 이름으로 대신한다.
 const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang) {
+    return style(charShapeId, lang, false);
+}
+
+const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ownFace) {
     if (lang < 0 || lang >= model::LANG_COUNT) lang = model::LANG_OTHER;
-    int64_t key = (static_cast<int64_t>(charShapeId) << 4) | lang;
+    int64_t key = (static_cast<int64_t>(charShapeId) << 5) | (ownFace ? 16 : 0) | lang;
     auto it = styles_.find(key);
     if (it != styles_.end()) return it->second;
 
@@ -116,7 +120,19 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang) {
     std::u16string face;
     const std::vector<model::FaceName>& faces = info.faceNames[lang];
     int32_t faceId = cs.faceIds[lang];
-    if (faceId >= 0 && faceId < static_cast<int32_t>(faces.size())) face = faces[static_cast<size_t>(faceId)].name;
+    if (faceId >= 0 && faceId < static_cast<int32_t>(faces.size())) {
+        const model::FaceName& fn = faces[static_cast<size_t>(faceId)];
+        face = fn.name;
+        // [한글] 한컴 2024에 없는 옛 HCI 글꼴(HCI Poppy 등)은 문서가 대체 글꼴을 적어 두었으면 한컴이
+        // 그 글꼴로 줄을 나누고 그린다 (한컴 2024 PDF에는 HCI 글꼴이 하나도 들어 있지 않고, 대체 글꼴
+        // 너비로 글자 위치가 맞는다). 영문 갈래에만 쓴다(대체 글꼴은 한글이 없는 영문 글꼴일 수 있음).
+        // 대체 글꼴이 없거나 너비 표에 없는 글꼴이면 전처럼 둔다.
+        // Old HCI faces missing from Hancom 2024 use the substitute the document names.
+        if (!ownFace && lang == model::LANG_LATIN && face.compare(0, 4, u"HCI ") == 0 &&
+            font::HancomMetrics::find(fn.substituteName, cs.bold()) >= 0) {
+            face = fn.substituteName;
+        }
+    }
     if (face.empty() && !info.faceNames[model::LANG_HANGUL].empty()) {
         int32_t hid = cs.faceIds[model::LANG_HANGUL];
         const std::vector<model::FaceName>& hf = info.faceNames[model::LANG_HANGUL];
@@ -171,6 +187,9 @@ const CharStyle& RenderContext::styleFor(int32_t charShapeId, int32_t codePoint)
             it = hftSpace_.emplace(charShapeId, hft).first;
         }
         if (it->second) lang = model::LANG_HANGUL;
+        // [한글] 공백은 옛 HCI 글꼴의 대체 글꼴로 바꾸지 않는다 (한컴 2024는 대체 글꼴이 영문 글꼴이어도 공백을
+        // 반 칸 폭으로 둔다).
+        return style(charShapeId, lang, true);
     }
     return style(charShapeId, lang);
 }

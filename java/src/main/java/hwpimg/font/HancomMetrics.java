@@ -54,6 +54,8 @@ public final class HancomMetrics {
     // Advance of the code point in 1/1000 em, or -1 when the table has none.
     public static int width(int font, int codePoint) {
         if (font < 0 || font >= HancomMetricsData.FONT_COUNT) return -1;
+        // [한글] 옛 한컴 HFT 글꼴의 가운뎃점(U+00B7)은 한컴 2024 PDF에서 0.45 em 이다.
+        if (codePoint == 0xB7 && oldHancomFont(font)) return 450;
         int lo = HancomMetricsData.OFFSETS[font];
         int hi = HancomMetricsData.OFFSETS[font + 1] - 1;
         while (lo <= hi) {

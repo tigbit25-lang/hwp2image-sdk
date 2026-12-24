@@ -53,6 +53,11 @@ bool HancomMetrics::oldHancomFont(int32_t font) {
 // [한글] 글자 폭 (1000 단위). 표에 없으면 -1 (그때는 내장 글꼴 폭을 씀).
 int32_t HancomMetrics::width(int32_t font, int32_t codePoint) {
     if (font < 0 || font >= hancom_metrics::FONT_COUNT) return -1;
+    // [한글] 옛 한컴 HFT 글꼴의 가운뎃점(U+00B7)은 표에 없어 내장 글꼴의 좁은 폭(약 0.29 em)을 썼다. 한컴 2024
+    // PDF에서 이 글꼴의 가운뎃점 폭은 0.45 em 이다 (자간을 뺀 글자 위치 간격으로 잼). 좁은 폭에서는 앞뒤 글자에
+    // 붙어 낮은 해상도에서 점이 보이지 않았다.
+    // The middle dot of the old HFT faces is 0.45 em wide in Hancom 2024 output.
+    if (codePoint == 0xB7 && oldHancomFont(font)) return 450;
     int32_t lo = hancom_metrics::OFFSETS[font];
     int32_t hi = hancom_metrics::OFFSETS[font + 1] - 1;
     while (lo <= hi) {

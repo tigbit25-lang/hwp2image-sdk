@@ -1550,6 +1550,37 @@ public final class EngineTest {
                 "a nested table without repeat keeps its title rows once");
     }
 
+    private static void testOldHciFaceUsesSubstitute() {
+        // [한글] 한컴 2024에 없는 옛 HCI 글꼴은 문서가 적어 둔 대체 글꼴 너비로 영문 글자를 잰다. 공백은 바꾸지 않는다.
+        Document doc = new Document();
+        hwpimg.model.FaceName latin = new hwpimg.model.FaceName();
+        latin.name = "HCI Poppy";
+        latin.substituteName = "한컴바탕";
+        latin.substituteType = 1;
+        hwpimg.model.FaceName hangul = new hwpimg.model.FaceName();
+        hangul.name = "휴먼명조";
+        doc.docInfo.faceNames[Lang.LANG_HANGUL].add(hangul);
+        doc.docInfo.faceNames[Lang.LANG_LATIN].add(latin);
+        doc.docInfo.charShapes.add(new hwpimg.model.CharShape());
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(ctx.style(0, Lang.LANG_LATIN).metrics == HancomMetrics.find("한컴바탕", false),
+                "an old HCI face uses the substitute's widths");
+        check(ctx.styleFor(0, 0x20).metrics == HancomMetrics.find("HCI Poppy", false),
+                "a space keeps the old HCI face's width");
+        latin.substituteName = "";
+        check(new RenderContext(doc, fonts).style(0, Lang.LANG_LATIN).metrics == HancomMetrics.find("HCI Poppy", false),
+                "an old HCI face without a substitute stays");
+        check(HancomMetrics.width(HancomMetrics.find("한양신명조", false), 0xB7) == 450,
+                "the old HFT faces' middle dot is 0.45 em");
+        FontSet serif = fonts.resolve("바탕", false, false);
+        check(FontSet.symbolLookAlike(0xF06D) == 0x274D, "Wingdings 0x6D is a shadowed white circle");
+        int[] g1 = new int[1];
+        int[] g2 = new int[1];
+        boolean same = serif.find(0x274D, g1) == serif.find(0x25CB, g2) && g1[0] == g2[0];
+        check(serif.markOver(0xF06D) == (same ? 3 : 0), "a shadowed white circle drawn as a white circle gets a shadow");
+    }
+
     private static void testCellKeepsHeightForPictureBehindText() {
         // [한글] 쪽 경계에서 나뉘는 표(pageBreak 2)의 긴 행은 내용 높이로 줄이지만, 칸 속 글 뒤 그림이 닿는
         // 높이는 필요한 높이로 친다 (한컴 2024).
@@ -2600,6 +2631,7 @@ public final class EngineTest {
         testMasterPages();
         testCellKeepsHeightForPictureBehindText();
         testNestedTableHeaderRepeats();
+        testOldHciFaceUsesSubstitute();
         testPageBackgroundFirstPageOnPaper();
         testTextBelowGrownTable();
         testCrypto();

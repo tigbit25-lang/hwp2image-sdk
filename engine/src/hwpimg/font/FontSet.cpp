@@ -88,7 +88,8 @@ int32_t FontSet::symbolLookAlike(int32_t codePoint) {
     if (codePoint < 0xF000 || codePoint > 0xF0FF) return 0;
     switch (codePoint & 0xFF) {
         case 0x6C: return 0x25CF;  // black circle
-        case 0x6D: case 0xA1: return 0x25CB;  // white circle
+        case 0x6D: return 0x274D;  // shadowed white circle (white circle when no font has it)
+        case 0xA1: return 0x25CB;  // white circle
         case 0x6E: return 0x25A0;  // black square
         case 0x6F: case 0x70: case 0x71: case 0x72: case 0xA8: return 0x25A1;  // white square
         case 0x75: case 0x76: case 0x77: return 0x25C6;  // black diamond
@@ -144,6 +145,14 @@ int32_t FontSet::markOver(int32_t codePoint) const {
     if (codePoint >= 0xF000 && codePoint <= 0xF0FF) {
         if (hasGlyph(codePoint)) return 0;
         base = symbolLookAlike(codePoint);
+    }
+    // [한글] ❍ 가 글꼴에 없거나 ○ 와 같은 글리프로만 있으면 ○ 위에 그림자를 그린다 (3).
+    // A shadowed white circle drawn as a white circle gets its shadow drawn (3).
+    if (base == 0x274D) {
+        int32_t g1 = 0, g2 = 0;
+        int32_t f1 = find(0x274D, g1);
+        int32_t f2 = find(0x25CB, g2);
+        return f1 == f2 && g1 == g2 && g1 != 0 ? 3 : 0;
     }
     if (base != 0x2611 && base != 0x2612) return 0;
     if (hasGlyph(base)) return 0;
