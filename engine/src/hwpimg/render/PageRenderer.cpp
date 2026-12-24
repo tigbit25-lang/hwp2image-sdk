@@ -23,6 +23,17 @@ namespace {
 const double HWPUNIT_PER_INCH = 7200.0;
 const double NOTE_SEPARATOR_GAP = 850.0;  // 3 mm between the body and the footnote line
 
+// [한글] 머리말·꼬리말 영역 안 세로 정렬(가운데·아래)로 내용을 내리는 양. 내용이 영역보다 크면 내리지 않는다.
+// How far the header/footer content is lowered by its vertical alignment in the area.
+double areaOffset(RenderContext& ctx, const model::Control& c, double areaHeight, double width) {
+    if (c.lists.empty()) return 0;
+    const auto* g = dynamic_cast<const model::GenericControl*>(&c);
+    if (g == nullptr || g->textVertAlign == 0) return 0;
+    double room = areaHeight - ParagraphRenderer::listHeight(ctx, c.lists[0], width);
+    if (room <= 0) return 0;
+    return g->textVertAlign == 1 ? room / 2 : room;
+}
+
 // [한글] 배치된 개체 블록 하나(표·그림·도형 등)를 그린다. 잘린 부분(쪽 나눔)만 그릴 때는 자르기 영역을 건다.
 void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block& b) {
     if (b.control->kind() == model::ControlKind::Table) {
@@ -221,13 +232,15 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
     drawBlocks(ctx, dev, page, 2);
     if (page.header != nullptr && !page.header->lists.empty() && (page.hideFlags & 1) == 0) {
         ctx.floatMinY = pd.marginTop;
-        ParagraphRenderer::drawList(ctx, dev, page.header->lists[0], page.bodyX, pd.marginTop, page.bodyWidth);
+        ParagraphRenderer::drawList(ctx, dev, page.header->lists[0], page.bodyX,
+                                    pd.marginTop + areaOffset(ctx, *page.header, pd.marginHeader, page.bodyWidth), page.bodyWidth);
         ctx.floatMinY = -1e18;
     }
     if (page.footer != nullptr && !page.footer->lists.empty() && (page.hideFlags & 2) == 0) {
         double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
         ctx.floatMinY = footerTop;
-        ParagraphRenderer::drawList(ctx, dev, page.footer->lists[0], page.bodyX, footerTop, page.bodyWidth);
+        ParagraphRenderer::drawList(ctx, dev, page.footer->lists[0], page.bodyX,
+                                    footerTop + areaOffset(ctx, *page.footer, pd.marginFooter, page.bodyWidth), page.bodyWidth);
         ctx.floatMinY = -1e18;
     }
     drawBlocks(ctx, dev, page, 0);

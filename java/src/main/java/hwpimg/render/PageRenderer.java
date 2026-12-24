@@ -9,6 +9,7 @@ import hwpimg.HwpException;
 import hwpimg.layout.PageLayout;
 import hwpimg.model.BorderFill;
 import hwpimg.model.ControlKind;
+import hwpimg.model.Control;
 import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
 import hwpimg.model.LineSeg;
@@ -34,6 +35,17 @@ import java.util.ArrayList;
 public final class PageRenderer {
     private static final double HWPUNIT_PER_INCH = 7200.0;
     private static final double NOTE_SEPARATOR_GAP = 850.0; // 3 mm between the body and the footnote line
+
+    // [한글] 머리말·꼬리말 영역 안 세로 정렬(가운데·아래)로 내용을 내리는 양. 내용이 영역보다 크면 내리지 않는다.
+    // How far the header/footer content is lowered by its vertical alignment in the area.
+    private static double areaOffset(RenderContext ctx, Control c, double areaHeight, double width) {
+        if (c.lists.isEmpty() || !(c instanceof GenericControl)) return 0;
+        GenericControl g = (GenericControl) c;
+        if (g.textVertAlign == 0) return 0;
+        double room = areaHeight - ParagraphRenderer.listHeight(ctx, c.lists.get(0), width);
+        if (room <= 0) return 0;
+        return g.textVertAlign == 1 ? room / 2 : room;
+    }
 
     private interface PartHeightFn {
         double call(PageLayout.Note n);
@@ -247,13 +259,15 @@ public final class PageRenderer {
         drawBlocks(ctx, dev, page, 2);
         if (page.header != null && !page.header.lists.isEmpty() && (page.hideFlags & 1) == 0) {
             ctx.floatMinY = pd.marginTop;
-            ParagraphRenderer.drawList(ctx, dev, page.header.lists.get(0), page.bodyX, pd.marginTop, page.bodyWidth);
+            ParagraphRenderer.drawList(ctx, dev, page.header.lists.get(0), page.bodyX,
+                    pd.marginTop + areaOffset(ctx, page.header, pd.marginHeader, page.bodyWidth), page.bodyWidth);
             ctx.floatMinY = -1e18;
         }
         if (page.footer != null && !page.footer.lists.isEmpty() && (page.hideFlags & 2) == 0) {
             double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
             ctx.floatMinY = footerTop;
-            ParagraphRenderer.drawList(ctx, dev, page.footer.lists.get(0), page.bodyX, footerTop, page.bodyWidth);
+            ParagraphRenderer.drawList(ctx, dev, page.footer.lists.get(0), page.bodyX,
+                    footerTop + areaOffset(ctx, page.footer, pd.marginFooter, page.bodyWidth), page.bodyWidth);
             ctx.floatMinY = -1e18;
         }
         drawBlocks(ctx, dev, page, 0);

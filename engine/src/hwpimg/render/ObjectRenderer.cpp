@@ -177,6 +177,13 @@ void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::Gen
         const std::vector<model::Paragraph>& list = g.lists[li];
         double inner = std::max(0.0, box[2] - g.textMargin[0] - g.textMargin[1]);
         double top = box[1] + g.textMargin[2];
+        // [한글] 세로쓰기 글상자: 단을 오른쪽에서 왼쪽으로 놓고 글자를 위에서 아래로 쌓는다.
+        // A text box written vertically: columns from right to left, characters top to bottom.
+        if (g.textDirection != 0) {
+            ParagraphRenderer::drawListVertical(ctx, dev, list, box[0] + box[2] - g.textMargin[1], top,
+                                                std::max(0.0, box[3] - g.textMargin[2] - g.textMargin[3]));
+            continue;
+        }
         if (g.textVertAlign != 0) {
             double innerH = box[3] - g.textMargin[2] - g.textMargin[3];
             double room = innerH - ParagraphRenderer::listHeight(ctx, list, inner);

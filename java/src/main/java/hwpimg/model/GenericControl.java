@@ -15,6 +15,9 @@ public class GenericControl extends Control {
     // Text box: inner margins (left, right, top, bottom) and vertical alignment (0 top, 1 centre, 2 bottom).
     public int[] textMargin = {283, 283, 283, 283};
     public int textVertAlign = 0;
+    // Text box: writing direction (0 horizontal, 1 vertical with Latin turned, 2 all characters upright).
+    // [한글] 글상자 글자 방향 (0 가로, 1 세로(영문 눕힘), 2 세로(모든 글자 세움)).
+    public int textDirection = 0;
     // Header/Footer: pages it applies to (0 both, 1 even, 2 odd).
     public int applyPage = 0;
     // AutoNumber: 0 page, 1 footnote, 2 endnote, 3 picture, 4 table, 5 equation.

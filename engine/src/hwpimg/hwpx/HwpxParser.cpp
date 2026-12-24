@@ -1125,6 +1125,11 @@ void HwpxParser::collectSubLists(const XmlElement& el, Control& control, int32_t
     for (const auto& c : el.children) {
         if (c->isText()) continue;
         if (c->is("subList")) {
+            // [한글] 머리말·꼬리말은 영역 안 세로 정렬(vertAlign)을 쓴다.
+            if ((control.kind() == ControlKind::Header || control.kind() == ControlKind::Footer) && control.lists.empty()) {
+                static const char* aligns[3] = {"TOP", "CENTER", "BOTTOM"};
+                static_cast<model::GenericControl&>(control).textVertAlign = indexOf(c->attr("vertAlign"), aligns, 3, 0);
+            }
             control.lists.push_back(parseParagraphs(*c));
         } else if (!c->is("p")) {
             collectSubLists(*c, control, depth + 1); // drawText, caption, nested containers
@@ -1253,7 +1258,11 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
             parseShape(el, g->geometry);
             if (const XmlElement* dt = el.child("drawText")) {
                 static const char* vAligns[3] = {"TOP", "CENTER", "BOTTOM"};
-                if (const XmlElement* sub = dt->child("subList")) g->textVertAlign = indexOf(sub->attr("vertAlign"), vAligns, 3, 0);
+                if (const XmlElement* sub = dt->child("subList")) {
+                    g->textVertAlign = indexOf(sub->attr("vertAlign"), vAligns, 3, 0);
+                    const std::string dir = sub->attr("textDirection");
+                    g->textDirection = dir == "VERTICAL" ? 1 : dir == "VERTICALALL" ? 2 : 0;
+                }
                 if (const XmlElement* tm = dt->child("textMargin")) {
                     g->textMargin[0] = tm->attrInt("left", 283);
                     g->textMargin[1] = tm->attrInt("right", 283);

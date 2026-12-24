@@ -782,6 +782,58 @@ public final class ParagraphRenderer {
     }
 
     /**
+     * Draws a list written vertically (text box with vertical writing): each stored line is a
+     * column read top to bottom, the first column at `right`, the next ones to its left.
+     * Characters stay upright. `length` is the column length (the box's inner height).
+     * [한글] 세로쓰기 목록을 그린다. 저장된 줄 하나가 세로 단 하나이고(위에서 아래로), 첫 단이 오른쪽 끝,
+     * 다음 단은 그 왼쪽에 놓인다. 글자는 세워서 그린다 (글자 높이 = 글자 크기와 폭 중 큰 값).
+     */
+    public static void drawListVertical(RenderContext ctx, Device dev, ArrayList<Paragraph> paras, double right,
+            double top, double length) {
+        ArrayList<DoubleList> tops = lineTops(ctx, paras, length, null);
+        for (int k = 0; k < paras.size() && k < tops.size(); k++) {
+            Paragraph para = paras.get(k);
+            ArrayList<LineSeg> segs = ctx.lineSegs(para, length);
+            int textLen = para.text.length();
+            for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                LineSeg seg = segs.get(i);
+                double colWidth = seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight;
+                double colLeft = right - tops.get(k).get(i) - colWidth;
+                int start = Math.max(0, Math.min(seg.textStart, textLen));
+                int end = i + 1 < segs.size() ? segs.get(i + 1).textStart : textLen;
+                end = Math.max(start, Math.min(end, textLen));
+                double y = top + seg.columnStart;
+                for (int c = start; c < end;) {
+                    char ch = para.text.charAt(c);
+                    int n = (ch >= 0xD800 && ch < 0xDC00 && c + 1 < end) ? 2 : 1;
+                    // 글자 하나만 담은 줄을 만들어 가로 줄처럼 그린다.
+                    ArrayList<LineSeg> one = new ArrayList<>();
+                    one.add(seg.copy());
+                    one.add(seg.copy());
+                    one.get(0).textStart = c;
+                    one.get(0).columnStart = 0;
+                    one.get(0).segmentWidth = (int) (colWidth * 4);
+                    one.get(1).textStart = c + n;
+                    ArrayList<LineLayout.Item> items = LineLayout.layout(ctx, para, one, 0, colWidth * 4);
+                    double w = 0;
+                    double size = 0;
+                    for (LineLayout.Item it : items) {
+                        if (it.kind != LineLayout.CHAR) continue;
+                        w += it.width;
+                        if (it.style != null) size = Math.max(size, it.style.size);
+                    }
+                    if (w > 0) { // 단 길이를 넘어도 저장된 줄 배치를 따라 그린다
+                        one.get(0).segmentWidth = (int) (w + 1);
+                        drawLine(ctx, dev, para, one, 0, colLeft + (colWidth - w) / 2, y, w + 1);
+                    }
+                    y += Math.max(w, size);
+                    c += n;
+                }
+            }
+        }
+    }
+
+    /**
      * How far objects behind or in front of the text (textWrap 2, 3), anchored to their
      * paragraph, reach from the top of the list. A cell or text box aligned to the middle or the
      * bottom is not lowered so far that they pass its bottom.
