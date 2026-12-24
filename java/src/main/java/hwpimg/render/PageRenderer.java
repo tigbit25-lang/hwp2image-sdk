@@ -241,6 +241,9 @@ public final class PageRenderer {
             // The master page lies behind everything on the page, laid out in the body area.
             ParagraphRenderer.drawList(ctx, dev, page.masterPage, page.bodyX, page.bodyY, page.bodyWidth);
         }
+        if (page.masterPageOver != null && (page.hideFlags & 4) == 0) {
+            ParagraphRenderer.drawList(ctx, dev, page.masterPageOver, page.bodyX, page.bodyY, page.bodyWidth);
+        }
         drawBlocks(ctx, dev, page, 2);
         if (page.header != null && !page.header.lists.isEmpty() && (page.hideFlags & 1) == 0) {
             ctx.floatMinY = pd.marginTop;

@@ -24,6 +24,10 @@ public final class SectionDefControl extends Control {
      * names: 0 every page, 1 even pages, 2 odd pages, 3 the last page, 4 optional.
      */
     public IntList masterPageTypes = new IntList();
+    /** Optional master pages (type 4): the page of the section they apply to (from 1, 0 none). */
+    public IntList masterPageNumbers = new IntList();
+    /** Last-page and optional master pages: 1 when drawn over the usual master page (겹치게 하기). */
+    public IntList masterPageDuplicate = new IntList();
 
     public SectionDefControl() {
         super(ControlKind.SECTION_DEF, Document.ctrlId('s', 'e', 'c', 'd'));

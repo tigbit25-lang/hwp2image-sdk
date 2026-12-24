@@ -64,6 +64,9 @@ public final class Paginator {
     // Master pages in force: every page, even pages, odd pages (kept from earlier sections
     // until a section defines its own).
     private ArrayList<Paragraph>[] masterPages = Lists.nullLists(3); // footnotes continued on the next page
+    // [한글] 지금 구역의 정의(마지막 쪽·임의 쪽 바탕쪽)와 그 구역 첫 쪽의 번호(pages 안 위치).
+    private SectionDefControl sectionDef = null;
+    private int sectionFirstPage = 0;
     private RenderContext ctx;
     private ArrayList<PageLayout> pages = new ArrayList<>();
     private int sectionIndex = 0;
@@ -199,6 +202,9 @@ public final class Paginator {
             addPage();
             finishPage();
         }
+        if (!pages.isEmpty()) {
+            applyLastMaster(Lists.back(pages));
+        }
         return pages;
     }
 
@@ -240,15 +246,6 @@ public final class Paginator {
     private void startSection(int index, Section section) {
         sectionParas = section.paragraphs;
         sectionIndex = index;
-        if (section.sectionDef != null) {
-            SectionDefControl def = section.sectionDef;
-            for (int i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
-                int type = def.masterPageTypes.get(i);
-                if (type >= 0 && type < 3) {
-                    masterPages[type] = def.lists.get(i);
-                }
-            }
-        }
         pageDef = section.pageDef.copy();
         hideFirstEmptyLine = section.hideFirstEmptyLine;
         overflowTop = false;
@@ -381,9 +378,42 @@ public final class Paginator {
             addPage();
         } else {
             newPage();
+            // [한글] 앞 구역의 마지막 쪽에 그 구역의 '마지막 쪽' 바탕쪽을 쓴다.
+            applyLastMaster(pages.get(pages.size() - 2));
         }
+        // [한글] 바탕쪽은 앞 구역의 마지막 쪽을 마무리한 뒤에 바꾼다. 먼저 바꾸면 앞 구역 마지막 쪽에 새
+        // 구역의 바탕쪽이 찍힌다.
+        // Master pages change only after the last page of the previous section is finished.
+        if (section.sectionDef != null) {
+            SectionDefControl def = section.sectionDef;
+            for (int i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
+                int type = def.masterPageTypes.get(i);
+                if (type >= 0 && type < 3) {
+                    masterPages[type] = def.lists.get(i);
+                }
+            }
+            sectionDef = def;
+        }
+        sectionFirstPage = pages.size() - 1;
         if (section.sectionDef != null) {
             Lists.back(pages).hideFlags |= section.sectionDef.firstPageHide;
+        }
+    }
+
+    // [한글] 구역의 마지막 쪽 바탕쪽(종류 3)이 있으면 그 쪽에 쓴다. '겹치게 하기'면 원래 바탕쪽 위에 겹쳐
+    // 그리고, 아니면 원래 바탕쪽 대신 쓴다.
+    // The section's last-page master page, over or instead of the page's usual one.
+    private void applyLastMaster(PageLayout page) {
+        if (sectionDef == null) return;
+        SectionDefControl def = sectionDef;
+        for (int i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
+            if (def.masterPageTypes.get(i) != 3) continue;
+            boolean over = i < def.masterPageDuplicate.size() && def.masterPageDuplicate.get(i) != 0;
+            if (over) {
+                page.masterPageOver = def.lists.get(i);
+            } else {
+                page.masterPage = def.lists.get(i);
+            }
         }
     }
 
@@ -550,7 +580,10 @@ public final class Paginator {
             b.sliceBottom = end;
             b.zOrder = p.zOrder;
             pg.blocks.add(b.copy());
-            boolean done = end >= g.rowY.back() - 1;
+            // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
+            // The next part skips the empty rest of the row this part ends in.
+            final double nextTop = TableRenderer.nextPartTop(ctx, p.table, end);
+            boolean done = nextTop >= g.rowY.back() - 1;
             // Text stored below the last rows may share this page.
             columnHasContent = true;
             afterSlice = done;
@@ -559,7 +592,7 @@ public final class Paginator {
             prevBottom = used + gap + Math.min(end, tail) - b.sliceTop + header;
             prevTop = 0;
             if (!done) {
-                p.sliceTop = end;
+                p.sliceTop = nextTop;
                 pending.add(0, p.copy());
                 // On a page of several columns the rows go on at the top of the next column.
                 if (p.columnOffset >= 0 && !parallel && column + 1 < columnCount) {
@@ -595,6 +628,22 @@ public final class Paginator {
         p.header = headers[parity] != null ? headers[parity] : headers[0];
         p.footer = footers[parity] != null ? footers[parity] : footers[0];
         p.masterPage = masterPages[parity] != null ? masterPages[parity] : masterPages[0];
+        // [한글] '임의 쪽' 바탕쪽(종류 4)은 구역 안에서 지정한 번째 쪽(1부터)에 쓴다.
+        // An optional master page applies to the given page of the section (counted from 1).
+        if (sectionDef != null && pages.size() > sectionFirstPage) {
+            SectionDefControl def = sectionDef;
+            int nth = pages.size() - sectionFirstPage;
+            for (int i = 0; i < def.lists.size() && i < def.masterPageTypes.size(); i++) {
+                if (def.masterPageTypes.get(i) != 4) continue;
+                if (i >= def.masterPageNumbers.size() || def.masterPageNumbers.get(i) != nth) continue;
+                boolean over = i < def.masterPageDuplicate.size() && def.masterPageDuplicate.get(i) != 0;
+                if (over) {
+                    p.masterPageOver = def.lists.get(i);
+                } else {
+                    p.masterPage = def.lists.get(i);
+                }
+            }
+        }
         p.pageNumberPos = pageNumberPos;
     }
 
@@ -984,7 +1033,9 @@ public final class Paginator {
         double text = noteHeight(c, 0);
         double avail = room - before - (full - text); // room for the note's own lines
         double cut = 0;
-        if (full >= Lists.back(pages).bodyHeight / 4 && !c.lists.isEmpty() && avail > 0) {
+        // [한글] 짧은 각주도 쪽 끝에서 나눠 다음 쪽으로 잇는다 (한컴 2024).
+        // Short notes split at the page end too.
+        if (!c.lists.isEmpty() && avail > 0) {
             ArrayList<Paragraph> list = c.lists.get(0);
             double width = Lists.back(pages).bodyWidth;
             ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, width, null);
@@ -1109,6 +1160,17 @@ public final class Paginator {
                 && after.lineSegs.get(0).vertPos + BACKWARD_TOLERANCE < seg.vertPos
                 && after.lineSegs.get(0).vertPos < bodyH / 2;
         return restarts || (after.breakType & 5) != 0;
+    }
+
+    // [한글] 이 문단의 표가 다음 쪽 차례로 기다리고 있는지.
+    // Whether a table of the paragraph waits to continue.
+    private boolean ownPending(Paragraph para) {
+        for (Pending p : pending) {
+            for (Control c : para.controls) {
+                if (c == p.table) return true;
+            }
+        }
+        return false;
     }
 
     private void placeParagraph(Paragraph para) {
@@ -1251,6 +1313,37 @@ public final class Paginator {
                         placeFloats(para, pages.size() - 1, Lists.back(pages).bodyY + nextLineY, columnX(), j[0]);
                     }
                 }
+                // [한글] 뒤 줄의 첫 글자에 묶인 위아래 배치 개체(문단 기준)인데, 저장된 그 줄 위치가 앞 줄 아래에
+                // 개체가 들어갈 자리를 남겨 두었으면(그 줄이 개체 아래에 저장됨) 개체는 앞 줄 바로 아래에 놓인다.
+                // 그 줄 위치에 두면 쪽 끝을 넘어 개체가 다음 쪽으로 밀린다.
+                // An object placed above and below text, anchored at the first character of a later line
+                // that the stored layout put below the room the object needs, stands right below the
+                // previous line.
+                if (!floatsEarly && !flowed && !synth && j[0] > 0 && seg.vertPos > segs.get(j[0] - 1).vertPos
+                        && columnHasContent && !parallel) {
+                    ArrayList<Control> objects = new ArrayList<>();
+                    ArrayList<Control> fields = new ArrayList<>();
+                    LineLayout.inlineControls(para, objects, fields);
+                    LineSeg before = segs.get(j[0] - 1);
+                    double storedBelow = before.vertPos + before.lineHeight + Math.max(0, before.lineSpacing);
+                    int idx = 0;
+                    for (int k = 0; k < para.text.length() && !floatsEarly; k++) {
+                        if (para.text.charAt(k) != Document.OBJECT_CHAR) continue;
+                        Control c = idx < objects.size() ? objects.get(idx) : null;
+                        idx++;
+                        if (c == null || k != seg.textStart) continue;
+                        ObjectPlacement pl = LineLayout.placementOf(c);
+                        if (pl == null || pl.treatAsChar() || pl.textWrap() != 1 || pl.vertRelTo() != 2
+                                || floatLine(para, c) != j[0]) {
+                            continue;
+                        }
+                        double need = Math.max(0, pl.vertOffset) + pl.outerMargin[2] + pl.height + pl.outerMargin[3];
+                        floatsEarly = seg.vertPos + 100 >= storedBelow + need;
+                    }
+                    if (floatsEarly) {
+                        placeFloats(para, pages.size() - 1, Lists.back(pages).bodyY + nextLineY, columnX(), j[0]);
+                    }
+                }
                 // [한글] 앞 줄(큰 글자처럼 취급한 표 등)은 본문 안에서 끝났지만 그 줄 간격 때문에 저장 위치가
                 // 본문 아래로 밀린 빈 문단은, 다음 문단이 저장된 배치에서 새 쪽(위치가 다시 작아짐)에서 시작하거나
                 // 쪽을 나누면 이 쪽에 남는다 (아무것도 찍지 않는다). 같은 위치에 쌓아 저장된 빈 문단들은 건너뛰고
@@ -1364,18 +1457,50 @@ public final class Paginator {
                     }
                 } else {
                     vp[0] = seg.vertPos + shift;
-                    // [한글] 개체(위아래 배치 표 등)만 있는 문단은 한컴이 저장한 줄 위치에 '문단 위 여백'이
-                    // 더해져 있다. 개체는 문단 맨 위(여백 앞)를 기준으로 놓이므로 그만큼 위로 올린다.
-                    // 그러지 않으면 표가 여백만큼 아래로 밀려 쪽 끝에서 줄이 잘리거나 다음 쪽으로 넘어간다.
-                    // Objects of a paragraph that holds only objects are placed from the paragraph's top,
-                    // above its spacing before; the stored line position includes that spacing.
-                    if (j[0] == 0 && ps.spacingBefore > 0 && anchorOnlyPara(para)) {
+                    // [한글] 한컴이 저장한 첫 줄 위치에는 '문단 위 여백'이 더해져 있다. 문단 기준 개체(위아래 배치
+                    // 표 등)는 문단 맨 위(여백 앞)를 기준으로 놓이므로 그만큼 위로 올린다. 글이 있는 문단도 같다
+                    // (한컴 2024 PDF로 확인). 그러지 않으면 표가 여백만큼 아래로 밀려 쪽 끝에서 줄이 잘리거나
+                    // 다음 쪽으로 넘어간다.
+                    // Objects anchored to a paragraph are placed from the paragraph's top, above its
+                    // spacing before; the stored line position includes that spacing.
+                    if (j[0] == 0 && ps.spacingBefore > 0) {
                         paraTop[0] = Math.max(regionTop, vp[0] - ps.spacingBefore);
                     }
                     // Empty lines that overflow the bottom of a page are stored stacked at the same
                     // position as the previous line; they stay on that page. A repeated position at the
                     // very top means the previous line filled the page.
                     boolean[] stacked = {vp[0] == prevTop && vp[0] > 0};
+                    // [한글] 개체만 품은 문단이 앞 문단과 같은 자리에 저장돼 있고 앞 쪽(단)에 이미 개체가 놓였으면, 그
+                    // 저장 값은 새 쪽(단)의 같은 자리다 (앞 표가 쪽을 채워 한컴이 다음 쪽에 놓음). 겹쳐 쌓인 빈 줄과
+                    // 달리 다음 쪽으로 넘긴다.
+                    // A paragraph holding only objects, stored at the previous paragraph's position on a
+                    // page that already holds an object, is stored on the next page (the earlier object filled
+                    // the page), unlike stacked empty lines.
+                    if (stacked[0] && j[0] == 0 && anchorOnlyPara(para) && columnCount == 1
+                            && !Lists.back(pages).blocks.isEmpty()) {
+                        // 앞에 놓인 위아래 배치 개체 아래에 이 문단의 개체가 들어갈 자리가 없을 때만
+                        PageLayout pg = Lists.back(pages);
+                        double used = 0;
+                        for (PageLayout.Block b : pg.blocks) {
+                            if (b.control == null) continue;
+                            ObjectPlacement op = LineLayout.placementOf(b.control);
+                            if (op == null || op.treatAsChar() || (op.textWrap() != 0 && op.textWrap() != 1)) continue;
+                            double oh = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight
+                                    : blockHeight(b.control, op);
+                            used = Math.max(used, b.y - pg.bodyY + oh + op.outerMargin[3]);
+                        }
+                        double need = 0;
+                        for (Control c : para.controls) {
+                            if (!Document.isObjectKind(c.kind())) continue;
+                            ObjectPlacement pl = LineLayout.placementOf(c);
+                            if (pl == null || pl.treatAsChar() || pl.textWrap() != 1 || pl.vertRelTo() != 2) continue;
+                            need = Math.max(need, pl.vertOffset + blockHeight(c, pl) + pl.outerMargin[2]
+                                    + pl.outerMargin[3]);
+                        }
+                        if (need > 0 && used > vp[0] && used + need > pg.bodyHeight - notesHeight) {
+                            stacked[0] = false;
+                        }
+                    }
                     boolean[] blankPara = {para.controls.isEmpty()};
                     for (int k2 = 0; k2 < para.text.length(); k2++) {
                         char c = para.text.charAt(k2);
@@ -1531,6 +1656,41 @@ public final class Paginator {
                             && vp[0] + BACKWARD_TOLERANCE >= Lists.back(pages).lines.get(0).y
                             - Lists.back(pages).bodyY) {
                         stacked[0] = true; // (빈 줄보다 위로 올라가는 줄은 제외)
+                    }
+                    // [한글] 저장 위치가 앞 줄보다 위로 돌아갔지만 겹치는 앞 줄이 모두 빈 문단(아무것도 찍지 않음)이고
+                    // 그 빈 줄이 본문 아래로 넘쳤으며, 그 앞 글줄 아래에서 시작해 이 쪽에 들어가면, 한컴은 넘친 빈 줄을
+                    // 무시하고 이 쪽의 저장 위치에 둔다.
+                    // 새 쪽을 여는 것으로 보면 장 제목 한 줄만 있는 쪽이 생긴다.
+                    // A line stored back over blank lines only (they print nothing) that ran past the bottom,
+                    // starting below the last text line and fitting on the page, stays at its stored position.
+                    if (!stacked[0] && j[0] == 0 && !blankPara[0] && vp[0] > 0 && vp[0] + BACKWARD_TOLERANCE < prevBottom
+                            && columnHasContent && columnCount == 1 && !parallel && (para.breakType & 15) == 0
+                            && vp[0] + seg.lineHeight <= Lists.back(pages).bodyHeight - notesHeight) {
+                        PageLayout pg = Lists.back(pages);
+                        boolean overBlankOnly = pg.blocks.isEmpty();
+                        boolean any = false;
+                        boolean pastBottom = false; // 겹친 빈 줄이 본문 아래로 넘쳤다 (한컴이 그 빈 줄을 무시한 배치)
+                        for (int li = pg.lines.size() - 1; overBlankOnly && li >= 0; li--) {
+                            PageLayout.Line ln = pg.lines.get(li);
+                            if (ln.para == null || ln.noteNumber > 0) {
+                                overBlankOnly = false;
+                                break;
+                            }
+                            ArrayList<LineSeg> ls = ctx.lineSegs(ln.para, columnWidth());
+                            double top = ln.y - pg.bodyY;
+                            double h = ln.seg >= 0 && ln.seg < ls.size() ? ls.get(ln.seg).lineHeight : 0;
+                            if (top + h <= vp[0] + BACKWARD_TOLERANCE) break;
+                            any = true;
+                            boolean blank = ln.para.controls.isEmpty();
+                            for (int k2 = 0; k2 < ln.para.text.length(); k2++) {
+                                blank = blank && ln.para.text.charAt(k2) <= 32;
+                            }
+                            if (!blank) overBlankOnly = false;
+                            if (top + h > pg.bodyHeight - notesHeight) pastBottom = true;
+                        }
+                        if (any && overBlankOnly && pastBottom) {
+                            stacked[0] = true;
+                        }
                     }
                     // 어울림(글 옆으로 흐름) 표의 이어진 조각만 있는 새 쪽에서, 저장된 위치가 그 쪽 맨 위부터
                     // 다시 시작하는 빈 줄은 한컴처럼 표 옆(같은 쪽)에 둔다. 빈 줄은 아무것도 찍지 않으므로
@@ -1716,6 +1876,65 @@ public final class Paginator {
                             prevBottom = vp[0] + advance + Math.min(0, seg.lineSpacing);
                             nextLineY = prevBottom + Math.max(0, seg.lineSpacing);
                         }
+                    }
+                    // [한글] 이 문단의 위아래 배치 표가 이 쪽에서 끝나지 않고 다음 쪽으로 이어지는데, 이 줄(글이 있는
+                    // 줄)이 그 표 위치보다 아래에 저장돼 있으면, 줄은 표의 마지막 조각 바로 아래로 간다. 저장된
+                    // 자리(첫 조각 아래)에 두면 표 조각과 겹친다. 한컴 2024는 표가 끝난 뒤에 그린다. (한 단 쪽만)
+                    // A text line of the paragraph whose own table continues on the next page, stored below
+                    // the table's top, follows the table's last part (pages of one column).
+                    // (줄의 첫 글자가 개체이고 그 뒤에 글이 있는 줄만: 글 뒤에 묶인 표는 줄이 표 앞에 온다)
+                    boolean textLine = false;
+                    boolean objectFirst = false;
+                    boolean seen = false;
+                    for (int t = seg.textStart; t < to && t < para.text.length(); t++) {
+                        char ch = para.text.charAt(t);
+                        if (ch <= 32) continue;
+                        if (!seen) objectFirst = ch == Document.OBJECT_CHAR;
+                        seen = true;
+                        textLine = textLine || ch != Document.OBJECT_CHAR;
+                    }
+                    textLine = textLine && objectFirst;
+                    // (이 쪽에 이 문단 표의 첫 조각이 실제로 놓였을 때만: 통째로 다음 쪽으로 밀린 표는 해당하지 않는다)
+                    boolean startedHere = false;
+                    if (textLine && splitAnchor == para) {
+                        for (PageLayout.Block b : Lists.back(pages).blocks) {
+                            boolean own = false;
+                            for (Control c : para.controls) {
+                                own = own || c == b.control;
+                            }
+                            if (own && b.sliceBottom > b.sliceTop + 1) {
+                                for (Pending p : pending) {
+                                    startedHere = startedHere || p.table == b.control;
+                                }
+                            }
+                        }
+                    }
+                    // (개체가 하나인 문단만: 표가 여럿 쌓인 문단은 줄을 저장된 대로 둔다)
+                    int objectCount = 0;
+                    for (Control c : para.controls) {
+                        objectCount += Document.isObjectKind(c.kind()) ? 1 : 0;
+                    }
+                    textLine = textLine && startedHere && objectCount == 1;
+                    if (splitAnchor == para && textLine && columnCount == 1 && anchorPage == pages.size() - 1
+                            && vp[0] >= splitTop && !Lists.back(pages).lines.isEmpty()) {
+                        PageLayout.Line moved = Lists.back(Lists.back(pages).lines);
+                        Lists.back(pages).lines.remove(Lists.back(pages).lines.size() - 1);
+                        int guard = 0;
+                        while (ownPending(para) && guard++ < 1000) {
+                            nextColumn();
+                        }
+                        splitAnchor = null;
+                        double pushed = belowFloats(0, advance, null, false);
+                        moved.x = columnX();
+                        moved.width = columnWidth();
+                        moved.y = Lists.back(pages).bodyY + pushed;
+                        Lists.back(pages).lines.add(moved);
+                        columnHasContent = true;
+                        shift = pushed - seg.vertPos;
+                        vp[0] = pushed;
+                        prevTop = vp[0];
+                        prevBottom = vp[0] + advance + Math.min(0, seg.lineSpacing);
+                        nextLineY = prevBottom + Math.max(0, seg.lineSpacing);
                     }
                 }
                 if (j[0] > 0 && !floatsEarly) {
@@ -2110,16 +2329,32 @@ public final class Paginator {
             if ((wrap == 0 || wrap == 1) && pl.vertRelTo() == 2 && pl.flowWithText() && !pl.allowOverlap()) {
                 double w = pl.width;
                 double h = blockHeight(c, pl);
+                final double startY = y[0];
+                // [한글] 앞 문단의 개체까지 피해 내린 자리가 쪽에 안 들어가면, 전처럼 이 문단의 개체만 피한다
+                // (쪽을 넘기는 일은 문단 차례를 따르는 다른 규칙에 맡긴다).
+                // When avoiding earlier paragraphs' objects would push this one off the page, only
+                // the paragraph's own objects are avoided, as before.
+                for (int round = 0; round < 2; round++) {
+                final boolean earlier = round == 0;
+                y[0] = startY;
+                stackedDown = false;
+                belowSplit = false;
+                boolean pushedByEarlier = false;
                 for (int pass = 0; pass < 16; pass++) {
                     boolean moved = false;
-                    for (int bi = firstOwn; bi < page.blocks.size(); bi++) {
+                    for (int bi = earlier ? 0 : firstOwn; bi < page.blocks.size(); bi++) {
                         PageLayout.Block o = page.blocks.get(bi);
+                        if (o.control == null) continue;
                         ObjectPlacement op = LineLayout.placementOf(o.control);
                         if (op == null || op.allowOverlap() || !op.flowWithText() || op.vertRelTo() != 2) continue;
                         int ow = op.textWrap();
                         if (ow != 0 && ow != 1) continue;
                         double oh = o.sliceBottom >= 0 ? o.sliceBottom - o.sliceTop + o.headerHeight
                                 : blockHeight(o.control, op);
+                        // [한글] 앞 문단의 개체는 이 문단 맨 위 아래에서 시작하는 것만 본다 (앞 문단 개체가
+                        // 이 문단보다 아래에 놓였으면 한컴은 이 문단의 개체를 그 아래로 민다).
+                        // Objects of earlier paragraphs count only when they start below this paragraph's top.
+                        if (bi < firstOwn && o.y <= paraTop + 1) continue;
                         boolean across = x[0] - pl.outerMargin[0] < o.x + op.width + op.outerMargin[1]
                                 && o.x - op.outerMargin[0] < x[0] + w + pl.outerMargin[1];
                         boolean down = y[0] - pl.outerMargin[2] < o.y + oh + op.outerMargin[3]
@@ -2128,6 +2363,9 @@ public final class Paginator {
                             y[0] = o.y + oh + op.outerMargin[3] + pl.outerMargin[2];
                             moved = true;
                             stackedDown = true;
+                            if (bi < firstOwn) {
+                                pushedByEarlier = true;
+                            }
                             if (o.sliceBottom >= 0 && o.control.kind() == ControlKind.TABLE
                                     && o.sliceBottom < TableRenderer.geometry(ctx,
                                     (TableControl) o.control).rowY.back() - 1) {
@@ -2136,6 +2374,8 @@ public final class Paginator {
                         }
                     }
                     if (!moved) break;
+                }
+                if (!pushedByEarlier || y[0] + h + pl.outerMargin[3] <= bottom + 1) break;
                 }
                 b.y = y[0];
             }
@@ -2173,6 +2413,13 @@ public final class Paginator {
                     b.sliceBottom = TableRenderer.cut(ctx, table, 0, Math.max(0.0, bottom - y[0]), page.bodyHeight);
                     // Almost nothing of the table fits: it starts on the next page instead.
                     boolean sliver = b.sliceBottom < 1500 && y[0] > page.bodyY + 1;
+                    // [한글] 반복되는 제목 행만 들어가도(내용 행은 하나도 안 들어감) 다음 쪽에서 시작한다.
+                    // 한컴 2024는 제목 행만 쪽 끝에 남기지 않는다.
+                    // Only the repeated title rows fit: the table starts on the next page as well.
+                    if (!sliver && y[0] > page.bodyY + 1) {
+                        double title = TableRenderer.headerHeight(ctx, table);
+                        sliver = title > 0 && b.sliceBottom <= title + 1;
+                    }
                     if (b.sliceBottom < height - 1
                             && (sliver || ((table.pageBreak == 0 || stackedDown) && height <= page.bodyHeight
                             && y[0] > page.bodyY + 1))) {

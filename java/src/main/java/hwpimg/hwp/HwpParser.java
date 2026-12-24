@@ -796,6 +796,44 @@ public final class HwpParser {
         }
     }
 
+    // [한글] 양식 개체 속성 값: "이름:형식:값" (wstring 은 "이름:wstring:글자수:글자"). 없으면 빈 글.
+    // A form object property value ("Key:type:value"; wstring "Key:wstring:len:text").
+    private static String formValue(String props, String key) {
+        int at = props.indexOf(key + ":");
+        if (at < 0) return "";
+        int typeEnd = props.indexOf(':', at + key.length() + 1);
+        if (typeEnd < 0) return "";
+        String kind = props.substring(at + key.length() + 1, typeEnd);
+        int from = typeEnd + 1;
+        if (kind.equals("wstring")) {
+            int lenEnd = props.indexOf(':', from);
+            if (lenEnd < 0) return "";
+            int len = 0;
+            for (int i = from; i < lenEnd; i++) {
+                char c = props.charAt(i);
+                if (c < '0' || c > '9') return "";
+                len = len * 10 + (c - '0');
+            }
+            int start = lenEnd + 1;
+            return props.substring(Math.min(start, props.length()), Math.min(props.length(), start + len));
+        }
+        int end = props.indexOf(' ', from);
+        return props.substring(from, end < 0 ? props.length() : end);
+    }
+
+    // [한글] 양식 개체의 숫자 속성 (숫자가 아니면 fallback).
+    private static long formNumber(String props, String key, long fallback) {
+        String v = formValue(props, key);
+        if (v.isEmpty()) return fallback;
+        long n = 0;
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c < '0' || c > '9') return fallback;
+            n = n * 10 + (c - '0');
+        }
+        return n;
+    }
+
     private Control parseControl(Record ctrl) {
         long[] id = {0};
         {
@@ -930,6 +968,54 @@ public final class HwpParser {
                 Document.adoptCurrentSize(g);
             }
             return shape;
+        }
+        if (id[0] == Document.ctrlId('f', 'o', 'r', 'm')) {
+            // [한글] 양식 개체: 위치·크기는 CTRL_HEADER, 속성은 FORM_OBJECT 레코드의 글자열
+            // ("CommonSet:set:..:Name:wstring:9:CheckBox1 ForeColor:int:0 ... Caption:wstring:5:..."). 앞 4바이트가
+            // 종류 ("tbc+" 선택 상자, "tbr+" 라디오 단추, "tde+" 입력 상자, "bmc+" 콤보 상자 등).
+            // A form object: placement in the CTRL_HEADER, properties as text in the FORM_OBJECT record.
+            GenericControl g = new GenericControl(ControlKind.SHAPE, id[0]);
+            parsePlacement(ctrl, g.placement);
+            StringBuilder type = new StringBuilder();
+            StringBuilder props = new StringBuilder();
+            for (Record c : ctrl.children) {
+                if (c.tag != HwpTag.FORM_OBJECT || c.size < 14) continue;
+                for (int k = 0; k < 4; k++) {
+                    type.append((char) buf.get(c.offset + k));
+                }
+                ByteReader r = new ByteReader(buf, c.offset + 8, c.size - 8);
+                r.readU32(); // property text length
+                while (r.remaining() >= 2) {
+                    char ch = (char) r.readU16();
+                    if (ch != 0) props.append(ch);
+                }
+                break;
+            }
+            String t = type.toString();
+            int kind = Document.FORM_BUTTON;
+            if (t.equals("tbc+")) {
+                kind = Document.FORM_CHECK;
+            } else if (t.equals("tbr+")) {
+                kind = Document.FORM_RADIO;
+            } else if (t.equals("tde+")) {
+                kind = Document.FORM_EDIT;
+            } else if (t.equals("bmc+")) {
+                kind = Document.FORM_COMBO;
+            } else if (t.equals("tsl+")) {
+                kind = Document.FORM_LIST;
+            } else if (t.equals("rbs+")) {
+                kind = Document.FORM_SCROLL;
+            }
+            String p = props.toString();
+            String caption = formValue(p, kind == Document.FORM_EDIT ? "Text" : "Caption");
+            int charShape = (int) formNumber(p, "CharShapeID", 0);
+            ArrayList<CharShape> shapes = doc.docInfo.charShapes;
+            int size = charShape >= 0 && charShape < shapes.size() ? shapes.get(charShape).baseSize : 1000;
+            // 색은 모델과 같은 COLORREF(0x00BBGGRR) 정수.
+            Document.makeFormBox(g, kind, caption, formNumber(p, "Value", 0) == 1, charShape, size,
+                    !formValue(p, "DrawFrame").equals("0"), (int) formNumber(p, "ForeColor", 0),
+                    (int) formNumber(p, "BackColor", 0xFFFFFF), formNumber(p, "BackStyle", 1) == 1);
+            return g;
         }
         if (id[0] == Document.ctrlId('e', 'q', 'e', 'd')) {
             EquationControl eq = new EquationControl();
