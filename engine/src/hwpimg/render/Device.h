@@ -121,6 +121,9 @@ private:
     font::GlyphCache& glyphs_;
     double scale_;
     std::vector<int32_t> clips_;
+    // [한글] 벡터 출력(sink_)에서 쌓인 사각 자르기 영역 (HWPUNIT, x0 y0 x1 y1 네 개씩).
+    // 자르기 영역 밖의 글자는 PDF 글자 층에 넣지 않는다.
+    std::vector<double> sinkClips_;
 };
 
 } // namespace render
