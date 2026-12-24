@@ -301,6 +301,11 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
             double gy0 = baseline - size * 0.8, gy1 = baseline + size * 0.2;
             if (gx1 <= sinkClips_[nc - 4] || x >= sinkClips_[nc - 2] || gy1 <= sinkClips_[nc - 3] || gy0 >= sinkClips_[nc - 1])
                 return adv;
+            // [한글] 글자 높이의 가운데가 자르기 영역 밖이면(반 넘게 잘려 조각만 보이면) 역시 넣지 않는다. 나뉜
+            // 표 행에서 다음 조각에 온전히 다시 그려지는 줄의 조각이 글자 층에 한 번 더 남지 않게 한다.
+            // A glyph whose vertical middle lies outside the clip (mostly cut away) is left out too.
+            double gm = (gy0 + gy1) / 2;
+            if (gm <= sinkClips_[nc - 3] || gm >= sinkClips_[nc - 1]) return adv;
         }
         sink_->drawGlyph(face, glyph, codePoint, x, baseline, size, scaleX, bold, argb, advance);
         int32_t mark = fonts.markOver(codePoint);

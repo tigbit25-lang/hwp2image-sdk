@@ -6,6 +6,7 @@
 //   hwpimg_tests <samples-dir>
 #include "hwpimg/HwpException.h"
 
+#include <cstring>
 #include <filesystem>
 #include "hwpimg/api/DocumentLoader.h"
 #include "hwpimg/api/DocumentRenderer.h"
@@ -14,6 +15,7 @@
 #include "hwpimg/layout/Paginator.h"
 #include "hwpimg/render/RenderContext.h"
 #include "hwpimg/render/TableRenderer.h"
+#include "hwpimg/render/VectorSink.h"
 #include "hwpimg/render/BorderPainter.h"
 #include "hwpimg/render/ShapeRenderer.h"
 #include "hwpimg/equation/EqLayout.h"
@@ -21,6 +23,7 @@
 #include "hwpimg/model/ShapeMath.h"
 #include "hwpimg/metafile/EmfPlayer.h"
 #include "hwpimg/metafile/WmfPlayer.h"
+#include "hwpimg/metafile/OlePreview.h"
 #include "hwpimg/io/Cp949.h"
 #include "hwpimg/crypto/Aes.h"
 #include "hwpimg/crypto/Des.h"
@@ -2486,6 +2489,47 @@ void testSplitRowKeepsFittingLinesOfOtherCells() {
     check(cut == 0 && whole == 6, "each line of the split row is drawn whole once");
 }
 
+void testPackageWithoutPreviewShowsLabel() {
+    // [한글] 미리보기가 없는 꾸러미 OLE 개체(첨부 PDF 등)는 한컴처럼 이름표(파일 이름)를 그린 그림으로 바꾼다.
+    // A package OLE object without a preview becomes a picture of its label.
+    // 최소 복합 문서: 0번 FAT, 1번 디렉터리, 2~9번 "\x01Ole10Native" 스트림(4096바이트, 작은 스트림을 피함).
+    std::vector<uint8_t> f(512 * 11, 0);
+    auto put32 = [&f](size_t at, uint32_t v) { for (int32_t i = 0; i < 4; i++) f[at + i] = static_cast<uint8_t>(v >> (8 * i)); };
+    auto put16 = [&f](size_t at, uint32_t v) { f[at] = static_cast<uint8_t>(v); f[at + 1] = static_cast<uint8_t>(v >> 8); };
+    const uint8_t sig[8] = {0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1};
+    std::memcpy(f.data(), sig, 8);
+    put16(24, 0x3E); put16(26, 3); put16(28, 0xFFFE); put16(30, 9); put16(32, 6);
+    put32(44, 1); put32(48, 1); put32(56, 4096); put32(60, 0xFFFFFFFE); put32(68, 0xFFFFFFFE);
+    put32(76, 0);
+    for (size_t i = 80; i < 512; i += 4) put32(i, 0xFFFFFFFF);
+    size_t fat = 512;
+    for (size_t i = 0; i < 128; i++) put32(fat + 4 * i, 0xFFFFFFFF);
+    put32(fat, 0xFFFFFFFD);
+    put32(fat + 4, 0xFFFFFFFE);
+    for (uint32_t i = 2; i < 10; i++) put32(fat + 4 * i, i == 9 ? 0xFFFFFFFE : i + 1);
+    size_t dir = 1024;
+    auto entry = [&](size_t at, const std::u16string& name, uint8_t type, uint32_t child, uint32_t start, uint32_t size) {
+        for (size_t i = 0; i < name.size(); i++) put16(at + 2 * i, name[i]);
+        put16(at + 64, static_cast<uint32_t>((name.size() + 1) * 2));
+        f[at + 66] = type;
+        f[at + 67] = 1;
+        put32(at + 68, 0xFFFFFFFF); put32(at + 72, 0xFFFFFFFF); put32(at + 76, child);
+        put32(at + 116, start); put32(at + 120, size);
+    };
+    entry(dir, u"Root Entry", 5, 1, 0xFFFFFFFE, 0);
+    entry(dir + 128, u"\x01Ole10Native", 2, 0xFFFFFFFF, 2, 4096);
+    for (size_t e = 2; e < 4; e++) { put32(dir + 128 * e + 68, 0xFFFFFFFF); put32(dir + 128 * e + 72, 0xFFFFFFFF); put32(dir + 128 * e + 76, 0xFFFFFFFF); }
+    size_t data = 512 * 3;
+    put32(data, 4092);
+    put16(data + 4, 2);
+    const char* label = "notice.pdf";
+    std::memcpy(f.data() + data + 6, label, std::strlen(label) + 1);
+    std::vector<uint8_t> pic = metafile::OlePreview::extract(f);
+    bool ok = metafile::WmfPlayer::isWmf(pic);
+    std::string text(pic.begin(), pic.end());
+    check(ok && text.find("notice.pdf") != std::string::npos, "a package OLE object without a preview shows its label");
+}
+
 void testCenteredOneLineRowMovesWhole() {
     // [한글] 칸마다 한 줄뿐인 가운데 정렬 행이 쪽 끝에 걸쳐 그 줄이(정렬된 자리에서) 쪽에 다 들어가지
     // 않으면 행을 나누지 않고 통째로 다음 쪽으로 넘긴다 (한컴 2024). 줄이 여럿인 행은 전처럼 나눈다.
@@ -2786,6 +2830,36 @@ void testVectorPdf() {
     check(images == 2, "a picture drawn twice is stored once (plus its mask)");
 }
 
+void testMostlyClippedGlyphLeftOutOfPdfText() {
+    // [한글] 벡터 PDF: 자르기 영역에 반 넘게 잘린 글자(나뉜 표 행 끝의 조각)는 글자 층에 넣지 않는다.
+    // 다음 조각에 온전히 그려지는 같은 줄이 복사·검색할 때 두 번 나오지 않게 한다.
+    // Vector PDF: a glyph mostly outside the clip is left out of the text layer.
+    struct Count : render::VectorSink {
+        int32_t glyphs = 0;
+        void fillPath(const raster::Path&, int32_t, int32_t) override {}
+        void strokeLine(double, double, double, double, double, int32_t, const std::vector<double>&) override {}
+        void drawImage(const raster::Bitmap&, double, double, double, double, double, double, double, double) override {}
+        void drawGlyph(const font::FontFace&, int32_t, int32_t, double, double, double, double, double, int32_t,
+                       double) override { glyphs++; }
+        void pushClip(double, double, double, double, const raster::Path*) override {}
+        void popClip() override {}
+    } sink;
+    font::FontManager fonts;
+    std::shared_ptr<font::FontSet> set = fonts.resolve(u"\uBC14\uD0D5", false, false);  // 바탕
+    render::Device dev(sink, fonts.glyphCache(), 72);
+    // 글자 크기 1000, 기준선 10000: 글자 높이 9200~10200. 자르기 아래 끝 9400 이면 거의 다 잘린다.
+    dev.pushClip(0, 0, 50000, 9400);
+    dev.drawChar(*set, 0xAC00, 1000, 10000, 1000, 1.0, raster::Bitmap::argb(255, 0, 0, 0));
+    int32_t mostlyCut = sink.glyphs;
+    dev.popClip();
+    // 자르기 아래 끝 10000 이면 글자 대부분이 보인다.
+    dev.pushClip(0, 0, 50000, 10000);
+    dev.drawChar(*set, 0xAC00, 1000, 10000, 1000, 1.0, raster::Bitmap::argb(255, 0, 0, 0));
+    int32_t mostlyShown = sink.glyphs - mostlyCut;
+    dev.popClip();
+    check(mostlyCut == 0 && mostlyShown == 1, "a glyph mostly outside the clip is left out of the PDF text");
+}
+
 void testVectorPdfSample(const std::string& dir) {
     try {
         std::shared_ptr<const model::Document> doc(api::DocumentLoader::loadFile(dir + "/sample.hwp", "").release());
@@ -2849,6 +2923,7 @@ int main(int argc, char** argv) {
     testSplitCellDrawsWholeLines();
     testNestedTableCutInsideSpannedCell();
     testCenteredOneLineRowMovesWhole();
+    testPackageWithoutPreviewShowsLabel();
     testSpannedCellLineCutAtRowEdge();
     testSplitRowKeepsFittingLinesOfOtherCells();
     testTableAvoidsEarlierParagraphTableBelow();
@@ -2866,6 +2941,7 @@ int main(int argc, char** argv) {
     testLineMetrics();
     testHwp3();
     testVectorPdf();
+    testMostlyClippedGlyphLeftOutOfPdfText();
     if (argc > 1) {
         std::string dir = argv[1];
         testVectorPdfSample(dir);
