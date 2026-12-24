@@ -444,7 +444,10 @@ public final class ParagraphRenderer {
         for (Control c : para.controls) {
             if (!Document.isObjectKind(c.kind())) continue;
             ObjectPlacement pl = LineLayout.placementOf(c);
-            if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
+            // [한글] 어울림(0) 개체도 센다: 폭이 넓어 옆에 글이 못 오면 저장된 배치가 첫 줄을 그 아래로
+            // 내린다. 아래의 빈칸 높이 검사가 그런 경우만 고른다.
+            // Square-wrapped objects too: one too wide for text beside it pushes the first line below.
+            if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() > 1) continue;
             extent = Math.max(extent, (double) (pl.vertOffset + pl.outerMargin[2] + pl.height + pl.outerMargin[3]));
         }
         if (extent <= 0) return top;
@@ -784,8 +787,13 @@ public final class ParagraphRenderer {
         double bottom = 0;
         for (int k = 0; k < paras.size(); k++) {
             ArrayList<LineSeg> segs = ctx.lineSegs(paras.get(k), width);
+            // [한글] 줄 안의 글자처럼 취급한 표가 저장된 줄 높이보다 커졌으면 그만큼 아래까지 닿는다
+            // (lineTops 는 다음 줄만 밀어 주므로, 마지막 줄의 넘침은 여기서 더한다).
+            // A table in the line that grew past the stored line height reaches that far down
+            // (lineTops only pushes the lines after it).
             for (int i = 0; i < segs.size(); i++) {
-                bottom = Math.max(bottom, tops.get(k).get(i) + segs.get(i).lineHeight);
+                bottom = Math.max(bottom, tops.get(k).get(i) + segs.get(i).lineHeight
+                        + inlineOverflow(ctx, paras.get(k), segs, i));
             }
             // Tables floating in the list above and below its text make the list as tall as they reach.
             double paraTop = anchors.get(k);
