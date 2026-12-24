@@ -1361,6 +1361,10 @@ public final class HwpxParser {
         for (XmlElement c : el.children) {
             if (c.isText()) continue;
             if (c.is("subList")) {
+                // [한글] 머리말·꼬리말은 영역 안 세로 정렬(vertAlign)을 쓴다.
+                if ((control.kind() == ControlKind.HEADER || control.kind() == ControlKind.FOOTER) && control.lists.isEmpty()) {
+                    ((GenericControl) control).textVertAlign = indexOf(c.attr("vertAlign", ""), V_ALIGNS, 3, 0);
+                }
                 control.lists.add(parseParagraphs(c));
             } else if (!c.is("p")) {
                 collectSubLists(c, control, depth + 1); // drawText, caption, nested containers
@@ -1501,6 +1505,8 @@ public final class HwpxParser {
                     XmlElement sub = dt.child("subList");
                     if (sub != null) {
                         g.textVertAlign = indexOf(sub.attr("vertAlign", ""), V_ALIGNS, 3, 0);
+                        String dir = sub.attr("textDirection", "");
+                        g.textDirection = dir.equals("VERTICAL") ? 1 : dir.equals("VERTICALALL") ? 2 : 0;
                     }
                     XmlElement tm = dt.child("textMargin");
                     if (tm != null) {

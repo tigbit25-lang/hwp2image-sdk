@@ -387,6 +387,9 @@ public:
     // Text box: inner margins (left, right, top, bottom) and vertical alignment (0 top, 1 centre, 2 bottom).
     int32_t textMargin[4] = {283, 283, 283, 283};
     int32_t textVertAlign = 0;
+    // Text box: writing direction (0 horizontal, 1 vertical with Latin turned, 2 all characters upright).
+    // [한글] 글상자 글자 방향 (0 가로, 1 세로(영문 눕힘), 2 세로(모든 글자 세움)).
+    int32_t textDirection = 0;
 
     // Header/Footer: pages it applies to (0 both, 1 even, 2 odd).
     int32_t applyPage = 0;

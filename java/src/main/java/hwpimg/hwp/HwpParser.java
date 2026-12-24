@@ -1286,7 +1286,10 @@ public final class HwpParser {
                 int count = r.remaining() >= 2 ? r.readU16() : -1;
                 if (r.remaining() >= 14) {
                     r.seek(4);
-                    shape.textVertAlign = (int) ((r.readU32() >> 5) & 0x3);
+                    long listAttr = r.readU32();
+                    shape.textVertAlign = (int) ((listAttr >> 5) & 0x3);
+                    // [한글] 0~2번 비트: 글자 방향 (0 가로, 1 세로, 2 세로(모든 글자)).
+                    shape.textDirection = (int) (listAttr & 0x7);
                     for (int k = 0; k < 4; k++) {
                         shape.textMargin[k] = r.readI16();
                     }
@@ -1500,6 +1503,13 @@ public final class HwpParser {
             if (rec.tag == HwpTag.LIST_HEADER) {
                 ByteReader r = new ByteReader(buf, rec.offset, rec.size);
                 int count = r.remaining() >= 2 ? r.readU16() : -1;
+                // [한글] 머리말·꼬리말 목록 속성의 5~6번 비트는 영역 안 세로 정렬 (0 위, 1 가운데, 2 아래).
+                // Header/footer list: bits 5-6 of the attribute place the text in the area.
+                if ((control.kind() == ControlKind.HEADER || control.kind() == ControlKind.FOOTER)
+                        && control.lists.isEmpty() && rec.size >= 8) {
+                    r.seek(4);
+                    ((GenericControl) control).textVertAlign = (int) ((r.readU32() >> 5) & 0x3);
+                }
                 i[0]++;
                 control.lists.add(parseParagraphRun(children, i, count > 0 ? count : -1));
                 continue;

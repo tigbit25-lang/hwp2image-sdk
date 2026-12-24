@@ -34,6 +34,14 @@ public:
     static void drawList(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras, double x,
                          double y, double width);
 
+    /// Draws a list written vertically (text box with vertical writing): each stored line is a
+    /// column read top to bottom, the first column at `right`, the next ones to its left.
+    /// Characters stay upright. `length` is the column length (the box's inner height).
+    /// [한글] 세로쓰기 목록을 그린다. 저장된 줄 하나가 세로 단 하나이고(위에서 아래로), 첫 단이 오른쪽 끝,
+    /// 다음 단은 그 왼쪽에 놓인다. 글자는 세워서 그린다.
+    static void drawListVertical(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
+                                 double right, double top, double length);
+
     /// Height of a paragraph list's content (bottom of its last line).
     /// Top of every line of a list relative to its top, per paragraph (stored positions, run on
     /// past split points; flowed positions for paragraphs without stored lines).

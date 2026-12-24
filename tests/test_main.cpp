@@ -12,6 +12,7 @@
 #include "hwpimg/api/DocumentRenderer.h"
 #include "hwpimg/render/LineLayout.h"
 #include "hwpimg/render/ParagraphRenderer.h"
+#include "hwpimg/render/PageRenderer.h"
 #include "hwpimg/layout/Paginator.h"
 #include "hwpimg/render/RenderContext.h"
 #include "hwpimg/render/TableRenderer.h"
@@ -2866,6 +2867,88 @@ void testRowWithSpanningCellMovesWhole() {
     check(std::fabs(at - 3000) < 0.5, "a row starting a spanning cell moves whole when no first line fits");
 }
 
+void testVerticalTextBoxColumns() {
+    // [한글] 세로쓰기 글상자: 저장된 줄 하나가 세로 단 하나다. 첫 단은 오른쪽, 다음 단은 그 왼쪽에 놓이고,
+    // 단 안의 글자는 위에서 아래로 쌓인다 (가로 한 줄로 그리지 않는다).
+    // Vertical writing: the first stored line is the rightmost column, characters go top to bottom.
+    model::Paragraph p;
+    p.text = u"\uAC00\uB098\uB2E4";
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 20000;
+    p.lineSegs.push_back(seg);  // 첫 단: 가나
+    seg.textStart = 2;
+    seg.vertPos = 1600;
+    p.lineSegs.push_back(seg);  // 둘째 단: 다
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(400, 400, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::ParagraphRenderer::drawListVertical(ctx, dev, {p}, 10000, 1000, 20000);
+    a.enabled = false;
+    const render::Device::GlyphAudit::Box* box[3] = {nullptr, nullptr, nullptr};
+    for (const auto& b : a.boxes) {
+        if (b.codePoint >= 0xAC00 && b.codePoint <= 0xB2E4) {
+            int32_t k = b.codePoint == 0xAC00 ? 0 : b.codePoint == 0xB098 ? 1 : 2;
+            box[k] = &b;
+        }
+    }
+    bool ok = box[0] != nullptr && box[1] != nullptr && box[2] != nullptr;
+    check(ok && std::fabs(box[0]->x0 - box[1]->x0) < 1 && box[1]->y0 > box[0]->y1 - 1 && box[2]->x1 < box[0]->x0 + 1,
+          "vertical text stacks characters down a column and puts the next column on the left");
+    a.boxes.clear();
+}
+
+void testFooterBottomAlignment() {
+    // [한글] 꼬리말 영역의 세로 정렬이 '아래'면 내용을 영역 아래 끝에 맞춘다 (한컴 2024). 꼬리말 문단에 붙은
+    // 개체(표·글상자)도 함께 내려간다.
+    // A footer aligned to the bottom of its area sits on the area's bottom edge.
+    auto glyphTop = [](int32_t align) {
+        model::Document doc;
+        doc.sections.resize(1);
+        auto footer = std::make_shared<model::GenericControl>(model::ControlKind::Footer, 0);
+        footer->textVertAlign = align;
+        model::Paragraph line;
+        line.text = u"x";
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 20000;
+        line.lineSegs.push_back(seg);
+        footer->lists.push_back({line});
+        model::Paragraph body;
+        body.text = std::u16string(1, model::OBJECT_CHAR) + u"y";
+        body.controls.push_back(footer);
+        body.lineSegs.push_back(seg);
+        doc.sections[0].paragraphs = {body};
+        font::FontManager fonts;
+        render::RenderContext ctx(doc, fonts);
+        layout::Paginator pager(ctx);
+        std::vector<layout::PageLayout> pages = pager.paginate();
+        render::Device::GlyphAudit& a = render::Device::audit();
+        a.enabled = true;
+        a.boxes.clear();
+        render::PageRenderer::render(ctx, pages[0], 72, raster::Bitmap::argb(255, 255, 255, 255));
+        a.enabled = false;
+        double top = -1;
+        for (const auto& b : a.boxes) {
+            if (b.codePoint == 'x') top = b.y0;
+        }
+        a.boxes.clear();
+        return top;
+    };
+    model::PageDef pd;
+    double shift = (pd.marginFooter - 1000) / 100.0;  // 72 dpi: 100 HU = 1 px
+    double atTop = glyphTop(0);
+    double atBottom = glyphTop(2);
+    check(atTop > 0 && std::fabs(atBottom - atTop - shift) < 1.5, "a footer aligned to the bottom sits on the bottom of its area");
+}
+
 void testSameStoredLineInParagraph() {
     // A later line of one paragraph stored at the same position as the line before it (a cell
     // stored with height 0) follows that line instead of printing on top of it.
@@ -3127,6 +3210,8 @@ int main(int argc, char** argv) {
     testLayeredObjectExtent();
     testNestedSplittableTableCutBetweenLines();
     testRowWithSpanningCellMovesWhole();
+    testVerticalTextBoxColumns();
+    testFooterBottomAlignment();
     testSplitRowKeepsFittingLinesOfOtherCells();
     testTableAvoidsEarlierParagraphTableBelow();
     testLineAfterOwnSplitTableFollowsIt();

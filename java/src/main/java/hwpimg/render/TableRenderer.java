@@ -208,6 +208,30 @@ public final class TableRenderer {
     // 경계, 아니면 -1. 칸 속 표를 쪽 끝에서 자를 때 쓴다 (TableRenderer.cut).
     // Top of the row crossing `y` when every cell covering it holds only text and the row is shorter
     // than a page; -1 otherwise.
+    // [한글] y 에 걸친 칸 가운데 가운데·아래 정렬로 내용이 칸 위에서 떨어져 그려지는 칸이 있는가.
+    // Whether a cell crossing y has its content lowered by middle or bottom alignment.
+    private static boolean alignedCellAt(RenderContext ctx, TableControl table, double y) {
+        TableGeometry g = geometry(ctx, table);
+        int nRows = g.rowY.size() - 1;
+        int nCols = g.colX.size() - 1;
+        for (TableCell c : table.cells) {
+            if (c.vertAlign == 0) continue;
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            double top = g.rowY.get(r0);
+            double bottom = g.rowY.get(r1);
+            if (!(top < y && bottom > y)) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            int[] pad = padding(table, c);
+            int c0 = Math.min(c.col, nCols);
+            int c1 = Math.min(c.col + c.colSpan, nCols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            double innerH = bottom - top - pad[2] - pad[3];
+            if (ParagraphRenderer.listHeight(ctx, table.lists.get(c.listIndex), innerW) < innerH - 1) return true;
+        }
+        return false;
+    }
+
     private static double textRowTop(RenderContext ctx, TableControl table, double y, double pageHeight) {
         TableGeometry g = geometry(ctx, table);
         int nRows = g.rowY.size() - 1;
@@ -715,7 +739,11 @@ public final class TableRenderer {
                             // below the text row edge found above.
                             if (inner.pageBreak == 2 && at >= 0) {
                                 double inside = cut(ctx, inner, 0, cutAt - s.y, pageHeight);
-                                if (inside > at && inside < cutAt - s.y + 1) at = inside;
+                                // [한글] 칸 속 표는 나누지 않은 채 그리므로(행 정렬 그대로), 자르는 위치에 걸친 그 표의 칸이
+                                // 가운데·아래 정렬이면 줄 위치가 맞지 않아 글줄 가운데가 잘린다. 그때는 행 경계(at)를 쓴다.
+                                // The nested table is drawn unsplit, so a crossing cell aligned to the middle or the
+                                // bottom would be cut through a line: keep the row edge then.
+                                if (inside > at && inside < cutAt - s.y + 1 && !alignedCellAt(ctx, inner, inside)) at = inside;
                             }
                             if (at >= 0 && s.y + at < cutAt && s.y + at > from + 1) {
                                 cutAt = s.y + at;

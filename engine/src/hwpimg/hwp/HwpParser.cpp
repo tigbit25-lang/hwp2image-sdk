@@ -1129,7 +1129,10 @@ std::shared_ptr<Control> HwpParser::parseShapeComponent(const Record& component,
             int32_t count = r.remaining() >= 2 ? r.readU16() : -1;
             if (r.remaining() >= 14) {
                 r.seek(4);
-                shape->textVertAlign = static_cast<int32_t>((r.readU32() >> 5) & 0x3);
+                uint32_t listAttr = r.readU32();
+                shape->textVertAlign = static_cast<int32_t>((listAttr >> 5) & 0x3);
+                // [한글] 0~2번 비트: 글자 방향 (0 가로, 1 세로, 2 세로(모든 글자)).
+                shape->textDirection = static_cast<int32_t>(listAttr & 0x7);
                 for (int32_t k = 0; k < 4; k++) shape->textMargin[k] = r.readI16();
             }
             i++;
@@ -1312,6 +1315,13 @@ void HwpParser::collectLists(const std::vector<std::shared_ptr<Record>>& childre
         if (rec.tag == HwpTag::LIST_HEADER) {
             ByteReader r(buf_, rec.offset, rec.size);
             int32_t count = r.remaining() >= 2 ? r.readU16() : -1;
+            // [한글] 머리말·꼬리말 목록 속성의 5~6번 비트는 영역 안 세로 정렬 (0 위, 1 가운데, 2 아래).
+            // Header/footer list: bits 5-6 of the attribute place the text in the area.
+            if ((control.kind() == ControlKind::Header || control.kind() == ControlKind::Footer) &&
+                control.lists.empty() && rec.size >= 8) {
+                r.seek(4);
+                static_cast<model::GenericControl&>(control).textVertAlign = static_cast<int32_t>((r.readU32() >> 5) & 0x3);
+            }
             i++;
             control.lists.push_back(parseParagraphRun(children, i, count > 0 ? count : -1));
             continue;
