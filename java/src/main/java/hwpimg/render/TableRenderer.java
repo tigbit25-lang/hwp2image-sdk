@@ -167,9 +167,12 @@ public final class TableRenderer {
     }
 
     /**
-     * How far pictures and drawings placed above and below the text of a cell reach: the cell
-     * grows to hold them (Hancom does, even when the stored cell height is smaller).
+     * How far pictures and drawings placed above and below the text, behind it or in front of it
+     * reach in a cell: the cell grows to hold them as far as the table's stored height allows
+     * (Hancom does, even when the stored cell height is smaller).
      */
+    // [한글] 칸 안의 문단 기준 개체(위아래 배치, 글 뒤·글 앞)가 닿는 아래 끝. 한컴 2024는 표의 저장 높이가
+    // 허락하는 만큼 칸을 키워 개체를 담는다.
     private static double pictureExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
         boolean any = false;
         for (Paragraph p : paras) {
@@ -179,7 +182,9 @@ public final class TableRenderer {
                 if (c.kind() != ControlKind.PICTURE && c.kind() != ControlKind.SHAPE
                         && c.kind() != ControlKind.TABLE) continue;
                 ObjectPlacement pl = LineLayout.placementOf(c);
-                if (pl != null && !pl.treatAsChar() && pl.vertRelTo() == 2 && pl.textWrap() == 1) {
+                // (글 뒤·글 앞 배치는 그림과 그리기 개체만 센다. 칸 속 표는 위아래 배치일 때만.)
+                if (pl != null && !pl.treatAsChar() && pl.vertRelTo() == 2
+                        && (pl.textWrap() == 1 || (pl.textWrap() >= 2 && c.kind() != ControlKind.TABLE))) {
                     any = true;
                 }
             }
@@ -193,7 +198,8 @@ public final class TableRenderer {
                 if (c.kind() != ControlKind.PICTURE && c.kind() != ControlKind.SHAPE
                         && c.kind() != ControlKind.TABLE) continue;
                 ObjectPlacement pl = LineLayout.placementOf(c);
-                if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
+                if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() < 1) continue;
+                if (pl.textWrap() >= 2 && c.kind() == ControlKind.TABLE) continue;
                 double h = pl.height;
                 if (c.kind() == ControlKind.TABLE) {
                     h = Math.max(h, geometry(ctx, (TableControl) c).rowY.back());
@@ -453,8 +459,10 @@ public final class TableRenderer {
                     int c1 = Math.min(c.col + c.colSpan, nCols);
                     double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
                     ArrayList<Paragraph> list = table.lists.get(c.listIndex);
-                    need = Math.max(need, Math.max(ParagraphRenderer.listHeight(ctx, list, innerW),
-                            ParagraphRenderer.floatExtent(ctx, list, innerW)) + pad[2] + pad[3]);
+                    // [한글] 칸 속 문단 기준 개체(글 뒤·글 앞 포함)가 닿는 높이도 필요한 높이로 친다 (한컴 2024).
+                    need = Math.max(need, Math.max(Math.max(ParagraphRenderer.listHeight(ctx, list, innerW),
+                            ParagraphRenderer.floatExtent(ctx, list, innerW)), pictureExtent(ctx, list, innerW))
+                            + pad[2] + pad[3]);
                 }
                 if (!any || !plain || need < minContent) continue;
                 double h = g.rowY.get(r + 1) - g.rowY.get(r);

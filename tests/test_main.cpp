@@ -2759,6 +2759,53 @@ void testLayeredObjectExtent() {
     check(square == 0, "an object placed above and below the text does not count");
 }
 
+void testCellKeepsHeightForPictureBehindText() {
+    // [한글] 쪽 경계에서 나뉘는 표(pageBreak 2)의 긴 행은 내용 높이로 줄이지만, 칸 속 글 뒤 그림이 닿는
+    // 높이는 필요한 높이로 친다. 표지처럼 글 뒤 그림으로 만든 칸은 표의 저장 높이를 지킨다 (한컴 2024).
+    // A cell holding a picture behind its text keeps the room the picture needs.
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 2;
+    table->cols = 1;
+    table->pageBreak = 2;
+    table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 40000;
+    table->placement.height = 22000;
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 40000;
+    std::vector<model::Paragraph> cover;
+    for (int32_t k = 0; k < 12; k++) {  // 12000 높이의 글 (줄이기 규칙의 대상)
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg s = seg;
+        s.vertPos = k * 1000;
+        p.lineSegs.push_back(s);
+        cover.push_back(p);
+    }
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = (2LL << 3) | (2LL << 21);  // 문단 기준, 글 뒤로
+    pic->placement.width = 40000;
+    pic->placement.height = 20000;
+    cover[0].text = std::u16string(1, model::OBJECT_CHAR) + u"x";
+    cover[0].controls.push_back(pic);
+    model::TableCell top;
+    top.row = 0; top.width = 40000; top.height = 282; top.listIndex = 0;
+    top.padding[2] = 141; top.padding[3] = 141;
+    model::TableCell band;
+    band.row = 1; band.width = 40000; band.height = 1765; band.listIndex = 1;
+    table->cells = {top, band};
+    model::Paragraph empty;
+    empty.text = u"y";
+    empty.lineSegs.push_back(seg);
+    table->lists = {cover, {empty}};
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, *table);
+    check(g.rowY.size() == 3 && g.rowY[1] >= 20000 + 282 - 1, "a cell keeps the height of the picture behind its text");
+}
+
 void testNestedSplittableTableCutBetweenLines() {
     // [한글] 한 쪽보다 긴 칸 속 표가 행 안에서 나뉘는 표(pageBreak 2)면 쪽 끝의 행을 통째로 넘기지 않고
     // 그 행의 줄 사이에서 자른다. 행 단위로 나뉘는 표(pageBreak 1)는 전처럼 행 위 경계에서 자른다.
@@ -3305,6 +3352,7 @@ int main(int argc, char** argv) {
     testRowWithSpanningCellMovesWhole();
     testVerticalTextBoxColumns();
     testFooterBottomAlignment();
+    testCellKeepsHeightForPictureBehindText();
     testPageBackgroundFirstPageOnPaper();
     testFooterAlignmentKeepsLayeredObjectInside();
     testSplitRowKeepsFittingLinesOfOtherCells();

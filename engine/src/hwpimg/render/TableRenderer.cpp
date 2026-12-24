@@ -123,8 +123,12 @@ const int32_t* TableRenderer::padding(const model::TableControl& table, const mo
 }
 
 namespace {
-/// How far pictures and drawings placed above and below the text of a cell reach: the cell
-/// grows to hold them (Hancom does, even when the stored cell height is smaller).
+/// How far pictures and drawings placed above and below the text, behind it or in front of it
+/// reach in a cell: the cell grows to hold them as far as the table's stored height allows
+/// (Hancom does, even when the stored cell height is smaller).
+/// [한글] 칸 안의 문단 기준 개체(위아래 배치, 글 뒤·글 앞)가 닿는 아래 끝. 한컴 2024는 표의 저장 높이가
+/// 허락하는 만큼 칸을 키워 개체를 담는다 (글 뒤 그림으로 만든 표지·순서도 표가 줄어 개체가 칸 밖으로
+/// 나오지 않음).
 double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
     bool any = false;
     for (const model::Paragraph& p : paras) {
@@ -134,7 +138,11 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
             if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape &&
                 c->kind() != model::ControlKind::Table) continue;
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
-            if (pl != nullptr && !pl->treatAsChar() && pl->vertRelTo() == 2 && pl->textWrap() == 1) any = true;
+            // (글 뒤·글 앞 배치는 그림과 그리기 개체만 센다. 칸 속 표는 위아래 배치일 때만.)
+            if (pl != nullptr && !pl->treatAsChar() && pl->vertRelTo() == 2 &&
+                (pl->textWrap() == 1 || (pl->textWrap() >= 2 && c->kind() != model::ControlKind::Table))) {
+                any = true;
+            }
         }
     }
     if (!any) return 0;
@@ -146,7 +154,8 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
             if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape &&
                 c->kind() != model::ControlKind::Table) continue;
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
-            if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() != 1) continue;
+            if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() < 1) continue;
+            if (pl->textWrap() >= 2 && c->kind() == model::ControlKind::Table) continue;
             double h = pl->height;
             if (c->kind() == model::ControlKind::Table) {
                 h = std::max(h, TableRenderer::geometry(ctx, static_cast<const model::TableControl&>(*c)).rowY.back());
@@ -387,8 +396,12 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 int32_t c1 = std::min(c.col + c.colSpan, nCols);
                 double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
                 const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
-                need = std::max(need, std::max(ParagraphRenderer::listHeight(ctx, list, innerW),
-                                               ParagraphRenderer::floatExtent(ctx, list, innerW)) +
+                // [한글] 칸 속 문단 기준 개체(글 뒤·글 앞 포함)가 닿는 높이도 필요한 높이로 친다. 글 뒤 그림으로
+                // 만든 표지·순서도 칸은 저장된 높이를 지킨다 (한컴 2024).
+                // Objects behind or in front of the text count as needed height too.
+                need = std::max(need, std::max({ParagraphRenderer::listHeight(ctx, list, innerW),
+                                                ParagraphRenderer::floatExtent(ctx, list, innerW),
+                                                pictureExtent(ctx, list, innerW)}) +
                                           pad[2] + pad[3]);
             }
             if (!any || !plain || need < minContent) continue;
