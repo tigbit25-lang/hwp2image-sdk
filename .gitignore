@@ -3,6 +3,7 @@ out/
 bin/
 obj/
 .vs/
+java/target/
 *.user
 *.suo
 

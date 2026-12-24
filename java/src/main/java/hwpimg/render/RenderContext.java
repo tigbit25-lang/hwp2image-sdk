@@ -1,0 +1,753 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
+package hwpimg.render;
+
+import hwpimg.codec.ImageDecoder;
+import hwpimg.codec.JpegDecoder;
+import hwpimg.font.FontManager;
+import hwpimg.font.FontSet;
+import hwpimg.font.HancomMetrics;
+import hwpimg.metafile.EmfPlayer;
+import hwpimg.metafile.OlePreview;
+import hwpimg.metafile.VtChart;
+import hwpimg.metafile.WmfPlayer;
+import hwpimg.model.BinDataItem;
+import hwpimg.model.BorderFill;
+import hwpimg.model.Bullet;
+import hwpimg.model.CharShape;
+import hwpimg.model.Control;
+import hwpimg.model.ControlKind;
+import hwpimg.model.DocInfo;
+import hwpimg.model.Document;
+import hwpimg.model.FaceName;
+import hwpimg.model.GenericControl;
+import hwpimg.model.Lang;
+import hwpimg.model.LineSeg;
+import hwpimg.model.NoteShape;
+import hwpimg.model.Numbering;
+import hwpimg.model.ObjectPlacement;
+import hwpimg.model.ParaHead;
+import hwpimg.model.ParaShape;
+import hwpimg.model.Paragraph;
+import hwpimg.model.Section;
+import hwpimg.model.TabDef;
+import hwpimg.model.TableControl;
+import hwpimg.raster.Bitmap;
+import hwpimg.util.ByteList;
+import hwpimg.util.IntList;
+import hwpimg.util.Maps;
+import hwpimg.util.Str;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+/**
+ * [한글] 그리기에 필요한 문서 단위 캐시 (글자 모양, 표 배치, 그림).
+ *
+ * Per-document rendering state shared by the painters: fonts, resolved
+ * character styles, decoded pictures and numbering. Not thread-safe.
+ */
+public final class RenderContext {
+    private static final int DEFAULT_OUTLINE = -1; // outline numbering of a section that names none
+
+    // Decoded pictures kept in memory per document (pixels).
+    private static final long MAX_CACHED_PIXELS = 64L * 1024 * 1024;
+
+    private static final int[] VALUES = {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1};
+    private static final String[] UPPER = {"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"};
+    private static final String SYLLABLES = "가나다라마바사아자차카타파하";
+    private static final String JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ";
+    private static final String HANGUL = "\0일이삼사오육칠팔구";
+    private static final String HANJA = "\0一二三四五六七八九";
+
+    // Numbering state set by the paginator and the page renderer.
+    public int pageNumber = 1;
+    public int totalPages = 1;
+    public int pageNumberFormat = 0;
+    /** Footnote/endnote numbers by control. */
+    public Map<Control, Integer> noteNumbers = new IdentityHashMap<>();
+    /** Number of the note whose text is being drawn (for its own AutoNumber). */
+    public int currentNote = 1;
+    /** True while drawing endnote text (selects the endnote number decoration). */
+    public boolean inEndnote = false;
+    public NoteShape footnoteShape = new NoteShape();
+    public NoteShape endnoteShape = new NoteShape();
+    // Frame of the page being drawn (HWPUNIT), for objects placed relative to the paper or page.
+    public double paperWidth = 59528;
+    public double paperHeight = 84188;
+    public double bodyX = 0;
+    public double bodyY = 0;
+    public double bodyWidth = 59528;
+    public double bodyHeight = 84188;
+    /** Solved table boundaries (see TableRenderer.geometry). */
+    public Map<TableControl, TableGeometry> tableGeometries = new IdentityHashMap<>();
+    /** Nesting depth of tables/text boxes being drawn, to stop runaway recursion. */
+    public int depth = 0;
+    /**
+     * Top of the header or footer area being drawn: objects there that push text aside stay
+     * inside the area even with a negative offset (as Hancom draws them). Unlimited elsewhere.
+     */
+    public double floatMinY = -1e18;
+    private Document doc;
+    private FontManager fonts;
+    private Map<Long, CharStyle> styles = new TreeMap<>();
+    private Map<Integer, Boolean> hftSpace = new TreeMap<>();
+    private Map<Control, Integer> objectNumbers = new IdentityHashMap<>();
+    private boolean objectNumbersReady = false;
+    private Map<Paragraph, ParaHeadText> paraHeads = new IdentityHashMap<>();
+    private boolean paraHeadsReady = false;
+    private boolean defaultOutlineReady = false;
+    private Numbering defaultOutline = new Numbering();
+    // Counters by numbering id (levels 1..10, 0 = not started at that level).
+    private Map<Integer, IntList> headCounters = new TreeMap<>();
+    private Map<Integer, Bitmap> images = new TreeMap<>();
+    private Map<Integer, ByteList> metafiles = new TreeMap<>();
+    private Map<Integer, ChartEntry> charts = new TreeMap<>();
+    private Map<ByteList, ChartEntry> ooxmlCharts = new IdentityHashMap<>();
+    private long imagePixels = 0;
+    private ParaShape defaultParaShape = new ParaShape();
+    private Map<Paragraph, ArrayList<LineSeg>> brokenLines = new IdentityHashMap<>();
+    private Map<Paragraph, Boolean> usable = new IdentityHashMap<>(); // storedLinesUsable() results
+    // paragraphs given to discardStoredLines()
+    private Set<Paragraph> discarded = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /**
+     * Number or bullet shown before the first line of a paragraph (outline, numbering or
+     * bullet paragraph head), or null. Numbers are counted in document order.
+     */
+    public static class ParaHeadText {
+        public String text = "";
+        public ParaHead head = null;
+    }
+
+    public static class ChartEntry {
+        public double width = 0;
+        public double height = 0;
+        public ByteList wmf;
+
+        /** Deep copy (C++ value semantics). */
+        public ChartEntry copy() {
+            ChartEntry c = new ChartEntry();
+            c.width = width;
+            c.height = height;
+            c.wmf = wmf;
+            return c;
+        }
+    }
+
+    public Document document() { return doc; }
+    public FontManager fonts() { return fonts; }
+
+    /** Has lineSegs() break the paragraph here from now on (its stored lines are stale). */
+    public void discardStoredLines(Paragraph para) {
+        usable.put(para, false);
+        discarded.add(para);
+    }
+
+    /**
+     * True when discardStoredLines() was called for the paragraph.
+     * [한글] 낡은 줄 정보를 버리고 다시 배치하기로 한 문단인지. 목록을 다시 잴 때도 처음과 같이
+     * "다시 배치한 목록"으로 다뤄야 표 높이 계산과 그리기가 같은 위치를 쓴다.
+     */
+    public boolean storedLinesDiscarded(Paragraph para) {
+        return (discarded.contains(para) ? 1 : 0) != 0;
+    }
+
+    /**
+     * Number shown by an AutoNumber control of a picture, table or equation caption (types 3-5):
+     * counted in document order, restarted by NewNumber controls.
+     */
+    public int objectNumber(Control control) {
+        if (!objectNumbersReady) {
+            objectNumbersReady = true;
+            int[] next = {1, 1, 1}; // picture, table, equation
+            for (Section sec : doc.sections) {
+                countObjectNumbers(sec.paragraphs, next);
+            }
+        }
+        Integer it = objectNumbers.get(control);
+        return it != null ? it : 1;
+    }
+
+    private void countObjectNumbers(ArrayList<Paragraph> paras, int[] next) {
+        for (Paragraph para : paras) {
+            for (Control c : para.controls) {
+                GenericControl g = c instanceof GenericControl ? (GenericControl) c : null;
+                if (g != null && g.numberType >= 3 && g.numberType <= 5) {
+                    if (c.kind() == ControlKind.AUTO_NUMBER) {
+                        objectNumbers.put(c, next[g.numberType - 3]++);
+                    } else if (c.kind() == ControlKind.NEW_NUMBER) {
+                        next[g.numberType - 3] = g.newNumber;
+                    }
+                }
+                for (ArrayList<Paragraph> list : c.lists) {
+                    countObjectNumbers(list, next);
+                }
+                for (Control child : c.children) {
+                    for (ArrayList<Paragraph> list : child.lists) {
+                        countObjectNumbers(list, next);
+                    }
+                }
+            }
+        }
+    }
+
+    public RenderContext(Document doc, FontManager fonts) {
+        this.doc = doc;
+        this.fonts = fonts;
+        if (!doc.sections.isEmpty()) {
+            footnoteShape = doc.sections.get(0).footnoteShape.copy();
+            endnoteShape = doc.sections.get(0).endnoteShape.copy();
+        }
+    }
+
+    /** Language slot (model.Lang) HWP uses for a character. */
+    public static int langOf(int c) {
+        if ((c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F)
+                || (c >= 0xA960 && c <= 0xA97F) || (c >= 0xD7B0 && c <= 0xD7FF)) {
+            return Lang.LANG_HANGUL;
+        }
+        if ((c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0xF900 && c <= 0xFAFF)
+                || c >= 0x20000) {
+            return Lang.LANG_HANJA;
+        }
+        if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF)) return Lang.LANG_JAPANESE;
+        if (c < 0x0250 || (c >= 0x1E00 && c <= 0x1EFF)) {
+            // ASCII punctuation counts as Latin, except a few marks Korean fonts usually carry.
+            return Lang.LANG_LATIN;
+        }
+        if ((c >= 0x2000 && c <= 0x2BFF) || (c >= 0x3000 && c <= 0x303F) || (c >= 0x3200 && c <= 0x33FF)
+                || (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x2E80 && c <= 0x2FFF) || (c >= 0xE000 && c <= 0xF8FF)) {
+            return Lang.LANG_SYMBOL;
+        }
+        return Lang.LANG_OTHER;
+    }
+
+    /** COLORREF (0x00BBGGRR) to ARGB; `none` (0xFFFFFFFF) gives transparent. */
+    public static int colorRef(int c) {
+        if (c == -1) return 0;
+        int r = c & 0xFF;
+        int g = (c >> 8) & 0xFF;
+        int b = (c >> 16) & 0xFF;
+        return Bitmap.argb(255, r, g, b);
+    }
+
+    /** Style of `charShapeId` for characters of language `lang`. */
+    public CharStyle style(int charShapeId, int lang) {
+        if (lang < 0 || lang >= Lang.LANG_COUNT) {
+            lang = Lang.LANG_OTHER;
+        }
+        long[] key = {((long) charShapeId << 4) | lang};
+        CharStyle it = styles.get(key[0]);
+        if (it != null) return it;
+        DocInfo info = doc.docInfo;
+        CharShape cs = new CharShape();
+        if (charShapeId >= 0 && charShapeId < info.charShapes.size()) {
+            cs = info.charShapes.get(charShapeId).copy();
+        }
+        CharStyle s = new CharStyle();
+        String face = "";
+        ArrayList<FaceName> faces = info.faceNames[lang];
+        int faceId = cs.faceIds[lang];
+        if (faceId >= 0 && faceId < faces.size()) {
+            face = faces.get(faceId).name;
+        }
+        if (face.isEmpty() && !info.faceNames[Lang.LANG_HANGUL].isEmpty()) {
+            int hid = cs.faceIds[Lang.LANG_HANGUL];
+            ArrayList<FaceName> hf = info.faceNames[Lang.LANG_HANGUL];
+            if (hid >= 0 && hid < hf.size()) {
+                face = hf.get(hid).name;
+            }
+        }
+        s.fonts = fonts.resolve(face, cs.bold(), cs.italic());
+        s.metrics = HancomMetrics.find(face, cs.bold());
+        double rel = cs.relSizes[lang] > 0 ? cs.relSizes[lang] / 100.0 : 1.0;
+        s.size = (cs.baseSize > 0 ? cs.baseSize : 1000) * rel;
+        s.scaleX = cs.ratios[lang] > 0 ? cs.ratios[lang] / 100.0 : 1.0;
+        s.spacing = s.size * cs.spacings[lang] / 100.0;
+        // Position offset: percent of the size, positive moves down.
+        s.baselineShift = s.size * cs.offsets[lang] / 100.0;
+        if (cs.superscript() || cs.subscript()) {
+            double base = s.size;
+            s.size *= 0.6;
+            s.baselineShift += cs.superscript() ? -base * 0.35 : base * 0.15;
+        }
+        s.color = colorRef(cs.textColor);
+        if (s.color >> 24 == 0) {
+            s.color = Bitmap.argb(255, 0, 0, 0);
+        }
+        int ul = cs.underlineType();
+        s.underline = ul == 1 || ul == 3;
+        s.underlineAbove = ul == 3;
+        s.underlineColor = colorRef(cs.underlineColor);
+        if (s.underlineColor >> 24 == 0) {
+            s.underlineColor = s.color;
+        }
+        s.strike = cs.strikeout() != 0; // underline type 2 is unused (no line)
+        s.strikeColor = colorRef(cs.strikeColor);
+        if (s.strikeColor >> 24 == 0) {
+            s.strikeColor = s.color;
+        }
+        s.shadeColor = colorRef(cs.shadeColor);
+        if (cs.shadeColor == -1 || cs.shadeColor == 0xFFFFFF) {
+            s.shadeColor = 0;
+        }
+        return Maps.emplace(styles, key[0], s);
+    }
+
+    /**
+     * Style used for code point `codePoint` in `charShapeId`. Like style(id, langOf(cp)),
+     * except that a space takes the Hangul slot when the Hangul face is an old HFT face:
+     * Hancom then spaces words by that face's half-em space, not by the Latin face's space.
+     * (한글 글꼴이 옛 HFT 글꼴이면 빈칸은 영문 글꼴이 아니라 그 글꼴의 반 칸 폭을 쓴다.)
+     */
+    public CharStyle styleFor(int charShapeId, int codePoint) {
+        int lang = langOf(codePoint);
+        if (codePoint == 0x20) {
+            if ((hftSpace.containsKey(charShapeId) ? 1 : 0) == 0) {
+                boolean hft = false;
+                DocInfo info = doc.docInfo;
+                if (charShapeId >= 0 && charShapeId < info.charShapes.size()) {
+                    CharShape cs = info.charShapes.get(charShapeId);
+                    int hid = cs.faceIds[Lang.LANG_HANGUL];
+                    ArrayList<FaceName> hf = info.faceNames[Lang.LANG_HANGUL];
+                    if (hid >= 0 && hid < hf.size()) {
+                        hft = HancomMetrics.oldHancomFont(HancomMetrics.find(hf.get(hid).name, cs.bold()));
+                    }
+                }
+                hftSpace.put(charShapeId, hft);
+            }
+            if (hftSpace.getOrDefault(charShapeId, false)) {
+                lang = Lang.LANG_HANGUL;
+            }
+        }
+        return style(charShapeId, lang);
+    }
+
+    /** Paragraph shape by id (a default shape when out of range). */
+    public ParaShape paraShape(int id) {
+        ArrayList<ParaShape> v = doc.docInfo.paraShapes;
+        if (id >= 0 && id < v.size()) return v.get(id);
+        return defaultParaShape;
+    }
+
+    /** Border/fill by its 1-based id, or null. */
+    public BorderFill borderFill(int id) {
+        ArrayList<BorderFill> v = doc.docInfo.borderFills;
+        if (id >= 1 && id <= v.size()) return v.get(id - 1);
+        return null;
+    }
+
+    /** Tab definition by id, or null. */
+    public TabDef tabDef(int id) {
+        ArrayList<TabDef> v = doc.docInfo.tabDefs;
+        if (id >= 0 && id < v.size()) return v.get(id);
+        return null;
+    }
+
+    /**
+     * False when the stored line segments cannot belong to the paragraph's text (fewer lines
+     * than forced line breaks, or far more text on a line than its width holds): such
+     * paragraphs are broken again.
+     * An object placed like a character far taller than every stored line: the stored layout
+     * never laid the paragraph out (written by another program).
+     */
+    public static boolean tallInlineObject(Paragraph para) {
+        int tallest = 0;
+        for (LineSeg s : para.lineSegs) {
+            tallest = Math.max(tallest, s.lineHeight);
+        }
+        for (Control c : para.controls) {
+            if (!Document.isObjectKind(c.kind())) continue;
+            ObjectPlacement pl = LineLayout.placementOf(c);
+            if (pl != null && pl.treatAsChar() && pl.height > tallest * 2 + 2000) return true;
+        }
+        return false;
+    }
+
+    public static boolean storedLinesUsable(Paragraph para, DocInfo info) {
+        ArrayList<LineSeg> segs = para.lineSegs;
+        if (segs.isEmpty() || para.reflow) return false;
+        int n = para.text.length();
+        int breaks = 0;
+        for (int i = 0; i + 1 < n; i++) {
+            if (para.text.charAt(i) == '\n') {
+                breaks++;
+            }
+        }
+        if (segs.size() < breaks + 1) return false;
+        if (tallInlineObject(para)) return false;
+        for (int j = 0; j < segs.size(); j++) {
+            int from = segs.get(j).textStart;
+            int to = j + 1 < segs.size() ? segs.get(j + 1).textStart : n;
+            if (from < 0 || from > n || to < from) return false;
+            if (segs.get(j).segmentWidth <= 0) continue;
+            // Even narrow glyphs take about a third of the font size.
+            int chars = 0;
+            for (int i = from; i < to; i++) {
+                char ch = para.text.charAt(i);
+                if (ch > ' ' && ch != Document.OBJECT_CHAR && ch != Document.FIELD_CHAR) {
+                    chars++;
+                }
+            }
+            int cs = para.charShapeAt(from);
+            double size = cs >= 0 && cs < info.charShapes.size() ? info.charShapes.get(cs).baseSize : 1000;
+            if (chars > 8 && chars * size * 0.3 > segs.get(j).segmentWidth * 2.0) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Line segments of a paragraph: the stored ones, or lines broken here for
+     * `width` HWPUNIT when the file has none (vertical positions start at 0).
+     */
+    public ArrayList<LineSeg> lineSegs(Paragraph para, double width) {
+        if (!para.lineSegs.isEmpty()) {
+            if ((usable.containsKey(para) ? 1 : 0) == 0) {
+                usable.put(para, storedLinesUsable(para, doc.docInfo));
+            }
+            if (usable.getOrDefault(para, false)) return para.lineSegs;
+        }
+        ArrayList<LineSeg> it = brokenLines.get(para);
+        if (it != null) return it;
+        return Maps.emplace(brokenLines, para, LineBreaker.breakLines(this, para, width));
+    }
+
+    /** True when lineSegs() had to break the paragraph itself. */
+    public boolean synthesized(Paragraph para) {
+        if (para.lineSegs.isEmpty()) return true;
+        Boolean u = usable.get(para);
+        if (u != null) return !u;
+        return !storedLinesUsable(para, doc.docInfo);
+    }
+
+    public ParaHeadText paraHead(Paragraph para) {
+        if (!paraHeadsReady) {
+            paraHeadsReady = true;
+            for (Section sec : doc.sections) {
+                // A section that names no outline numbering numbers its outline paragraphs
+                // 1., 1.1., 1.1.1. ... (as Hancom shows them).
+                int outline = sec.outlineNumberingId > 0 ? sec.outlineNumberingId : DEFAULT_OUTLINE;
+                countParaHeads(sec.paragraphs, outline);
+            }
+            headCounters.clear();
+        }
+        ParaHeadText it = paraHeads.get(para);
+        return it != null ? it : null;
+    }
+
+    private Numbering defaultOutline() {
+        if (!defaultOutlineReady) {
+            defaultOutlineReady = true;
+            DocInfo info = doc.docInfo;
+            for (int l = 0; l < Numbering.LEVELS; l++) {
+                ParaHead h = defaultOutline.levels[l];
+                if (!info.numberings.isEmpty()) {
+                    h.assign(info.numberings.get(0).levels[l].copy()); // spacing and alignment
+                }
+                h.format = "";
+                for (int k = 0; k <= l; k++) {
+                    h.format += '^';
+                    h.format += (char) ('1' + Math.min(k, 8));
+                    h.format += '.';
+                }
+                h.numberFormat = 0;
+                h.start = 1;
+            }
+        }
+        return defaultOutline;
+    }
+
+    private void countParaHeads(ArrayList<Paragraph> paras, int outlineId) {
+        DocInfo info = doc.docInfo;
+        for (Paragraph para : paras) {
+            ParaShape ps = paraShape(para.paraShapeId);
+            int type = ps.headingType();
+            if (type == 3) {
+                int id = ps.numberingId;
+                if (id >= 1 && id <= info.bullets.size()) {
+                    Bullet b = info.bullets.get(id - 1);
+                    ParaHeadText h = paraHeads.computeIfAbsent(para, k -> new ParaHeadText());
+                    h.text = Str.repeat(bulletChar(b.bulletChar), 1);
+                    h.head = b.head;
+                }
+            } else if (type == 1 || type == 2) {
+                int id = type == 1 ? outlineId : ps.numberingId;
+                if (id == DEFAULT_OUTLINE || (id >= 1 && id <= info.numberings.size())) {
+                    Numbering nb = id == DEFAULT_OUTLINE ? defaultOutline() : info.numberings.get(id - 1);
+                    int level = Math.min(ps.headingLevel(), Numbering.LEVELS - 1);
+                    IntList counters = headCounters.computeIfAbsent(id, k -> new IntList());
+                    if (counters.isEmpty()) {
+                        counters.assign(Numbering.LEVELS, 0);
+                    }
+                    counters.set(level, counters.get(level) == 0 ? nb.levels[level].start : counters.get(level) + 1);
+                    for (int l = level + 1; l < Numbering.LEVELS; l++) {
+                        counters.set(l, 0);
+                    }
+                    ParaHeadText h = paraHeads.computeIfAbsent(para, k -> new ParaHeadText());
+                    h.text = formatParaHead(nb.levels, Numbering.LEVELS, level, counters.a);
+                    h.head = nb.levels[level];
+                }
+            }
+            for (Control c : para.controls) {
+                for (ArrayList<Paragraph> list : c.lists) {
+                    countParaHeads(list, outlineId);
+                }
+                for (Control child : c.children) {
+                    for (ArrayList<Paragraph> list : child.lists) {
+                        countParaHeads(list, outlineId);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Number or bullet of a paragraph head given the counters of all levels (index 0 = level 1). */
+    public static String formatParaHead(ParaHead[] levels, int levelCount, int level, int[] counters) {
+        String f = levels[level].format;
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < f.length(); i++) {
+            char c = f.charAt(i);
+            if (c == '^' && i + 1 < f.length()) {
+                char d = f.charAt(i + 1);
+                int l = -1;
+                if (d == 'N' || d == 'n') {
+                    l = level;
+                } else if (d >= '1' && d <= '9') {
+                    l = d - '1';
+                }
+                if (l >= 0 && l < levelCount) {
+                    int value = counters[l] > 0 ? counters[l] : levels[l].start;
+                    out.append(formatNumber(value, levels[l].numberFormat));
+                    i++;
+                    continue;
+                }
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    /** Style the paragraph head is drawn in. */
+    public CharStyle paraHeadStyle(Paragraph para, ParaHeadText head) {
+        int shape = head.head != null && head.head.charShapeId >= 0
+                && head.head.charShapeId < doc.docInfo.charShapes.size() ? head.head.charShapeId
+                : para.charShapeAt(0);
+        return style(shape, head.text.isEmpty() ? Lang.LANG_LATIN : langOf(head.text.charAt(0)));
+    }
+
+    /** Width the paragraph head takes before the text (number, its width adjustment and the gap). */
+    public double paraHeadWidth(Paragraph para, ParaHeadText head) {
+        CharStyle st = paraHeadStyle(para, head);
+        double w = 0;
+        for (int k = 0; k < head.text.length(); k++) {
+            char c = head.text.charAt(k);
+            w += LineLayout.advance(st, c, st.size);
+        }
+        if (head.head == null) return w;
+        w += head.head.widthAdjust;
+        w += head.head.textOffsetPercent ? st.size * head.head.textOffset / 100.0 : head.head.textOffset;
+        return Math.max(0.0, w);
+    }
+
+    /** Unicode look of a bullet character (symbol-font code points are mapped). */
+    public static char bulletChar(char c) {
+        // Bullets from a symbol font (Wingdings layout in the private use area).
+        if (c >= 0xF000 && c <= 0xF0FF) {
+            int alike = FontSet.symbolLookAlike(c);
+            return (char) (alike != 0 ? alike : 0x2022);
+        }
+        if (c == 0xAD) return '-'; // soft hyphen used as a dash bullet
+        return c;
+    }
+
+    /** Text of a number in an HWP number format (0 digits, 1 circled, 2/3 roman, 4/5 latin letters ...). */
+    public static String formatNumber(int value, int format) {
+        StringBuilder out = new StringBuilder();
+        if (value < 1) {
+            value = 1;
+        }
+        if (format == 1 && value <= 20) {
+            out.append((char) (0x2460 + value - 1)); // circled digits
+            return out.toString();
+        }
+        if ((format == 2 || format == 3) && value < 4000) {
+            int v = value;
+            for (int i = 0; i < 13; i++) {
+                while (v >= VALUES[i]) {
+                    String chars = UPPER[i];
+                    for (int k2 = 0; k2 < chars.length(); k2++) {
+                        char c = chars.charAt(k2);
+                        out.append((char) (format == 2 ? c : c - 'A' + 'a'));
+                    }
+                    v -= VALUES[i];
+                }
+            }
+            return out.toString();
+        }
+        if (format == 6 || format == 7) {
+            if (value <= 26) {
+                out.append((char) ((format == 6 ? 0x24B6 : 0x24D0) + value - 1));
+                return out.toString();
+            }
+            format -= 2;
+        }
+        if (format == 8 || format == 9 || format == 10 || format == 11) {
+            int k = (value - 1) % 14;
+            if (format == 9) {
+                out.append((char) (0x326E + k)); // circled syllable
+            } else if (format == 11) {
+                out.append((char) (0x3260 + k)); // circled jamo
+            } else {
+                out.append(format == 8 ? SYLLABLES.charAt(k) : JAMO.charAt(k));
+            }
+            return out.toString();
+        }
+        if ((format == 12 || format == 13 || format == 14 || format == 16) && value < 100) {
+            if ((format == 14 || format == 16) && value <= 10) {
+                out.append((char) (0x3280 + value - 1)); // circled ideograph
+                return out.toString();
+            }
+            String digits = format == 12 ? HANGUL : HANJA;
+            char ten = format == 12 ? '십' : '\u5341';
+            if (value >= 20) {
+                out.append(digits.charAt(value / 10));
+            }
+            if (value >= 10) {
+                out.append(ten);
+            }
+            if (value % 10 != 0) {
+                out.append(digits.charAt(value % 10));
+            }
+            return out.toString();
+        }
+        if (format == 15 && value <= 20) {
+            out.append((char) (0x2460 + value - 1));
+            return out.toString();
+        }
+        if (format == 4 || format == 5) {
+            int v = value;
+            StringBuilder rev = new StringBuilder();
+            while (v > 0) {
+                v--;
+                rev.append((char) ((format == 4 ? 'A' : 'a') + v % 26));
+                v /= 26;
+            }
+            return Str.reversed(rev.toString());
+        }
+        String digits = String.valueOf(value);
+        for (int k2 = 0; k2 < digits.length(); k2++) {
+            char c = digits.charAt(k2);
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    /** Decoded picture for a BinData id, or null when it is missing or not a supported raster image. */
+    public Bitmap image(int binDataId) {
+        boolean itFound = images.containsKey(binDataId);
+        Bitmap it = images.get(binDataId);
+        if (itFound) return it;
+        Bitmap result = null;
+        BinDataItem item = doc.findBinData(binDataId);
+        if (item != null && !item.data.isEmpty()) {
+            ByteList bytes = item.data;
+            ByteList preview = new ByteList();
+            if (!ImageDecoder.canDecode(item.data) && OlePreview.isOle(item.data)) {
+                // OLE object: its cached presentation may be a bitmap.
+                preview = OlePreview.extract(item.data);
+                bytes = preview;
+            }
+            if (ImageDecoder.canDecode(bytes) && !WmfPlayer.isWmf(bytes) && !EmfPlayer.isEmf(bytes)) {
+                try {
+                    Bitmap bmp = ImageDecoder.decode(bytes);
+                    long px = (long) bmp.width() * bmp.height();
+                    if (imagePixels + px > MAX_CACHED_PIXELS) {
+                        images.clear();
+                        imagePixels = 0;
+                    }
+                    imagePixels += px;
+                    // A vector PDF can embed the JPEG file itself instead of re-compressing pixels.
+                    if (!JpegDecoder.pdfColorSpace(bytes).isEmpty()) {
+                        bmp.setJpegSource(bytes.copy());
+                    }
+                    result = bmp;
+                } catch (RuntimeException e) {
+                    result = null;
+                }
+            }
+        }
+        images.put(binDataId, result);
+        return result;
+    }
+
+    /**
+     * WMF or EMF bytes for a BinData id (the item itself, or the preview of an OLE object),
+     * or null when it holds no metafile.
+     */
+    public ByteList metafile(int binDataId) {
+        boolean itFound = metafiles.containsKey(binDataId);
+        ByteList it = metafiles.get(binDataId);
+        if (itFound) return it;
+        ByteList result = null;
+        BinDataItem item = doc.findBinData(binDataId);
+        if (item != null && !item.data.isEmpty()) {
+            if (WmfPlayer.isWmf(item.data) || EmfPlayer.isEmf(item.data)) {
+                result = item.data.copy();
+            } else if (OlePreview.isOle(item.data)) {
+                ByteList preview = OlePreview.extract(item.data);
+                if (WmfPlayer.isWmf(preview) || EmfPlayer.isEmf(preview)) {
+                    result = preview;
+                }
+            }
+        }
+        metafiles.put(binDataId, result);
+        return result;
+    }
+
+    /**
+     * 미리보기가 없는 옛 차트 OLE 개체를 `width` x `height` (HWPUNIT) 상자에 맞춰 그린 WMF,
+     * 차트가 아니면 null. (같은 개체·크기는 한 번만 만든다.)
+     */
+    public ByteList chart(int binDataId, double width, double height) {
+        ChartEntry it = charts.get(binDataId);
+        if (it != null && Math.abs(it.width - width) < 1 && Math.abs(it.height - height) < 1) return it.wmf;
+        ChartEntry entry = new ChartEntry();
+        entry.width = width;
+        entry.height = height;
+        BinDataItem item = doc.findBinData(binDataId);
+        if (item != null && !item.data.isEmpty() && OlePreview.isOle(item.data)) {
+            ByteList wmf = VtChart.render(item.data, width, height);
+            if (!wmf.isEmpty()) {
+                entry.wmf = wmf;
+            }
+        }
+        charts.put(binDataId, entry.copy());
+        return entry.wmf;
+    }
+
+    /** HWPX OOXML 차트 바이트를 상자에 맞춰 그린 WMF, 차트가 아니면 null. */
+    public ByteList ooxmlChart(ByteList xml, double width, double height) {
+        if (xml == null) return null;
+        ChartEntry it = ooxmlCharts.get(xml);
+        if (it != null && Math.abs(it.width - width) < 1 && Math.abs(it.height - height) < 1) return it.wmf;
+        ChartEntry entry = new ChartEntry();
+        entry.width = width;
+        entry.height = height;
+        VtChart.Data data = new VtChart.Data();
+        if (VtChart.parseOoxml(xml, data)) {
+            ByteList wmf = VtChart.toWmf(data, width, height);
+            if (!wmf.isEmpty()) {
+                entry.wmf = wmf;
+            }
+        }
+        ooxmlCharts.put(xml, entry.copy());
+        return entry.wmf;
+    }
+}

@@ -116,3 +116,37 @@ jobs:
           cmake --build build -j
       - name: Test
         run: build/hwpimg_tests samples
+
+  java:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            8
+            21
+          cache: maven
+          cache-dependency-path: java/pom.xml
+      - name: Build and test (JDK 21, Java 8 bytecode)
+        run: mvn -B -f java/pom.xml package
+      - name: Run the JAR on Java 8
+        run: |
+          "$JAVA_HOME_8_X64/bin/java" -version
+          "$JAVA_HOME_8_X64/bin/java" -jar java/target/hwp2image.jar samples/sample.hwp samples/sample.hwpx --out out-java
+          "$JAVA_HOME_8_X64/bin/java" -jar java/target/hwp2image.jar samples/sample.hwpx --format pdf --vector --out out-java
+          ls -l out-java
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: hwp2image-jar
+          path: java/target/hwp2image.jar

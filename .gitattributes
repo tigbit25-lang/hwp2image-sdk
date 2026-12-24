@@ -3,3 +3,4 @@
 *.hwp binary
 *.hwpx binary
 *.pdf binary
+java/src/main/resources/** -text
