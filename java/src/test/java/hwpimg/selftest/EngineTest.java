@@ -1498,6 +1498,58 @@ public final class EngineTest {
                 "background fills the paper corner on the first page only");
     }
 
+    private static void testNestedTableHeaderRepeats() {
+        // [한글] 칸 속 표가 제목 행 반복을 켜 두었고 조각 경계가 그 표를 가로지르면, 이어지는 조각 맨 위에
+        // 그 표의 제목 행을 다시 그린다 (한컴 2024).
+        TableControl inner = new TableControl();
+        inner.rows = 10;
+        inner.cols = 1;
+        inner.pageBreak = 2;
+        inner.repeatHeader = true;
+        inner.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        inner.placement.width = 30000;
+        inner.placement.height = 30000;
+        for (int r = 0; r < 10; r++) {
+            TableCell c = new TableCell();
+            c.row = r;
+            c.width = 30000;
+            c.height = 3000;
+            c.header = r == 0;
+            inner.cells.add(c);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1) + "x";
+        host.controls.add(inner);
+        LineSeg s = new LineSeg();
+        s.lineHeight = 1000;
+        s.textHeight = 1000;
+        s.segmentWidth = 30000;
+        host.lineSegs.add(s);
+        TableControl outer = new TableControl();
+        outer.rows = 1;
+        outer.cols = 1;
+        outer.pageBreak = 2;
+        outer.placement.attr = (2L << 3) | (1L << 21);
+        outer.placement.width = 30000;
+        outer.placement.height = 32000;
+        TableCell cell = new TableCell();
+        cell.width = 30000;
+        cell.height = 32000;
+        cell.listIndex = 0;
+        outer.cells = new ArrayList<>(Arrays.asList(cell));
+        outer.lists.add(new ArrayList<>(Arrays.asList(host)));
+        Document doc = new Document();
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        TableRenderer.NestedHeader at = TableRenderer.nestedHeader(ctx, outer, 15000);
+        check(at.table == inner && Math.abs(at.height - 3000) < 1, "a nested table repeats its title rows");
+        check(TableRenderer.nestedHeader(ctx, outer, 2000).height <= 0,
+                "nothing repeats when the cut is inside the nested title rows");
+        check(TableRenderer.nestedHeader(ctx, outer, 0).height <= 0, "the first part repeats nothing");
+        inner.repeatHeader = false;
+        check(TableRenderer.nestedHeader(new RenderContext(doc, new FontManager()), outer, 15000).height <= 0,
+                "a nested table without repeat keeps its title rows once");
+    }
+
     private static void testCellKeepsHeightForPictureBehindText() {
         // [한글] 쪽 경계에서 나뉘는 표(pageBreak 2)의 긴 행은 내용 높이로 줄이지만, 칸 속 글 뒤 그림이 닿는
         // 높이는 필요한 높이로 친다 (한컴 2024).
@@ -2547,6 +2599,7 @@ public final class EngineTest {
         testParaHeads();
         testMasterPages();
         testCellKeepsHeightForPictureBehindText();
+        testNestedTableHeaderRepeats();
         testPageBackgroundFirstPageOnPaper();
         testTextBelowGrownTable();
         testCrypto();

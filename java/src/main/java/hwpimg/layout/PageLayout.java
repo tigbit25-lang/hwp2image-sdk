@@ -86,7 +86,10 @@ public final class PageLayout {
         public double sliceTop = 0;
         public double sliceBottom = -1;
         // Title rows (0 to headerHeight) drawn above a continued slice.
+        // Includes nestedHeader: the repeated title rows of a table inside a cell, drawn by
+        // TableRenderer.drawSlice at the top of the slice itself.
         public double headerHeight = 0;
+        public double nestedHeader = 0;
         public int layer = 0; // 2 behind text, 0 with text, 3 in front of text
         public int zOrder = 0;
 
@@ -99,6 +102,7 @@ public final class PageLayout {
             c.sliceTop = sliceTop;
             c.sliceBottom = sliceBottom;
             c.headerHeight = headerHeight;
+            c.nestedHeader = nestedHeader;
             c.layer = layer;
             c.zOrder = zOrder;
             return c;

@@ -560,6 +560,50 @@ double TableRenderer::headerHeight(RenderContext& ctx, const model::TableControl
     return g.rowY[static_cast<size_t>(rows)];
 }
 
+// [한글] 조각 위 경계(sliceTop)가 가로지르는 칸마다, 그 칸에 띄워 놓인 표 가운데 제목 행 반복을 켠 표를 찾는다.
+// 그 표의 제목 행이 경계 위(앞 조각)에 다 있고 표의 나머지가 경계 아래로 이어지면, 이어지는 조각 맨 위에
+// 제목 행을 다시 그린다. 한컴 2024는 바깥 표가 제목 행 반복을 끈 경우에도 칸 속 표의 제목 행을 반복한다.
+// 여러 개가 걸리면 가장 높은 것 하나만 쓴다 (한 행에 반복 표가 둘 놓이는 경우는 다루지 않음).
+TableRenderer::NestedHeader TableRenderer::nestedHeader(RenderContext& ctx, const model::TableControl& table,
+                                                        double sliceTop) {
+    NestedHeader out;
+    if (sliceTop <= 1) return out;
+    const TableGeometry& g = geometry(ctx, table);
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        double top = g.rowY[static_cast<size_t>(r0)];
+        double bottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(top < sliceTop - 1 && bottom > sliceTop + 1)) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        const int32_t* pad = padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        double contentTop = top + pad[2];
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, list, innerW, tops);
+        for (size_t k = 0; k < list.size(); k++) {
+            for (const ParagraphRenderer::FloatSpot& s : ParagraphRenderer::floatSpots(
+                     ctx, list[k], contentTop + anchors[k], g.colX[static_cast<size_t>(c0)] + pad[0], innerW)) {
+                if (s.control->kind() != model::ControlKind::Table) continue;
+                const auto& inner = static_cast<const model::TableControl&>(*s.control);
+                double head = headerHeight(ctx, inner);
+                if (head <= 0 || s.y + head > sliceTop + 1 || s.y + s.height <= sliceTop + 1) continue;
+                if (head > out.height) {
+                    out.table = &inner;
+                    out.x = s.x;
+                    out.height = head;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 namespace {
 /// 표·그림 등 개체를 품은 문단인지 (그런 줄은 개체가 줄 밖으로 나올 수 있어 따로 다룬다).
 bool holdsObjectPara(const model::Paragraph& para) {
@@ -945,6 +989,9 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
     if (sliceBottom < 0 || sliceBottom > total) sliceBottom = total;
     if (sliceBottom <= sliceTop) return;
     bool partial = sliceTop > 0 || sliceBottom < total;
+    // [한글] 칸 속 표의 제목 행을 반복하면 조각 내용은 그 높이만큼 아래에 그린다 (nestedHeader).
+    const NestedHeader nested = nestedHeader(ctx, table, sliceTop);
+    y += nested.height;
     // 마지막 조각이 마지막 행 안에서 시작하면 그 행은 남은 줄 높이만큼만 그린다 (tailBottom).
     double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop) : total;
     double shrink = total - tail;
@@ -953,7 +1000,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
     double width = g.colX.back();
     const double borderSlack = 60;  // keep border lines on the table's outer edges visible
     if (partial) {
-        double top = sliceTop > 0 ? y : y - borderSlack;
+        double top = sliceTop > 0 ? y - nested.height : y - borderSlack;
         double bottom = sliceBottom < total ? y + sliceH : y + sliceH - shrink + borderSlack;
         dev.pushClip(x - borderSlack, top, width + 2 * borderSlack, bottom - top);
     }
@@ -1035,6 +1082,8 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         // left for the next part, which draws it from below its top padding.
         double clipTop = cy;
         double clipBottom = cy + ch;
+        // 반복 제목 행 띠(조각 맨 위) 안에는 앞 조각의 내용을 그리지 않는다.
+        if (nested.height > 0 && sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1) clipTop = std::max(clipTop, dy + sliceTop);
         if (crossesCut) {
             // (개체를 품은 문단의 줄은 개체가 줄 밖으로 나올 수 있어 전처럼 자르기 영역으로만 다룬다.)
             auto holdsObject = [](const model::Paragraph& para) {
@@ -1146,6 +1195,9 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             dev.popClip();
         }
     }
+    // [한글] 칸 속 표의 제목 행을 조각 맨 위(내용을 내린 띠)에 다시 그린다.
+    // The repeated title rows of the table inside the cell, in the band above the moved content.
+    if (nested.height > 0) drawSlice(ctx, dev, *nested.table, x + nested.x, y - nested.height, 0, nested.height);
     for (const model::TableCell* c : visible) {
         const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
         if (bf == nullptr) continue;

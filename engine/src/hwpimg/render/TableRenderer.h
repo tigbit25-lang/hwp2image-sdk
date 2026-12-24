@@ -44,6 +44,19 @@ public:
     /// made only of header cells, when the table repeats them; 0 otherwise.
     static double headerHeight(RenderContext& ctx, const model::TableControl& table);
 
+    /// A table inside a cell whose title rows repeat at the top of a continued part.
+    struct NestedHeader {
+        const model::TableControl* table = nullptr;  // the table inside the cell
+        double x = 0;       // its left edge, from the outer table's left edge
+        double height = 0;  // its title rows' height (0 = nothing repeats)
+    };
+    /// The title rows of a table inside a cell that a part starting at `sliceTop` cuts through,
+    /// when that table repeats them and they lie wholly above the cut. Hancom 2024 draws them
+    /// at the top of the continued part and the rest of the cell below them.
+    /// [한글] 칸 속 표가 제목 행 반복을 켜 두었고 조각 위 경계(sliceTop)가 그 표를 가로지르면(제목
+    /// 행은 앞 조각에 다 있음), 이어지는 조각 맨 위에 그 표의 제목 행을 다시 그린다 (한컴 2024).
+    static NestedHeader nestedHeader(RenderContext& ctx, const model::TableControl& table, double sliceTop);
+
     /// Where to end a slice that starts at `from` and may be `space` tall: the last row
     /// boundary that fits, or inside a row too tall for a page, between two text lines.
     static double cut(RenderContext& ctx, const model::TableControl& table, double from, double space,

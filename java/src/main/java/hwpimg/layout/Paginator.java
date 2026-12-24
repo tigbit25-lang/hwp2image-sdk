@@ -582,6 +582,9 @@ public final class Paginator {
             if (header > pg.bodyHeight / 2 || p.sliceTop < header) {
                 header = 0;
             }
+            // [한글] 칸 속 표의 제목 행이 이 조각 맨 위에 반복되면(TableRenderer.nestedHeader) 그만큼 자리가 준다.
+            double nested = TableRenderer.nestedHeader(ctx, p.table, p.sliceTop).height;
+            header += nested;
             // Footnotes carried over from the previous page keep their place at the bottom.
             double space = pg.bodyHeight - used - gap - header - notesHeight;
             double end = TableRenderer.cut(ctx, p.table, p.sliceTop, space, pg.bodyHeight);
@@ -632,6 +635,7 @@ public final class Paginator {
             b.x = p.columnOffset >= 0 ? columnX() + p.columnOffset : p.x;
             b.y = pg.bodyY + used + gap;
             b.headerHeight = header;
+            b.nestedHeader = nested;
             b.sliceTop = p.sliceTop;
             b.sliceBottom = end;
             b.zOrder = p.zOrder;
