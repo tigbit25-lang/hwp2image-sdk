@@ -1585,6 +1585,68 @@ void testTableWithOnlyTitleRowsFittingMoves() {
           "a table with only its title rows fitting starts on the next page");
 }
 
+void testObjectAnchoredOnLaterLineStandsAboveIt() {
+    // [한글] 뒤 줄의 첫 글자에 묶인 위아래 배치 표인데 저장된 그 줄이 표 아래에 있으면, 표는 앞 줄
+    // 바로 아래에 놓인다 (그 줄 위치에 두면 쪽 끝을 넘어 다음 쪽으로 밀린다).
+    // An object anchored at the start of a later line stored below it stands below the previous line.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto title = std::make_shared<model::TableControl>();
+    title->rows = 1;
+    title->cols = 1;
+    title->placement.attr = 1;  // 글자처럼 취급
+    title->placement.width = 40000;
+    title->placement.height = 3400;
+    model::TableCell tc;
+    tc.width = 40000; tc.height = 3400;
+    title->cells.push_back(tc);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 1;
+    table->placement.attr = (2LL << 3) | (2LL << 8) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.vertOffset = 329;
+    table->placement.width = 40000;
+    table->placement.height = 55000;
+    for (int32_t& m : table->placement.outerMargin) m = 141;
+    model::TableCell cell;
+    cell.width = 40000; cell.height = 55000;
+    table->cells.push_back(cell);
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR) + u" " + std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(title);
+    host.controls.push_back(table);
+    model::LineSeg seg;
+    seg.vertPos = 0;
+    seg.lineHeight = 3679;
+    seg.textHeight = 3679;
+    seg.lineSpacing = 212;
+    seg.segmentWidth = 42520;
+    host.lineSegs.push_back(seg);
+    seg.textStart = 2;
+    seg.vertPos = 3891 + 329 + 141 + 55000 + 141;  // 저장된 둘째 줄: 표 아래
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    host.lineSegs.push_back(seg);
+    model::Paragraph lead;
+    lead.text = u"x";
+    model::LineSeg ls;
+    ls.vertPos = 0;
+    ls.lineHeight = 1000;
+    ls.textHeight = 1000;
+    ls.segmentWidth = 42520;
+    lead.lineSegs.push_back(ls);
+    for (auto& sg : host.lineSegs) sg.vertPos += 2000;
+    sec.paragraphs.push_back(lead);
+    sec.paragraphs.push_back(host);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() == 1 && pages[0].blocks.size() == 1;
+    check(ok, "an object anchored at a later line stored below it stands below the previous line");
+}
+
 void testStaleRowsShrinkToTableHeight() {
     // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
     // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -2028,6 +2090,57 @@ void testEmptyRowRestIsSkipped() {
           "the next part starts at the cut while the row still has lines below it");
 }
 
+void testSplitCellDrawsWholeLines() {
+    // [한글] 조각 경계에 걸친 칸은 칸마다 온전한 줄만 그린다. 아래 경계에 걸친 줄은 다음 조각에서
+    // 위 여백 아래로 내려 처음부터 그린다 (반쪽 줄이 양쪽에 남지 않음).
+    // A split cell draws whole lines only; the line crossing the cut starts the next part.
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 2;
+    t.pageBreak = 2;
+    t.placement.width = 20000;
+    t.placement.height = 30000;
+    for (int32_t col = 0; col < 2; col++) {
+        model::TableCell c;
+        c.col = col; c.width = 10000; c.height = 30000; c.listIndex = col;
+        t.cells.push_back(c);
+        std::vector<model::Paragraph> list;
+        int32_t pitch = col == 0 ? 1000 : 1300;  // 두 칸의 줄 간격이 달라 한 위치로는 둘 다 줄 경계가 아님
+        for (int32_t i = 0; i < 20; i++) {
+            model::Paragraph p;
+            p.text = u"x";
+            model::LineSeg seg;
+            seg.vertPos = i * pitch;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.segmentWidth = 9000;
+            p.lineSegs.push_back(seg);
+            list.push_back(p);
+        }
+        t.lists.push_back(list);
+    }
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(400, 800, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    const double cutAt = 10150;  // 왼쪽 칸 10000~11000 줄, 오른쪽 칸 9100~10100 줄 아래
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, cutAt);
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 40000, cutAt, -1);
+    a.enabled = false;
+    int32_t whole = 0, cut = 0;
+    for (const auto& b : a.boxes) {
+        if (b.clipped) continue;
+        if (b.cut) cut++;
+        else whole++;
+    }
+    a.boxes.clear();
+    check(cut == 0 && whole == 40, "a split cell draws each line whole exactly once");
+}
+
 void testSameStoredLineInParagraph() {
     // A later line of one paragraph stored at the same position as the line before it (a cell
     // stored with height 0) follows that line instead of printing on top of it.
@@ -2233,6 +2346,7 @@ int main(int argc, char** argv) {
     testTextParagraphTableAnchorsAboveSpacing();
     testLineStoredBackOverBlankLinesStays();
     testTableWithOnlyTitleRowsFittingMoves();
+    testObjectAnchoredOnLaterLineStandsAboveIt();
     testStaleRowsShrinkToTableHeight();
     testShapes();
     testEquations();
@@ -2249,6 +2363,7 @@ int main(int argc, char** argv) {
     testNestedBoxSplitsBetweenLines();
     testCutInTopPaddingMovesRowWhole();
     testEmptyRowRestIsSkipped();
+    testSplitCellDrawsWholeLines();
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();

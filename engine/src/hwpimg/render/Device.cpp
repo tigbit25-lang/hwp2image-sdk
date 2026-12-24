@@ -292,6 +292,16 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
         double bold = face.syntheticBold() ? font::GlyphCache::syntheticBoldAdvance(sizePx) / scale_ : 0.0;
         adv += bold;
         if (glyph == 0) return adv;  // no font has it: leave its place empty
+        // [한글] 자르기 영역에 전혀 안 걸리는 글자(표 조각 밖 등)는 PDF에 넣지 않는다. 넣으면 보이지
+        // 않는 글자가 글자 층에 남아 복사·검색할 때 같은 행이 두 번 나온다.
+        // Glyphs entirely outside the clip are left out of the PDF (they would stay in its text layer).
+        size_t nc = sinkClips_.size();
+        if (nc >= 4) {
+            double gx1 = x + std::max(adv, size * 0.3);
+            double gy0 = baseline - size * 0.8, gy1 = baseline + size * 0.2;
+            if (gx1 <= sinkClips_[nc - 4] || x >= sinkClips_[nc - 2] || gy1 <= sinkClips_[nc - 3] || gy0 >= sinkClips_[nc - 1])
+                return adv;
+        }
         sink_->drawGlyph(face, glyph, codePoint, x, baseline, size, scaleX, bold, argb, advance);
         int32_t mark = fonts.markOver(codePoint);
         if (mark != 0) {
@@ -331,6 +341,15 @@ Device::GlyphAudit& Device::audit() {
 void Device::pushClip(double x, double y, double w, double h) {
     if (sink_ != nullptr) {
         sink_->pushClip(x, y, w, h, nullptr);
+        double x0 = x, y0 = y, x1 = x + w, y1 = y + h;
+        size_t n = sinkClips_.size();
+        if (n >= 4) {
+            x0 = std::max(x0, sinkClips_[n - 4]);
+            y0 = std::max(y0, sinkClips_[n - 3]);
+            x1 = std::min(x1, sinkClips_[n - 2]);
+            y1 = std::min(y1, sinkClips_[n - 1]);
+        }
+        sinkClips_.insert(sinkClips_.end(), {x0, y0, x1, y1});
         return;
     }
     clips_.push_back(canvas_.clipX0());
@@ -349,6 +368,7 @@ void Device::pushClip(double x, double y, double w, double h) {
 void Device::popClip() {
     if (sink_ != nullptr) {
         sink_->popClip();
+        if (sinkClips_.size() >= 4) sinkClips_.resize(sinkClips_.size() - 4);
         return;
     }
     if (clips_.size() < 4) return;

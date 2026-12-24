@@ -776,15 +776,71 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             if (c->vertAlign == 1) top += (innerH - contentH) / 2;
             else if (c->vertAlign == 2) top += innerH - contentH;
         }
-        dev.pushClip(cx, cy, cw, ch);
-        ParagraphRenderer::drawList(ctx, dev, list, cx + pad[0], top, innerW);
-        dev.popClip();
+        // [한글] 조각 경계에 걸친 칸은 칸마다 온전한 줄까지만 그린다. 아래 경계에 걸친 줄은 이 조각에서
+        // 빼고(반쪽 줄을 남기지 않음), 다음 조각에서는 앞 조각에서 빠진 그 줄을 위 여백 아래로 내려
+        // 처음부터 그린다. 한컴도 칸마다 마지막 온전한 줄에서 끊고 다음 쪽에서 그 다음 줄부터 잇는다.
+        // A cell crossing a part boundary draws whole lines only: a line crossing the bottom is
+        // left for the next part, which draws it from below its top padding.
+        double clipTop = cy;
+        double clipBottom = cy + ch;
+        if (crossesCut) {
+            // (개체를 품은 문단의 줄은 개체가 줄 밖으로 나올 수 있어 전처럼 자르기 영역으로만 다룬다.)
+            auto holdsObject = [](const model::Paragraph& para) {
+                for (const auto& ctl : para.controls) {
+                    if (ctl && model::isObjectKind(ctl->kind())) return true;
+                }
+                return false;
+            };
+            std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+            double contentTop = g.rowY[static_cast<size_t>(cr0)] + pad[2];
+            double shift = 0;
+            if (sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1) {
+                for (size_t k = 0; k < list.size() && shift <= 0; k++) {
+                    if (holdsObject(list[k])) continue;
+                    const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+                    for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                        double a = contentTop + tops[k][i];
+                        double b = a + segs[i].lineHeight;
+                        if (b - a >= sliceH) continue;
+                        if (a < sliceTop - 0.5 && b > sliceTop + 0.5) {
+                            shift = sliceTop + pad[2] - a;
+                            break;
+                        }
+                    }
+                }
+                if (shift > 0) {
+                    top += shift;
+                    clipTop = std::max(clipTop, dy + sliceTop + pad[2]);
+                }
+            }
+            if (sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1) {
+                for (size_t k = 0; k < list.size(); k++) {
+                    if (holdsObject(list[k])) continue;
+                    const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+                    for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                        double a = contentTop + std::max(0.0, shift) + tops[k][i];
+                        double b = a + segs[i].lineHeight;
+                        if (b - a >= sliceH) continue;
+                        if (a < sliceBottom - 0.5 && b > sliceBottom + 0.5) clipBottom = std::min(clipBottom, dy + a);
+                    }
+                }
+            }
+        }
+        if (clipBottom > clipTop) {
+            dev.pushClip(cx, clipTop, cw, clipBottom - clipTop);
+            ParagraphRenderer::drawList(ctx, dev, list, cx + pad[0], top, innerW);
+            dev.popClip();
+        }
     }
     for (const model::TableCell* c : visible) {
         const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
         if (bf == nullptr) continue;
         double cx, cy, cw, ch;
         box(*c, cx, cy, cw, ch);
+        // [한글] 조각 아래 경계에서 나뉜 칸은 그 경계에 아래 테두리를 그어 닫는다 (한컴과 같이).
+        // A cell split at the bottom of the part is closed with its bottom border there.
+        int32_t cr1 = std::min(c->row + c->rowSpan, rows);
+        if (sliceBottom < total && sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1) ch = dy + sliceBottom - cy;
         BorderPainter::borders(dev, *bf, cx, cy, cw, ch);
     }
     if (partial) dev.popClip();
