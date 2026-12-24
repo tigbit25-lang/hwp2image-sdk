@@ -53,6 +53,9 @@ public:
         double sliceBottom = -1;
         // Title rows (0 to headerHeight) drawn above a continued slice.
         double headerHeight = 0;
+        // [한글] 나뉜 행의 남은 부분으로 시작하는 조각에서 그 행의 빈 나머지 중 빼는 높이 (아래 행이 올라감).
+        // Blank rest of the split row this part starts in that is left out (TableRenderer::sliceSkip).
+        double skip = 0;
         int32_t layer = 0;    // 2 behind text, 0 with text, 3 in front of text
         int32_t zOrder = 0;
     };

@@ -858,17 +858,31 @@ double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& 
     const TableGeometry& g = geometry(ctx, table);
     double total = g.rowY.back();
     int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
-    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
     if (from <= 0 || nRows <= 0) return total;
     double rowTop = g.rowY[static_cast<size_t>(nRows - 1)];
     if (!(from > rowTop + 1 && from < total - 1)) return total;
+    return restBottom(ctx, table, from);
+}
+
+double TableRenderer::restBottom(RenderContext& ctx, const model::TableControl& table, double from) {
+    // [한글] 쪽에서 나뉜 행의 남은 부분이 실제로 필요한 높이의 아래 끝. 자른 위치 아래에 남은 줄과
+    // 개체의 아래 끝에 아래 여백을 더한 값이다 (행의 저장된 아래 경계를 넘지 않음). 자른 위치에 걸친
+    // 칸이 다음 행까지 이어지면 줄이지 않고 저장된 행 아래 경계를 돌려준다.
+    // Bottom of what the row containing `from` still holds below `from`.
+    const TableGeometry& g = geometry(ctx, table);
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    auto at = std::upper_bound(g.rowY.begin(), g.rowY.end(), from);
+    if (at == g.rowY.end() || at == g.rowY.begin() || *(at - 1) >= from - 1 || *at <= from + 1) return from;
+    const double rowBottom = *at;
     double bottom = from;
     for (const model::TableCell& c : table.cells) {
         int32_t r0 = std::min(c.row, nRows);
         int32_t r1 = std::min(c.row + c.rowSpan, nRows);
-        if (r1 != nRows) continue;
         double top = g.rowY[static_cast<size_t>(r0)];
-        if (top >= from) return total;  // a cell that starts below the cut: keep the row as stored
+        double cellBottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(top < from && cellBottom > from)) continue;
+        if (cellBottom > rowBottom + 1) return rowBottom;  // 다음 행까지 이어지는 칸: 저장된 높이 그대로
         // (쪽에서 나뉜 칸은 정렬과 관계없이 위에서부터 채워진다 — drawSlice 참고)
         if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
         const int32_t* pad = padding(table, c);
@@ -908,11 +922,27 @@ double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& 
             }
         }
     }
-    return std::min(total, bottom);
+    return std::min(rowBottom, bottom);
+}
+
+double TableRenderer::sliceSkip(RenderContext& ctx, const model::TableControl& table, double sliceTop,
+                                double sliceBottom) {
+    // [한글] 쪽에서 나뉜 행(마지막 행이 아님)의 남은 부분으로 시작하는 조각에서 그 행을 줄일 수 있는
+    // 한도: 남은 줄(과 아래 여백)이 필요한 높이 아래의 빈 자리. 실제로 줄이는 양은 Paginator 가 앞 쪽에
+    // 남긴 빈 자리(slack)까지로 정한다.
+    // The most blank rest of a split row (not the last) a part can leave out.
+    if (sliceTop <= 0) return 0;
+    const TableGeometry& g = geometry(ctx, table);
+    auto at = std::upper_bound(g.rowY.begin(), g.rowY.end(), sliceTop);
+    if (at == g.rowY.end() || at + 1 == g.rowY.end() || at == g.rowY.begin()) return 0;  // 마지막 행은 tailBottom
+    const double rowBottom = *at;
+    if (sliceBottom >= 0 && sliceBottom < rowBottom - 1) return 0;
+    double rest = restBottom(ctx, table, sliceTop);
+    return rest > sliceTop && rest < rowBottom - 1 ? rowBottom - rest : 0;
 }
 
 void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y,
-                              double sliceTop, double sliceBottom) {
+                              double sliceTop, double sliceBottom, double skip) {
     const TableGeometry& g = geometry(ctx, table);
     int32_t rows = static_cast<int32_t>(g.rowY.size()) - 1;
     double total = g.rowY.back();
@@ -923,8 +953,17 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
     // 마지막 조각이 마지막 행 안에서 시작하면 그 행은 남은 줄 높이만큼만 그린다 (tailBottom).
     double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop) : total;
     double shrink = total - tail;
+    // [한글] 나뉜 행(마지막 행이 아님)의 남은 부분으로 시작하면 그 행을 skip 만큼 짧게 그리고 아래
+    // 행들을 그만큼 올린다 (Paginator 가 정함, sliceSkip 이 한도). skipRow 는 올라가는 첫 행 번호.
+    // A part starting inside a split row draws that row shorter by `skip`.
+    skip = std::max(0.0, std::min(skip, sliceSkip(ctx, table, sliceTop, sliceBottom)));
+    const int32_t skipRow = skip > 0 ? static_cast<int32_t>(std::upper_bound(g.rowY.begin(), g.rowY.end(), sliceTop) - g.rowY.begin())
+                                     : rows + 1;
     double dy = y - sliceTop;
-    double sliceH = sliceBottom - sliceTop;
+    // 칸이 놓이는 행에 따른 세로 이동 (올라가는 행이면 skip 만큼 위로).
+    auto rowDy = [&](int32_t r0) { return r0 >= skipRow ? dy - skip : dy; };
+    double sliceH = sliceBottom - sliceTop - skip;  // 이 쪽에 그려지는 높이
+    const double spanH = sliceBottom - sliceTop;    // 표 좌표로 본 조각 높이
     double width = g.colX.back();
     const double borderSlack = 60;  // keep border lines on the table's outer edges visible
     if (partial) {
@@ -947,9 +986,10 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         int32_t r1 = std::min(c.row + c.rowSpan, rows);
         cx = x + g.colX[static_cast<size_t>(c0)];
         cw = g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)];
-        cy = dy + g.rowY[static_cast<size_t>(r0)];
+        cy = rowDy(r0) + g.rowY[static_cast<size_t>(r0)];
         ch = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
         if (shrink > 0 && r1 == rows) ch -= shrink;
+        if (skip > 0 && r1 == skipRow) ch -= skip;
     };
 
     for (const model::TableCell* c : visible) {
@@ -981,6 +1021,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         const int32_t* pad = padding(table, *c);
         double innerW = std::max(0.0, cw - pad[0] - pad[1]);
         double innerH = ch - pad[2] - pad[3];
+        const double cdy = rowDy(std::min(c->row, rows));  // 이 칸의 세로 이동
         // Pictures placed above and below the text count too: a cell holding one taller than
         // the cell starts it at the top.
         double contentH = std::max(ParagraphRenderer::listHeight(ctx, list, innerW),
@@ -1031,7 +1072,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                     for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                         double a = contentTop + tops[k][i];
                         double b = a + segs[i].lineHeight;
-                        if (b - a >= sliceH) continue;
+                        if (b - a >= spanH) continue;
                         if (a < sliceTop - 0.5 && b > sliceTop + 0.5) {
                             shift = sliceTop + pad[2] - a;
                             break;
@@ -1040,7 +1081,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                 }
                 if (shift > 0) {
                     top += shift;
-                    clipTop = std::max(clipTop, dy + sliceTop + pad[2]);
+                    clipTop = std::max(clipTop, cdy + sliceTop + pad[2]);
                 } else {
                     // [한글] 앞 조각에서 끝난 줄(아래가 조각 위 경계 이하)의 글자 아랫부분이 이 조각 맨 위에
                     // 찍히지 않게, 그 줄과 다음 줄 사이(줄 간격 가운데)에서 자른다. 글자는 줄 높이 밖으로
@@ -1067,7 +1108,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                     }
                     if (!anyObject && prevBottom > sliceTop - pad[3] - 1 && nextTop >= prevBottom &&
                         nextTop - prevBottom <= prevHeight + 0.5) {
-                        clipTop = std::max(clipTop, dy + (prevBottom + nextTop) / 2);
+                        clipTop = std::max(clipTop, cdy + (prevBottom + nextTop) / 2);
                     }
                 }
             }
@@ -1078,8 +1119,8 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                     for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                         double a = contentTop + std::max(0.0, shift) + tops[k][i];
                         double b = a + segs[i].lineHeight;
-                        if (b - a >= sliceH) continue;
-                        if (a < sliceBottom - 0.5 && b > sliceBottom + 0.5) clipBottom = std::min(clipBottom, dy + a);
+                        if (b - a >= spanH) continue;
+                        if (a < sliceBottom - 0.5 && b > sliceBottom + 0.5) clipBottom = std::min(clipBottom, cdy + a);
                     }
                 }
                 // [한글] 이 조각에 들어가지 않는 첫 줄(걸친 줄이나 그 아래 줄)의 글자 윗부분이 줄 높이 위로
@@ -1093,7 +1134,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                     for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                         double a = contentTop + std::max(0.0, shift) + tops[k][i];
                         double b = a + segs[i].lineHeight;
-                        if (b - a >= sliceH) continue;
+                        if (b - a >= spanH) continue;
                         if (b > sliceBottom + 0.5 && (nextTop < 0 || a < nextTop)) {
                             nextTop = a;
                             nextHeight = b - a;
@@ -1110,7 +1151,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                         }
                     }
                     if (!anyObject && prevBottom >= 0 && nextTop < sliceBottom + 0.5 && nextTop - prevBottom <= nextHeight + 0.5) {
-                        clipBottom = std::min(clipBottom, dy + (prevBottom + nextTop) / 2);
+                        clipBottom = std::min(clipBottom, cdy + (prevBottom + nextTop) / 2);
                     }
                 }
             }
@@ -1129,7 +1170,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         // [한글] 조각 아래 경계에서 나뉜 칸은 그 경계에 아래 테두리를 그어 닫는다 (한컴과 같이).
         // A cell split at the bottom of the part is closed with its bottom border there.
         int32_t cr1 = std::min(c->row + c->rowSpan, rows);
-        if (sliceBottom < total && sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1) ch = dy + sliceBottom - cy;
+        if (sliceBottom < total && sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1) ch = rowDy(std::min(c->row, rows)) + sliceBottom - cy;
         BorderPainter::borders(dev, *bf, cx, cy, cw, ch);
     }
     if (partial) dev.popClip();

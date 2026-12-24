@@ -35,6 +35,10 @@ private:
         const model::TableControl* table = nullptr;
         double x = 0;
         double sliceTop = 0;  // table coordinate where this page's part starts
+        // [한글] 앞 조각이 행 안에서 끝났을 때 앞 쪽 아래에 남긴 빈 자리. 한컴은 나뉜 행이 앞 쪽의 남은
+        // 자리를 다 쓴 것으로 치므로, 이어지는 조각에서 그 행은 이만큼까지 짧아질 수 있다.
+        // Room the previous part left unused at the bottom of its page when it ended inside a row.
+        double slack = 0;
         int32_t zOrder = 0;
         // Offset from its column's left edge, for a table that fits in one column of a page
         // of several: its rows continue in the next column. -1: at x on the next page.

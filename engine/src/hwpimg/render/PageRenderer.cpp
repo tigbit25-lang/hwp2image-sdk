@@ -44,9 +44,9 @@ void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block&
         const auto& table = static_cast<const model::TableControl&>(*b.control);
         if (b.headerHeight > 0) {
             TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, 0, b.headerHeight);
-            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y + b.headerHeight, b.sliceTop, b.sliceBottom);
+            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y + b.headerHeight, b.sliceTop, b.sliceBottom, b.skip);
         } else {
-            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom);
+            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, b.skip);
         }
         if (table.caption.list >= 0) {
             double full = TableRenderer::geometry(ctx, table).rowY.back();
@@ -54,6 +54,7 @@ void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block&
             double bottom = b.sliceBottom >= 0 ? b.sliceBottom : full;
             bool last = bottom >= full - 1;
             if (last && top > 0) bottom = std::min(bottom, TableRenderer::tailBottom(ctx, table, top));
+            bottom -= b.skip;  // 나뉜 행의 빈 나머지
             ObjectRenderer::drawCaption(ctx, dev, table, b.x, b.y, table.placement.width, bottom - top,
                                         top <= 0, last);
         }

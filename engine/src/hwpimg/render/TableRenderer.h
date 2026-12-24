@@ -36,9 +36,10 @@ public:
     static void draw(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y);
 
     /// Draws the part of the table between sliceTop and sliceBottom (table coordinates)
-    /// with sliceTop at page position y.
+    /// with sliceTop at page position y. `skip`: blank rest of the split row the part starts in
+    /// that is left out (the rows below move up by it; see sliceSkip).
     static void drawSlice(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y,
-                          double sliceTop, double sliceBottom);
+                          double sliceTop, double sliceBottom, double skip = 0);
 
     /// Height of the title rows repeated at the top of each continued part: the leading rows
     /// made only of header cells, when the table repeats them; 0 otherwise.
@@ -54,6 +55,15 @@ public:
     /// the earlier page; on the new page the row takes only what its remaining lines need.
     /// Returns the full table height when `from` is not inside the last row.
     static double tailBottom(RenderContext& ctx, const model::TableControl& table, double from);
+    /// Where the remaining content of the row that `from` falls inside ends (its cells' lines and
+    /// objects below `from`, plus bottom padding), at most the row's stored bottom. Returns the
+    /// stored row bottom when a cell crossing `from` reaches into a later row, and `from` when
+    /// `from` is on a row boundary.
+    static double restBottom(RenderContext& ctx, const model::TableControl& table, double from);
+    /// The most blank room a part starting at `sliceTop` inside a row (not the last) can leave
+    /// out: the row keeps at least what its remaining content needs. 0 when the part does not
+    /// reach the row's bottom.
+    static double sliceSkip(RenderContext& ctx, const model::TableControl& table, double sliceTop, double sliceBottom);
 
     /// Where the next part starts after a part ending at `end`: the bottom of the row that
     /// `end` is inside when nothing of that row (no line, no object) is left below `end`.

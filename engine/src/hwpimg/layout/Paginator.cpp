@@ -24,6 +24,13 @@ const int32_t MAX_PAGES = 100000;
 // Extra room a row-split table leaves free on a continuation page besides its outer margins.
 const double ROW_SPLIT_RESERVE = 100.0;
 
+// [한글] 표 조각이 쪽에서 차지하는 높이 (제목 행 제외). 나뉜 행의 남은 부분으로 시작하는 조각은
+// 그 행의 빈 나머지(sliceSkip)만큼 줄어든다.
+// Height a table part takes on its page, without title rows.
+double partHeight(const PageLayout::Block& b) {
+    return b.sliceBottom - b.sliceTop - b.skip;
+}
+
 } // namespace
 
 Paginator::Paginator(render::RenderContext& ctx) : ctx_(ctx) {}
@@ -338,7 +345,18 @@ double Paginator::placePending(bool columnOnly) {
         if (header > pg.bodyHeight / 2 || p.sliceTop < header) header = 0;
         // Footnotes carried over from the previous page keep their place at the bottom.
         double space = pg.bodyHeight - used - gap - header - notesHeight_;
-        double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
+        // [한글] 쪽에서 나뉜 행(마지막 행이 아님)의 남은 부분으로 시작하면, 한컴 2024는 그 행에 남은 줄이
+        // 필요한 높이만 주고 아래 행을 올린다. 줄어드는 만큼(skip) 이 쪽에 더 들어간다. 그 행이 이 쪽에서
+        // 다 끝나지 않으면 줄이지 않는다.
+        // A part starting inside a split row leaves out the row's blank rest (TableRenderer::sliceSkip).
+        double skip = std::min(p.slack, render::TableRenderer::sliceSkip(ctx_, *p.table, p.sliceTop, -1));
+        double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space + skip, pg.bodyHeight);
+        if (skip > 0 && render::TableRenderer::sliceSkip(ctx_, *p.table, p.sliceTop, end) <= 0) {
+            skip = 0;
+            end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
+        }
+        const double room = space;  // 이 조각에 주어진 자리 (다음 조각의 slack 계산용)
+        space += skip;
         // [한글] 이 쪽에서 자른 위치가 마지막 행의 남은 줄보다 아래이고 남은 것이 얇은 빈 띠뿐이면
         // 표는 여기서 끝난다. 저장된 행 높이의 빈 자리 때문에 빈 조각만 있는 쪽을 하나 더 만들지 않는다.
         if (end < g.rowY.back() - 1 && p.sliceTop > 0 && g.rowY.back() - end < pg.bodyHeight / 10 &&
@@ -375,7 +393,7 @@ double Paginator::placePending(bool columnOnly) {
             break;
         }
         pending_.erase(pending_.begin());
-        tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop + header);
+        tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop - skip + header);
         PageLayout::Block b;
         b.control = p.table;
         b.x = p.columnOffset >= 0 ? columnX() + p.columnOffset : p.x;
@@ -383,6 +401,7 @@ double Paginator::placePending(bool columnOnly) {
         b.headerHeight = header;
         b.sliceTop = p.sliceTop;
         b.sliceBottom = end;
+        b.skip = skip;
         b.zOrder = p.zOrder;
         pg.blocks.push_back(b);
         // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
@@ -394,10 +413,12 @@ double Paginator::placePending(bool columnOnly) {
         afterSlice_ = done;
         // 마지막 조각은 남은 줄이 필요한 만큼만 자리를 차지한다 (TableRenderer::tailBottom).
         double tail = done ? render::TableRenderer::tailBottom(ctx_, *p.table, b.sliceTop) : end;
-        prevBottom_ = used + gap + std::min(end, tail) - b.sliceTop + header;
+        prevBottom_ = used + gap + std::min(end, tail) - b.sliceTop - skip + header;
         prevTop_ = 0;
         if (!done) {
             p.sliceTop = nextTop;
+            // [한글] 행 안에서 끊겼으면 이 쪽 아래에 남은 빈 자리를 다음 조각에 넘긴다.
+            p.slack = nextTop <= end + 0.5 ? std::max(0.0, room - (end - b.sliceTop - skip)) : 0;
             pending_.insert(pending_.begin(), p);
             // On a page of several columns the rows go on at the top of the next column.
             if (p.columnOffset >= 0 && !parallel_ && column_ + 1 < columnCount_) {
@@ -519,7 +540,7 @@ void Paginator::startColumnRegion(const model::Paragraph& para) {
     // Parts of a table split over the columns count as content too.
     for (const PageLayout::Block& b : pg.blocks) {
         if (b.control == nullptr || b.control->kind() != model::ControlKind::Table || b.sliceBottom < 0) continue;
-        top = std::max(top, b.y - pg.bodyY + b.sliceBottom - b.sliceTop + b.headerHeight);
+        top = std::max(top, b.y - pg.bodyY + partHeight(b) + b.headerHeight);
     }
     const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, columnWidth());
     double first = segs.empty() ? 0 : segs[0].lineHeight;
@@ -1132,7 +1153,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     if (b.control == nullptr) continue;
                     const model::ObjectPlacement* op = render::LineLayout::placementOf(*b.control);
                     if (op == nullptr || op->treatAsChar() || (op->textWrap() != 0 && op->textWrap() != 1)) continue;
-                    double oh = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight : blockHeight(*b.control, *op);
+                    double oh = b.sliceBottom >= 0 ? partHeight(b) + b.headerHeight : blockHeight(*b.control, *op);
                     used = std::max(used, b.y - pg.bodyY + oh + op->outerMargin[3]);
                 }
                 double need = 0;
@@ -1243,7 +1264,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                         ownAny = true;
                         continue;
                     }
-                    double h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight : prevBottom_;
+                    double h = b.sliceBottom >= 0 ? partHeight(b) + b.headerHeight : prevBottom_;
                     othersBottom = std::max(othersBottom, b.y - pg.bodyY + h);
                 }
                 if (!ownAny || othersBottom > vp + BACKWARD_TOLERANCE) return;
@@ -1644,7 +1665,7 @@ double Paginator::belowFloats(double vp, double height, const model::Paragraph* 
             if (b.control->kind() == model::ControlKind::Table) {
                 const auto& table = static_cast<const model::TableControl&>(*b.control);
                 h = b.sliceBottom >= 0 ? std::min(b.sliceBottom, render::TableRenderer::tailBottom(ctx_, table, b.sliceTop)) -
-                                             b.sliceTop + b.headerHeight
+                                             b.sliceTop - b.skip + b.headerHeight
                                        : render::TableRenderer::geometry(ctx_, table).rowY.back();
             }
             double top = b.y - page.bodyY - pl->outerMargin[2];
@@ -1885,7 +1906,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     if (op == nullptr || op->allowOverlap() || !op->flowWithText() || op->vertRelTo() != 2) continue;
                     int32_t ow = op->textWrap();
                     if (ow != 0 && ow != 1) continue;
-                    double oh = o.sliceBottom >= 0 ? o.sliceBottom - o.sliceTop + o.headerHeight
+                    double oh = o.sliceBottom >= 0 ? partHeight(o) + o.headerHeight
                                                      : blockHeight(*o.control, *op);
                     // [한글] 앞 문단의 개체는 이 문단 맨 위 아래에서 시작하는 것만 본다 (앞 문단 개체가
                     // 이 문단보다 아래에 놓였으면 한컴은 이 문단의 개체를 그 아래로 민다).
@@ -1969,6 +1990,8 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     p.table = &table;
                     p.x = x;
                     p.sliceTop = b.sliceBottom;
+                    // [한글] 첫 조각이 쪽 아래에 남긴 빈 자리 (나뉜 행이 이어지는 조각에서 짧아질 수 있는 한도).
+                    p.slack = std::max(0.0, bottom - y - b.sliceBottom);
                     p.zOrder = b.zOrder;
                     if (columnCount_ > 1 && !parallel_ && pl->width <= columnWidth() + 300) p.columnOffset = x - colX;
                     pending_.push_back(p);
