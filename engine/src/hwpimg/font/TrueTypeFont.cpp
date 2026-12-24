@@ -16,16 +16,19 @@ using io::ByteReader;
 
 namespace {
 
+// [한글] TrueType 글꼴 읽기 (글리프 외곽선이 있는 TTF/TTC 만; CFF 외곽선 .otf 는 지원하지 않음).
 const int64_t TAG_TTCF = 0x74746366LL;  // 'ttcf'
 const int64_t TAG_TRUE = 0x74727565LL;  // 'true'
 const int64_t TAG_OTTO = 0x4F54544FLL;  // 'OTTO'
 const int64_t SFNT_V1 = 0x00010000LL;
 const int32_t MAX_COMPOSITE_DEPTH = 8;
 
+// [한글] 4글자 태그를 빅엔디언 정수로.
 int64_t tagValue(const char* tag) {
     return (static_cast<int64_t>(tag[0]) << 24) | (tag[1] << 16) | (tag[2] << 8) | tag[3];
 }
 
+// [한글] 글꼴 파일에서 faceIndex 번째 글꼴의 시작 위치. TTC 는 머리의 위치표에서 찾는다. 범위 밖이면 InvalidArgument.
 int64_t faceOffset(const std::vector<uint8_t>& data, int32_t faceIndex) {
     if (data.size() < 12) throw HwpException(ErrorCode::UnsupportedFormat, "Not a font file");
     int64_t tag = ByteReader::u32beAt(data, 0);
@@ -40,16 +43,19 @@ int64_t faceOffset(const std::vector<uint8_t>& data, int32_t faceIndex) {
     return 0;
 }
 
+// [한글] F2Dot14 고정소수점(복합 글리프 크기) 값을 실수로.
 double f2dot14(int32_t v) {
     return v / 16384.0;
 }
 
+// [한글] 이름 목록에 같은 이름이 이미 있는지.
 bool containsName(const std::vector<std::u16string>& list, const std::u16string& s) {
     return std::find(list.begin(), list.end(), s) != list.end();
 }
 
 } // namespace
 
+// [한글] 파일에 든 글꼴 수 (TTC 는 머리 값, 단일 글꼴은 1, 글꼴이 아니면 0).
 int32_t TrueTypeFont::faceCount(const std::vector<uint8_t>& data) {
     if (data.size() < 12) return 0;
     int64_t tag = ByteReader::u32beAt(data, 0);
@@ -62,6 +68,7 @@ int32_t TrueTypeFont::faceCount(const std::vector<uint8_t>& data) {
     return 0;
 }
 
+// [한글] 테이블 목록에서 tag 테이블의 위치와 길이. 없으면 -1, 범위를 벗어나면 CorruptFile.
 int64_t TrueTypeFont::findTable(int64_t fontOffset, const char* tag, int64_t& length) const {
     const std::vector<uint8_t>& d = *data_;
     int32_t numTables = ByteReader::u16beAt(d, fontOffset + 4);
@@ -81,6 +88,8 @@ int64_t TrueTypeFont::findTable(int64_t fontOffset, const char* tag, int64_t& le
     return -1;
 }
 
+// [한글] 글꼴을 읽는다: head(단위, loca 형식), maxp(글리프 수), hhea/hmtx(폭), name(이름), OS/2(굵기),
+// glyf/loca(외곽선), cmap(유니코드 → 글리프). 필요한 테이블이 없거나 깨졌으면 CorruptFile/Unsupported.
 std::shared_ptr<TrueTypeFont> TrueTypeFont::load(const std::shared_ptr<const std::vector<uint8_t>>& data,
                                                  int32_t faceIndex) {
     if (!data) throw HwpException(ErrorCode::InvalidArgument, "Font data is null");
@@ -154,6 +163,7 @@ std::shared_ptr<TrueTypeFont> TrueTypeFont::load(const std::shared_ptr<const std
     return font;
 }
 
+// [한글] name 테이블에서 글꼴 계열 이름들(영문·한글 등 여러 언어)을 모은다 (글꼴 이름으로 찾을 때 씀).
 void TrueTypeFont::parseNames(const std::vector<uint8_t>& d, int64_t offset, int64_t length,
                               std::vector<std::u16string>& familyNames, std::vector<std::u16string>& fullNames) {
     int32_t count = ByteReader::u16beAt(d, offset + 2);
@@ -187,6 +197,7 @@ void TrueTypeFont::parseNames(const std::vector<uint8_t>& d, int64_t offset, int
     }
 }
 
+// [한글] 유니코드 cmap 하위 테이블을 고른다. 우선순위: 형식 12(전체 유니코드) > 형식 4(BMP). 없으면 Unsupported.
 void TrueTypeFont::selectCmap(int64_t offset, int64_t length) {
     const std::vector<uint8_t>& d = *data_;
     int32_t count = ByteReader::u16beAt(d, offset + 2);
@@ -215,6 +226,7 @@ void TrueTypeFont::selectCmap(int64_t offset, int64_t length) {
     if (cmap_ < 0) throw HwpException(ErrorCode::Unsupported, "Font has no Unicode cmap");
 }
 
+// [한글] 코드포인트의 글리프 번호 (형식 4 는 구간 탐색, 형식 12 는 그룹 탐색). 없으면 0.
 int32_t TrueTypeFont::glyphIndex(int32_t codePoint) const {
     if (cmap_ < 0 || codePoint < 0) return 0;
     const std::vector<uint8_t>& d = *data_;
@@ -263,12 +275,14 @@ int32_t TrueTypeFont::glyphIndex(int32_t codePoint) const {
     }
 }
 
+// [한글] 글리프의 진행 폭(글꼴 단위). hmtx 뒤쪽 글리프는 마지막 폭을 쓴다.
 int32_t TrueTypeFont::advanceWidth(int32_t glyph) const {
     if (glyph < 0) glyph = 0;
     int32_t index = glyph < numHMetrics_ ? glyph : numHMetrics_ - 1;
     return ByteReader::u16beAt(*data_, hmtx_ + 4LL * index);
 }
 
+// [한글] loca 로 glyf 안 글리프 데이터의 시작/끝 위치를 구한다. 빈 글리프나 범위 밖이면 false.
 bool TrueTypeFont::glyphRange(int32_t glyph, int64_t& start, int64_t& end) const {
     if (glyph < 0 || glyph >= numGlyphs_) return false;
     const std::vector<uint8_t>& d = *data_;
@@ -287,6 +301,7 @@ bool TrueTypeFont::glyphRange(int32_t glyph, int64_t& start, int64_t& end) const
     return true;
 }
 
+// [한글] 복합 글리프가 참조하는 부품 글리프 번호들 (글꼴 부분집합을 만들 때 씀).
 void TrueTypeFont::components(int32_t glyph, std::vector<int32_t>& out) const {
     int64_t p = 0, end = 0;
     if (!glyphRange(glyph, p, end)) return;
@@ -305,6 +320,7 @@ void TrueTypeFont::components(int32_t glyph, std::vector<int32_t>& out) const {
     } while ((flags & 0x0020) != 0);
 }
 
+// [한글] 글리프 외곽선을 글꼴 단위 그대로 패스에 덧붙인다.
 void TrueTypeFont::appendOutline(int32_t glyph, raster::Path& out) const {
     try {
         appendGlyph(glyph, 1, 0, 0, 1, 0, 0, 0, out);
@@ -314,6 +330,8 @@ void TrueTypeFont::appendOutline(int32_t glyph, raster::Path& out) const {
 }
 
 // Appends `glyph` mapped by x' = a*x + c*y + e, y' = b*x + d*y + f.
+// [한글] 글리프 외곽선을 변환 (a,b,c,d,e,f)을 적용해 패스에 덧붙인다. 단순 글리프는 2차 베지어 점들을 풀고
+// (곡선 위가 아닌 점이 연속이면 중간점을 넣음), 복합 글리프는 부품마다 자기 변환을 곱해 재귀로 그린다 (깊이 8 제한).
 void TrueTypeFont::appendGlyph(int32_t glyph, double a, double b, double c, double d, double e, double f,
                                int32_t depth, raster::Path& out) const {
     int64_t p = 0, end = 0;

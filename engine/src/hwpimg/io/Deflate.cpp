@@ -13,6 +13,9 @@ namespace io {
 
 namespace {
 
+// [한글] Deflate(RFC 1951) 압축기. PNG·PDF·TIFF 출력에 쓴다.
+// 32KB 창에서 해시 체인으로 앞에 나온 같은 문자열(3..258바이트)을 찾아 길이·거리로 바꾸고(LZ77),
+// 블록마다 빈도로 허프만 코드를 만들어 동적 허프만 블록으로 쓴다. 압축이 안 되면 저장 블록으로 쓴다.
 const int32_t WINDOW_SIZE = 32768;
 const int32_t WINDOW_MASK = WINDOW_SIZE - 1;
 const int32_t HASH_BITS = 15;
@@ -32,18 +35,21 @@ const int32_t DIST_EXTRA[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6,
                                 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 const int32_t CODE_LENGTH_ORDER[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
 
+// [한글] 일치 길이(3..258)를 길이 코드 번호(0..28)로 바꾼다.
 int32_t lengthCode(int32_t len) {
     int32_t i = 28;
     while (LENGTH_BASE[i] > len) i--;
     return i;
 }
 
+// [한글] 거리(1..32768)를 거리 코드 번호(0..29)로 바꾼다.
 int32_t distCode(int32_t dist) {
     int32_t i = 29;
     while (DIST_BASE[i] > dist) i--;
     return i;
 }
 
+// [한글] 낮은 비트부터 채워 바이트로 내보내는 비트 출력기 (Deflate 비트 순서).
 class BitWriter {
 public:
     explicit BitWriter(std::vector<uint8_t>& out) : out_(out), acc_(0), count_(0) {}
@@ -73,6 +79,9 @@ private:
 };
 
 /// Builds length-limited Huffman code lengths for `freq` (zero-frequency symbols get length 0).
+// [한글] 기호 빈도로 허프만 코드 길이를 만든다 (가장 작은 두 개를 합치는 고전 방식).
+// 길이가 limit(리터럴 15, 코드 길이 코드 7)을 넘으면 긴 코드를 줄이고 짧은 코드를 늘려 크래프트 부등식을 다시 맞춘다.
+// 기호가 하나뿐이면 길이 1을 준다 (디코더가 코드 하나짜리 표를 받도록).
 std::vector<int32_t> buildLengths(const std::vector<int64_t>& freq, int32_t limit) {
     int32_t n = static_cast<int32_t>(freq.size());
     std::vector<int32_t> lengths(static_cast<size_t>(n), 0);
@@ -144,6 +153,7 @@ std::vector<int32_t> buildLengths(const std::vector<int64_t>& freq, int32_t limi
 }
 
 /// Canonical codes, bit-reversed for LSB-first output.
+// [한글] 코드 길이로 정규 허프만 코드 값을 만든다 (RFC 1951 3.2.2). 쓸 때는 비트 순서를 뒤집어 쓴다.
 std::vector<int32_t> buildCodes(const std::vector<int32_t>& lengths) {
     std::vector<int32_t> blCount(16, 0);
     for (int32_t l : lengths) blCount[l]++;
@@ -169,6 +179,7 @@ std::vector<int32_t> buildCodes(const std::vector<int32_t>& lengths) {
     return codes;
 }
 
+// [한글] 입력 전체를 압축한다. level 이 높을수록 해시 체인을 더 길게 따라가 더 긴 일치를 찾는다.
 class Compressor {
 public:
     Compressor(const std::vector<uint8_t>& in, int32_t level, std::vector<uint8_t>& out)
@@ -179,6 +190,7 @@ public:
         niceLength_ = level <= 3 ? 16 : (level <= 6 ? 128 : MAX_MATCH);
     }
 
+    // [한글] 입력을 훑으며 위치마다 가장 긴 일치를 찾아 기호(리터럴 또는 길이·거리)를 모으고, BLOCK_SYMBOLS 개마다 블록을 낸다.
     void run() {
         int32_t n = static_cast<int32_t>(in_.size());
         int32_t pos = 0;
@@ -230,11 +242,13 @@ public:
     }
 
 private:
+    // [한글] p 위치 3바이트의 해시 (같은 3바이트로 시작하는 앞 위치를 찾는 데 씀).
     int32_t hashAt(int32_t p) const {
         int32_t v = ((in_[p] & 0xFF) << 16) | ((in_[p + 1] & 0xFF) << 8) | (in_[p + 2] & 0xFF);
         return static_cast<int32_t>((static_cast<int64_t>(v) * 2654435761LL >> (32 - HASH_BITS)) & (HASH_SIZE - 1));
     }
 
+    // [한글] p 위치를 해시 체인 맨 앞에 넣는다.
     void insert(int32_t p) {
         if (p + MIN_MATCH > static_cast<int32_t>(in_.size())) return;
         int32_t h = hashAt(p);
@@ -242,6 +256,8 @@ private:
         head_[h] = p;
     }
 
+    // [한글] 모은 기호로 동적 허프만 블록 하나를 쓴다: 빈도 → 코드 길이 → 코드 길이 자체를 다시 허프만으로(16/17/18 반복 코드) 쓴 뒤 본문.
+    // 동적 블록이 저장 블록보다 커지면 저장 블록으로 쓴다.
     void emitBlock(int32_t start, int32_t end, bool last) {
         std::vector<int64_t> litFreq(286, 0);
         std::vector<int64_t> distFreq(30, 0);
@@ -361,6 +377,7 @@ private:
         symDist_.clear();
     }
 
+    // [한글] 압축하지 않은 저장 블록(최대 65535바이트씩)으로 입력 구간을 그대로 쓴다.
     void writeStored(int32_t start, int32_t end, bool last) {
         int32_t pos = start;
         do {
@@ -392,6 +409,7 @@ private:
 
 } // namespace
 
+// [한글] raw Deflate 로 압축한다 (ZIP·TIFF 용). level 은 압축 정도.
 std::vector<uint8_t> Deflate::deflateRaw(const std::vector<uint8_t>& input, int32_t level) {
     std::vector<uint8_t> out;
     out.reserve(input.size() / 2 + 64);
@@ -400,6 +418,7 @@ std::vector<uint8_t> Deflate::deflateRaw(const std::vector<uint8_t>& input, int3
     return out;
 }
 
+// [한글] zlib 형식(2바이트 머리 + Deflate + 빅엔디언 Adler-32)으로 압축한다 (PNG IDAT, PDF FlateDecode 용).
 std::vector<uint8_t> Deflate::deflateZlib(const std::vector<uint8_t>& input, int32_t level) {
     std::vector<uint8_t> out;
     out.push_back(0x78);

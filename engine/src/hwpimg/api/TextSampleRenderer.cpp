@@ -14,6 +14,7 @@
 namespace hwpimg {
 namespace api {
 
+// [한글] 글꼴 견본 그림: 글자를 지정 글꼴·크기(pt)·굵게/기울임으로 한 줄(줄바꿈 반영) 그린 비트맵. 둘레에 글자 크기만큼 여백을 둔다.
 raster::Bitmap TextSampleRenderer::render(font::FontManager& fonts, const std::u16string& text,
                                           const std::u16string& faceName, double sizePt, bool bold, bool italic,
                                           const RenderOptions& options) {

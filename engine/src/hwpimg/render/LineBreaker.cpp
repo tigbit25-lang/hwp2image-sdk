@@ -18,6 +18,7 @@ namespace render {
 
 namespace {
 
+// [한글] 줄 나누기 (파일에 쓸 수 있는 줄 정보가 없을 때). 글자 갈래 판별 도우미.
 bool isHangul(int32_t c) {
     return (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F);
 }
@@ -32,6 +33,7 @@ bool isLatinLetter(int32_t c) {
 }
 
 // Characters that may not begin a line (closing marks and punctuation).
+// [한글] 줄 맨 앞에 오면 안 되는 글자 (닫는 괄호, 마침표, 쉼표 등; 한컴 금칙 기본값).
 bool startForbidden(int32_t c) {
     switch (c) {
         case ')': case ']': case '}': case ',': case '.': case ':': case ';': case '!': case '?':
@@ -46,6 +48,7 @@ bool startForbidden(int32_t c) {
 }
 
 // Characters that may not end a line (opening marks).
+// [한글] 줄 맨 끝에 오면 안 되는 글자 (여는 괄호, 따옴표 등).
 bool endForbidden(int32_t c) {
     switch (c) {
         case '(': case '[': case '{': case 0x2018: case 0x201C: case 0x3008: case 0x300A: case 0x300C:
@@ -58,6 +61,9 @@ bool endForbidden(int32_t c) {
 
 } // namespace
 
+// [한글] text[k] 앞에서 줄을 나눌 수 있는지.
+// 공백 뒤는 언제나 가능, 금칙 글자 앞뒤는 불가. 영문 단어 안은 latinUnit==2(글자 단위)일 때만,
+// 한글은 otherUnit==1(글자 단위)일 때만 글자 사이에서 나눈다. 한자는 글자마다 나눌 수 있다.
 bool LineBreaker::canBreakBefore(const std::u16string& text, size_t k, int32_t latinUnit, int32_t otherUnit) {
     if (k == 0 || k >= text.size()) return false;
     int32_t c = text[k];
@@ -73,6 +79,8 @@ bool LineBreaker::canBreakBefore(const std::u16string& text, size_t k, int32_t l
     return false;
 }
 
+// [한글] 줄 높이에 더할 줄 간격(HWPUNIT). 종류: 고정값(설정값 - 글자 높이), 여백만 지정(설정값 그대로),
+// 최소(설정값 - 글자 높이, 0 이상), 글자에 따라(%; 글자 높이 x (비율-100)/100).
 double LineBreaker::lineSpacing(const model::ParaShape& ps, double lineHeight) {
     switch (ps.lineSpacingType) {
         case model::LineSpacingType::Fixed:
@@ -86,6 +94,10 @@ double LineBreaker::lineSpacing(const model::ParaShape& ps, double lineHeight) {
     }
 }
 
+// [한글] 문단을 주어진 너비(문단 여백 제외)에 맞춰 줄로 나눈다.
+// 글자마다 폭과 높이를 구하고(글자처럼 취급한 개체는 개체 크기와 바깥 여백, 표는 내용에 맞춰 늘어난 높이),
+// 넣을 수 있는 데까지 채운 뒤 마지막으로 나눌 수 있는 자리에서 자른다. 나눌 자리가 없으면 글자 단위로 자른다.
+// 결과 줄마다 시작 위치, 세로 위치, 줄 높이, 글자 높이, 기준선, 줄 간격을 한글과 같은 방식으로 채운다.
 std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const model::Paragraph& para, double width) {
     const model::ParaShape& ps = ctx.paraShape(para.paraShapeId);
     double segWidth = std::max(1.0, width - ps.leftMargin - ps.rightMargin);

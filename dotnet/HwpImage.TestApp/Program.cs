@@ -10,6 +10,7 @@ namespace HwpImage.TestApp
     internal static class Program
     {
         [STAThread]
+        // [한글] 확인용 윈도우 앱 시작점. 인수로 문서 경로를 주면 창이 뜬 뒤 그 문서를 연다.
         private static void Main(string[] args)
         {
             Application.EnableVisualStyles();

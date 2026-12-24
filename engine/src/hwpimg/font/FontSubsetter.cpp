@@ -16,11 +16,13 @@ namespace font {
 
 namespace {
 
+// [한글] 벡터 PDF 에 넣을 글꼴 부분집합 만들기 (쓴 글리프만 남긴 TrueType). 출력 테이블 하나.
 struct Table {
     std::string tag;
     std::vector<uint8_t> data;
 };
 
+// [한글] TrueType 테이블 체크섬 (4바이트 빅엔디언 합).
 int64_t checksum(const std::vector<uint8_t>& d) {
     uint32_t sum = 0;
     for (size_t i = 0; i < d.size(); i += 4) {
@@ -31,6 +33,7 @@ int64_t checksum(const std::vector<uint8_t>& d) {
     return sum;
 }
 
+// [한글] 원본 테이블을 그대로 복사 (없으면 빈 벡터).
 std::vector<uint8_t> copyTable(const TrueTypeFont& font, const char* tag) {
     int64_t len = 0;
     int64_t at = font.table(tag, len);
@@ -38,6 +41,7 @@ std::vector<uint8_t> copyTable(const TrueTypeFont& font, const char* tag) {
     return std::vector<uint8_t>(font.data().begin() + at, font.data().begin() + at + len);
 }
 
+// [한글] 빅엔디언 16/32비트 값을 그 자리에 쓴다.
 void put16(std::vector<uint8_t>& d, size_t at, int32_t v) {
     if (at + 2 > d.size()) return;
     d[at] = static_cast<uint8_t>((v >> 8) & 0xFF);
@@ -51,6 +55,9 @@ void put32(std::vector<uint8_t>& d, size_t at, int64_t v) {
 
 } // namespace
 
+// [한글] glyphs 에 든 글리프(+0번, 복합 글리프의 부품)만 남긴 글꼴 파일을 만든다.
+// 글리프 번호는 바꾸지 않고 나머지 글리프를 빈 것으로 둔다 (PDF 의 글리프 번호가 그대로 맞도록).
+// glyf/loca 를 다시 쓰고 head 의 loca 형식과 체크섬 조정값을 고친다. cmap 은 빈 것을 넣는다 (PDF 는 글리프 번호로 찾음).
 std::vector<uint8_t> FontSubsetter::subset(const TrueTypeFont& font, const std::set<int32_t>& glyphs) {
     // Close the set over composite glyph components.
     std::set<int32_t> keep(glyphs);

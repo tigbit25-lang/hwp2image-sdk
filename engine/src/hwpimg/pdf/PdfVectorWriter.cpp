@@ -22,15 +22,19 @@ namespace pdf {
 
 namespace {
 
+// [한글] 벡터 PDF 저장기: 쪽을 그림 한 장이 아니라 패스·글자·그림 명령으로 쓴다 (확대해도 선명, 글자 검색 가능).
+// 좌표는 HWPUNIT, 1pt = 100 HWPUNIT. 가짜 기울임은 GlyphCache 와 같은 기울기.
 const double HU_PER_POINT = 100.0;  // 7200 HWPUNIT per inch, 72 points per inch
 const double ITALIC_SHEAR = 0.21;   // same slant as synthetic italic in GlyphCache
 
+// [한글] 16비트 값을 4자리 16진수로 (글리프 번호, ToUnicode).
 std::string hex4(int32_t v) {
     char buf[8];
     std::snprintf(buf, sizeof(buf), "%04X", static_cast<unsigned>(v & 0xFFFF));
     return buf;
 }
 
+// [한글] 코드포인트를 UTF-16 16진수로 (보조 평면은 서로게이트 쌍).
 std::string utf16Hex(int32_t cp) {
     if (cp >= 0x10000) {
         int32_t v = cp - 0x10000;
@@ -39,12 +43,14 @@ std::string utf16Hex(int32_t cp) {
     return hex4(cp);
 }
 
+// [한글] 문자열을 바이트 배열로.
 std::vector<uint8_t> bytesOf(const std::string& s) {
     return std::vector<uint8_t>(s.begin(), s.end());
 }
 
 } // namespace
 
+// [한글] PDF 머리와 이진 표시를 쓰고, 쪽 트리와 공용 자원 객체 번호를 미리 잡는다.
 PdfVectorWriter::PdfVectorWriter() {
     out_.ascii("%PDF-1.4\n");
     out_.u8('%');
@@ -57,6 +63,7 @@ PdfVectorWriter::PdfVectorWriter() {
     resourcesId_ = reserveObject();
 }
 
+// [한글] PDF 숫자 문자열 (소수 셋째 자리까지, 끝의 0 제거).
 std::string PdfVectorWriter::num(double v) {
     if (!std::isfinite(v)) v = 0;
     char buf[40];
@@ -68,11 +75,13 @@ std::string PdfVectorWriter::num(double v) {
     return s;
 }
 
+// [한글] 객체 번호만 먼저 잡는다 (나중에 beginObject(id) 로 씀).
 int32_t PdfVectorWriter::reserveObject() {
     offsets_.push_back(-1);
     return static_cast<int32_t>(offsets_.size());
 }
 
+// [한글] 객체를 시작하고 xref 위치를 기록한다.
 void PdfVectorWriter::beginObject(int32_t id) {
     offsets_[static_cast<size_t>(id) - 1] = out_.size();
     out_.ascii(std::to_string(id) + " 0 obj\n");
@@ -84,10 +93,12 @@ int32_t PdfVectorWriter::beginObject() {
     return id;
 }
 
+// [한글] 'endobj'.
 void PdfVectorWriter::endObject() {
     out_.ascii("\nendobj\n");
 }
 
+// [한글] Flate 압축한 스트림 객체를 쓴다.
 void PdfVectorWriter::writeStream(int32_t id, const std::string& dict, const std::vector<uint8_t>& data) {
     std::vector<uint8_t> packed = io::Deflate::deflateZlib(data, 6);
     beginObject(id);
@@ -98,6 +109,7 @@ void PdfVectorWriter::writeStream(int32_t id, const std::string& dict, const std
     endObject();
 }
 
+// [한글] 새 쪽 시작 (크기는 HWPUNIT). 내용 스트림 맨 앞에서 좌표계를 HWPUNIT·아래로 증가로 바꾼다.
 void PdfVectorWriter::beginPage(double width, double height) {
     pageWidth_ = width;
     pageHeight_ = height;
@@ -108,6 +120,7 @@ void PdfVectorWriter::beginPage(double width, double height) {
                " cm\n";
 }
 
+// [한글] 쪽 내용 스트림과 쪽 객체를 쓴다.
 void PdfVectorWriter::endPage() {
     flushText();
     while (!saved_.empty()) popClip();
@@ -123,6 +136,7 @@ void PdfVectorWriter::endPage() {
     pageIds_.push_back(pageId);
 }
 
+// [한글] 패스를 PDF 경로 명령(m l c h)으로. 2차 곡선은 3차로 바꾼다.
 void PdfVectorWriter::path(const raster::Path& p) {
     const std::vector<int32_t>& verbs = p.verbs();
     const std::vector<double>& c = p.coords();
@@ -169,6 +183,7 @@ void PdfVectorWriter::path(const raster::Path& p) {
     }
 }
 
+// [한글] 투명도: 알파 값별 ExtGState 를 만들어 고른다.
 void PdfVectorWriter::setAlpha(int32_t alpha) {
     if (alpha == state_.alpha) return;
     alphas_.insert(alpha);
@@ -176,6 +191,7 @@ void PdfVectorWriter::setAlpha(int32_t alpha) {
     state_.alpha = alpha;
 }
 
+// [한글] 채우기/선 색 (바뀔 때만 명령을 쓴다).
 void PdfVectorWriter::setFill(int32_t argb) {
     setAlpha((argb >> 24) & 0xFF);
     int32_t rgb = argb & 0xFFFFFF;
@@ -194,6 +210,7 @@ void PdfVectorWriter::setStroke(int32_t argb) {
     state_.stroke = rgb;
 }
 
+// [한글] 패스 채우기 (f 또는 짝홀 f*).
 void PdfVectorWriter::fillPath(const raster::Path& p, int32_t fillRule, int32_t argb) {
     flushText();
     if (p.isEmpty() || ((argb >> 24) & 0xFF) == 0) return;
@@ -202,6 +219,7 @@ void PdfVectorWriter::fillPath(const raster::Path& p, int32_t fillRule, int32_t 
     content_ += fillRule == raster::Rasterizer::EVEN_ODD ? "f*\n" : "f\n";
 }
 
+// [한글] 선 긋기 (점선 패턴 반영).
 void PdfVectorWriter::strokeLine(double x1, double y1, double x2, double y2, double width, int32_t argb,
                                  const std::vector<double>& dash) {
     flushText();
@@ -214,6 +232,8 @@ void PdfVectorWriter::strokeLine(double x1, double y1, double x2, double y2, dou
                 " l S\n";
 }
 
+// [한글] 그림 XObject 를 만들고 번호를 돌려준다. 같은 그림(로고, 워터마크)은 한 번만 넣는다.
+// 원본이 JPEG 이면 다시 압축하지 않고 그대로(DCTDecode), 아니면 Flate. 알파가 있으면 SMask 를 붙인다.
 int32_t PdfVectorWriter::imageObject(const raster::Bitmap& image) {
     // Pictures repeated on many pages (logos, watermarks) are stored once.
     uint64_t h = 1469598103934665603ULL;
@@ -280,6 +300,7 @@ int32_t PdfVectorWriter::imageObject(const raster::Bitmap& image) {
     return id;
 }
 
+// [한글] 그림의 (sx,sy,sw,sh) 부분을 대상 사각형에 그린다 (부분이면 자르기).
 void PdfVectorWriter::drawImage(const raster::Bitmap& image, double sx, double sy, double sw, double sh, double x,
                                 double y, double w, double h) {
     flushText();
@@ -298,6 +319,9 @@ void PdfVectorWriter::drawImage(const raster::Bitmap& image, double sx, double s
     content_ += num(fw) + " 0 0 " + num(-fh) + " " + num(fx) + " " + num(fy + fh) + " cm " + imageNames_[id] + " Do\nQ\n";
 }
 
+// [한글] 글자 하나를 텍스트로 쓴다 (Identity-H, 글리프 번호). 같은 글꼴·크기·색·기준선이면 한 TJ 묶음에 이어 쓴다.
+// 글리프 폭은 처음 배치에서 받은 폭을 써서(한컴 폭과 글꼴 폭이 다름) 텍스트 도구가 단어 안에 빈칸을 보지 않게 한다.
+// 삽입이 금지된 글꼴(fsType)은 외곽선 패스로 그린다. 가짜 굵게는 채우기+테두리(2 Tr)로 그린다.
 void PdfVectorWriter::drawGlyph(const font::FontFace& face, int32_t glyph, int32_t codePoint, double x,
                                 double baseline, double size, double scaleX, double boldWidth, int32_t argb,
                                 double advance) {
@@ -368,12 +392,14 @@ void PdfVectorWriter::drawGlyph(const font::FontFace& face, int32_t glyph, int32
     run_.nextX = x + width * unit;
 }
 
+// [한글] 열린 텍스트 묶음을 닫는다.
 void PdfVectorWriter::flushText() {
     if (!run_.open) return;
     content_ += "] TJ ET\n";
     run_.open = false;
 }
 
+// [한글] 자르기 (사각형 또는 패스) 를 q ... W n 으로 건다.
 void PdfVectorWriter::pushClip(double x, double y, double w, double h, const raster::Path* clip) {
     flushText();
     saved_.push_back(state_);
@@ -386,6 +412,7 @@ void PdfVectorWriter::pushClip(double x, double y, double w, double h, const ras
     content_ += "W n\n";
 }
 
+// [한글] 자르기를 Q 로 푼다.
 void PdfVectorWriter::popClip() {
     flushText();
     if (saved_.empty()) return;
@@ -394,6 +421,8 @@ void PdfVectorWriter::popClip() {
     saved_.pop_back();
 }
 
+// [한글] 쓴 글꼴 하나: Type0/CIDFontType2 글꼴, 쓴 글리프만 남긴 부분집합 글꼴 파일(FontFile2),
+// 글리프 폭 표(W), 복사·검색용 ToUnicode CMap. 부분집합 이름 앞에는 글꼴마다 다른 대문자 6자를 붙인다.
 void PdfVectorWriter::writeFont(const FontEntry& f) {
     const font::TrueTypeFont& tt = *f.font;
     const std::vector<uint8_t>& d = tt.data();
@@ -460,6 +489,7 @@ void PdfVectorWriter::writeFont(const FontEntry& f) {
     endObject();
 }
 
+// [한글] 글꼴·자원·쪽 트리·카탈로그·xref·trailer 를 쓰고 파일 바이트를 돌려준다. 쪽이 없으면 InvalidArgument.
 std::vector<uint8_t> PdfVectorWriter::finish() {
     if (pageIds_.empty()) throw HwpException(ErrorCode::InvalidArgument, "PDF needs at least one page");
     // 글꼴 개체 순서는 개체 번호 순 (포인터 주소 순이면 실행마다 PDF 바이트가 달라진다).

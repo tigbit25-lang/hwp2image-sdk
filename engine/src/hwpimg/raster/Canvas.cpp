@@ -15,6 +15,7 @@ namespace raster {
 Canvas::Canvas(Bitmap& target)
     : target_(target), clipX0_(0), clipY0_(0), clipX1_(target.width()), clipY1_(target.height()) {}
 
+// [한글] 비트맵 캔버스: 자르기 사각형 안에만 그린다. 자르기 설정 (비트맵 범위로 제한).
 void Canvas::setClip(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
     clipX0_ = std::max(0, x0);
     clipY0_ = std::max(0, y0);
@@ -22,16 +23,19 @@ void Canvas::setClip(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
     clipY1_ = std::min(target_.height(), y1);
 }
 
+// [한글] 자르기를 비트맵 전체로.
 void Canvas::resetClip() {
     setClip(0, 0, target_.width(), target_.height());
 }
 
+// [한글] 패스를 래스터화해 색으로 칠한다.
 void Canvas::fillPath(const Path& path, int32_t fillRule, int32_t argb) {
     if (clipX1_ <= clipX0_ || clipY1_ <= clipY0_) return;
     AlphaMask mask = Rasterizer::fill(path, fillRule, clipX0_, clipY0_, clipX1_, clipY1_);
     fillMask(mask, argb);
 }
 
+// [한글] 사각형 채우기 (가장자리는 부분 덮임으로 안티앨리어싱).
 void Canvas::fillRect(double x, double y, double w, double h, int32_t argb) {
     if (!(w > 0) || !(h > 0)) return;
     Path p;
@@ -39,6 +43,7 @@ void Canvas::fillRect(double x, double y, double w, double h, int32_t argb) {
     fillPath(p, Rasterizer::NONZERO, argb);
 }
 
+// [한글] 굵기 있는 선분 (사각형 패스로 채움).
 void Canvas::drawLine(double x0, double y0, double x1, double y1, double width, int32_t argb) {
     double dx = x1 - x0;
     double dy = y1 - y0;
@@ -55,6 +60,7 @@ void Canvas::drawLine(double x0, double y0, double x1, double y1, double width, 
     fillPath(p, Rasterizer::NONZERO, argb);
 }
 
+// [한글] 알파 마스크로 칠한다 (offset 만큼 옮겨서).
 void Canvas::fillMask(const AlphaMask& mask, int32_t argb) {
     fillMaskAt(mask, 0, 0, argb);
 }
@@ -75,6 +81,7 @@ void Canvas::fillMaskAt(const AlphaMask& mask, int32_t offsetX, int32_t offsetY,
     }
 }
 
+// [한글] 화소 하나에 색을 덮임(0~255) 비율로 섞는다 (source-over 합성). 완전 불투명이면 그대로 쓴다.
 void Canvas::blendPixel(int32_t x, int32_t y, int32_t argb, int32_t coverage) {
     int32_t sa = ((argb >> 24) & 0xFF) * coverage;  // 0..255*255
     if (sa == 0) return;
@@ -103,6 +110,8 @@ void Canvas::blendPixel(int32_t x, int32_t y, int32_t argb, int32_t coverage) {
     target_.set(x, y, Bitmap::argb(a, r, g, b));
 }
 
+// [한글] 원본의 (sx,sy,sw,sh) 를 대상 (dx,dy,dw,dh) 로 늘리거나 줄여 그린다.
+// 줄일 때는 원본 영역을 상자 필터(최대 8x8 표본)로 평균하고, 대상 가장자리는 부분 덮임으로 처리한다.
 void Canvas::drawBitmap(const Bitmap& src, double sx, double sy, double sw, double sh,
                         double dx, double dy, double dw, double dh) {
     if (!(sw > 0) || !(sh > 0) || !(dw > 0) || !(dh > 0)) return;

@@ -3,6 +3,8 @@
 //
 // Code page 949 (Unified Hangul Code) double-byte table, generated from the
 // published mapping. Index (lead - 0x81) * 190 + (trail - 0x41); 0 = unmapped.
+// [한글] CP949(확장 완성형) 2바이트 → 유니코드 표. 위치 = (첫 바이트 - 0x81) * 190 + (둘째 바이트 - 0x41), 0 은 정의 없음.
+// HWP 의 옛 문자열, WMF 글자, 암호 처리에 쓴다. 공개된 대응표에서 만든 데이터이므로 손으로 고치지 않는다.
 #include "hwpimg/io/Cp949.h"
 
 namespace hwpimg {

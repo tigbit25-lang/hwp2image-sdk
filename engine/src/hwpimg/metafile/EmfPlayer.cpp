@@ -16,6 +16,7 @@ namespace metafile {
 
 namespace {
 
+// [한글] EMF(확장 메타파일) 재생기: 문서 속 EMF 그림을 레코드 단위로 읽어 MetaPainter 로 그린다. 레코드 읽기 도우미 (범위 밖은 0).
 class Rec {
 public:
     Rec(const std::vector<uint8_t>& d, size_t start, size_t size) : d_(d), start_(start), size_(size) {}
@@ -48,6 +49,7 @@ public:
     const uint8_t* at(size_t o) const { return d_.data() + start_ + o; }
     bool has(size_t o, size_t len) const { return o <= size_ && len <= size_ - o; }
     /// BITMAPINFO at (offBmi, cbBmi) followed by the bits at (offBits, cbBits), as one packed DIB.
+    // [한글] 레코드 안의 비트맵 정보(BITMAPINFO)와 화소를 이어 DIB 하나로 만든다. 범위가 틀리면 빈 벡터.
     std::vector<uint8_t> dib(int64_t offBmi, int64_t cbBmi, int64_t offBits, int64_t cbBits) const {
         std::vector<uint8_t> out;
         if (cbBmi <= 0 || !has(static_cast<size_t>(offBmi), static_cast<size_t>(cbBmi))) return out;
@@ -63,6 +65,7 @@ private:
     size_t size_;
 };
 
+// [한글] 2x3 변환 행렬 곱 (SetWorldTransform/ModifyWorldTransform).
 void multiply(const double* a, const double* b, double* out) {
     // out = a then b (apply a first): x' = b(a(x)).
     double r[6];
@@ -77,12 +80,16 @@ void multiply(const double* a, const double* b, double* out) {
 
 } // namespace
 
+// [한글] EMF 머리(레코드 종류 1, ' EMF' 서명, 머리 크기)로 판별.
 bool EmfPlayer::isEmf(const std::vector<uint8_t>& d) {
     if (d.size() < 88) return false;
     Rec h(d, 0, d.size());
     return h.u32(0) == 1 && h.u32(40) == 0x464D4520LL && h.u32(4) >= 88 && h.u32(4) <= static_cast<int64_t>(d.size());
 }
 
+// [한글] EMF 를 (x, y, w, h) 상자에 맞춰 그린다. 머리의 그림 틀(frame)을 기준으로 좌표를 맞추고,
+// 상태 저장/복원, 변환 행렬, 펜·브러시·글꼴 개체, 패스(Begin/EndPath), 도형, 글자, 비트맵, 자르기 레코드를 처리한다.
+// 모르는 레코드는 건너뛴다. 레코드 수와 크기를 확인해 깨진 파일에서도 멈추지 않는다.
 void EmfPlayer::play(render::RenderContext& ctx, render::Device& dev, const std::vector<uint8_t>& d, double x,
                      double y, double w, double h) {
     if (!isEmf(d) || w <= 0 || h <= 0) return;

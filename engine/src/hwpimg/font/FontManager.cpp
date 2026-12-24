@@ -15,6 +15,7 @@ namespace font {
 
 namespace {
 
+// [한글] 글꼴 관리: 글꼴 이름 → 글꼴 묶음(FontSet). 윈도우 글꼴은 쓰지 않고 내장 글꼴과 사용자가 추가한 글꼴만 쓴다.
 bool endsWithIgnoreCase(const std::string& s, const char* suffix) {
     std::string suf(suffix);
     if (s.size() < suf.size()) return false;
@@ -32,6 +33,7 @@ bool contains(const std::u16string& s, const char16_t* part) {
 
 // Keywords (normalized) that mark a sans-serif face. Everything else is drawn
 // with the serif font, which matches the HWP default 함초롬바탕.
+// [한글] 이름에 이 낱말이 있으면 고딕(산세리프) 계열로 본다.
 const char16_t* const SANS_KEYWORDS[] = {
     u"고딕", u"돋움", u"굴림", u"헤드라인", u"그래픽", u"샘물", u"엽서", u"둥근", u"맑은", u"제목",
     u"gothic", u"dotum", u"gulim", u"sans", u"arial", u"helvetica", u"verdana", u"tahoma",
@@ -39,6 +41,7 @@ const char16_t* const SANS_KEYWORDS[] = {
 };
 
 // Faces drawn with heavy strokes: the embedded bold font stands in for them.
+// [한글] 이름에 이 낱말이 있으면 굵은 글꼴로 본다 (헤드라인 등).
 const char16_t* const HEAVY_KEYWORDS[] = {
     u"헤드라인", u"견고딕", u"견명조", u"태고딕", u"굵은", u"black", u"heavy", u"extrabold", u"bold",
 };
@@ -47,6 +50,7 @@ const char16_t* const HEAVY_KEYWORDS[] = {
 
 FontManager::FontManager() {}
 
+// [한글] 굵은 계열 글꼴 이름인지.
 bool FontManager::isHeavy(const std::u16string& faceName) {
     std::u16string n = normalize(faceName);
     for (const char16_t* k : HEAVY_KEYWORDS) {
@@ -55,6 +59,7 @@ bool FontManager::isHeavy(const std::u16string& faceName) {
     return false;
 }
 
+// [한글] 글꼴 이름 비교용: 공백 제거, 영문 소문자로.
 std::u16string FontManager::normalize(const std::u16string& name) {
     std::u16string out;
     out.reserve(name.size());
@@ -66,6 +71,7 @@ std::u16string FontManager::normalize(const std::u16string& name) {
     return out;
 }
 
+// [한글] 글꼴 이름을 고딕(CLASS_SANS)/명조(CLASS_SERIF)로 나눈다. 모르는 이름은 명조.
 int32_t FontManager::classify(const std::u16string& faceName) {
     std::u16string n = normalize(faceName);
     for (const char16_t* k : SANS_KEYWORDS) {
@@ -74,6 +80,7 @@ int32_t FontManager::classify(const std::u16string& faceName) {
     return CLASS_SERIF;
 }
 
+// [한글] 추가한 글꼴 하나를 계열 이름별로 등록한다.
 void FontManager::addFace(Entry entry, const std::vector<std::u16string>& familyNames,
                           const std::vector<std::u16string>& fullNames, bool bold, bool italic) {
     for (const std::u16string& n : familyNames) entry.names.push_back(normalize(n));
@@ -85,6 +92,7 @@ void FontManager::addFace(Entry entry, const std::vector<std::u16string>& family
     sets_.clear();
 }
 
+// [한글] 폴더의 .ttf/.ttc 를 등록한다 (이름만 읽고 글꼴은 처음 쓸 때 읽음). 읽을 수 없는 파일은 건너뛴다. 등록한 글꼴 수를 돌려준다.
 int32_t FontManager::addFontDirectory(const std::string& dir) {
     int32_t added = 0;
     for (const std::string& path : io::FileUtil::listFiles(dir)) {
@@ -106,6 +114,7 @@ int32_t FontManager::addFontDirectory(const std::string& dir) {
     return added;
 }
 
+// [한글] 메모리의 글꼴 데이터를 등록한다. null 이면 InvalidArgument, 글꼴이 아니면 UnsupportedFormat.
 int32_t FontManager::addFontData(const std::shared_ptr<const std::vector<uint8_t>>& data) {
     if (!data) throw HwpException(ErrorCode::InvalidArgument, "Font data is null");
     int32_t faces = TrueTypeFont::faceCount(*data);
@@ -124,6 +133,7 @@ int32_t FontManager::addFontData(const std::shared_ptr<const std::vector<uint8_t
     return added;
 }
 
+// [한글] 등록된 글꼴을 처음 쓸 때 읽는다. 읽기에 실패하면 다시 찾히지 않게 이름을 지운다.
 std::shared_ptr<TrueTypeFont> FontManager::loadEntry(Entry& entry) {
     if (entry.font) return entry.font;
     try {
@@ -136,6 +146,7 @@ std::shared_ptr<TrueTypeFont> FontManager::loadEntry(Entry& entry) {
     return entry.font;
 }
 
+// [한글] 추가한 글꼴 중 이름이 같은 것을 찾는다. 굵게/기울임이 맞는 것을 우선한다.
 FontManager::Entry* FontManager::findAdded(const std::u16string& normalized, bool bold, bool italic) {
     Entry* best = nullptr;
     int32_t bestScore = -1;
@@ -157,6 +168,9 @@ FontManager::Entry* FontManager::findAdded(const std::u16string& normalized, boo
     return best;
 }
 
+// [한글] 글꼴 이름과 굵게/기울임으로 글꼴 묶음을 만든다 (캐시, 스레드 안전).
+// 순서: 같은 이름의 추가 글꼴 → 내장 글꼴(이름이 고딕 계열이면 고딕 먼저, 아니면 명조 먼저) → 예비 글꼴.
+// 글꼴에 굵게/기울임 모양이 없으면 가짜 굵게/기울임으로 그린다. 쓸 글꼴이 하나도 없으면 Unsupported.
 std::shared_ptr<FontSet> FontManager::resolve(const std::u16string& faceName, bool bold, bool italic) {
     std::u16string normalized = normalize(faceName);
     std::u16string key = normalized + (bold ? u"|b" : u"|") + (italic ? u"i" : u"");

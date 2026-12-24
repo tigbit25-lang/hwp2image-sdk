@@ -19,6 +19,7 @@ namespace {
 // std::fstream on MSVC interprets narrow paths in the ANSI code page, so on Windows
 // we go through std::filesystem::path built from UTF-8 (standard C++17, no Win32 API).
 #ifdef _WIN32
+// [한글] 파일 입출력 도우미. UTF-8 경로를 OS 경로로 (윈도우는 UTF-16 경로로 바꿔 한글 경로를 열 수 있게).
 std::filesystem::path toPath(const std::string& utf8) {
     return std::filesystem::u8path(utf8);
 }
@@ -30,6 +31,7 @@ const std::string& toPath(const std::string& utf8) {
 } // namespace
 
 namespace {
+// [한글] 파일 전체를 한 번 읽는다. 열기/크기/읽기 실패는 IoError.
 std::vector<uint8_t> readOnce(const std::string& path) {
     std::ifstream in(toPath(path), std::ios::binary);
     if (!in) {
@@ -49,6 +51,7 @@ std::vector<uint8_t> readOnce(const std::string& path) {
 }
 } // namespace
 
+// [한글] 파일 전체 읽기 (공유 위반 대비 재시도는 아래 설명).
 std::vector<uint8_t> FileUtil::readAll(const std::string& path) {
     // 다른 프로그램이 잠깐 파일을 잠그고 있으면(공유 위반) 열기/읽기가 실패할 수 있어
     // 짧게 기다리며 두 번 더 시도한다. 파일이 없으면 기다려도 소용없으므로 바로 실패한다.
@@ -63,6 +66,7 @@ std::vector<uint8_t> FileUtil::readAll(const std::string& path) {
     }
 }
 
+// [한글] 파일을 새로 만들어 쓴다. 실패하면 IoError.
 void FileUtil::writeAll(const std::string& path, const std::vector<uint8_t>& data) {
     std::ofstream out(toPath(path), std::ios::binary | std::ios::trunc);
     if (!out) {
@@ -76,6 +80,7 @@ void FileUtil::writeAll(const std::string& path, const std::vector<uint8_t>& dat
     }
 }
 
+// [한글] 폴더 안 파일 경로들 (하위 폴더 제외, 이름 순). 폴더가 없으면 빈 목록.
 std::vector<std::string> FileUtil::listFiles(const std::string& dir) {
     std::vector<std::string> out;
     std::error_code ec;
@@ -92,6 +97,7 @@ std::vector<std::string> FileUtil::listFiles(const std::string& dir) {
     return out;
 }
 
+// [한글] UTF-16 → UTF-8 (짝 없는 서로게이트는 U+FFFD).
 std::string FileUtil::utf16ToUtf8(const std::u16string& s) {
     std::string out;
     out.reserve(s.size() * 3);
@@ -122,6 +128,7 @@ std::string FileUtil::utf16ToUtf8(const std::u16string& s) {
     return out;
 }
 
+// [한글] UTF-8 → UTF-16 (잘못된 바이트는 U+FFFD).
 std::u16string FileUtil::utf8ToUtf16(const std::string& s) {
     std::u16string out;
     out.reserve(s.size());

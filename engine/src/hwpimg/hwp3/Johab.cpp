@@ -12,6 +12,8 @@ namespace hwp3 {
 namespace {
 
 // Index tables of the 5-bit johab fields (-1 = filler or invalid).
+// [한글] 조합형(상용 조합형, HWP 3.x hchar) → 유니코드. 2바이트: 1비트 표시 + 초성 5 + 중성 5 + 종성 5 비트.
+// CHO/JUNG/JONG: 5비트 값 → 유니코드 자모 번호 (-1 은 채움/없음).
 const int8_t CHO[32] = {-1, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
                         -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 const int8_t JUNG[32] = {-1, -1, -1, 0, 1, 2, 3, 4, -1, -1, 5, 6, 7, 8, 9, 10,
@@ -21,17 +23,20 @@ const int8_t JONG[32] = {-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 1
 
 // Box-drawing pieces for Hancom's line characters 0x3013-0x305F: seven sets of eleven in
 // the order ┌ ┬ ┐ ├ ┼ ┤ └ ┴ ┘ ─ │ (thin, heavy, double; the rest drawn thin).
+// [한글] 괘선 문자 (가는/굵은/이중): 모서리, 가지, 가운데, 가로, 세로.
 const char16_t LINE_THIN[11] = {0x250C, 0x252C, 0x2510, 0x251C, 0x253C, 0x2524, 0x2514, 0x2534, 0x2518, 0x2500, 0x2502};
 const char16_t LINE_HEAVY[11] = {0x250F, 0x2533, 0x2513, 0x2523, 0x254B, 0x252B, 0x2517, 0x253B, 0x251B, 0x2501, 0x2503};
 const char16_t LINE_DOUBLE[11] = {0x2554, 0x2566, 0x2557, 0x2560, 0x256C, 0x2563, 0x255A, 0x2569, 0x255D, 0x2550, 0x2551};
 
 /// Hancom shows a few KS X 1001 codes with different Unicode characters.
+// [한글] 한컴이 다른 모양으로 보여 주는 기호를 그 모양의 유니코드로.
 char16_t hancomVariant(char16_t c) {
     if (c == 0x223C) return 0xFF5E;  // ∼ -> ～
     if (c == 0x2299) return 0x25C9;  // ⊙ -> ◉
     return c;
 }
 
+// [한글] KS X 1001 행·열 → 유니코드 (CP949 표 사용).
 char16_t ksc(int32_t row, int32_t cell) {
     if (row < 0xA1 || row > 0xFE || cell < 0xA1 || cell > 0xFE) return 0;
     char16_t c = io::Cp949::map(row, cell);
@@ -39,6 +44,7 @@ char16_t ksc(int32_t row, int32_t cell) {
 }
 
 /// Johab double-byte symbol (lead 0xD9-0xDE) or hanja (0xE0-0xF9) to KS X 1001.
+// [한글] 조합형 2바이트 기호(첫 바이트 0xD9~0xDE)나 한자(0xE0~0xF9)를 KS X 1001 위치로 옮겨 유니코드로.
 char16_t johabSymbol(int32_t ch) {
     int32_t lead = (ch >> 8) & 0xFF;
     int32_t trail = ch & 0xFF;
@@ -58,6 +64,7 @@ char16_t johabSymbol(int32_t ch) {
     return ksc(row + 0x80, col + 0x80);
 }
 
+// [한글] 한컴 사용자 영역 글자 → 유니코드 대응.
 struct Pair {
     uint16_t code;
     uint16_t unicode;
@@ -85,6 +92,8 @@ const Pair PRIVATE[] = {
 
 } // namespace
 
+// [한글] hchar 하나를 유니코드로 out 에 덧붙인다. ASCII, 완성형 음절(초·중·종성 조합 → U+AC00..),
+// 자모 단독, 기호·한자, 한컴 사용자 영역을 처리한다. 알 수 없으면 false.
 bool Johab::decode(int32_t ch, std::u16string& out) {
     ch &= 0xFFFF;
     if (ch < 0x80) {
@@ -192,6 +201,7 @@ bool Johab::decode(int32_t ch, std::u16string& out) {
     return false;
 }
 
+// [한글] kchar 문자열 (ASCII 는 1바이트, 나머지는 빅엔디언 2바이트 조합형). NUL 에서 멈추고 모르는 글자는 '?'.
 std::u16string Johab::decodeKchar(const uint8_t* data, size_t length) {
     std::u16string out;
     for (size_t i = 0; i < length; i++) {
@@ -207,6 +217,7 @@ std::u16string Johab::decodeKchar(const uint8_t* data, size_t length) {
     return out;
 }
 
+// [한글] hchar 문자열 (리틀엔디언 2바이트씩). 0 에서 멈춘다.
 std::u16string Johab::decodeHchar(const uint8_t* data, size_t length) {
     std::u16string out;
     for (size_t i = 0; i + 1 < length; i += 2) {

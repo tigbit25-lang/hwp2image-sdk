@@ -9,6 +9,7 @@ namespace crypto {
 
 namespace {
 
+// [한글] SHA-1/SHA-256 과 HMAC, PBKDF2 (암호 문서의 키 만들기에 씀). 아래는 32비트 회전 도우미.
 uint32_t rotl(uint32_t v, int32_t s) {
     return (v << s) | (v >> (32 - s));
 }
@@ -18,6 +19,7 @@ uint32_t rotr(uint32_t v, int32_t s) {
 }
 
 /// Pads the message to 64-byte blocks with the 64-bit big-endian bit length.
+// [한글] 메시지 덧붙이기: 0x80, 0들, 끝 8바이트에 빅엔디언 비트 길이 → 64바이트 배수.
 std::vector<uint8_t> pad(const std::vector<uint8_t>& data) {
     std::vector<uint8_t> m(data);
     uint64_t bits = static_cast<uint64_t>(data.size()) * 8;
@@ -27,11 +29,13 @@ std::vector<uint8_t> pad(const std::vector<uint8_t>& data) {
     return m;
 }
 
+// [한글] at 위치 빅엔디언 4바이트.
 uint32_t be32(const std::vector<uint8_t>& m, size_t at) {
     return (static_cast<uint32_t>(m[at]) << 24) | (static_cast<uint32_t>(m[at + 1]) << 16) |
            (static_cast<uint32_t>(m[at + 2]) << 8) | m[at + 3];
 }
 
+// [한글] 상태 워드 n개를 빅엔디언 바이트로 (다이제스트 출력).
 std::vector<uint8_t> words(const uint32_t* h, int32_t n) {
     std::vector<uint8_t> out;
     for (int32_t i = 0; i < n; i++) {
@@ -43,6 +47,7 @@ std::vector<uint8_t> words(const uint32_t* h, int32_t n) {
     return out;
 }
 
+// [한글] SHA-256 라운드 상수 (소수 세제곱근의 소수부).
 const uint32_t K256[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -55,6 +60,7 @@ const uint32_t K256[64] = {
 
 } // namespace
 
+// [한글] SHA-1 다이제스트 20바이트 (HWP 5.0 암호 키 만들기, PBKDF2-HMAC-SHA1).
 std::vector<uint8_t> Sha::sha1(const std::vector<uint8_t>& data) {
     std::vector<uint8_t> m = pad(data);
     uint32_t h[5] = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
@@ -95,6 +101,7 @@ std::vector<uint8_t> Sha::sha1(const std::vector<uint8_t>& data) {
     return words(h, 5);
 }
 
+// [한글] SHA-256 다이제스트 32바이트 (HWPX 시작 키와 검사값).
 std::vector<uint8_t> Sha::sha256(const std::vector<uint8_t>& data) {
     std::vector<uint8_t> m = pad(data);
     uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
@@ -135,10 +142,12 @@ std::vector<uint8_t> Sha::sha256(const std::vector<uint8_t>& data) {
     return words(h, 8);
 }
 
+// [한글] alg 에 따라 sha1 또는 sha256.
 std::vector<uint8_t> Sha::digest(Algorithm alg, const std::vector<uint8_t>& data) {
     return alg == SHA1 ? sha1(data) : sha256(data);
 }
 
+// [한글] HMAC (RFC 2104): 키가 64바이트보다 길면 먼저 해시하고, ipad(0x36)/opad(0x5C)로 두 번 해시한다.
 std::vector<uint8_t> Sha::hmac(Algorithm alg, const std::vector<uint8_t>& key, const std::vector<uint8_t>& data) {
     std::vector<uint8_t> k = key.size() > 64 ? digest(alg, key) : key;
     k.resize(64, 0);
@@ -154,6 +163,7 @@ std::vector<uint8_t> Sha::hmac(Algorithm alg, const std::vector<uint8_t>& key, c
     return digest(alg, outer);
 }
 
+// [한글] PBKDF2 (RFC 8018): 블록 번호마다 HMAC 를 iterations 번 반복해 XOR 하고 keyLength 바이트가 될 때까지 잇는다.
 std::vector<uint8_t> Sha::pbkdf2(Algorithm alg, const std::vector<uint8_t>& password, const std::vector<uint8_t>& salt,
                                  int32_t iterations, int32_t keyLength) {
     std::vector<uint8_t> out;

@@ -14,6 +14,7 @@ namespace hwpimg {
 namespace font {
 
 namespace {
+// [한글] 내장 글꼴: 빌드할 때 DLL 에 넣은 글꼴(나눔명조, 나눔고딕, 예비 글꼴)을 처음 쓸 때 풀어 읽는다. 읽기 상태(잠금, 읽은 글꼴, 시도 여부).
 std::mutex& loadLock() {
     static std::mutex m;
     return m;
@@ -30,6 +31,7 @@ std::vector<bool>& attempted() {
 }
 } // namespace
 
+// [한글] 역할(명조/고딕 x 보통/굵게, 예비)별 글꼴 파일 이름.
 std::string EmbeddedFonts::fileName(int32_t role) {
     switch (role) {
         case SERIF_REGULAR: return "NanumMyeongjo-Regular.ttf";
@@ -41,6 +43,7 @@ std::string EmbeddedFonts::fileName(int32_t role) {
     }
 }
 
+// [한글] 역할의 글꼴. 한 번만 압축을 풀고 읽는다. 내장되지 않았거나 읽기에 실패하면 nullptr.
 std::shared_ptr<TrueTypeFont> EmbeddedFonts::get(int32_t role) {
     if (role < 0 || role >= ROLE_COUNT) return nullptr;
     std::lock_guard<std::mutex> guard(loadLock());

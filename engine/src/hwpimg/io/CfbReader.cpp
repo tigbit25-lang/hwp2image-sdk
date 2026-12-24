@@ -10,11 +10,15 @@ namespace hwpimg {
 namespace io {
 
 namespace {
+// [한글] CFB(복합 문서, HWP 5.0 의 바깥 형식) 상수: 체인 끝(-2), 빈 섹터(-1), 파일 서명 8바이트.
 const int32_t END_OF_CHAIN = -2;
 const int32_t FREE_SECT = -1;
 const uint8_t SIGNATURE[8] = {0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1};
 } // namespace
 
+// [한글] CFB 파일을 연다: 헤더 → FAT(섹터 연결표) → 디렉터리 순으로 읽어 스트림 목록을 만든다.
+// 잘린 파일은 마지막 섹터를 0으로 채워 남아 있는 섹터는 읽을 수 있게 하고 damaged_ 로 표시한다.
+// 오류: CFB 서명이 아니면 UnsupportedFormat, 구조가 깨져 읽을 수 없으면 CorruptFile.
 CfbReader::CfbReader(std::vector<uint8_t> fileData) : data_(std::move(fileData)) {
     if (!isCfb(data_)) {
         throw HwpException(ErrorCode::UnsupportedFormat, "Not a compound file (CFB)");
@@ -30,6 +34,7 @@ CfbReader::CfbReader(std::vector<uint8_t> fileData) : data_(std::move(fileData))
     readDirectory();
 }
 
+// [한글] 512바이트 이상이고 앞 8바이트가 CFB 서명(D0 CF 11 E0 A1 B1 1A E1)이면 true (HWP 5.0 판별).
 bool CfbReader::isCfb(const std::vector<uint8_t>& data) {
     if (data.size() < 512) {
         return false;
@@ -42,6 +47,7 @@ bool CfbReader::isCfb(const std::vector<uint8_t>& data) {
     return true;
 }
 
+// [한글] 파일 offset 위치의 리틀엔디언 4바이트. 범위 밖이면 CorruptFile.
 int32_t CfbReader::readI32At(int32_t offset) const {
     if (offset < 0 || static_cast<size_t>(offset) + 4 > data_.size()) {
         throw HwpException(ErrorCode::CorruptFile, "CFB read out of bounds");
@@ -51,6 +57,7 @@ int32_t CfbReader::readI32At(int32_t offset) const {
     return static_cast<int32_t>(v);
 }
 
+// [한글] 파일 offset 위치의 리틀엔디언 2바이트.
 int32_t CfbReader::readU16At(int32_t offset) const {
     if (offset < 0 || static_cast<size_t>(offset) + 2 > data_.size()) {
         throw HwpException(ErrorCode::CorruptFile, "CFB read out of bounds");
@@ -58,6 +65,7 @@ int32_t CfbReader::readU16At(int32_t offset) const {
     return (data_[offset] & 0xFF) | ((data_[offset + 1] & 0xFF) << 8);
 }
 
+// [한글] 섹터 번호를 파일 위치로 바꾼다 (헤더 512바이트 다음부터 섹터가 이어진다).
 int32_t CfbReader::sectorOffset(int32_t sector) const {
     int64_t off = static_cast<int64_t>(sector + 1) * sectorSize_;
     if (sector < 0 || off + sectorSize_ > static_cast<int64_t>(data_.size())) {
@@ -66,6 +74,7 @@ int32_t CfbReader::sectorOffset(int32_t sector) const {
     return static_cast<int32_t>(off);
 }
 
+// [한글] 헤더에서 섹터 크기, 미니 섹터 크기, FAT/DIFAT/미니FAT/디렉터리 시작 섹터 등을 읽는다.
 void CfbReader::readHeader() {
     int32_t shift = readU16At(0x1E);
     int32_t miniShift = readU16At(0x20);
@@ -82,6 +91,8 @@ void CfbReader::readHeader() {
     numDifatSectors_ = readI32At(0x48);
 }
 
+// [한글] FAT 와 미니 FAT 를 만든다. FAT 섹터 번호는 헤더의 DIFAT 109개와 DIFAT 체인에서 모은다.
+// DIFAT 가 순환하거나 파일 끝을 넘으면(손상) 그때까지 찾은 섹터만 쓰고 damaged_ 로 표시한다.
 void CfbReader::readFat() {
     // Collect the FAT sector numbers from the header DIFAT and the DIFAT chain.
     std::vector<int32_t> fatSectors;
@@ -133,6 +144,8 @@ void CfbReader::readFat() {
     }
 }
 
+// [한글] table(FAT 또는 미니 FAT)을 따라 start 부터 이어지는 섹터 번호 목록을 만든다.
+// 링크가 깨졌거나 순환하면 그 앞까지만 돌려준다 (길이가 필요한 쪽에서 확인).
 std::vector<int32_t> CfbReader::chain(const std::vector<int32_t>& table, int32_t start) const {
     std::vector<int32_t> out;
     int32_t cur = start;
@@ -149,6 +162,8 @@ std::vector<int32_t> CfbReader::chain(const std::vector<int32_t>& table, int32_t
     return out;
 }
 
+// [한글] 디렉터리 섹터들에서 항목(이름, 종류, 형제·자식 번호, 시작 섹터, 크기)을 읽고,
+// 루트부터 collect 로 '저장소/스트림' 경로 표를 만든다.
 void CfbReader::readDirectory() {
     std::vector<int32_t> dirSectors = chain(fat_, firstDirSector_);
     int32_t perSector = sectorSize_ / 128;
@@ -201,6 +216,8 @@ void CfbReader::readDirectory() {
     collect(root.child, "", 0);
 }
 
+// [한글] 디렉터리 트리를 돌며 스트림 경로를 모은다. 형제는 레드블랙 트리라 반복으로, 하위 저장소는 재귀로 들어간다.
+// 깨진 가지(범위 밖 번호, 너무 깊은 재귀)는 건너뛰고 damaged_ 로 표시한다.
 void CfbReader::collect(int32_t index, const std::string& prefix, int32_t depth) {
     // Iterative over the red-black sibling tree, recursive into storages.
     std::vector<int32_t> stack;
@@ -226,10 +243,12 @@ void CfbReader::collect(int32_t index, const std::string& prefix, int32_t depth)
     }
 }
 
+// [한글] 경로(예: BodyText/Section0)의 스트림이 있는지.
 bool CfbReader::hasStream(const std::string& path) const {
     return streams_.find(path) != streams_.end();
 }
 
+// [한글] 모든 스트림 경로.
 std::vector<std::string> CfbReader::streamPaths() const {
     std::vector<std::string> out;
     for (const auto& kv : streams_) {
@@ -238,15 +257,19 @@ std::vector<std::string> CfbReader::streamPaths() const {
     return out;
 }
 
+// [한글] 스트림 내용을 읽는다. 체인이 깨졌으면 CorruptFile 예외.
 std::vector<uint8_t> CfbReader::readStream(const std::string& path) const {
     bool complete = true;
     return read(path, false, complete);
 }
 
+// [한글] 깨진 스트림도 읽을 수 있는 만큼 읽는다. 일부만 읽었으면 complete=false.
 std::vector<uint8_t> CfbReader::readStreamSalvage(const std::string& path, bool& complete) const {
     return read(path, true, complete);
 }
 
+// [한글] readStream/readStreamSalvage 의 공통 구현. 크기가 미니 스트림 기준(보통 4096)보다 작으면
+// 미니 FAT 와 루트의 미니 스트림에서, 크면 FAT 에서 섹터를 이어 읽고 크기만큼 자른다.
 std::vector<uint8_t> CfbReader::read(const std::string& path, bool salvage, bool& complete) const {
     complete = true;
     auto it = streams_.find(path);

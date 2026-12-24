@@ -15,6 +15,9 @@ namespace hwpimg {
 namespace render {
 
 namespace {
+// [한글] 그리기 장치: HWPUNIT(1/7200 인치) 좌표를 받아 비트맵 캔버스나 벡터 출력(sink_, 벡터 PDF)으로 그린다.
+// sink_ 가 있으면 벡터로, 없으면 scale_(화소/HWPUNIT)을 곱해 래스터로 그린다.
+// BORDER_WIDTHS_MM: HWP 선 굵기 번호(0~15)별 mm 값.
 const double HWPUNIT_PER_INCH = 7200.0;
 const double BORDER_WIDTHS_MM[16] = {0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5,
                                      0.6, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0};
@@ -26,12 +29,14 @@ Device::Device(raster::Bitmap& target, font::GlyphCache& glyphs, double dpi)
 Device::Device(VectorSink& sink, font::GlyphCache& glyphs, double dpi)
     : canvas_(unused_), sink_(&sink), glyphs_(glyphs), scale_(dpi / HWPUNIT_PER_INCH) {}
 
+// [한글] 선 굵기 번호를 HWPUNIT 굵기로 (번호는 0~15 로 제한).
 double Device::borderWidth(int32_t index) {
     if (index < 0) index = 0;
     if (index > 15) index = 15;
     return BORDER_WIDTHS_MM[index] * HWPUNIT_PER_INCH / 25.4;
 }
 
+// [한글] 사각형을 단색으로 채운다.
 void Device::fillRect(double x, double y, double w, double h, int32_t argb) {
     if (((argb >> 24) & 0xFF) == 0) return;
     if (sink_ != nullptr) {
@@ -44,6 +49,7 @@ void Device::fillRect(double x, double y, double w, double h, int32_t argb) {
     canvas_.fillRect(x * scale_, y * scale_, w * scale_, h * scale_, argb);
 }
 
+// [한글] 사각형을 그러데이션으로 채운다.
 void Device::fillGradient(double x, double y, double w, double h, const std::vector<int32_t>& colors, int32_t type,
                           int32_t angle, int32_t centerX, int32_t centerY) {
     if (colors.empty() || !(w > 0) || !(h > 0)) return;
@@ -58,6 +64,7 @@ void Device::fillGradient(double x, double y, double w, double h, const std::vec
     gradient(x, y, w, h, colors, type, angle, centerX, centerY, nullptr, 255);
 }
 
+// [한글] 패스 모양 안만 그러데이션으로 채운다 (패스를 알파 마스크로 만들어 씀).
 void Device::fillGradientPath(const raster::Path& path, double x, double y, double w, double h,
                               const std::vector<int32_t>& colors, int32_t type, int32_t angle, int32_t centerX,
                               int32_t centerY, int32_t opacity) {
@@ -76,6 +83,8 @@ void Device::fillGradientPath(const raster::Path& path, double x, double y, doub
     gradient(x, y, w, h, ramp, type, angle, centerX, centerY, &mask, opacity);
 }
 
+// [한글] 그러데이션 공통 구현. type 1 은 선형(angle 방향, 중심점에서 양쪽으로 퍼짐), 그 밖은 중심에서의 거리로 퍼지는 원형.
+// angle 은 선형 방향(도), centerX/Y 는 중심 위치(%). 색은 여러 개를 고르게 나눠 잇는다. mask 가 있으면 그 안만 칠한다.
 void Device::gradient(double x, double y, double w, double h, const std::vector<int32_t>& colors, int32_t type,
                       int32_t angle, int32_t centerX, int32_t centerY, const raster::AlphaMask* mask,
                       int32_t opacity) {
@@ -133,6 +142,7 @@ void Device::gradient(double x, double y, double w, double h, const std::vector<
     }
 }
 
+// [한글] 패스를 단색으로 채운다 (기본은 nonzero 규칙).
 void Device::fillPath(const raster::Path& path, int32_t argb) {
     fillPath(path, argb, raster::Rasterizer::NONZERO);
 }
@@ -146,6 +156,7 @@ void Device::fillPath(const raster::Path& path, int32_t argb, int32_t fillRule) 
     canvas_.fillPath(path.transformed(scale_, 0, 0, scale_, 0, 0), fillRule, argb);
 }
 
+// [한글] 굵기 w 의 실선 (선분을 사각형 패스로 바꿔 채운다; 화소 좌표).
 void Device::solidLine(double x1, double y1, double x2, double y2, double w, int32_t argb) {
     if (x1 == x2 || y1 == y2) {
         // Axis-aligned: snap to whole pixels so thin borders stay crisp.
@@ -168,6 +179,7 @@ void Device::solidLine(double x1, double y1, double x2, double y2, double w, int
     canvas_.drawLine(x1, y1, x2, y2, std::max(1.0, w), argb);
 }
 
+// [한글] 점선/파선: 선 굵기의 배수로 된 켜짐/꺼짐 길이 패턴을 반복해 그린다 (화소 좌표).
 void Device::patternLine(double x1, double y1, double x2, double y2, double w, int32_t argb,
                          const std::vector<double>& pattern) {
     double dx = x2 - x1;
@@ -190,6 +202,8 @@ void Device::patternLine(double x1, double y1, double x2, double y2, double w, i
     }
 }
 
+// [한글] HWP 선 종류별로 선을 그린다: 실선, 파선, 긴 파선, 점선, 일점쇄선, 이점쇄선, 이중선, 가는-굵은 이중선, 삼중선.
+// 이중/삼중선은 전체 굵기 안에 평행선 2~3개로 그린다. 종류 없음이나 투명색이면 그리지 않는다.
 void Device::drawLine(double x1, double y1, double x2, double y2, double width, int32_t argb, int32_t type) {
     if (type == LINE_NONE || ((argb >> 24) & 0xFF) == 0) return;
     if (sink_ != nullptr) {
@@ -242,6 +256,7 @@ void Device::drawLine(double x1, double y1, double x2, double y2, double width, 
     }
 }
 
+// [한글] 그림의 (sx,sy,sw,sh) 영역을 대상 사각형에 늘려 그린다.
 void Device::drawImage(const raster::Bitmap& image, double sx, double sy, double sw, double sh,
                        double x, double y, double w, double h) {
     if (sink_ != nullptr) {
@@ -251,6 +266,9 @@ void Device::drawImage(const raster::Bitmap& image, double sx, double sy, double
     canvas_.drawBitmap(image, sx, sy, sw, sh, x * scale_, y * scale_, w * scale_, h * scale_);
 }
 
+// [한글] 글자 하나를 그리고 다음 글자까지의 폭(HWPUNIT)을 돌려준다.
+// 벡터 출력: 글리프를 그대로 넘기고(검색 가능한 글자), 네모 친 글자·위 표시 같은 합성 글자는 패스로 그린다.
+// 어떤 글꼴에도 없는 글자는 자리만 비운다. 래스터: TextPainter 로 그린다.
 double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
                         double scaleX, int32_t argb, double advance) {
     double sizePx = size * scale_;
@@ -292,6 +310,7 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
     return adv / scale_;
 }
 
+// [한글] 자르기 영역을 현재 영역과 겹치는 부분으로 좁히고, 이전 영역은 스택에 둔다.
 void Device::pushClip(double x, double y, double w, double h) {
     if (sink_ != nullptr) {
         sink_->pushClip(x, y, w, h, nullptr);
@@ -309,6 +328,7 @@ void Device::pushClip(double x, double y, double w, double h) {
                     std::min(x1, canvas_.clipX1()), std::min(y1, canvas_.clipY1()));
 }
 
+// [한글] 이전 자르기 영역으로 되돌린다.
 void Device::popClip() {
     if (sink_ != nullptr) {
         sink_->popClip();
@@ -320,6 +340,7 @@ void Device::popClip() {
     clips_.resize(n - 4);
 }
 
+// [한글] 벡터 출력에서의 선 그리기 (선 종류별 패턴을 패스로 만들어 넘김).
 void Device::vectorLine(double x1, double y1, double x2, double y2, double width, int32_t argb, int32_t type) {
     // Hairlines stay visible: at least one pixel at the device's nominal resolution.
     double w = std::max(width, 1.0 / scale_ * 0.5);
@@ -362,6 +383,7 @@ void Device::vectorLine(double x1, double y1, double x2, double y2, double width
     sink_->strokeLine(x1, y1, x2, y2, w, argb, dash);
 }
 
+// [한글] 벡터 출력에서의 그러데이션: 좁은 띠 여러 개로 나눠 채운다.
 void Device::vectorGradient(const raster::Path* path, double x, double y, double w, double h,
                             const std::vector<int32_t>& colors, int32_t type, int32_t angle, int32_t centerX,
                             int32_t centerY, int32_t opacity) {

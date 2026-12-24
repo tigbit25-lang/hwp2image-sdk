@@ -9,12 +9,16 @@ using System.Runtime.InteropServices;
 namespace HwpImage
 {
     /// <summary>P/Invoke declarations for hwpimg.dll (see native/include/hwpimg.h).</summary>
+    // [한글] hwpimg.dll 의 C 함수 선언 (P/Invoke). 각 함수의 뜻은 native/include/hwpimg.h 와 같다.
+    // 모든 함수는 cdecl, 문자열은 UTF-16(LPWStr). 결과 코드가 0 이 아니면 Check 가 예외로 바꾼다.
     internal static class NativeMethods
     {
         internal const string DllName = "hwpimg.dll";
+        // [한글] 이 래퍼가 기대하는 DLL API 버전. 다르면 EnsureLoaded 가 예외를 던진다.
         internal const int ApiVersion = 4;
 
         [StructLayout(LayoutKind.Sequential)]
+        // [한글] C 의 HwpRenderOptions 와 같은 배치 (필드 순서와 크기를 바꾸면 안 됨). StructSize 로 버전을 구분한다.
         internal struct HwpRenderOptions
         {
             public int StructSize;
@@ -33,6 +37,7 @@ namespace HwpImage
         internal static extern void hwpimg_default_options(ref HwpRenderOptions options);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+        // [한글] 문서 열기 (파일/메모리, 암호 유무). 성공하면 doc 핸들, 실패하면 오류 코드.
         internal static extern int hwpimg_open_file([MarshalAs(UnmanagedType.LPWStr)] string path, out DocumentHandle doc);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
@@ -47,6 +52,7 @@ namespace HwpImage
             [MarshalAs(UnmanagedType.LPWStr)] string password, out DocumentHandle doc);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        // [한글] 핸들 닫기 (DocumentHandle.ReleaseHandle 에서만 부름).
         internal static extern void hwpimg_close(IntPtr doc);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
@@ -56,6 +62,7 @@ namespace HwpImage
         internal static extern int hwpimg_page_count(DocumentHandle doc, out int count);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        // [한글] 텍스트 추출: 돌려받은 버퍼는 hwpimg_free_buffer 로 해제해야 한다.
         internal static extern int hwpimg_extract_text(DocumentHandle doc, out IntPtr text, out int length);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
@@ -63,6 +70,7 @@ namespace HwpImage
             [MarshalAs(UnmanagedType.LPWStr)] string outPath);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        // [한글] 쪽 하나를 메모리로: buffer 는 hwpimg_free_buffer 로 해제.
         internal static extern int hwpimg_render_page_to_buffer(DocumentHandle doc, int page, ref HwpRenderOptions options,
             out IntPtr buffer, out int length);
 
@@ -79,11 +87,13 @@ namespace HwpImage
         internal static extern void hwpimg_free_buffer(IntPtr buffer);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        // [한글] 이 스레드의 마지막 오류 메시지 (DLL 이 가진 메모리; 해제하지 않음).
         internal static extern IntPtr hwpimg_last_error();
 
         // ------------------------------------------------------------------ loading
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        // [한글] DLL 을 미리 올려 두면 이후 DllImport 가 같은 DLL 을 쓴다.
         private static extern IntPtr LoadLibrary(string path);
 
         private static readonly object LoadLock = new object();
@@ -93,6 +103,8 @@ namespace HwpImage
         /// Loads x64\hwpimg.dll or x86\hwpimg.dll from the wrapper's folder to match the process bitness,
         /// so an AnyCPU application works on both. Falls back to the normal DLL search path.
         /// </summary>
+        // [한글] 프로세스 비트 수에 맞는 x64/x86 폴더의 hwpimg.dll 을 먼저 올린다 (AnyCPU 앱 지원; 없으면 기본 검색 경로).
+        // API 버전이 맞지 않으면 HwpImageException. 한 번만 실행되도록 잠근다.
         internal static void EnsureLoaded()
         {
             if (_loaded) return;
@@ -117,6 +129,7 @@ namespace HwpImage
             }
         }
 
+        // [한글] 결과 코드가 0 이 아니면 DLL 의 오류 메시지로 HwpImageException 을 던진다.
         internal static void Check(int result)
         {
             if (result == 0) return;
@@ -126,6 +139,7 @@ namespace HwpImage
     }
 
     /// <summary>Owns a native HwpDoc pointer and closes it exactly once.</summary>
+    // [한글] 네이티브 문서 포인터를 감싸 정확히 한 번 닫는다 (GC·Dispose 어느 쪽이든).
     internal sealed class DocumentHandle : SafeHandle
     {
         public DocumentHandle() : base(IntPtr.Zero, true) { }

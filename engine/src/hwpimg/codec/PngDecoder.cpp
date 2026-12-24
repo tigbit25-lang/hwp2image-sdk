@@ -17,11 +17,13 @@ using io::ByteReader;
 
 namespace {
 
+// [한글] PNG 읽기 (문서에 들어 있는 그림). Adam7 비월 주사 7단계의 시작 위치와 간격.
 const int32_t ADAM7_X0[7] = {0, 4, 0, 2, 0, 1, 0};
 const int32_t ADAM7_Y0[7] = {0, 0, 4, 0, 2, 0, 1};
 const int32_t ADAM7_DX[7] = {8, 8, 4, 4, 2, 2, 1};
 const int32_t ADAM7_DY[7] = {8, 8, 8, 4, 4, 2, 2};
 
+// [한글] Paeth 예측기 (필터 풀기에 씀).
 int32_t paeth(int32_t a, int32_t b, int32_t c) {
     int32_t p = a + b - c;
     int32_t pa = std::abs(p - a), pb = std::abs(p - b), pc = std::abs(p - c);
@@ -30,6 +32,7 @@ int32_t paeth(int32_t a, int32_t b, int32_t c) {
     return c;
 }
 
+// [한글] IHDR 정보와 팔레트(PLTE), 투명색(tRNS).
 struct Header {
     int32_t width = 0;
     int32_t height = 0;
@@ -41,6 +44,7 @@ struct Header {
     int32_t keyR = -1, keyG = -1, keyB = -1;  // tRNS colour key (sample values)
 };
 
+// [한글] 색 종류별 채널 수: 0 회색 1, 2 RGB 3, 3 팔레트 1, 4 회색+알파 2, 6 RGBA 4. 그 밖은 0.
 int32_t channels(int32_t colorType) {
     switch (colorType) {
         case 0: return 1;
@@ -53,6 +57,8 @@ int32_t channels(int32_t colorType) {
 }
 
 // Reconstructs filtered scanlines of one (sub)image in place. Returns bytes consumed.
+// [한글] raw[offset..] 의 rows 행에서 행마다 앞 1바이트 필터 종류로 필터를 푼다 (bpp: 화소당 바이트, 최소 1).
+// 결과: 다음 행 데이터가 시작하는 위치. 데이터가 모자라면 CorruptFile.
 int64_t unfilter(std::vector<uint8_t>& raw, int64_t offset, int32_t rowBytes, int32_t rows, int32_t bpp) {
     std::vector<uint8_t> prev(static_cast<size_t>(rowBytes), 0);
     int64_t p = offset;
@@ -83,6 +89,7 @@ int64_t unfilter(std::vector<uint8_t>& raw, int64_t offset, int32_t rowBytes, in
     return p - offset;
 }
 
+// [한글] 한 행에서 index 번째 표본 값 (비트 깊이 1/2/4/8, 높은 비트부터).
 int32_t sampleAt(const std::vector<uint8_t>& raw, size_t row, int32_t index, int32_t depth) {
     if (depth == 8) return raw[row + index] & 0xFF;
     if (depth == 16) return raw[row + 2 * static_cast<size_t>(index)] & 0xFF;  // high byte
@@ -92,10 +99,12 @@ int32_t sampleAt(const std::vector<uint8_t>& raw, size_t row, int32_t index, int
     return (byte >> shift) & ((1 << depth) - 1);
 }
 
+// [한글] 16비트 표본 (빅엔디언).
 int32_t sample16(const std::vector<uint8_t>& raw, size_t row, int32_t index) {
     return ((raw[row + 2 * static_cast<size_t>(index)] & 0xFF) << 8) | (raw[row + 2 * static_cast<size_t>(index) + 1] & 0xFF);
 }
 
+// [한글] depth 비트 값을 0..255 로 늘린다 (16비트는 상위 바이트).
 int32_t scaleTo8(int32_t v, int32_t depth) {
     switch (depth) {
         case 1: return v * 255;
@@ -105,6 +114,7 @@ int32_t scaleTo8(int32_t v, int32_t depth) {
     }
 }
 
+// [한글] 행의 x 번째 화소를 ARGB 로 (색 종류·비트 깊이·팔레트·투명색 반영).
 int32_t pixelAt(const Header& h, const std::vector<uint8_t>& raw, size_t row, int32_t x) {
     int32_t ch = channels(h.colorType);
     int32_t d = h.depth;
@@ -148,11 +158,15 @@ int32_t pixelAt(const Header& h, const std::vector<uint8_t>& raw, size_t row, in
 
 } // namespace
 
+// [한글] PNG 서명 8바이트로 판별.
 bool PngDecoder::isPng(const std::vector<uint8_t>& d) {
     return d.size() >= 8 && (d[0] & 0xFF) == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G' &&
            d[4] == 0x0D && d[5] == 0x0A && d[6] == 0x1A && d[7] == 0x0A;
 }
 
+// [한글] PNG 를 ARGB 비트맵으로 푼다. 청크를 차례로 읽어 IHDR/PLTE/tRNS/IDAT 를 모으고,
+// IDAT 를 이어 zlib 해제한 뒤 필터를 풀어 화소를 만든다. 비월 주사(Adam7)는 7단계를 각각 풀어 제자리에 놓는다.
+// 오류: 서명·IHDR 이 틀리거나 크기가 상한(Bitmap::MAX_PIXELS)을 넘으면 CorruptFile/Unsupported.
 std::unique_ptr<raster::Bitmap> PngDecoder::decode(const std::vector<uint8_t>& data) {
     if (!isPng(data)) throw HwpException(ErrorCode::UnsupportedFormat, "Not a PNG image");
     Header h;

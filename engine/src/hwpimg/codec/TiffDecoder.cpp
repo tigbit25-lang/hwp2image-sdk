@@ -15,6 +15,7 @@ namespace codec {
 
 namespace {
 
+// [한글] TIFF 읽기 (문서에 들어 있는 그림). 바이트 순서(II 리틀/MM 빅)에 맞춰 정수를 읽는 도우미.
 class Reader {
 public:
     Reader(const std::vector<uint8_t>& d, bool little) : d_(d), little_(little) {}
@@ -37,6 +38,7 @@ private:
 };
 
 // Values of one IFD entry as integers (types BYTE, SHORT, LONG).
+// [한글] IFD 항목의 값 배열 (SHORT/LONG; 4바이트에 들어가면 항목 안, 아니면 가리키는 위치에서).
 std::vector<int64_t> values(const Reader& r, int64_t entry) {
     int32_t type = r.u16(entry + 2);
     int64_t count = r.u32(entry + 4);
@@ -51,6 +53,7 @@ std::vector<int64_t> values(const Reader& r, int64_t entry) {
     return out;
 }
 
+// [한글] TIFF LZW 해제 (높은 비트부터, 9~12비트, '일찍 늘리기'). expected 바이트까지만 만든다.
 std::vector<uint8_t> unLzw(const std::vector<uint8_t>& in, int64_t expected) {
     std::vector<uint8_t> out;
     out.reserve(static_cast<size_t>(expected));
@@ -104,6 +107,7 @@ std::vector<uint8_t> unLzw(const std::vector<uint8_t>& in, int64_t expected) {
     return out;
 }
 
+// [한글] PackBits 해제. expected 바이트까지만 만든다.
 std::vector<uint8_t> unPackBits(const std::vector<uint8_t>& in, int64_t expected) {
     std::vector<uint8_t> out;
     size_t p = 0;
@@ -120,6 +124,7 @@ std::vector<uint8_t> unPackBits(const std::vector<uint8_t>& in, int64_t expected
     return out;
 }
 
+// [한글] 행에서 index 번째 표본 (1/2/4/8/16비트). 0..255 로 맞춰 돌려준다.
 int32_t sample(const std::vector<uint8_t>& buf, int64_t rowStart, int64_t index, int32_t bits) {
     if (bits == 8) {
         int64_t o = rowStart + index;
@@ -139,11 +144,15 @@ int32_t sample(const std::vector<uint8_t>& buf, int64_t rowStart, int64_t index,
 
 } // namespace
 
+// [한글] 'II*' 또는 'MM*' 머리로 판별.
 bool TiffDecoder::isTiff(const std::vector<uint8_t>& d) {
     return d.size() >= 8 && ((d[0] == 'I' && d[1] == 'I' && d[2] == 42 && d[3] == 0) ||
                              (d[0] == 'M' && d[1] == 'M' && d[2] == 0 && d[3] == 42));
 }
 
+// [한글] 첫 쪽(IFD)만 ARGB 비트맵으로 푼다. 스트립·타일, 압축 1(없음)/5(LZW)/32773(PackBits)/8·32946(Deflate),
+// 회색·RGB·팔레트·CMYK, 평면 배치 1·2 를 지원한다.
+// 오류: 크기가 0이거나 상한을 넘으면 CorruptFile, 지원하지 않는 압축·비트 수는 Unsupported.
 std::unique_ptr<raster::Bitmap> TiffDecoder::decode(const std::vector<uint8_t>& d) {
     if (!isTiff(d)) throw HwpException(ErrorCode::UnsupportedFormat, "Not a TIFF image");
     bool little = d[0] == 'I';

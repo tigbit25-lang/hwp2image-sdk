@@ -13,6 +13,8 @@ namespace hwpimg {
 namespace render {
 
 namespace {
+// [한글] 그리기 개체(선, 사각형, 타원, 호, 다각형, 곡선) 그리기.
+// KAPPA: 4분원을 3차 베지어로 근사하는 계수. 선 굵기가 없으면 0.1mm, 화살표 머리는 최소 크기를 둔다 (한컴과 같게).
 const double KAPPA = 0.5522847498;  // cubic Bezier approximation of a quarter circle
 const double PI = 3.14159265358979323846;
 const double DEFAULT_LINE_WIDTH = 28;  // 0.1 mm when a line has no width
@@ -20,6 +22,7 @@ const double MIN_ARROW_UNIT = 288;     // smallest arrowhead unit (Hancom draws 
 const int32_t CURVE_STEPS = 16;
 const int32_t ARC_STEPS = 48;
 
+// [한글] (x,y,w,h) 상자에 내접하는 타원 패스 (베지어 4개).
 void addEllipse(raster::Path& p, double x, double y, double w, double h) {
     double rx = w / 2;
     double ry = h / 2;
@@ -35,6 +38,7 @@ void addEllipse(raster::Path& p, double x, double y, double w, double h) {
     p.close();
 }
 
+// [한글] 모서리 반지름 r 인 둥근 사각형 패스.
 void addRoundRect(raster::Path& p, double w, double h, double r) {
     double k = r * (1 - KAPPA);
     p.moveTo(r, 0);
@@ -49,12 +53,14 @@ void addRoundRect(raster::Path& p, double w, double h, double r) {
     p.close();
 }
 
+// [한글] 투명도(0 불투명 ~ 255 투명)를 알파로 바꿔 색에 넣는다.
 int32_t withAlpha(int32_t argb, int32_t transparency) {
     int32_t a = 255 - std::max(0, std::min(255, transparency));
     return raster::Bitmap::argb(a, (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
 }
 }
 
+// [한글] 개체의 원래 크기를 배치 상자(x,y,w,h)로 늘리는 변환 행렬 (회전 없이).
 void ShapeRenderer::boxMatrix(const model::ShapeGeometry& g, double x, double y, double w, double h, double* m) {
     double sx = g.originalWidth > 0 ? w / g.originalWidth : 1.0;
     double sy = g.originalHeight > 0 ? h / g.originalHeight : 1.0;
@@ -66,6 +72,8 @@ void ShapeRenderer::boxMatrix(const model::ShapeGeometry& g, double x, double y,
     m[5] = y;
 }
 
+// [한글] 최상위 개체의 변환 행렬. 저장된 행렬로 변환한 경계가 배치 크기와 5% 안에서 맞으면 그 행렬을 쓰되
+// 위치만 배치 상자에 맞춘다 (회전·대칭 유지). 맞지 않거나 값이 이상하면 단순히 상자에 늘린다.
 void ShapeRenderer::topMatrix(const model::ShapeGeometry& g, double x, double y, double w, double h, double* m) {
     groupMatrix(g, 0, 0, m);
     double box[4];
@@ -84,12 +92,14 @@ void ShapeRenderer::topMatrix(const model::ShapeGeometry& g, double x, double y,
     boxMatrix(g, x, y, w, h, m);
 }
 
+// [한글] 묶음 안 개체의 행렬: 저장된 행렬에 묶음의 위치를 더한다.
 void ShapeRenderer::groupMatrix(const model::ShapeGeometry& g, double groupX, double groupY, double* m) {
     for (int32_t k = 0; k < 6; k++) m[k] = g.matrix[k];
     m[2] += groupX;
     m[5] += groupY;
 }
 
+// [한글] 원래 크기의 네 모서리를 행렬로 변환한 경계 상자 (x, y, w, h).
 void ShapeRenderer::bounds(const model::ShapeGeometry& g, const double* m, double* box) {
     double xs[4] = {0, static_cast<double>(g.originalWidth), 0, static_cast<double>(g.originalWidth)};
     double ys[4] = {0, 0, static_cast<double>(g.originalHeight), static_cast<double>(g.originalHeight)};
@@ -108,6 +118,7 @@ void ShapeRenderer::bounds(const model::ShapeGeometry& g, const double* m, doubl
     box[3] = maxY - minY;
 }
 
+// [한글] 개체 종류별 외곽 패스 (개체 자신의 좌표계): 사각형(둥근 정도), 타원, 호/부채꼴/활꼴, 다각형, 곡선, 선.
 raster::Path ShapeRenderer::outline(const model::ShapeGeometry& g) {
     raster::Path p;
     double w = g.originalWidth;
@@ -190,6 +201,7 @@ raster::Path ShapeRenderer::outline(const model::ShapeGeometry& g) {
     return p;
 }
 
+// [한글] 패스의 테두리를 선 종류에 맞춰 그린다 (선분마다 Device::drawLine).
 void ShapeRenderer::stroke(Device& dev, const raster::Path& path, double width, int32_t argb, int32_t type) {
     const std::vector<int32_t>& verbs = path.verbs();
     const std::vector<double>& c = path.coords();
@@ -234,6 +246,8 @@ void ShapeRenderer::stroke(Device& dev, const raster::Path& path, double width, 
     }
 }
 
+// [한글] 개체 하나: 행렬로 변환한 외곽을 채우기(단색·무늬·그러데이션·그림)로 칠하고, 테두리와 화살표를 그린다.
+// 무늬와 그림 채우기는 축에 나란한 사각형일 때 상자 채우기로, 그 밖은 패스 안 채우기로 한다.
 void ShapeRenderer::draw(RenderContext& ctx, Device& dev, const model::ShapeGeometry& g, const double* m) {
     if (g.type == model::ShapeGeometry::NONE) return;
     raster::Path local = outline(g);
@@ -279,6 +293,8 @@ void ShapeRenderer::draw(RenderContext& ctx, Device& dev, const model::ShapeGeom
     }
 }
 
+// [한글] 그림자 종류별 변환: 1~4 평행 이동(왼쪽 위/오른쪽 위/왼쪽 아래/오른쪽 아래), 5~8 기울임, 9~12 평행 이동의 다른 형태, 13 축소, 14 확대.
+// 저장된 오프셋을 더한 결과를 out 에 넣는다. 지원하지 않는 종류면 false.
 bool ShapeRenderer::shadowMatrix(int32_t type, const double* box, double offsetX, double offsetY, double* out) {
     const double preset = 600;      // parallel shadow distance before the stored offset
     const double narrow = 0.75, enlarge = 1.25;
@@ -318,6 +334,7 @@ bool ShapeRenderer::shadowMatrix(int32_t type, const double* box, double offsetX
     return true;
 }
 
+// [한글] 그림자 오프셋의 기준점 (개체 크기에 비례).
 void ShapeRenderer::shadowOrigin(const model::ShapeGeometry& g, double w, double h, double& dx, double& dy) {
     dx = 0;
     dy = 0;
@@ -334,6 +351,7 @@ void ShapeRenderer::shadowOrigin(const model::ShapeGeometry& g, double w, double
     dy = -minY;
 }
 
+// [한글] 개체 외곽을 그림자 행렬로 옮겨 그림자 색·투명도로 채운다.
 void ShapeRenderer::drawShadow(Device& dev, const model::ShapeGeometry& g, const double* m, const raster::Path& path,
                                bool fillable) {
     if (g.shadowType <= 0 || g.shadowAlpha >= 255) return;
@@ -350,6 +368,7 @@ void ShapeRenderer::drawShadow(Device& dev, const model::ShapeGeometry& g, const
     }
 }
 
+// [한글] 열린 선의 시작/끝 방향을 구해 화살표 머리를 그린다 (닫힌 도형은 끝이 없음).
 void ShapeRenderer::drawLineEnds(Device& dev, const model::ShapeGeometry& g, const raster::Path& path, double width,
                                  int32_t argb) {
     if (g.headStyle <= 0 && g.tailStyle <= 0) return;
@@ -383,6 +402,7 @@ void ShapeRenderer::drawLineEnds(Device& dev, const model::ShapeGeometry& g, con
         drawLineEnd(dev, g.tailStyle, g.tailSize, g.tailFill, pts[2 * n - 2], pts[2 * n - 1], dx, dy, width, argb);
 }
 
+// [한글] 화살표 머리 하나: 종류(화살, 오목 화살, 마름모, 원, 사각형 등), 크기, 채움 여부.
 void ShapeRenderer::drawLineEnd(Device& dev, int32_t style, int32_t size, bool fill, double x, double y, double dx,
                                 double dy, double width, int32_t argb) {
     if (size < 0 || size > 8) size = 4;

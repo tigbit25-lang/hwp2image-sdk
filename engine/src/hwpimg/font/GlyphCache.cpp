@@ -12,15 +12,18 @@ namespace hwpimg {
 namespace font {
 
 namespace {
+// [한글] 글리프 캐시: 글리프를 크기별 알파 마스크로 래스터화해 둔다. 가짜 기울임(약 12도)과 가짜 굵게(em 의 3.5%) 값.
 const double ITALIC_SHEAR = 0.21;      // about 12 degrees
 const double BOLD_STRENGTH = 0.035;    // fraction of the em
 const int32_t CLIP = 1 << 24;
 }
 
+// [한글] 가짜 굵게로 늘어나는 폭 (화소).
 double GlyphCache::syntheticBoldAdvance(double sizePx) {
     return sizePx * BOLD_STRENGTH;
 }
 
+// [한글] 글리프 외곽선을 화소 크기·장평·기울임으로 변환한 패스 (y 는 아래로). 가짜 굵게면 옆으로 민 사본과 합친다.
 raster::Path GlyphCache::glyphPath(const FontFace& face, int32_t glyph, double sizePx, double scaleX,
                                    double offsetX) {
     raster::Path outline;
@@ -36,6 +39,7 @@ raster::Path GlyphCache::glyphPath(const FontFace& face, int32_t glyph, double s
     return p;
 }
 
+// [한글] (글꼴, 글리프, 크기, 장평, 소수점 위치) 로 캐시된 마스크. 없으면 만들어 넣는다 (스레드 안전).
 std::shared_ptr<const raster::AlphaMask> GlyphCache::get(const FontFace& face, int32_t glyph, double sizePx,
                                                          double scaleX, int32_t subpixel) {
     int64_t sizeQ = static_cast<int64_t>(std::lround(sizePx * 16)) & 0x3FFFF;          // 18 bits

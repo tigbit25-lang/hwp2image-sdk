@@ -13,6 +13,8 @@ namespace codec {
 
 namespace {
 
+// [한글] 기준선(baseline) JPEG 저장기. 표준(JPEG 부록 K) 양자화 표와 허프만 표를 쓰고, 색은 YCbCr 4:2:0 으로 줄인다.
+// ZIGZAG: 8x8 계수를 지그재그 순서로 읽는 위치표.
 const int32_t ZIGZAG[64] = {0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,
                             12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6,  7,  14, 21, 28,
                             35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
@@ -28,6 +30,7 @@ const int32_t STD_CHROMA_Q[64] = {17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66
                                   99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99};
 
 // Annex K.3 standard Huffman tables: code counts per length 1..16, then symbols.
+// [한글] 표준 허프만 표 (길이별 코드 개수 BITS 와 기호 VALS): 휘도/색차의 DC, AC.
 const int32_t DC_LUMA_BITS[16] = {0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0};
 const int32_t DC_LUMA_VALS[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
 const int32_t DC_CHROMA_BITS[16] = {0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0};
@@ -55,6 +58,7 @@ const int32_t AC_CHROMA_VALS[162] = {
     0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda,
     0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa};
 
+// [한글] BITS/VALS 로 기호별 (코드, 길이) 표를 만든다 (JPEG 부록 C).
 struct HuffTable {
     int32_t code[256];
     int32_t size[256];
@@ -78,6 +82,7 @@ struct HuffTable {
     }
 };
 
+// [한글] 높은 비트부터 채우는 비트 출력기. 0xFF 바이트 뒤에는 0x00 을 넣는다 (바이트 채우기).
 class BitWriter {
 public:
     explicit BitWriter(ByteWriter& out) : out_(out), acc_(0), count_(0) {}
@@ -106,6 +111,7 @@ private:
     int32_t count_;
 };
 
+// [한글] 품질(1..100)로 표준 양자화 표를 늘리거나 줄인다 (libjpeg 와 같은 공식).
 void scaleTable(const int32_t* base, int32_t quality, int32_t* out) {
     int32_t scale = quality < 50 ? 5000 / quality : 200 - quality * 2;
     for (int32_t i = 0; i < 64; i++) {
@@ -115,6 +121,7 @@ void scaleTable(const int32_t* base, int32_t quality, int32_t* out) {
 }
 
 /// AAN forward DCT on an 8x8 block in place (values centred on 0).
+// [한글] 8x8 순방향 DCT (AAN 빠른 알고리즘). 행, 열 순서로 한 번씩. 결과의 크기 보정은 divisors 에서 한다.
 void fdct(double* d) {
     for (int32_t pass = 0; pass < 2; pass++) {
         for (int32_t i = 0; i < 8; i++) {
@@ -147,8 +154,10 @@ void fdct(double* d) {
     }
 }
 
+// [한글] AAN DCT 의 행·열별 크기 보정값.
 const double AAN_SCALE[8] = {1.0, 1.387039845, 1.306562965, 1.175875602, 1.0, 0.785694958, 0.541196100, 0.275899379};
 
+// [한글] 양자화 값과 AAN 보정을 합친 나눗수 표 (계수를 한 번의 나눗셈으로 양자화).
 void divisors(const int32_t* q, double* out) {
     for (int32_t r = 0; r < 8; r++) {
         for (int32_t c = 0; c < 8; c++) {
@@ -157,6 +166,7 @@ void divisors(const int32_t* q, double* out) {
     }
 }
 
+// [한글] |v| 를 나타내는 데 필요한 비트 수 (JPEG 의 크기 범주).
 int32_t bitLength(int32_t v) {
     int32_t a = v < 0 ? -v : v;
     int32_t n = 0;
@@ -167,6 +177,7 @@ int32_t bitLength(int32_t v) {
     return n;
 }
 
+// [한글] 8x8 블록 하나: DCT → 양자화 → DC 는 앞 블록과의 차이, AC 는 0 연속 길이와 값으로 허프만 부호화 (16개 넘는 0은 ZRL, 나머지 0은 EOB).
 void encodeBlock(BitWriter& bw, double* block, const double* div, int32_t& prevDc, const HuffTable& dc,
                  const HuffTable& ac) {
     fdct(block);
@@ -201,6 +212,7 @@ void encodeBlock(BitWriter& bw, double* block, const double* div, int32_t& prevD
     if (run > 0) bw.write(ac.code[0], ac.size[0]); // EOB
 }
 
+// [한글] DHT 마커로 허프만 표 하나를 쓴다.
 void writeDht(ByteWriter& w, int32_t cls, int32_t id, const int32_t* bits, const int32_t* vals) {
     int32_t count = 0;
     for (int32_t i = 0; i < 16; i++) count += bits[i];
@@ -213,6 +225,8 @@ void writeDht(ByteWriter& w, int32_t cls, int32_t id, const int32_t* bits, const
 
 } // namespace
 
+// [한글] 비트맵을 JPEG 파일로 만든다: SOI, APP0(JFIF, dpi), DQT, SOF0, DHT, SOS, 본문, EOI.
+// 16x16 MCU 마다 휘도 4블록과 2x2 평균한 Cb, Cr 블록을 쓴다. 가장자리는 마지막 화소를 반복해 채운다. quality 는 1..100.
 std::vector<uint8_t> JpegEncoder::encode(const raster::Bitmap& bmp, int32_t quality, int32_t dpi) {
     if (quality < 1) quality = 1;
     if (quality > 100) quality = 100;

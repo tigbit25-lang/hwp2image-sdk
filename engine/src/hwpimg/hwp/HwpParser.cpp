@@ -27,6 +27,7 @@ namespace {
 
 const char SIGNATURE[] = "HWP Document File";
 
+// [한글] HWP 5.x 파서 (CFB 복합 파일 안의 FileHeader, DocInfo, BodyText/Section*, BinData 스트림). ASCII 소문자로.
 std::string toLowerAscii(const std::string& s) {
     std::string out = s;
     for (char& c : out) {
@@ -35,6 +36,7 @@ std::string toLowerAscii(const std::string& s) {
     return out;
 }
 
+// [한글] UTF-16 을 ASCII 로 (스트림 이름 비교용).
 std::string u16ToAscii(const std::u16string& s) {
     std::string out;
     for (char16_t c : s) out.push_back(c < 0x80 ? static_cast<char>(c) : '_');
@@ -42,6 +44,7 @@ std::string u16ToAscii(const std::u16string& s) {
 }
 
 /// Character controls take one code unit; inline and extended controls take eight.
+// [한글] 문단 텍스트의 제어 문자 갈래: 글자 컨트롤(1칸), 확장 컨트롤(8칸, 개체/필드를 가리킴).
 bool isCharControl(int32_t ch) {
     return ch == 0 || ch == 10 || ch == 13 || (ch >= 24 && ch <= 31);
 }
@@ -50,12 +53,14 @@ bool isExtendedControl(int32_t ch) {
     return ch == 1 || ch == 2 || ch == 3 || ch == 11 || ch == 12 || (ch >= 14 && ch <= 18) || (ch >= 21 && ch <= 23);
 }
 
+// [한글] 그림·표·도형처럼 배치 정보가 있는 개체인지.
 bool isObjectControl(const Control& c) {
     return model::isObjectKind(c.kind());
 }
 
 } // namespace
 
+// [한글] CFB 파일이고 FileHeader 스트림 서명이 'HWP Document File' 인지.
 bool HwpParser::isHwp5(const std::vector<uint8_t>& data) {
     if (!io::CfbReader::isCfb(data)) return false;
     try {
@@ -66,6 +71,9 @@ bool HwpParser::isHwp5(const std::vector<uint8_t>& data) {
     }
 }
 
+// [한글] HWP 5.x 문서를 공통 문서 모델로 읽는다: 파일 머리(버전, 압축, 암호) → DocInfo(모양 표) → BinData → 구역들.
+// 구역 스트림이 중간에 깨졌으면 읽은 데까지 쓰고 damaged 를 켠다 (암호 오류는 그대로 던짐).
+// 오류: HWP 5 가 아니면 UnsupportedFormat, 구역이 하나도 없으면 CorruptFile.
 std::unique_ptr<model::Document> HwpParser::parse(const std::vector<uint8_t>& data, const std::string& password) {
     io::CfbReader cfb(data);
     auto doc = std::unique_ptr<model::Document>(new model::Document());
@@ -95,6 +103,8 @@ std::unique_ptr<model::Document> HwpParser::parse(const std::vector<uint8_t>& da
     return doc;
 }
 
+// [한글] FileHeader: 서명, 버전, 속성(압축, 암호, 배포용 등). 암호 문서인데 암호가 없으면 Encrypted,
+// 암호로 연 첫 레코드가 맞지 않으면 WrongPassword.
 void HwpParser::readFileHeader(const std::string& password) {
     std::vector<uint8_t> h = cfb_.readStream("FileHeader");
     if (h.size() < 40 || std::memcmp(h.data(), SIGNATURE, sizeof(SIGNATURE) - 1) != 0) {
@@ -124,6 +134,7 @@ void HwpParser::readFileHeader(const std::string& password) {
     }
 }
 
+// [한글] 스트림을 읽고 필요하면 복호화·압축 해제한다.
 std::vector<uint8_t> HwpParser::readStream(const std::string& path) {
     std::vector<uint8_t> raw = cfb_.readStream(path);
     if (!passwordKey_.empty()) {
@@ -148,6 +159,7 @@ std::vector<uint8_t> HwpParser::readStream(const std::string& path) {
     return io::Inflate::inflateRaw(raw);
 }
 
+// [한글] 깨진 스트림도 풀 수 있는 데까지 돌려준다 (손상 문서 복구용).
 std::vector<uint8_t> HwpParser::readStreamSalvage(const std::string& path) {
     if (!passwordKey_.empty()) return readStream(path);
     if (!cfb_.hasStream(path)) {
@@ -176,6 +188,7 @@ std::vector<uint8_t> HwpParser::readStreamSalvage(const std::string& path) {
 
 namespace {
 // Paragraph head of a numbering level or bullet: attribute, width adjustment, gap, char shape.
+// [한글] 번호/글머리표 수준 하나의 머리 정보 (속성, 너비 보정, 간격, 글자 모양).
 void readParaHead(ByteReader& r, model::ParaHead& h) {
     int64_t attr = r.readU32();
     h.align = static_cast<int32_t>(attr & 0x3);
@@ -190,6 +203,7 @@ void readParaHead(ByteReader& r, model::ParaHead& h) {
 }
 } // namespace
 
+// [한글] DocInfo: 문서 속성(시작 번호), 글꼴 이름(언어별), 테두리/배경, 글자 모양, 탭, 번호, 글머리표, 문단 모양, 스타일, BinData 목록 등을 표로 읽는다.
 void HwpParser::parseDocInfo() {
     buf_ = readStreamSalvage("DocInfo");
     // DocInfo nests most tables under ID_MAPPINGS; walk the tree depth-first in file order.
@@ -428,6 +442,7 @@ void HwpParser::parseDocInfo() {
     }
 }
 
+// [한글] BinData 스트림(BIN0001.jpg 등)을 읽는다. 압축 표시가 있어도 실제로는 압축하지 않은 경우가 있어 그대로 둔다.
 void HwpParser::parseBinDataStreams() {
     std::vector<std::string> paths = cfb_.streamPaths();
     for (model::BinDataItem& b : doc_.docInfo.binData) {
@@ -472,6 +487,7 @@ void HwpParser::parseBinDataStreams() {
 
 // ---------------------------------------------------------------- BodyText
 
+// [한글] 구역 스트림의 레코드 트리를 읽어 문단 목록으로. 첫 구역 정의가 이 구역의 용지 크기를 정한다.
 void HwpParser::parseSection(const std::vector<uint8_t>& stream, model::Section& section) {
     buf_ = stream;
     std::vector<std::shared_ptr<Record>> records = Record::readTree(buf_);
@@ -494,6 +510,7 @@ void HwpParser::parseSection(const std::vector<uint8_t>& stream, model::Section&
     }
 }
 
+// [한글] 같은 수준의 문단 레코드들을 문단으로 읽는다. 깨진 문단은 빼고 나머지를 쓴다. 비정상적으로 깊은 중첩은 건너뛴다.
 std::vector<model::Paragraph> HwpParser::parseParagraphRun(const std::vector<std::shared_ptr<Record>>& siblings,
                                                            size_t& index, int32_t maxCount) {
     std::vector<model::Paragraph> out;
@@ -519,6 +536,7 @@ std::vector<model::Paragraph> HwpParser::parseParagraphRun(const std::vector<std
     return out;
 }
 
+// [한글] 문단 하나: 머리(모양, 스타일, 나눔), 텍스트, 글자 모양 바뀌는 곳, 줄 정보(LineSeg), 컨트롤들.
 model::Paragraph HwpParser::parseParagraph(const Record& header) {
     model::Paragraph para;
     if (header.size >= 12) {
@@ -668,6 +686,7 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
     return para;
 }
 
+// [한글] 개체 공통 머리: 속성(글자처럼, 기준, 감싸기, 쪽 나눔 등), 위치, 크기, z 순서, 바깥 여백.
 void HwpParser::parsePlacement(const Record& ctrl, model::ObjectPlacement& p) {
     ByteReader r(buf_, ctrl.offset, ctrl.size);
     if (r.remaining() < 4 + 24) return;
@@ -683,6 +702,7 @@ void HwpParser::parsePlacement(const Record& ctrl, model::ObjectPlacement& p) {
     }
 }
 
+// [한글] 컨트롤 하나를 ID 로 나눠 읽는다: 구역/단 정의, 표, 그리기 개체, 머리말/꼬리말, 각주/미주, 번호, 쪽 감추기, 필드 등.
 std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
     int64_t id = 0;
     {
@@ -926,6 +946,7 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
     return generic;
 }
 
+// [한글] 그리기 개체 (그림, 선, 사각형, 타원, 호, 다각형, 곡선, 글상자, 묶음, OLE, 수식, 차트). 묶음은 재귀.
 std::shared_ptr<Control> HwpParser::parseShapeComponent(const Record& component, int32_t depth) {
     for (const auto& c : component.children) {
         if (c->tag == HwpTag::SHAPE_COMPONENT_PICTURE) {
@@ -1015,6 +1036,7 @@ std::shared_ptr<Control> HwpParser::parseShapeComponent(const Record& component,
     return shape;
 }
 
+// [한글] 그리기 개체의 공통 머리: 원래 크기, 현재 크기, 대칭, 회전, 변환 행렬(이동·크기·회전 행렬들의 곱).
 void HwpParser::parseShapeHeader(const Record& component, model::ShapeGeometry& g, int32_t depth) {
     g.inGroup = depth > 0;
     try {
@@ -1074,6 +1096,7 @@ void HwpParser::parseShapeHeader(const Record& component, model::ShapeGeometry& 
     }
 }
 
+// [한글] 개체 종류별 모양 데이터 (점 좌표, 둥근 정도, 호 종류 등).
 void HwpParser::parseShapeData(const Record& data, model::ShapeGeometry& g) {
     try {
         ByteReader r(buf_, data.offset, data.size);
@@ -1118,6 +1141,7 @@ void HwpParser::parseShapeData(const Record& data, model::ShapeGeometry& g) {
     }
 }
 
+// [한글] 채우기 정보: 단색·무늬, 그러데이션, 그림 채우기, 투명도.
 void HwpParser::readFill(ByteReader& r, model::BorderFill& fill, int32_t& alpha) {
     fill.fillType = r.readU32();
     if (fill.fillType == 0) return;
@@ -1158,6 +1182,7 @@ void HwpParser::readFill(ByteReader& r, model::BorderFill& fill, int32_t& alpha)
     if (r.remaining() >= 1) alpha = r.readU8();
 }
 
+// [한글] 캡션 목록 머리 (위치, 너비, 간격).
 void HwpParser::readCaption(const Record& header, Control& control, int32_t listIndex) {
     // Caption list header: paragraph count, list attributes, then (from byte 8) the caption
     // attributes (bits 0-1 side), width, gap and the longest line width.
@@ -1171,6 +1196,7 @@ void HwpParser::readCaption(const Record& header, Control& control, int32_t list
     control.caption.gap = r.readI16();
 }
 
+// [한글] 컨트롤 아래의 문단 목록들(글상자 내용, 칸 내용 등)을 모은다.
 void HwpParser::collectLists(const std::vector<std::shared_ptr<Record>>& children, Control& control) {
     size_t i = 0;
     while (i < children.size()) {
@@ -1186,6 +1212,7 @@ void HwpParser::collectLists(const std::vector<std::shared_ptr<Record>>& childre
     }
 }
 
+// [한글] 표: 행/열 수, 쪽 나눔 방식, 칸 간격, 안쪽 여백, 행별 칸 수, 테두리, 칸마다 위치·병합·크기·문단 목록.
 void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
     const std::vector<std::shared_ptr<Record>>& ch = ctrl.children;
     size_t i = 0;

@@ -15,6 +15,9 @@ namespace hwpimg {
 namespace equation {
 
 namespace {
+// [한글] 수식 트리를 상자(EqBox: 폭, 위 높이, 아래 깊이, 글자와 선 목록)로 배치한다.
+// 비율 값은 글자 크기(em)에 대한 비율: 첨자 크기 0.7배(최소 0.45), 위/아래 첨자 이동, 분수 간격,
+// 이항 연산·관계·구두점 앞뒤 간격, 선 굵기.
 const int32_t MAX_DEPTH = 64;
 const double SCRIPT_SCALE = 0.7;
 const double MIN_SCRIPT = 0.45;   // smallest script size relative to... nothing: absolute floor in em of the base
@@ -27,6 +30,7 @@ const double PUNCT_SPACE = 0.17;
 const double STROKE = 0.06;
 const int32_t CURVE_STEPS = 12;
 
+// [한글] 영문자·그리스 소문자 판별 (변수는 기울임으로 그림).
 bool isLatinLetter(int32_t c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
@@ -35,6 +39,7 @@ bool isGreekLower(int32_t c) {
     return c >= 0x03B1 && c <= 0x03C9;
 }
 
+// [한글] UTF-16 문자열을 코드포인트 배열로.
 std::vector<int32_t> codePoints(const std::u16string& s) {
     std::vector<int32_t> out;
     for (size_t i = 0; i < s.size(); i++) {
@@ -49,16 +54,19 @@ std::vector<int32_t> codePoints(const std::u16string& s) {
 }
 } // namespace
 
+// [한글] 글꼴 스타일(일반/기울임/굵게)별 글꼴 묶음.
 const font::FontSet& EqLayout::fontsFor(int32_t style) const {
     if (style == EqNode::STYLE_ITALIC) return italic_;
     if (style == EqNode::STYLE_BOLD) return bold_;
     return roman_;
 }
 
+// [한글] 글자 폭 (수식 크기 기준).
 double EqLayout::advance(int32_t codePoint, int32_t style, double size) const {
     return font::TextPainter::advance(fontsFor(style), codePoint, size, 1.0);
 }
 
+// [한글] 글리프의 실제 위/아래 끝 (괄호 크기와 첨자 위치를 정할 때 씀).
 void EqLayout::glyphExtent(int32_t codePoint, double& top, double& bottom) const {
     top = ASCENT;
     bottom = 0;
@@ -74,6 +82,7 @@ void EqLayout::glyphExtent(int32_t codePoint, double& top, double& bottom) const
     bottom = -b[1] / f.unitsPerEm();
 }
 
+// [한글] 노드 종류별 배치로 나눠 보낸다 (깊이 64 넘으면 빈 상자).
 EqBox EqLayout::layout(const EqNode& node, double size, int32_t depth) {
     if (depth > MAX_DEPTH) return EqBox();
     if (depth == 0) baseSize_ = size;
@@ -119,6 +128,7 @@ EqBox EqLayout::layout(const EqNode& node, double size, int32_t depth) {
     }
 }
 
+// [한글] 글자들을 가로로 놓은 상자. letterItalic 이면 영문자를 기울임으로.
 EqBox EqLayout::glyphs(const std::u16string& text, int32_t style, double size, bool letterItalic) {
     EqBox b;
     b.ascent = ASCENT * size;
@@ -142,6 +152,7 @@ EqBox EqLayout::glyphs(const std::u16string& text, int32_t style, double size, b
     return b;
 }
 
+// [한글] 항목들을 가로로 잇는다. 이웃 항목의 갈래(연산/관계/구두점/함수)에 따라 사이 간격을 넣는다.
 EqBox EqLayout::row(const EqNode& node, double size, int32_t depth) {
     EqBox out;
     out.ascent = ASCENT * size;
@@ -196,6 +207,7 @@ EqBox EqLayout::row(const EqNode& node, double size, int32_t depth) {
     return out;
 }
 
+// [한글] 분수: 분자와 분모를 가운데 맞춰 쌓고 사이에 가로선 (atop 은 선 없음).
 EqBox EqLayout::fraction(const EqNode& node, double size, int32_t depth) {
     EqBox num = layout(*node.children[0], size, depth + 1);
     EqBox den = layout(*node.children[1], size, depth + 1);
@@ -215,6 +227,7 @@ EqBox EqLayout::fraction(const EqNode& node, double size, int32_t depth) {
     return b;
 }
 
+// [한글] 근호: 내용 높이에 맞춘 √ 모양 선과 윗줄, 차수(있으면)는 작게 왼쪽 위에.
 EqBox EqLayout::root(const EqNode& node, double size, int32_t depth) {
     EqBox body = layout(*node.children[0], size, depth + 1);
     EqBox b;
@@ -245,6 +258,7 @@ EqBox EqLayout::root(const EqNode& node, double size, int32_t depth) {
     return b;
 }
 
+// [한글] 큰 연산자: 글자를 1.35배(옆 한계값 적분은 1.1배)로 키워 수식 축 가운데에 놓는다. 적분 기호는 위아래로만 늘려 글자 높이의 약 2배로.
 EqBox EqLayout::bigOperator(const EqNode& node, double size) {
     std::vector<int32_t> cps = codePoints(node.text);
     int32_t c = cps.empty() ? 0x2211 : cps[0];
@@ -277,6 +291,7 @@ EqBox EqLayout::bigOperator(const EqNode& node, double size) {
     return b;
 }
 
+// [한글] 위/아래 첨자: 작은 크기로 기준 오른쪽 위/아래에. 큰 연산자는 한계값을 위/아래 가운데에.
 EqBox EqLayout::script(const EqNode& node, double size, int32_t depth) {
     const EqNode* baseNode = node.children[0].get();
     EqBox base = baseNode ? layout(*baseNode, size, depth + 1) : EqBox();
@@ -349,6 +364,7 @@ EqBox EqLayout::script(const EqNode& node, double size, int32_t depth) {
     return b;
 }
 
+// [한글] 2차 곡선을 짧은 선분들로 상자에 넣는다 (괄호 그리기).
 void EqLayout::curve(EqBox& box, double x0, double y0, double cx, double cy, double x1, double y1, double w) {
     double px = x0, py = y0;
     for (int32_t k = 1; k <= CURVE_STEPS; k++) {
@@ -362,6 +378,7 @@ void EqLayout::curve(EqBox& box, double x0, double y0, double cx, double cy, dou
     }
 }
 
+// [한글] 높이 (top~bottom)에 맞춘 괄호. 글자로 충분하면 글자를 키우고, 높으면 선과 곡선으로 그린다.
 EqBox EqLayout::delimiter(const std::u16string& d, double top, double bottom, double size, bool left) {
     EqBox b;
     b.ascent = -top;
@@ -459,6 +476,7 @@ EqBox EqLayout::delimiter(const std::u16string& d, double top, double bottom, do
     return b;
 }
 
+// [한글] left ... right: 내용 높이에 맞춘 왼쪽/오른쪽 괄호로 감싼다.
 EqBox EqLayout::fence(const EqNode& node, double size, int32_t depth) {
     EqBox body = layout(*node.children[0], size, depth + 1);
     double axis = AXIS * size;
@@ -486,6 +504,7 @@ EqBox EqLayout::fence(const EqNode& node, double size, int32_t depth) {
     return b;
 }
 
+// [한글] 행렬/쌓기/정렬: 열 폭과 행 높이를 구해 칸을 배치하고 (정렬은 왼쪽/가운데/오른쪽/& 기준), 종류에 따라 괄호를 붙인다.
 EqBox EqLayout::matrix(const EqNode& node, double size, int32_t depth) {
     std::vector<std::vector<EqBox>> cells;
     size_t cols = 0;
@@ -584,6 +603,7 @@ EqBox EqLayout::matrix(const EqNode& node, double size, int32_t depth) {
     return b;
 }
 
+// [한글] 장식: 내용 위(또는 아래)에 ^ ‾ → ~ · 등을 내용 폭에 맞춰 놓는다.
 EqBox EqLayout::decoration(const EqNode& node, double size, int32_t depth) {
     EqBox body = layout(*node.children[0], size, depth + 1);
     EqBox b;

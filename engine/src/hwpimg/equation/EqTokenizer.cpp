@@ -7,6 +7,7 @@
 namespace hwpimg {
 namespace equation {
 
+// [한글] 한글 수식 스크립트(예: 'a over b', 'sqrt {x}')를 토큰으로 나눈다. 영문자/숫자 판별.
 bool EqTokenizer::isLetter(char16_t c) {
     return (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z');
 }
@@ -15,6 +16,8 @@ bool EqTokenizer::isDigit(char16_t c) {
     return c >= u'0' && c <= u'9';
 }
 
+// [한글] 토큰 종류: 낱말(명령어나 변수), 숫자, 따옴표 글자, { }, ^ _, 공백(~ `), 줄바꿈(#), 정렬(&),
+// 그 밖의 기호 한 글자(서로게이트 쌍은 한 토큰). '\명령' 은 '명령' 과 같다. 끝에 END 토큰을 붙인다.
 std::vector<EqToken> EqTokenizer::tokenize(const std::u16string& s) {
     static const char16_t* const PAIRS[] = {u"<=", u">=", u"!=", u"==", u"<<", u">>", u"->", u"<-", u"+-", u"-+"};
     std::vector<EqToken> out;

@@ -10,11 +10,13 @@
 namespace hwpimg {
 namespace io {
 
+// [한글] CP949(확장 완성형) 2바이트 → 유니코드. 범위 밖이나 정의 없는 코드는 0.
 char16_t Cp949::map(int32_t lead, int32_t trail) {
     if (lead < 0x81 || lead > 0xFE || trail < 0x41 || trail > 0xFE) return 0;
     return static_cast<char16_t>(TABLE[(lead - 0x81) * 190 + (trail - 0x41)]);
 }
 
+// [한글] CP949 바이트열 → UTF-16. ASCII 는 그대로, 정의 없는 2바이트는 U+FFFD.
 std::u16string Cp949::decode(const uint8_t* data, size_t length) {
     std::u16string out;
     out.reserve(length);
@@ -38,6 +40,7 @@ std::u16string Cp949::decode(const uint8_t* data, size_t length) {
     return out;
 }
 
+// [한글] UTF-16 → CP949 (암호 키 만들기 등). 표에 없는 글자는 '?'.
 std::string Cp949::encode(const std::u16string& text) {
     // 역표: UTF-16 -> 두 바이트 코드. 정적 지역 변수 초기화는 스레드 안전하다.
     struct Reverse {

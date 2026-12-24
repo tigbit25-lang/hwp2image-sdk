@@ -19,6 +19,8 @@ namespace metafile {
 
 namespace {
 
+// [한글] WMF/EMF 공통 그리기 상태와 연산 (GDI 흉내): 매핑 모드·창/뷰포트, 개체 표, 펜·브러시·글꼴,
+// 자르기, 글자 출력. 저장 상태 수와 개체 수에 상한을 두어 깨진 파일을 막는다. 글꼴 이름이 없으면 굴림.
 const double PI = 3.14159265358979323846;
 const double KAPPA = 0.5522847498;
 const size_t MAX_SAVED = 1024;
@@ -28,6 +30,7 @@ const char16_t* const DEFAULT_FACE = u"\uAD74\uB9BC";  // 굴림
 
 int32_t argbOf(int32_t colorRef) { return render::RenderContext::colorRef(colorRef & 0xFFFFFF); }
 
+// [한글] GDI 펜 스타일(PS_DASH 등)을 Device 선 종류로.
 int32_t lineType(int32_t penStyle) {
     switch (penStyle & 0xF) {
         case 1: return render::Device::LINE_DASH;
@@ -40,12 +43,15 @@ int32_t lineType(int32_t penStyle) {
 
 } // namespace
 
+// [한글] ctx 는 글꼴·그림 캐시, dev 는 실제 그리기 장치.
 MetaPainter::MetaPainter(render::RenderContext& ctx, render::Device& dev) : ctx_(ctx), dev_(dev) {}
 
+// [한글] SaveDC: 현재 상태를 스택에 (상한 1024).
 void MetaPainter::save() {
     if (saved_.size() < MAX_SAVED) saved_.push_back(state_);
 }
 
+// [한글] RestoreDC: n 이 음수면 그만큼 뒤로, 양수면 그 번째 상태로 되돌린다. 자르기도 함께 되돌린다.
 void MetaPainter::restore(int32_t n) {
     if (saved_.empty()) return;
     size_t target;
@@ -62,6 +68,7 @@ void MetaPainter::restore(int32_t n) {
     saved_.resize(target);
 }
 
+// [한글] 장치 좌표 → 쪽(HWPUNIT) 변환 (배율과 이동).
 void MetaPainter::setDeviceMap(double sx, double sy, double tx, double ty) {
     devSx_ = sx;
     devSy_ = sy;
@@ -69,16 +76,19 @@ void MetaPainter::setDeviceMap(double sx, double sy, double tx, double ty) {
     devTy_ = ty;
 }
 
+// [한글] 장치의 mm 당 화소 수 (미터 단위 매핑 모드 계산용).
 void MetaPainter::setDeviceResolution(double pxPerMmX, double pxPerMmY) {
     if (pxPerMmX > 0) pxPerMmX_ = pxPerMmX;
     if (pxPerMmY > 0) pxPerMmY_ = pxPerMmY;
 }
 
+// [한글] 장치 좌표를 쪽 좌표로.
 void MetaPainter::deviceToPage(double x, double y, double& ox, double& oy) const {
     ox = devSx_ * x + devTx_;
     oy = devSy_ * y + devTy_;
 }
 
+// [한글] 논리 좌표 → 쪽 좌표: 월드 변환(EMF) → 창/뷰포트 매핑(매핑 모드별 배율; 등방성은 두 축 같은 배율) → 장치 변환.
 void MetaPainter::map(double x, double y, double& ox, double& oy) const {
     const State& s = state_;
     if (!emf_) {
@@ -122,6 +132,7 @@ void MetaPainter::map(double x, double y, double& ox, double& oy) const {
     deviceToPage(dx, dy, ox, oy);
 }
 
+// [한글] 논리 단위 하나가 쪽에서 차지하는 길이 (선 굵기·글자 크기 환산).
 double MetaPainter::scaleX() const {
     double x0, y0, x1, y1;
     map(0, 0, x0, y0);
@@ -136,6 +147,7 @@ double MetaPainter::scaleY() const {
     return std::hypot(x1 - x0, y1 - y0);
 }
 
+// [한글] 개체 표의 첫 빈 칸에 개체를 넣는다 (WMF 방식).
 void MetaPainter::addObject(const MetaObject& object) {
     for (auto& slot : objects_) {
         if (slot.type == MetaObject::NONE) {
@@ -146,12 +158,14 @@ void MetaPainter::addObject(const MetaObject& object) {
     if (objects_.size() < MAX_OBJECTS) objects_.push_back(object);
 }
 
+// [한글] 지정 번호 칸에 개체를 넣는다 (EMF 방식, 상한 65536).
 void MetaPainter::setObject(int32_t index, const MetaObject& object) {
     if (index < 0 || static_cast<size_t>(index) >= MAX_OBJECTS) return;
     if (static_cast<size_t>(index) >= objects_.size()) objects_.resize(static_cast<size_t>(index) + 1);
     objects_[static_cast<size_t>(index)] = object;
 }
 
+// [한글] 개체를 현재 펜/브러시/글꼴로 고른다.
 void MetaPainter::selectObject(int32_t index) {
     if (index < 0) {
         selectStock(index & 0x7FFFFFFF);
@@ -164,6 +178,7 @@ void MetaPainter::selectObject(int32_t index) {
     else if (o.type == MetaObject::FONT) state_.font = o.font;
 }
 
+// [한글] 기본 개체(흰/검은 브러시, 빈 펜 등)를 고른다.
 void MetaPainter::selectStock(int32_t stock) {
     static const int32_t GRAYS[5] = {0xFFFFFF, 0xC0C0C0, 0x808080, 0x404040, 0x000000};
     if (stock >= 0 && stock <= 4) {
@@ -181,10 +196,12 @@ void MetaPainter::selectStock(int32_t stock) {
     }
 }
 
+// [한글] 개체 표에서 지운다.
 void MetaPainter::deleteObject(int32_t index) {
     if (index >= 0 && static_cast<size_t>(index) < objects_.size()) objects_[static_cast<size_t>(index)] = MetaObject();
 }
 
+// [한글] 논리 좌표로 패스를 만든다 (쪽 좌표로 바꿔 넣음).
 void MetaPainter::moveTo(raster::Path& p, double x, double y) const {
     double px, py;
     map(x, y, px, py);
@@ -205,6 +222,7 @@ void MetaPainter::cubicTo(raster::Path& p, double x1, double y1, double x2, doub
     p.cubicTo(a, b, c, d, e, f);
 }
 
+// [한글] 타원/둥근 사각형/호 패스 (호는 시작·끝 점 방향으로 각도를 구하고 그리기 방향을 따른다).
 void MetaPainter::ellipse(raster::Path& p, double l, double t, double r, double b) const {
     double cx = (l + r) / 2, cy = (t + b) / 2;
     double rx = (r - l) / 2, ry = (b - t) / 2;
@@ -271,6 +289,7 @@ void MetaPainter::arc(raster::Path& p, double l, double t, double r, double b, d
     if (mode != 0) p.close();
 }
 
+// [한글] 자르기 영역 적용 시작/끝 (Device 자르기 스택).
 void MetaPainter::beginClip() {
     clipPushed_ = false;
     if (!state_.clip) return;
@@ -284,6 +303,7 @@ void MetaPainter::endClip() {
     clipPushed_ = false;
 }
 
+// [한글] 펜으로 패스 테두리를 그린다 (선 종류, 굵기는 최소 1화소).
 void MetaPainter::strokePath(const raster::Path& path, double width, int32_t argb, int32_t type) {
     const std::vector<int32_t>& verbs = path.verbs();
     const std::vector<double>& c = path.coords();
@@ -343,6 +363,7 @@ void MetaPainter::strokePath(const raster::Path& path, double width, int32_t arg
     }
 }
 
+// [한글] 현재 브러시로 채우고(채우기 규칙 반영) 현재 펜으로 테두리를 그린다.
 void MetaPainter::fillAndStroke(const raster::Path& path, bool fill, bool stroke) {
     if (path.isEmpty()) return;
     beginClip();
@@ -363,6 +384,7 @@ void MetaPainter::fillAndStroke(const raster::Path& path, bool fill, bool stroke
     endClip();
 }
 
+// [한글] 사각형을 COLORREF 색으로 채운다.
 void MetaPainter::fillRect(double x0, double y0, double x1, double y1, int32_t colorRef) {
     raster::Path p;
     moveTo(p, x0, y0);
@@ -375,6 +397,7 @@ void MetaPainter::fillRect(double x0, double y0, double x1, double y1, int32_t c
     endClip();
 }
 
+// [한글] 자르기 영역을 사각형과 겹치는 부분으로 좁힌다.
 void MetaPainter::intersectClip(double l, double t, double r, double b) {
     double x0, y0, x1, y1;
     map(l, t, x0, y0);
@@ -390,6 +413,7 @@ void MetaPainter::intersectClip(double l, double t, double r, double b) {
     state_.clip = true;
 }
 
+// [한글] 장치 좌표 사각형으로 자르기 (replace 면 바꾸고, 아니면 좁힘).
 void MetaPainter::clipDevice(double l, double t, double r, double b, bool replace) {
     double x0, y0, x1, y1;
     deviceToPage(l, t, x0, y0);
@@ -405,6 +429,7 @@ void MetaPainter::clipDevice(double l, double t, double r, double b, bool replac
     state_.clip = true;
 }
 
+// [한글] DIB 의 평균 색.
 int32_t MetaPainter::averageColor(const std::vector<uint8_t>& dib) {
     try {
         if (!codec::BmpDecoder::isBmp(dib)) return 0xC0C0C0;
@@ -423,6 +448,7 @@ int32_t MetaPainter::averageColor(const std::vector<uint8_t>& dib) {
     }
 }
 
+// [한글] ANSI 글자를 글꼴 문자 집합에 따라 유니코드로 (한글 문자 집합은 CP949, 기호 문자 집합은 U+F0xx).
 std::u16string MetaPainter::decodeAnsi(const uint8_t* data, size_t length, int32_t charset) {
     if (charset == 129 || charset == 1 || charset == 0) {
         // Korean (and the default charset, which on Korean systems is code page 949).
@@ -443,6 +469,8 @@ std::u16string MetaPainter::decodeAnsi(const uint8_t* data, size_t length, int32
     return out;
 }
 
+// [한글] 글자 출력 (TextOut/ExtTextOut): 글꼴 높이(양수는 셀 높이, 음수는 글자 높이), 기울기, 정렬,
+// 글자별 간격(dx), 불투명 배경 사각형, 자르기 사각형을 반영한다.
 void MetaPainter::text(double x, double y, const std::u16string& s, const std::vector<double>& dx, int32_t options,
                        const double* rect) {
     const MetaFont& f = state_.font;
@@ -546,6 +574,7 @@ void MetaPainter::text(double x, double y, const std::u16string& s, const std::v
     }
 }
 
+// [한글] DIB 의 (sx,sy,sw,sh) 영역을 대상 사각형에 그린다 (StretchBlt/StretchDIBits).
 void MetaPainter::bitmap(const std::vector<uint8_t>& dib, double sx, double sy, double sw, double sh, double dx,
                          double dy, double dw, double dh, int64_t rop) {
     std::unique_ptr<raster::Bitmap> img;
@@ -585,6 +614,7 @@ void MetaPainter::bitmap(const std::vector<uint8_t>& dib, double sx, double sy, 
     endClip();
 }
 
+// [한글] PatBlt: BLACKNESS/WHITENESS/PATCOPY 만 사각형 채우기로 흉내 낸다.
 void MetaPainter::patBlt(double x, double y, double w, double h, int64_t rop) {
     rop &= 0xFFFFFFFFLL;
     if (rop == 0x00000042LL) {
