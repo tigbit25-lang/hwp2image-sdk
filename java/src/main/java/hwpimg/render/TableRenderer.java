@@ -708,6 +708,15 @@ public final class TableRenderer {
                         if (s.control.kind() == ControlKind.TABLE && s.y < cutAt && s.y + s.height > cutAt) {
                             TableControl inner = (TableControl) s.control;
                             double at = textRowTop(ctx, inner, cutAt - s.y, pageHeight);
+                            // [한글] 칸 속 표가 행 안에서 나뉘는 표(셀 단위 나눔, pageBreak 2)면 그 표의 규칙대로 줄 사이에서
+                            // 자른다 (한컴 2024). 위에서 찾은 글 행 경계가 있을 때만(at >= 0) 그보다 아래로 옮기고, 표를 품은
+                            // 행이라 원래 가로질러 자르던 경우는 그대로 둔다. 행 단위로만 나뉘는 표는 글 행을 통째로 넘긴다.
+                            // A table in the cell that splits inside rows (pageBreak 2) is cut between its lines
+                            // below the text row edge found above.
+                            if (inner.pageBreak == 2 && at >= 0) {
+                                double inside = cut(ctx, inner, 0, cutAt - s.y, pageHeight);
+                                if (inside > at && inside < cutAt - s.y + 1) at = inside;
+                            }
                             if (at >= 0 && s.y + at < cutAt && s.y + at > from + 1) {
                                 cutAt = s.y + at;
                             }
@@ -845,16 +854,20 @@ public final class TableRenderer {
                 if (rowTop > from + 1 && cutAt > rowTop + 1 && rowBottom > cutAt) {
                     boolean anyFits = false;
                     boolean simple = true;
+                    int rowCells = 0; // 이 행에서 시작하는 한 행짜리 칸 수
                     for (TableCell c : table.cells) {
                         int r0 = Math.min(c.row, nRows);
                         int r1 = Math.min(c.row + c.rowSpan, nRows);
                         double top = g.rowY.get(r0);
                         double bottom = g.rowY.get(r1);
                         if (!(top < cutAt && bottom > cutAt)) continue;
-                        if (r1 - r0 != 1) {
-                            simple = false;
-                            break;
-                        }
+                        // [한글] 위 행에서 시작해 이 행까지 걸친 칸은 어차피 이 행 위 경계에서 나뉘므로 보지 않는다.
+                        // A cell spanning down from a row above is split at this row's top anyway.
+                        if (r1 - r0 != 1 && top < rowTop - 1) continue;
+                        // [한글] 이 행에서 시작해 아래로 걸친 칸은 줄이 여럿이어도 첫 줄(정렬한 자리)만 본다.
+                        // A cell starting here and spanning down: only its first line, placed with its alignment.
+                        boolean spannedHere = r1 - r0 != 1;
+                        if (!spannedHere) rowCells++;
                         if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
                         ArrayList<Paragraph> list = table.lists.get(c.listIndex);
                         if (list.isEmpty()) continue;
@@ -881,7 +894,7 @@ public final class TableRenderer {
                             }
                             lineCount += ctx.lineSegs(para, innerW).size();
                         }
-                        if (lineCount > 1 || !simple) {
+                        if ((lineCount > 1 && !spannedHere) || !simple) {
                             simple = false;
                             break;
                         }
@@ -894,7 +907,7 @@ public final class TableRenderer {
                             break;
                         }
                     }
-                    if (simple && !anyFits) {
+                    if (simple && !anyFits && rowCells > 0) {
                         cutAt = rowTop;
                     }
                 }
@@ -1143,11 +1156,19 @@ public final class TableRenderer {
             int cr1 = Math.min(c.row + c.rowSpan, rows);
             boolean crossesCut = sliceTop > g.rowY.get(cr0) + 1 || sliceBottom < g.rowY.get(cr1) - 1;
             if (contentH < innerH && !crossesCut) {
+                double offset = 0;
                 if (c.vertAlign == 1) {
-                    top += (innerH - contentH) / 2;
+                    offset = (innerH - contentH) / 2;
                 } else if (c.vertAlign == 2) {
-                    top += innerH - contentH;
+                    offset = innerH - contentH;
                 }
+                // [한글] 글 뒤·글 앞에 놓인 문단 기준 개체가 정렬로 내린 자리에서 칸 아래를 넘으면, 넘지 않을 만큼만
+                // 내린다 (칸보다 크면 위에서부터). 한컴 2024와 같이 개체가 칸 아래로 밀려 잘리지 않는다.
+                // Objects behind or in front of the text are not pushed below the cell by the alignment.
+                if (offset > 0) {
+                    offset = Math.min(offset, Math.max(0.0, innerH - ParagraphRenderer.layeredExtent(ctx, list, innerW)));
+                }
+                top += offset;
             }
             // [한글] 조각 경계에 걸친 칸은 칸마다 온전한 줄까지만 그린다. 아래 경계에 걸친 줄은 이 조각에서
             // 빼고(반쪽 줄을 남기지 않음), 다음 조각에서는 앞 조각에서 빠진 그 줄을 위 여백 아래로 내려

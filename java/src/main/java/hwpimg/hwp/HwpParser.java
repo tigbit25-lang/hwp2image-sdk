@@ -575,6 +575,43 @@ public final class HwpParser {
         ArrayList<Record> records = Record.readTree(buf);
         int[] index = {0};
         section.paragraphs = parseParagraphRun(records, index, -1);
+        // [한글] 마지막 쪽·임의 쪽 바탕쪽(한글 2010 이후)은 구역 정의 아래가 아니라 구역 문단의 머리 아래에
+        // LIST_HEADER + 문단들로 저장된다. LIST_HEADER 의 바탕쪽 정보(쪽 크기 뒤 18번째 바이트의 u16)는
+        // 3 이면 마지막 쪽, 4 이상이면 임의 쪽(그 값 - 3 번째 쪽)이고, 22번째 바이트의 0번 비트가 '겹치게 하기'다.
+        // Last-page and optional master pages are stored as a LIST_HEADER and paragraphs under a
+        // paragraph header of the section: the u16 at byte 18 is 3 for the last page and 3 + n for
+        // the optional page n; bit 0 of byte 22 draws it over the usual master page.
+        SectionDefControl secDef = null;
+        for (Paragraph p : section.paragraphs) {
+            for (Control c : p.controls) {
+                if (secDef == null && c.kind() == ControlKind.SECTION_DEF) secDef = (SectionDefControl) c;
+            }
+        }
+        for (int r = 0; r < records.size() && secDef != null; r++) {
+            if (records.get(r).tag != HwpTag.PARA_HEADER) continue;
+            ArrayList<Record> ch = records.get(r).children;
+            int[] i = {0};
+            while (i[0] < ch.size()) {
+                Record lh = ch.get(i[0]);
+                i[0]++;
+                if (lh.tag != HwpTag.LIST_HEADER || lh.size < 24) continue;
+                ByteReader br = new ByteReader(buf, lh.offset, lh.size);
+                int count = br.readU16();
+                br.skip(16); // attr, (u16), text width, text height, text/number references
+                int kind = br.readU16();
+                br.skip(2);
+                int flags = br.readU8();
+                int type = kind >= 4 ? 4 : kind;
+                secDef.lists.add(parseParagraphRun(ch, i, count > 0 ? count : -1));
+                // 이름 없이 덧붙은 목록이 있으면 종류 표를 목록 수에 맞춘 뒤 이 바탕쪽을 넣는다.
+                while (secDef.masterPageTypes.size() + 1 < secDef.lists.size()) secDef.masterPageTypes.add(4);
+                while (secDef.masterPageNumbers.size() + 1 < secDef.lists.size()) secDef.masterPageNumbers.add(0);
+                while (secDef.masterPageDuplicate.size() + 1 < secDef.lists.size()) secDef.masterPageDuplicate.add(0);
+                secDef.masterPageTypes.add(type);
+                secDef.masterPageNumbers.add(kind >= 4 ? kind - 3 : 0);
+                secDef.masterPageDuplicate.add((flags & 1) != 0 ? 1 : 0);
+            }
+        }
         // The first section definition sets the page size of this section.
         for (Paragraph p : section.paragraphs) {
             for (Control c : p.controls) {

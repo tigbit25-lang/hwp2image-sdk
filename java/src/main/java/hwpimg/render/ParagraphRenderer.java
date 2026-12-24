@@ -781,6 +781,30 @@ public final class ParagraphRenderer {
         return bottom;
     }
 
+    /**
+     * How far objects behind or in front of the text (textWrap 2, 3), anchored to their
+     * paragraph, reach from the top of the list. A cell or text box aligned to the middle or the
+     * bottom is not lowered so far that they pass its bottom.
+     * [한글] 글 뒤·글 앞 배치로 문단 기준에 놓인 개체가 목록 맨 위에서 닿는 깊이. 칸·글상자의 세로 정렬이
+     * 이 개체를 아래 끝 밖으로 밀지 않게 할 때 쓴다.
+     */
+    public static double layeredExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
+        ArrayList<DoubleList> tops = lineTops(ctx, paras, width, null);
+        DoubleList anchors = floatTops(ctx, paras, width, tops);
+        double bottom = 0;
+        for (int k = 0; k < paras.size(); k++) {
+            for (Control c : paras.get(k).controls) {
+                if (!Document.isObjectKind(c.kind())) continue;
+                ObjectPlacement pl = LineLayout.placementOf(c);
+                if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2) continue;
+                int wrap = pl.textWrap();
+                if (wrap != 2 && wrap != 3) continue;
+                bottom = Math.max(bottom, anchors.get(k) + pl.vertOffset + pl.height + pl.outerMargin[3]);
+            }
+        }
+        return bottom;
+    }
+
     public static double listHeight(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
         ArrayList<DoubleList> tops = lineTops(ctx, paras, width, null);
         DoubleList anchors = floatTops(ctx, paras, width, tops);
