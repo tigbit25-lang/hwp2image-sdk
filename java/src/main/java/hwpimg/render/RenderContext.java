@@ -240,10 +240,15 @@ public final class RenderContext {
 
     /** Style of `charShapeId` for characters of language `lang`. */
     public CharStyle style(int charShapeId, int lang) {
+        return style(charShapeId, lang, false);
+    }
+
+    /** style() keeping the document's own face even when it is an old HCI face with a substitute. */
+    public CharStyle style(int charShapeId, int lang, boolean ownFace) {
         if (lang < 0 || lang >= Lang.LANG_COUNT) {
             lang = Lang.LANG_OTHER;
         }
-        long[] key = {((long) charShapeId << 4) | lang};
+        long[] key = {((long) charShapeId << 5) | (ownFace ? 16 : 0) | lang};
         CharStyle it = styles.get(key[0]);
         if (it != null) return it;
         DocInfo info = doc.docInfo;
@@ -256,7 +261,13 @@ public final class RenderContext {
         ArrayList<FaceName> faces = info.faceNames[lang];
         int faceId = cs.faceIds[lang];
         if (faceId >= 0 && faceId < faces.size()) {
-            face = faces.get(faceId).name;
+            FaceName fn = faces.get(faceId);
+            face = fn.name;
+            // [한글] 한컴 2024에 없는 옛 HCI 글꼴(HCI Poppy 등)은 문서가 대체 글꼴을 적어 두었고 그 글꼴의
+            // 너비 표가 있으면 대체 글꼴로 줄을 나누고 그린다 (한컴 2024 PDF에는 HCI 글꼴이 없다).
+            if (!ownFace && lang == Lang.LANG_LATIN && face.startsWith("HCI ") && HancomMetrics.find(fn.substituteName, cs.bold()) >= 0) {
+                face = fn.substituteName;
+            }
         }
         if (face.isEmpty() && !info.faceNames[Lang.LANG_HANGUL].isEmpty()) {
             int hid = cs.faceIds[Lang.LANG_HANGUL];
@@ -326,6 +337,8 @@ public final class RenderContext {
             if (hftSpace.getOrDefault(charShapeId, false)) {
                 lang = Lang.LANG_HANGUL;
             }
+            // [한글] 공백은 옛 HCI 글꼴의 대체 글꼴로 바꾸지 않는다 (한컴 2024는 공백을 반 칸 폭으로 둔다).
+            return style(charShapeId, lang, true);
         }
         return style(charShapeId, lang);
     }

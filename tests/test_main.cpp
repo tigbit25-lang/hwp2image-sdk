@@ -2895,6 +2895,40 @@ void testNestedTableHeaderRepeats() {
           "a nested table without repeat keeps its title rows once");
 }
 
+void testOldHciFaceUsesSubstitute() {
+    // [한글] 한컴 2024에 없는 옛 HCI 글꼴은 문서가 적어 둔 대체 글꼴 너비로 영문 글자를 잰다. 공백은 바꾸지 않는다.
+    // An old HCI face measures Latin text by the document's substitute; spaces keep the old width.
+    model::Document doc;
+    model::FaceName latin;
+    latin.name = u"HCI Poppy";
+    latin.substituteName = u"\ud55c\ucef4\ubc14\ud0d5";  // 한컴바탕
+    latin.substituteType = 1;
+    model::FaceName hangul;
+    hangul.name = u"\ud734\uba3c\uba85\uc870";  // 휴먼명조
+    doc.docInfo.faceNames[model::LANG_HANGUL].push_back(hangul);
+    doc.docInfo.faceNames[model::LANG_LATIN].push_back(latin);
+    doc.docInfo.charShapes.push_back(model::CharShape());
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(ctx.style(0, model::LANG_LATIN).metrics == font::HancomMetrics::find(latin.substituteName, false),
+          "an old HCI face uses the substitute's widths");
+    check(ctx.styleFor(0, 0x20).metrics == font::HancomMetrics::find(latin.name, false),
+          "a space keeps the old HCI face's width");
+    doc.docInfo.faceNames[model::LANG_LATIN][0].substituteName.clear();
+    render::RenderContext ctx2(doc, fonts);
+    check(ctx2.style(0, model::LANG_LATIN).metrics == font::HancomMetrics::find(latin.name, false),
+          "an old HCI face without a substitute stays");
+    // [한글] 옛 HFT 글꼴의 가운뎃점은 0.45 em (한컴 2024).
+    check(font::HancomMetrics::width(font::HancomMetrics::find(u"\ud55c\uc591\uc2e0\uba85\uc870", false), 0xB7) == 450,
+          "the old HFT faces' middle dot is 0.45 em");
+    // [한글] Wingdings ❍(U+F06D)는 내장 글꼴에서 ○ 위에 그림자를 그린다.
+    auto serif = fonts.resolve(u"\ubc14\ud0d5", false, false);
+    check(font::FontSet::symbolLookAlike(0xF06D) == 0x274D, "Wingdings 0x6D is a shadowed white circle");
+    int32_t g1 = 0, g2 = 0;
+    bool same = serif->find(0x274D, g1) == serif->find(0x25CB, g2) && g1 == g2;
+    check(serif->markOver(0xF06D) == (same ? 3 : 0), "a shadowed white circle drawn as a white circle gets a shadow");
+}
+
 void testCellKeepsHeightForPictureBehindText() {
     // [한글] 쪽 경계에서 나뉘는 표(pageBreak 2)의 긴 행은 내용 높이로 줄이지만, 칸 속 글 뒤 그림이 닿는
     // 높이는 필요한 높이로 친다. 표지처럼 글 뒤 그림으로 만든 칸은 표의 저장 높이를 지킨다 (한컴 2024).
@@ -3507,6 +3541,7 @@ int main(int argc, char** argv) {
     testFooterBottomAlignment();
     testCellKeepsHeightForPictureBehindText();
     testNestedTableHeaderRepeats();
+    testOldHciFaceUsesSubstitute();
     testPageBackgroundFirstPageOnPaper();
     testFooterAlignmentKeepsLayeredObjectInside();
     testSplitRowKeepsFittingLinesOfOtherCells();

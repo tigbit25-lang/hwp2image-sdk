@@ -37,6 +37,9 @@ public:
 
     /// Style of `charShapeId` for characters of language `lang`.
     const CharStyle& style(int32_t charShapeId, int32_t lang);
+    /// style() keeping the document's own face even when it is an old HCI face with a substitute
+    /// (spaces keep the old face's width: Hancom 2024 does not narrow them to the substitute's).
+    const CharStyle& style(int32_t charShapeId, int32_t lang, bool ownFace);
     /// Style used for code point `codePoint` in `charShapeId`. Like style(id, langOf(cp)),
     /// except that a space takes the Hangul slot when the Hangul face is an old HFT face:
     /// Hancom then spaces words by that face's half-em space, not by the Latin face's space.

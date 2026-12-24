@@ -45,6 +45,7 @@ public final class FontSet {
             case 0x6C:
                 return 0x25CF; // black circle
             case 0x6D:
+                return 0x274D; // shadowed white circle (white circle when no font has it)
             case 0xA1:
                 return 0x25CB; // white circle
             case 0x6E:
@@ -140,6 +141,14 @@ public final class FontSet {
         if (codePoint >= 0xF000 && codePoint <= 0xF0FF) {
             if (hasGlyph(codePoint)) return 0;
             base = symbolLookAlike(codePoint);
+        }
+        // [한글] ❍ 가 글꼴에 없거나 ○ 와 같은 글리프로만 있으면 ○ 위에 그림자를 그린다 (3).
+        if (base == 0x274D) {
+            int[] g1 = new int[1];
+            int[] g2 = new int[1];
+            int f1 = find(0x274D, g1);
+            int f2 = find(0x25CB, g2);
+            return f1 == f2 && g1[0] == g2[0] && g1[0] != 0 ? 3 : 0;
         }
         if (base != 0x2611 && base != 0x2612) return 0;
         if (hasGlyph(base)) return 0;

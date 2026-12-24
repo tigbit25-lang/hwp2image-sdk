@@ -38,6 +38,39 @@ raster::Path TextPainter::markPath(int32_t mark, double x, double y, double w, d
         p.close();
     };
     raster::Path p;
+    if (mark == 3) {
+        // [한글] 그림자 진 흰 원(❍): 원 오른쪽 아래에 같은 크기 원을 조금 비켜 놓아 생기는 초승달 모양 그림자.
+        // A shadowed white circle: the crescent between the circle and a copy moved down and right.
+        double r = std::min(w, h) / 2;
+        double cx = x + w / 2, cy = y + h / 2;
+        double d = r * 0.16;
+        double half = d * std::sqrt(2.0) / 2;  // 두 중심 거리의 절반
+        double chord = std::sqrt(std::max(0.0, r * r - half * half));
+        double mx = cx + d / 2, my = cy + d / 2;
+        double ux = chord / std::sqrt(2.0), uy = -chord / std::sqrt(2.0);
+        double ax = mx + ux, ay = my + uy, bx = mx - ux, by = my - uy;
+        const double PI = 3.14159265358979323846;
+        // (ox, oy) 중심 원의 호를 from 점에서 to 점까지, 오른쪽 아래(45도)를 지나는 방향으로 잇는다.
+        auto arc = [&](double ox, double oy, double fx, double fy, double tx, double ty, bool first) {
+            double a0 = std::atan2(fy - oy, fx - ox);
+            double a1 = std::atan2(ty - oy, tx - ox);
+            double sweep = a1 - a0;
+            while (sweep < 0) sweep += 2 * PI;
+            double rel = PI / 4 - a0;
+            while (rel < 0) rel += 2 * PI;
+            if (rel > sweep) sweep -= 2 * PI;
+            const int steps = 24;
+            for (int i = 0; i <= steps; i++) {
+                double a = a0 + sweep * i / steps;
+                double px = ox + r * std::cos(a), py = oy + r * std::sin(a);
+                if (first && i == 0) p.moveTo(px, py); else p.lineTo(px, py);
+            }
+        };
+        arc(cx + d, cy + d, ax, ay, bx, by, true);
+        arc(cx, cy, bx, by, ax, ay, false);
+        p.close();
+        return p;
+    }
     if (mark == 1) {
         stroke(p, x + w * 0.22, y + h * 0.52, x + w * 0.43, y + h * 0.74);
         stroke(p, x + w * 0.40, y + h * 0.76, x + w * 0.80, y + h * 0.24);
