@@ -2359,11 +2359,12 @@ public final class EngineTest {
         check(!LineBreaker.canBreakBefore(t, 4, 0, 1), "Latin words stay whole");
         check(!LineBreaker.canBreakBefore(t, 8, 0, 1), "no line starts with a closing bracket");
         check(!LineBreaker.canBreakBefore(t, 7, 0, 1), "no line ends with an opening bracket");
-        // [한글] 숨은 하이픈(U+00AD): 폭 없이 안 보이고, 그 뒤에서 영문 단어를 나눌 수 있다.
-        String soft = "Word\u00adprocessor";
+        // [한글] HWPX 숨은 하이픈: 폭 없이 안 보이고, 그 뒤에서 영문 단어를 나눌 수 있다. 글 속 U+00AD 는 보인다.
+        String soft = "Word" + Document.SOFT_HYPHEN + "processor";
         check(LineBreaker.canBreakBefore(soft, 5, 0, 0), "break after a soft hyphen");
         check(!LineBreaker.canBreakBefore(soft, 4, 0, 0), "no break before a soft hyphen");
-        check(TextPainter.isInvisible(0xAD), "a soft hyphen is not drawn inside a line");
+        check(TextPainter.isInvisible(Document.SOFT_HYPHEN), "a soft hyphen is not drawn inside a line");
+        check(!TextPainter.isInvisible(0xAD), "a U+00AD in the text is drawn");
         // [한글] 한 자리 네모 숫자 (U+F02B6 = 네모 6), 두 자리 네모 10.
         int[] frame = {0};
         check(LineLayout.circledNumber(new String(Character.toChars(0xF02B6)), frame) == 6 && frame[0] == 3,

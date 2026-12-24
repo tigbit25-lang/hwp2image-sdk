@@ -205,7 +205,7 @@ public final class ParagraphRenderer {
                 case LineLayout.CHAR:
                     {
                         double base = baseline + st.baselineShift;
-                        if (it.codePoint == 0xAD) {
+                        if (it.codePoint == Document.SOFT_HYPHEN) {
                             if (it == lastItem) dev.drawChar(st.fonts, '-', x, base, st.size, st.scaleX, st.color, 0);
                             break;
                         }
@@ -544,14 +544,20 @@ public final class ParagraphRenderer {
      * columns): count and gap, 1 when there is none.
      */
     private static void listColumns(ArrayList<Paragraph> paras, int[] count, double[] gap) {
+        listColumns(paras, count, gap, null);
+    }
+
+    private static void listColumns(ArrayList<Paragraph> paras, int[] count, double[] gap, GenericControl[] def) {
         count[0] = 1;
         gap[0] = 0;
+        if (def != null) def[0] = null;
         if (paras.isEmpty()) return;
         for (Control c : paras.get(0).controls) {
             GenericControl g = c instanceof GenericControl ? (GenericControl) c : null;
             if (g != null && g.kind() == ControlKind.COLUMN_DEF && g.columnCount > 1) {
                 count[0] = Math.min(g.columnCount, 255);
                 gap[0] = g.columnGap;
+                if (def != null) def[0] = g;
             }
         }
     }
@@ -744,11 +750,13 @@ public final class ParagraphRenderer {
         DoubleList anchors = floatTops(ctx, paras, width, tops);
         int[] columns = {1};
         double[] columnGap = {0};
-        listColumns(paras, columns, columnGap);
+        GenericControl[] columnDef = {null};
+        listColumns(paras, columns, columnGap, columnDef);
         double columnWidth = (width - columnGap[0] * (columns[0] - 1)) / columns[0];
         if (columns[0] == 1) {
             drawListBackgrounds(ctx, dev, paras, tops, x, y, width);
         }
+        double[] columnBottom = new double[columns[0]]; // [한글] 단마다 가장 아래 줄의 아래 끝
         int n = 0;
         for (int k = 0; k < paras.size(); k++) {
             Paragraph para = paras.get(k);
@@ -760,11 +768,26 @@ public final class ParagraphRenderer {
                 double cx = x;
                 if (columns[0] > 1 && n < lineColumn.size()) {
                     cx += lineColumn.get(n) * (columnWidth + columnGap[0]);
+                    int col = Math.max(0, Math.min(columns[0] - 1, lineColumn.get(n)));
+                    LineSeg seg = segs.get(i);
+                    columnBottom[col] = Math.max(columnBottom[col],
+                            t.get(i) + (seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight));
                 }
                 drawLine(ctx, dev, para, segs, i, cx, y + t.get(i), columns[0] > 1 ? columnWidth : width);
             }
             drawFloats(ctx, dev, para, paraTop, x, width, 0);
             drawFloats(ctx, dev, para, paraTop, x, width, 3);
+        }
+        // [한글] 글상자·칸 안 단의 구분선: 단 사이 간격 가운데에, 목록 위에서 양옆 단 가운데 더 긴 단의
+        // 아래 끝까지 (한컴 2024: 선마다 아래 끝이 다르다).
+        if (columnDef[0] != null && columnDef[0].columnLineType > 0) {
+            for (int k = 0; k + 1 < columns[0]; k++) {
+                double bottom = Math.max(columnBottom[k], columnBottom[k + 1]);
+                if (bottom <= 0) continue;
+                double lx = x + (k + 1) * columnWidth + k * columnGap[0] + columnGap[0] / 2;
+                dev.drawLine(lx, y, lx, y + bottom, Device.borderWidth(columnDef[0].columnLineWidth),
+                        RenderContext.colorRef(columnDef[0].columnLineColor), columnDef[0].columnLineType);
+            }
         }
     }
 

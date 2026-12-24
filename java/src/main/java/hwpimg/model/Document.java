@@ -15,6 +15,9 @@ import java.util.ArrayList;
 public final class Document {
     /** Character placed in Paragraph.text where an object control (table, picture, ...) sits. */
     public static final char OBJECT_CHAR = (char) 0xFFFC;
+    /** HWPX soft hyphen element (hp:hypen): shows '-' only at the end of a line. */
+    // [한글] HWPX 하이픈 요소(hp:hypen)의 내부 글자. 글 속의 U+00AD 와 달리 줄 끝에서만 '-' 로 보인다.
+    public static final char SOFT_HYPHEN = (char) 0xFFF0;
 
     /**
      * Character placed where an inline field control sits: footnote/endnote reference or

@@ -609,7 +609,7 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                         put(0x2007, 1);
                     } else if (t.is("hypen") || t.is("hyphen")) {
                         // [한글] 하이픈 (한컴은 hypen 으로 씀): 글자 자리 하나를 차지하고, 줄 끝에서만 '-' 로 보인다.
-                        put(0x00AD, 1);
+                        put(model::SOFT_HYPHEN, 1);
                     } else if (t.is("markpenBegin")) {
                         markpen(t);
                     } else if (t.is("markpenEnd")) {

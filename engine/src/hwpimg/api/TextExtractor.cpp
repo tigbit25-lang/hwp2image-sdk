@@ -37,7 +37,7 @@ void TextExtractor::appendParagraphs(const std::vector<Paragraph>& paras, std::u
                 if (objectIndex < objects.size()) {
                     appendControl(*objects[objectIndex++], out, depth + 1);
                 }
-            } else if (ch != model::FIELD_CHAR) {
+            } else if (ch != model::FIELD_CHAR && ch != model::SOFT_HYPHEN) {  // 숨은 하이픈은 글자로 내지 않는다
                 out.push_back(ch);
             }
         }

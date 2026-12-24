@@ -125,7 +125,7 @@ public final class LineLayout {
         // A fixed-width space is half the font size wide, whatever the font.
         if (codePoint == 0x2007) return size * 0.5 * style.scaleX;
         // [한글] 숨은 하이픈은 폭이 없다 (줄 끝에서만 '-' 를 그린다).
-        if (codePoint == 0xAD) return 0;
+        if (codePoint == Document.SOFT_HYPHEN) return 0;
         int w = HancomMetrics.width(style.metrics, codePoint);
         if (w >= 0) return w * size / 1000.0 * style.scaleX;
         return TextPainter.advance(style.fonts, codePoint, size, style.scaleX);

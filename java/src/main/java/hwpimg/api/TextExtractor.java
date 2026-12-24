@@ -49,7 +49,7 @@ public final class TextExtractor {
                     if (objectIndex < objects.size()) {
                         appendControl(objects.get(objectIndex++), out, depth + 1);
                     }
-                } else if (ch != Document.FIELD_CHAR) {
+                } else if (ch != Document.FIELD_CHAR && ch != Document.SOFT_HYPHEN) { // 숨은 하이픈은 글자로 내지 않는다
                     out.append(ch);
                 }
             }
