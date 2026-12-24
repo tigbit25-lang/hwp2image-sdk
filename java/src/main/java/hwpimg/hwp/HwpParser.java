@@ -888,6 +888,9 @@ public final class HwpParser {
                     long attr = r.readU32();
                     sec.hideFirstEmptyLine = (attr & (1L << 19)) != 0;
                     sec.firstPageHide = (int) (attr & 0x3F);
+                    // [한글] 8번 비트: 첫 쪽에만 테두리, 9번 비트: 첫 쪽에만 배경.
+                    if ((attr & (1L << 8)) != 0) sec.firstPageOnly |= 8;
+                    if ((attr & (1L << 9)) != 0) sec.firstPageOnly |= 16;
                     // Master pages present, stored in this order: every page, even, odd.
                     for (int t = 0; t < 3; t++) {
                         if ((attr & (1L << (29 + t))) != 0) {
@@ -937,6 +940,8 @@ public final class HwpParser {
                     pb.paper = (attr & 1) == 0;
                     pb.headerInside = (attr & 2) != 0;
                     pb.footerInside = (attr & 4) != 0;
+                    // [한글] 3~4번 비트: 배경을 채울 영역 (0 종이, 1 쪽, 2 테두리).
+                    pb.fillArea = (int) ((attr >> 3) & 0x3);
                     for (int k = 0; k < 4; k++) {
                         pb.offset[k] = r.readI16();
                     }

@@ -216,6 +216,9 @@ struct PageBorder {
     bool headerInside = false;  // body-relative: the header area is inside the border
     bool footerInside = false;
     int32_t offset[4] = {0, 0, 0, 0};  // left, right, top, bottom (HWPUNIT)
+    // Area the background fills: 0 the paper, 1 the page body, 2 inside the border.
+    // [한글] 배경을 채울 영역: 0 종이 전체, 1 쪽(본문), 2 테두리 안.
+    int32_t fillArea = 2;
 };
 
 class SectionDefControl : public Control {
@@ -227,6 +230,9 @@ public:
     /// What the section's first page leaves out, as PageHide flags: 1 header, 2 footer,
     /// 4 master page, 8 border, 16 background, 32 page number.
     int32_t firstPageHide = 0;
+    /// What is drawn on the section's first page only, as PageHide flags: 8 border, 16 background.
+    /// [한글] 구역의 첫 쪽에만 그리는 것 (8 테두리, 16 배경).
+    int32_t firstPageOnly = 0;
     int32_t outlineNumberingId = 0;  // numbering of outline paragraphs (1-based, 0 none)
     NoteShape footnoteShape;
     NoteShape endnoteShape;

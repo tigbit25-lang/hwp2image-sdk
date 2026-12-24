@@ -11,6 +11,9 @@ public final class PageBorder {
     public boolean headerInside = false; // body-relative: the header area is inside the border
     public boolean footerInside = false;
     public int[] offset = {0, 0, 0, 0}; // left, right, top, bottom (HWPUNIT)
+    // Area the background fills: 0 the paper, 1 the page body, 2 inside the border.
+    // [한글] 배경을 채울 영역: 0 종이 전체, 1 쪽(본문), 2 테두리 안.
+    public int fillArea = 2;
 
     /** Deep copy (C++ value semantics). */
     public PageBorder copy() {
@@ -20,6 +23,7 @@ public final class PageBorder {
         c.headerInside = headerInside;
         c.footerInside = footerInside;
         c.offset = offset.clone();
+        c.fillArea = fillArea;
         return c;
     }
 }
