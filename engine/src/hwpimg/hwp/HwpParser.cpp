@@ -625,7 +625,7 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
             if (isCharControl(ch)) {
                 char16_t mapped = 0;
                 if (ch == 10) mapped = u'\n';
-                else if (ch == 24) mapped = 0x00AD;  // [한글] 하이픈: 줄 끝에서만 '-' 로 보이는 숨은 하이픈
+                else if (ch == 24) mapped = u'-';  // [한글] 하이픈: 줄 가운데서도 보인다 (목차 점선 "-----" 등)
                 else if (ch == 30) mapped = 0x00A0;
                 else if (ch == 31) mapped = 0x2007;
                 if (mapped != 0 && guideDepth == 0) {

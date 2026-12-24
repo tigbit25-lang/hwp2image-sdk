@@ -704,7 +704,7 @@ public final class HwpParser {
                     if (ch == 10) {
                         mapped = '\n';
                     } else if (ch == 24) {
-                        mapped = (char) 0x00AD; // [한글] 하이픈: 줄 끝에서만 '-' 로 보이는 숨은 하이픈
+                        mapped = '-'; // [한글] 하이픈: 줄 가운데서도 보인다 (목차 점선 "-----" 등)
                     } else if (ch == 30) {
                         mapped = (char) 0x00A0;
                     } else if (ch == 31) {
