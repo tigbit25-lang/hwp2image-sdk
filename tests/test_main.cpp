@@ -1585,6 +1585,68 @@ void testTableWithOnlyTitleRowsFittingMoves() {
           "a table with only its title rows fitting starts on the next page");
 }
 
+void testObjectAnchoredOnLaterLineStandsAboveIt() {
+    // [한글] 뒤 줄의 첫 글자에 묶인 위아래 배치 표인데 저장된 그 줄이 표 아래에 있으면, 표는 앞 줄
+    // 바로 아래에 놓인다 (그 줄 위치에 두면 쪽 끝을 넘어 다음 쪽으로 밀린다).
+    // An object anchored at the start of a later line stored below it stands below the previous line.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto title = std::make_shared<model::TableControl>();
+    title->rows = 1;
+    title->cols = 1;
+    title->placement.attr = 1;  // 글자처럼 취급
+    title->placement.width = 40000;
+    title->placement.height = 3400;
+    model::TableCell tc;
+    tc.width = 40000; tc.height = 3400;
+    title->cells.push_back(tc);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 1;
+    table->placement.attr = (2LL << 3) | (2LL << 8) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.vertOffset = 329;
+    table->placement.width = 40000;
+    table->placement.height = 55000;
+    for (int32_t& m : table->placement.outerMargin) m = 141;
+    model::TableCell cell;
+    cell.width = 40000; cell.height = 55000;
+    table->cells.push_back(cell);
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR) + u" " + std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(title);
+    host.controls.push_back(table);
+    model::LineSeg seg;
+    seg.vertPos = 0;
+    seg.lineHeight = 3679;
+    seg.textHeight = 3679;
+    seg.lineSpacing = 212;
+    seg.segmentWidth = 42520;
+    host.lineSegs.push_back(seg);
+    seg.textStart = 2;
+    seg.vertPos = 3891 + 329 + 141 + 55000 + 141;  // 저장된 둘째 줄: 표 아래
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    host.lineSegs.push_back(seg);
+    model::Paragraph lead;
+    lead.text = u"x";
+    model::LineSeg ls;
+    ls.vertPos = 0;
+    ls.lineHeight = 1000;
+    ls.textHeight = 1000;
+    ls.segmentWidth = 42520;
+    lead.lineSegs.push_back(ls);
+    for (auto& sg : host.lineSegs) sg.vertPos += 2000;
+    sec.paragraphs.push_back(lead);
+    sec.paragraphs.push_back(host);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() == 1 && pages[0].blocks.size() == 1;
+    check(ok, "an object anchored at a later line stored below it stands below the previous line");
+}
+
 void testStaleRowsShrinkToTableHeight() {
     // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
     // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -2284,6 +2346,7 @@ int main(int argc, char** argv) {
     testTextParagraphTableAnchorsAboveSpacing();
     testLineStoredBackOverBlankLinesStays();
     testTableWithOnlyTitleRowsFittingMoves();
+    testObjectAnchoredOnLaterLineStandsAboveIt();
     testStaleRowsShrinkToTableHeight();
     testShapes();
     testEquations();

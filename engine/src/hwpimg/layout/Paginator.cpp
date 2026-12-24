@@ -921,6 +921,37 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 placeFloats(para, pages_.size() - 1, pages_.back().bodyY + nextLineY_, columnX(), static_cast<int32_t>(j));
             }
         }
+        // [한글] 뒤 줄의 첫 글자에 묶인 위아래 배치 개체(문단 기준)인데, 저장된 그 줄 위치가 앞 줄 아래에
+        // 개체가 들어갈 자리를 남겨 두었으면(그 줄이 개체 아래에 저장됨) 개체는 앞 줄 바로 아래에 놓인다.
+        // 그 줄 위치에 두면 쪽 끝을 넘어 개체가 다음 쪽으로 밀린다.
+        // An object placed above and below text, anchored at the first character of a later line
+        // that the stored layout put below the room the object needs, stands right below the
+        // previous line.
+        if (!floatsEarly && !flowed && !synth && j > 0 && seg.vertPos > segs[j - 1].vertPos && columnHasContent_ &&
+            !parallel_) {
+            std::vector<const model::Control*> objects;
+            std::vector<const model::Control*> fields;
+            render::LineLayout::inlineControls(para, objects, fields);
+            const model::LineSeg& before = segs[j - 1];
+            double storedBelow = before.vertPos + before.lineHeight + std::max(0, before.lineSpacing);
+            size_t idx = 0;
+            for (size_t k = 0; k < para.text.size() && !floatsEarly; k++) {
+                if (para.text[k] != model::OBJECT_CHAR) continue;
+                const model::Control* c = idx < objects.size() ? objects[idx] : nullptr;
+                idx++;
+                if (c == nullptr || static_cast<int32_t>(k) != seg.textStart) continue;
+                const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+                if (pl == nullptr || pl->treatAsChar() || pl->textWrap() != 1 || pl->vertRelTo() != 2 ||
+                    floatLine(para, *c) != static_cast<int32_t>(j)) {
+                    continue;
+                }
+                double need = std::max(0, pl->vertOffset) + pl->outerMargin[2] + pl->height + pl->outerMargin[3];
+                floatsEarly = seg.vertPos + 100 >= storedBelow + need;
+            }
+            if (floatsEarly) {
+                placeFloats(para, pages_.size() - 1, pages_.back().bodyY + nextLineY_, columnX(), static_cast<int32_t>(j));
+            }
+        }
         // [한글] 앞 줄(큰 글자처럼 취급한 표 등)은 본문 안에서 끝났지만 그 줄 간격 때문에 저장 위치가
         // 본문 아래로 밀린 빈 문단은, 다음 문단이 저장된 배치에서 새 쪽(위치가 다시 작아짐)에서 시작하거나
         // 쪽을 나누면 이 쪽에 남는다 (아무것도 찍지 않는다). 같은 위치에 쌓아 저장된 빈 문단들은 건너뛰고
