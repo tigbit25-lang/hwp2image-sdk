@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace hwpimg {
 namespace layout {
@@ -19,6 +20,9 @@ namespace {
 // A segment counts as moving back up the page when it starts this much above the previous bottom.
 const double BACKWARD_TOLERANCE = 1.0;
 const int32_t MAX_PAGES = 100000;
+// 행 경계에서만 나누는 표가 이어지는 쪽에서 바깥 여백 외에 더 남기는 자리 (1pt, 한컴 2024 실측).
+// Extra room a row-split table leaves free on a continuation page besides its outer margins.
+const double ROW_SPLIT_RESERVE = 100.0;
 
 } // namespace
 
@@ -36,6 +40,16 @@ std::vector<PageLayout> Paginator::paginate() {
         // Endnotes go at the end of their section or, by default, of the document.
         if (doc.sections[s].endnoteShape.placement == 1 || s + 1 == doc.sections.size()) {
             placeEndnotes(doc.sections[s].endnoteShape);
+        }
+        // [한글] 구역 끝에서 아직 다 놓지 못한 표 조각은 이 구역의 쪽 모양으로 마저 놓는다.
+        // 다음 구역(가로 쪽 등 쪽 크기가 다를 수 있다)의 쪽으로 넘기면 쪽 높이가 달라져 쪽수가 바뀐다.
+        // A table still continuing at the end of a section goes on on pages of that section, not on
+        // pages of the next one (whose paper may differ).
+        if (s + 1 < doc.sections.size() && !pages_.empty()) {
+            while (!pending_.empty() && pages_.size() <= static_cast<size_t>(MAX_PAGES)) {
+                finishPage();
+                addPage();
+            }
         }
     }
     if (pages_.empty()) {
@@ -254,6 +268,28 @@ void Paginator::addPage() {
     }
 }
 
+bool Paginator::textStoredBelow(const model::TableControl& table, double top, double bodyHeight) const {
+    // The paragraph that owns the table stores its last line just below top (where the other
+    // table's last part ends here): the stored layout kept its text on this page and the table
+    // went on. The next paragraph is stored on this page too.
+    // [한글] 표를 품은 문단의 마지막 줄이 이 쪽의 앞 표 조각 바로 아래(top 근처)에 저장되어 있고,
+    // 다음 문단도 이 쪽 안에 저장되어 있으면, 저장된 배치는 이 쪽에 글을 두고 표를 다음 쪽으로 보냈다.
+    if (sectionParas_ == nullptr) return false;
+    const std::vector<model::Paragraph>& ps = *sectionParas_;
+    for (size_t i = 0; i + 1 < ps.size(); i++) {
+        bool own = false;
+        for (const auto& c : ps[i].controls) own = own || c.get() == &table;
+        if (!own) continue;
+        const model::Paragraph& next = ps[i + 1];
+        if (ps[i].lineSegs.empty() || next.lineSegs.empty() || ctx_.synthesized(ps[i]) || ctx_.synthesized(next)) return false;
+        double ownTop = ps[i].lineSegs.back().vertPos;
+        const model::LineSeg& seg = next.lineSegs.front();
+        return ownTop >= top - 1000 && ownTop <= top + 3000 && seg.vertPos + BACKWARD_TOLERANCE >= ownTop &&
+               seg.vertPos + seg.lineHeight <= bodyHeight;
+    }
+    return false;
+}
+
 double Paginator::placePending(bool columnOnly) {
     // Rows of a split table continue at the top of the new page, which they fill. A table that
     // ends there leaves the rest of the page to the next waiting table.
@@ -274,9 +310,23 @@ double Paginator::placePending(bool columnOnly) {
         // Footnotes carried over from the previous page keep their place at the bottom.
         double space = pg.bodyHeight - used - gap - header - notesHeight_;
         double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
+        // [한글] 이 쪽에서 자른 위치가 마지막 행의 남은 줄보다 아래이고 남은 것이 얇은 빈 띠뿐이면
+        // 표는 여기서 끝난다. 저장된 행 높이의 빈 자리 때문에 빈 조각만 있는 쪽을 하나 더 만들지 않는다.
+        if (end < g.rowY.back() - 1 && p.sliceTop > 0 && g.rowY.back() - end < pg.bodyHeight / 10 &&
+            render::TableRenderer::tailBottom(ctx_, *p.table, p.sliceTop) <= end + 1) {
+            end = g.rowY.back();
+        }
         // 한컴은 이어지는 쪽에서 행 경계로 자를 때 표 아래 바깥 여백까지 남긴다 (마지막 조각이 아닐 때).
         // 행 안을 자르는 경우는 그대로 둔다.
+        // [한글] 행 경계에서만 나누는 표(pageBreak 1)는 한컴 2024가 이어지는 쪽에서 표 위·아래 바깥 여백을
+        // 모두 남기고, 거기에 1pt(100 HU)를 더 남긴다. 자체 제작 시험 문서(바깥 여백 0/141/1000, 제목 행
+        // 2000/5000, 반복 켬/끔, 아래 여백 2834/5000)를 한컴 2024로 출력해 쪽마다 들어간 행 높이 합으로
+        // 역산한 값이다: 남는 자리 = 위 여백 + 아래 여백 + (83~112 HU), 칸 안 여백·테두리 굵기·세로
+        // 오프셋·문단 글자 크기와는 무관.
+        // Tables that split only at row boundaries leave both outer margins plus 1 pt free on a
+        // continuation page (measured from Hancom 2024 output of purpose-made probe documents).
         double margin = std::max(0, p.table->placement.outerMargin[3]);
+        if (p.table->pageBreak == 1) margin += std::max(0, p.table->placement.outerMargin[2]) + ROW_SPLIT_RESERVE;
         if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
             double reduced = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space - margin, pg.bodyHeight);
             bool rowEdge = std::binary_search(g.rowY.begin(), g.rowY.end(), reduced) &&
@@ -284,6 +334,17 @@ double Paginator::placePending(bool columnOnly) {
             if (rowEdge && reduced > p.sliceTop + 1) end = reduced;
         }
         if (used > 0 && end <= p.sliceTop + 1) break;
+        // [한글] 앞 표의 마지막 조각 뒤에 기다리던 다른 표가 이 쪽에 다 들어가지 않고, 저장된 배치가
+        // 그 표를 품은 문단 다음 문단을 이 쪽의 남은 자리(앞 표 조각 아래)에 두었다면, 한컴은 그 표를
+        // 다음 쪽 맨 위로 보내고 글은 이 쪽에 이어 흐르게 한다. 이 쪽은 글로 채우고, 표는 다음 쪽에서
+        // 시작한다 (newPage 가 이 표만을 위한 쪽을 바로 만들지 않도록 deferredPage_ 에 적어 둔다).
+        // A waiting table that does not fit whole below the last part of another table moves to
+        // the top of the next page when the stored layout put the paragraph after its own in the
+        // room left here; the text flows on this page meanwhile.
+        if (used > 0 && p.sliceTop <= 0 && end < g.rowY.back() - 1 && textStoredBelow(*p.table, used, pg.bodyHeight)) {
+            deferredPage_ = pages_.size();
+            break;
+        }
         pending_.erase(pending_.begin());
         tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop + header);
         PageLayout::Block b;
@@ -299,7 +360,9 @@ double Paginator::placePending(bool columnOnly) {
         // Text stored below the last rows may share this page.
         columnHasContent_ = true;
         afterSlice_ = done;
-        prevBottom_ = used + gap + end - b.sliceTop + header;
+        // 마지막 조각은 남은 줄이 필요한 만큼만 자리를 차지한다 (TableRenderer::tailBottom).
+        double tail = done ? render::TableRenderer::tailBottom(ctx_, *p.table, b.sliceTop) : end;
+        prevBottom_ = used + gap + std::min(end, tail) - b.sliceTop + header;
         prevTop_ = 0;
         if (!done) {
             p.sliceTop = end;
@@ -352,8 +415,9 @@ void Paginator::newPage() {
     }
     addPage();
     if (keep > 0 && keep < columnCount_) column_ = keep;
-    // Pages that only carry the rest of a split table.
-    while (!pending_.empty()) {
+    // Pages that only carry the rest of a split table (not when a waiting table was put off so
+    // that text fills this page first).
+    while (!pending_.empty() && deferredPage_ != pages_.size()) {
         finishPage();
         addPage();
         if (pages_.size() > static_cast<size_t>(MAX_PAGES)) break;
@@ -579,10 +643,54 @@ void Paginator::tableNotes(const model::TableControl& table, double from, double
         }
     };
     if (from <= 0) gatherList(table.caption.list);
+    int32_t cols = static_cast<int32_t>(g.colX.size()) - 1;
     for (const model::TableCell& cell : table.cells) {
-        double top = g.rowY[static_cast<size_t>(std::max(0, std::min(cell.row, rows)))];
-        if (top + 1 < from || top + 1 >= to) continue;
-        gatherList(cell.listIndex);
+        int32_t r0 = std::max(0, std::min(cell.row, rows));
+        int32_t r1 = std::max(0, std::min(cell.row + cell.rowSpan, rows));
+        double top = g.rowY[static_cast<size_t>(r0)];
+        double bottom = g.rowY[static_cast<size_t>(r1)];
+        bool crosses = (top + 1 < from && bottom > from + 1) || (top + 1 < to && bottom > to + 1);
+        if (!crosses) {
+            if (top + 1 < from || top + 1 >= to) continue;
+            gatherList(cell.listIndex);
+            continue;
+        }
+        // [한글] 쪽에서 나뉜 칸은 각주가 있는 줄이 이 조각에 들어간 것만 이 쪽 각주로 모은다.
+        // (예전에는 칸이 시작한 쪽에 칸 안 각주를 모두 넣어 그 쪽 본문이 줄어들었다.)
+        if (cell.listIndex < 0 || cell.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const int32_t* pad = render::TableRenderer::padding(table, cell);
+        int32_t c0 = std::min(cell.col, cols);
+        int32_t c1 = std::min(cell.col + cell.colSpan, cols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(cell.listIndex)];
+        std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx_, list, innerW);
+        for (size_t k = 0; k < list.size(); k++) {
+            const model::Paragraph& p = list[k];
+            const std::vector<model::LineSeg>& segs = ctx_.lineSegs(p, innerW);
+            std::vector<const model::Control*> objects;
+            std::vector<const model::Control*> fields;
+            render::LineLayout::inlineControls(p, objects, fields);
+            size_t f = 0;
+            size_t o = 0;
+            size_t line = 0;
+            for (size_t i = 0; i < p.text.size(); i++) {
+                char16_t ch = p.text[i];
+                if (ch != model::OBJECT_CHAR && ch != model::FIELD_CHAR) continue;
+                while (line + 1 < segs.size() && segs[line + 1].textStart <= static_cast<int32_t>(i)) line++;
+                double y = top + pad[2] + (line < tops[k].size() ? tops[k][line] : 0.0);
+                bool here = y + 1 >= (from <= 0 ? -1e18 : from) && y + 1 < to;
+                if (ch == model::OBJECT_CHAR) {
+                    if (here && o < objects.size()) gatherNotes(*objects[o], 1, notes);
+                    o++;
+                } else {
+                    if (here && f < fields.size() &&
+                        (fields[f]->kind() == model::ControlKind::Footnote || fields[f]->kind() == model::ControlKind::Endnote)) {
+                        notes.push_back(fields[f]);
+                    }
+                    f++;
+                }
+            }
+        }
     }
     for (const model::Control* c : notes) placeNote(c, contentBottom);
 }
@@ -700,7 +808,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         int32_t guard = 0;
         while (!pages_.back().blocks.empty() && pages_.back().lines.empty() && guard++ < MAX_PAGES) newPage();
     } else if ((para.breakType & 8) != 0 && parallel_ && column_ + 1 < columnCount_) parallelColumnBreak();
-    else if ((para.breakType & 8) != 0 && columnHasContent_) nextColumn();
+    else if ((para.breakType & 8) != 0 && columnHasContent_ && !(columnCount_ == 1 && onlyBlankLinesInColumn())) nextColumn();
     else if ((para.breakType & 2) != 0 && hasContent) startColumnRegion(para);
     // An object of this paragraph placed on the paper that no text can go beside, over lines
     // already on this page: Hancom moves the paragraph and its object to the next page.
@@ -779,7 +887,11 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 anchorX = columnX();
                 // Objects of a paragraph that holds nothing but objects placed above and below
                 // text start below the ones already there instead of on top of them.
-                if (anchorOnlyPara(para)) paraTop = belowFloats(vp, 1);
+                // (그 개체는 문단 위 여백 앞, 즉 문단 맨 위에 놓인다. 저장 위치를 쓰는 경우와 같은 규칙)
+                if (anchorOnlyPara(para)) {
+                    double top = synth ? vp : std::max(regionTop_, vp - ps.spacingBefore);
+                    paraTop = belowFloats(top, 1);
+                }
                 size_t before = pages_.back().blocks.size();
                 placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
                 floatsPlaced = true;
@@ -833,6 +945,12 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
         } else {
             vp = seg.vertPos + shift_;
+            // [한글] 개체(위아래 배치 표 등)만 있는 문단은 한컴이 저장한 줄 위치에 '문단 위 여백'이
+            // 더해져 있다. 개체는 문단 맨 위(여백 앞)를 기준으로 놓이므로 그만큼 위로 올린다.
+            // 그러지 않으면 표가 여백만큼 아래로 밀려 쪽 끝에서 줄이 잘리거나 다음 쪽으로 넘어간다.
+            // Objects of a paragraph that holds only objects are placed from the paragraph's top,
+            // above its spacing before; the stored line position includes that spacing.
+            if (j == 0 && ps.spacingBefore > 0 && anchorOnlyPara(para)) paraTop = std::max(regionTop_, vp - ps.spacingBefore);
             // Empty lines that overflow the bottom of a page are stored stacked at the same
             // position as the previous line; they stay on that page. A repeated position at the
             // very top means the previous line filled the page.
@@ -868,6 +986,57 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 shift_ += prevBottom_ - vp;
                 vp = prevBottom_;
             }
+            // [한글] 이어진 표의 마지막 조각만 있는 쪽에서, 그 표를 품은 문단 바로 다음 문단이 조각 끝보다
+            // 아래(저장 위치)에 있으면 그 저장 값은 옛 행 높이로 표를 놓았을 때의 자리다. 한컴 2024는
+            // 표의 실제 끝 바로 아래(표 아래 바깥 여백 다음)에 이어 놓으므로 그 자리로 끌어올린다.
+            // (조각 끝과 차이가 작으면 문단 자체의 간격이므로 저장된 대로 둔다.)
+            // The paragraph right after a table whose last part fills the top of this page,
+            // stored further down (where the stored row heights put the table's end), follows the
+            // part directly, as Hancom 2024 lays it out. (A small gap is the paragraph's own spacing
+            // and stays as stored.)
+            // [한글] 아래 검사는 쪽을 넘기는 반복(앞 문단의 표가 여러 쪽에 걸쳐 이 문단 저장 위치보다 아래에서
+            // 끝나는 경우) 안에서 마지막 조각이 놓인 새 쪽에서도 다시 한다.
+            // Also checked again on the page the loop below opens for the last part.
+            auto liftAfterSlice = [&]() {
+                if (afterSlice_ && j == 0 && !stacked && seg.vertPos > 0 && pages_.back().lines.empty() &&
+                    !pages_.back().blocks.empty() && sectionParas_ != nullptr) {
+                    const PageLayout::Block& last = pages_.back().blocks.back();
+                    const std::vector<model::Paragraph>& all = *sectionParas_;
+                    bool followsOwner = false;
+                    if (!all.empty() && &para > &all.front() && &para <= &all.back()) {
+                        for (const auto& c : (&para - 1)->controls) followsOwner = followsOwner || c.get() == last.control;
+                    }
+                    double target = prevBottom_;
+                    if (last.control != nullptr) {
+                        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*last.control);
+                        if (pl != nullptr) target += std::max(0, pl->outerMargin[3]);
+                    }
+                    // 저장 위치에 두면 문단(줄과 문단 기준 위아래 배치 표)이 이 쪽에 다 들어가지 않지만 끌어올리면
+                    // 들어갈 때만 한다. 저장 위치에서도 들어가면 저장된 대로 둔다 (그 자리가 맞는 문서가 있다).
+                    // 문단에 그런 표가 여럿이면 차례로 아래에 쌓이므로 (둘째 표부터는 다음 쪽으로 넘어가도 된다)
+                    // 첫 표만 이 쪽에 들어가는지 본다.
+                    // Only when the paragraph (its line and its first table placed above and below
+                    // text; later tables stack below it and may move on) does not fit below the stored
+                    // position but fits once moved up.
+                    double need = seg.lineHeight;
+                    for (const auto& c : para.controls) {
+                        if (c->kind() != model::ControlKind::Table) continue;
+                        const auto& t = static_cast<const model::TableControl&>(*c);
+                        const model::ObjectPlacement& tp = t.placement;
+                        if (tp.treatAsChar() || tp.vertRelTo() != 2 || tp.textWrap() != 1) continue;
+                        need = std::max(need, std::max(0, tp.vertOffset) + tp.outerMargin[2] +
+                                                  render::TableRenderer::geometry(ctx_, t).rowY.back() + tp.outerMargin[3]);
+                        break;  // 첫 표만
+                    }
+                    double room = pages_.back().bodyHeight - notesHeight_;
+                    if (followsOwner && last.sliceTop > 0 && vp > target + 2000 && vp + need > room && target + need <= room) {
+                        shift_ -= vp - target;
+                        vp = target;
+                        if (j == 0) paraTop = std::min(paraTop, std::max(regionTop_, vp - ps.spacingBefore));
+                    }
+                }
+            };
+            liftAfterSlice();
             afterSlice_ = false;
             // A page that so far holds only tables carried over from the previous page: a line of
             // the paragraph that owns one of them, stored below the others, starts there as stored
@@ -909,6 +1078,15 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     vp = prevBottom_;
                 }
             }
+            // 한 단 쪽에서 단 나누기 문단은 저장 위치가 0 으로 다시 시작하지만, 쪽에 빈 줄만 있으면
+            // 한컴은 새 쪽을 열지 않고 그 쪽에 둔다 (빈 줄은 아무것도 찍지 않는다).
+            if (!stacked && j == 0 && (para.breakType & 8) != 0 && columnCount_ == 1 && !parallel_ && vp >= 0 &&
+                vp + BACKWARD_TOLERANCE < prevBottom_ &&
+                !pages_.back().lines.empty() && onlyBlankLinesInColumn() &&
+                vp + seg.lineHeight <= pages_.back().bodyHeight - notesHeight_ &&
+                vp + BACKWARD_TOLERANCE >= pages_.back().lines.front().y - pages_.back().bodyY) {
+                stacked = true;  // (빈 줄보다 위로 올라가는 줄은 제외)
+            }
             // 어울림(글 옆으로 흐름) 표의 이어진 조각만 있는 새 쪽에서, 저장된 위치가 그 쪽 맨 위부터
             // 다시 시작하는 빈 줄은 한컴처럼 표 옆(같은 쪽)에 둔다. 빈 줄은 아무것도 찍지 않으므로
             // 다음 쪽으로 밀면 빈 쪽만 생긴다.
@@ -925,6 +1103,37 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 }
                 return true;
             };
+            // [한글] 저장된 위치가 다시 위에서 시작하는(옛 배치에서 새 쪽으로 넘어간) 문단이 글 위아래로
+            // 놓이는 나눌 수 있는 표를 품고 있고, 지금 쪽에 글줄이 있으며 남은 자리가 본문 높이의 10%
+            // 이상이고 그 자리에 표의 제목 행 다음 첫 행까지 들어가면, 한컴 2024는 새 쪽을 열지 않고 표를
+            // 여기서 시작해 나눈다. 옛 버전이 표를 다음 쪽으로 보낸 저장 위치는 따르지 않는다.
+            // A paragraph whose stored position restarts at the top (the stored layout moved it to a
+            // new page) and that holds a splittable table placed above and below text starts here
+            // when the page already has text, at least a tenth of the body is left and the table's
+            // rows past its title rows begin to fit: Hancom 2024 splits the table instead.
+            if (j == 0 && !stacked && columnHasContent_ && !pages_.back().lines.empty() &&
+                vp + BACKWARD_TOLERANCE < prevBottom_ && (para.breakType & 13) == 0) {
+                const model::TableControl* first = nullptr;
+                for (const auto& c : para.controls) {
+                    if (c->kind() != model::ControlKind::Table) continue;
+                    const auto& t = static_cast<const model::TableControl&>(*c);
+                    if (t.placement.treatAsChar() || t.placement.textWrap() != 1 || t.placement.vertRelTo() != 2) continue;
+                    first = &t;
+                    break;
+                }
+                double room = pages_.back().bodyHeight - notesHeight_ - prevBottom_ - seg.lineHeight;
+                if (first != nullptr && first->pageBreak != 0 && room > pages_.back().bodyHeight * 0.1) {
+                    const render::TableGeometry& tg = render::TableRenderer::geometry(ctx_, *first);
+                    double head = render::TableRenderer::headerHeight(ctx_, *first);
+                    double part = render::TableRenderer::cut(ctx_, *first, 0, room - first->placement.vertOffset,
+                                                             pages_.back().bodyHeight);
+                    if (tg.rowY.size() > 1 && part > head + 1 && part > tg.rowY[1] + 1) {
+                        shift_ += prevBottom_ - vp;
+                        vp = prevBottom_;
+                        paraTop = vp;
+                    }
+                }
+            }
             int32_t guard = 0;
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
@@ -943,6 +1152,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     shift_ += prevBottom_ - vp;
                     vp = prevBottom_;
                 }
+                liftAfterSlice();
                 afterSlice_ = false;
             }
             // A line stored where an earlier object placed above and below text ended up (its rows
@@ -1061,15 +1271,19 @@ const double FULL_WIDTH_SLACK = 3000;  // narrower room beside an object holds n
 double Paginator::ownFloatRoom(const model::Paragraph& para, double room) const {
     // Room the stored layout left above a paragraph's first line for its own objects placed
     // above and below text (they go above the line, at the top of the page).
-    double extent = 0;
+    // [한글] 개체마다 따로 본다. 한 문단에 위아래 배치 개체가 여럿이면(앞 표는 이 쪽, 뒤 표는 다음
+    // 쪽 등) 가장 큰 개체만 보면 저장된 첫 줄 위의 빈 자리가 어느 개체 몫인지 놓친다.
+    // Each object on its own: with several, the room above the line may belong to one of them.
+    // (Up to 2000 more than the object: the line spacing and paragraph spacing stored with it.)
+    double best = 0;
     for (const auto& c : para.controls) {
         if (!model::isObjectKind(c->kind())) continue;
         const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
         if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() != 1) continue;
-        extent = std::max(extent, static_cast<double>(pl->vertOffset + pl->outerMargin[2] + pl->height + pl->outerMargin[3]));
+        double extent = static_cast<double>(pl->vertOffset + pl->outerMargin[2] + pl->height + pl->outerMargin[3]);
+        if (extent > 0 && room >= extent - 100 && room <= extent + 2000) best = std::max(best, extent);
     }
-    if (extent <= 0 || room < extent - 100 || room > extent + 1000) return 0;
-    return extent;
+    return best;
 }
 
 bool Paginator::objectCoversPlacedLines(const model::Paragraph& para) const {
@@ -1109,6 +1323,20 @@ bool Paginator::storedLineStays(const model::Paragraph& para) {
     return vp + BACKWARD_TOLERANCE >= prevBottom_ && vp + segs[0].lineHeight <= pages_.back().bodyHeight - notesHeight_;
 }
 
+bool Paginator::onlyBlankLinesInColumn() const {
+    // 한 단 쪽에서 단 나누기 앞에 빈 줄만 있으면 한컴은 새 쪽을 열지 않는다 (빈 줄은 아무것도 찍지 않음).
+    const PageLayout& pg = pages_.back();
+    if (!pg.blocks.empty()) return false;
+    for (const PageLayout::Line& l : pg.lines) {
+        if (l.para == nullptr || l.noteNumber > 0) return false;
+        if (!l.para->controls.empty()) return false;
+        for (char16_t c : l.para->text) {
+            if (c > 32) return false;
+        }
+    }
+    return true;
+}
+
 bool Paginator::anchorOnlyPara(const model::Paragraph& para) {
     bool anchorOnly = false;
     for (const auto& c : para.controls) {
@@ -1145,7 +1373,8 @@ double Paginator::belowFloats(double vp, double height, const model::Paragraph* 
             double h = pl->height;
             if (b.control->kind() == model::ControlKind::Table) {
                 const auto& table = static_cast<const model::TableControl&>(*b.control);
-                h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight
+                h = b.sliceBottom >= 0 ? std::min(b.sliceBottom, render::TableRenderer::tailBottom(ctx_, table, b.sliceTop)) -
+                                             b.sliceTop + b.headerHeight
                                        : render::TableRenderer::geometry(ctx_, table).rowY.back();
             }
             double top = b.y - page.bodyY - pl->outerMargin[2];
@@ -1362,6 +1591,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         double bottom = page.bodyY + page.bodyHeight;
         // Objects anchored to one paragraph that may not overlap stack below each other.
         bool stackedDown = false;
+        bool belowSplit = false;  // stacked below an object of the paragraph that continues on the next page
         if ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap()) {
             double w = pl->width;
             double h = blockHeight(*c, *pl);
@@ -1383,11 +1613,31 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                         y = o.y + oh + op->outerMargin[3] + pl->outerMargin[2];
                         moved = true;
                         stackedDown = true;
+                        if (o.sliceBottom >= 0 && o.control->kind() == model::ControlKind::Table &&
+                            o.sliceBottom < render::TableRenderer::geometry(
+                                                ctx_, static_cast<const model::TableControl&>(*o.control)).rowY.back() - 1) {
+                            belowSplit = true;
+                        }
                     }
                 }
                 if (!moved) break;
             }
             b.y = y;
+        }
+        // [한글] 같은 문단의 앞 표가 이 쪽에서 끝나지 않고 다음 쪽으로 이어지면, 그 아래에 쌓일 표는
+        // 앞 표가 끝난 뒤에 온다. 이 쪽 바닥(앞 표 조각 바로 아래)에 놓아 두 표가 나란히 이어지게
+        // 하지 않고, 앞 표의 남은 조각 다음 차례로 기다리게 한다.
+        // A table stacked below a table of the same paragraph that continues on the next page
+        // follows that table's last part instead of starting beside its continuation.
+        if (belowSplit && c->kind() == model::ControlKind::Table) {
+            Pending p;
+            p.table = static_cast<const model::TableControl*>(c.get());
+            p.x = x;
+            p.sliceTop = 0;
+            p.zOrder = b.zOrder;
+            if (columnCount_ > 1 && !parallel_ && pl->width <= columnWidth() + 300) p.columnOffset = x - colX;
+            pending_.push_back(p);
+            continue;
         }
         if (c->kind() == model::ControlKind::Table) {
             const auto& table = static_cast<const model::TableControl&>(*c);

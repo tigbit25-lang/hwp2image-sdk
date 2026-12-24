@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <string>
 #include <thread>
 
 namespace hwpimg {
@@ -28,7 +29,19 @@ std::unique_ptr<model::Document> DocumentLoader::load(const std::vector<uint8_t>
     if (hwp3::Hwp3Parser::isHwp3(data)) {
         return hwp3::Hwp3Parser::parse(data, password);
     }
-    throw HwpException(ErrorCode::UnsupportedFormat, "Input is not an HWP 5.0, HWPX or HWP 3.x document");
+    // [한글] 어떤 형식에도 맞지 않으면, 실제로 읽은 크기와 앞 8바이트를 오류에 함께 적는다.
+    // 정상 파일이 가끔 이 오류를 낸다는 보고가 있어, 그때 무엇을 읽었는지 알 수 있게 한다.
+    // Java mapping: String.format("%02X") 로 같은 문구를 만든다.
+    static const char HEX[] = "0123456789ABCDEF";
+    std::string head;
+    for (size_t i = 0; i < data.size() && i < 8; ++i) {
+        if (i > 0) head.push_back(' ');
+        head.push_back(HEX[data[i] >> 4]);
+        head.push_back(HEX[data[i] & 0xF]);
+    }
+    throw HwpException(ErrorCode::UnsupportedFormat, "Input is not an HWP 5.0, HWPX or HWP 3.x document (read " +
+                                                         std::to_string(data.size()) + " bytes, starting " +
+                                                         (head.empty() ? std::string("-") : head) + ")");
 }
 
 namespace {

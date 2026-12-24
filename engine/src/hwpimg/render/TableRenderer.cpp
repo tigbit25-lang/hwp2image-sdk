@@ -10,6 +10,7 @@
 #include "hwpimg/render/ParagraphRenderer.h"
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 
 namespace hwpimg {
@@ -147,6 +148,33 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
     }
     return bottom;
 }
+// [한글] 표의 y 위치에 걸친 행이 글만 담은(칸 안에 개체 없음) 한 쪽보다 짧은 행이면 그 행의 위
+// 경계, 아니면 -1. 칸 속 표를 쪽 끝에서 자를 때 쓴다 (TableRenderer::cut).
+// Top of the row crossing `y` when every cell covering it holds only text and the row is shorter
+// than a page; -1 otherwise.
+double textRowTop(RenderContext& ctx, const model::TableControl& table, double y, double pageHeight) {
+    const TableGeometry& g = TableRenderer::geometry(ctx, table);
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    auto it = std::upper_bound(g.rowY.begin(), g.rowY.end(), y);
+    if (it == g.rowY.begin() || it == g.rowY.end()) return -1;
+    double top = *(it - 1);
+    double bottom = *it;
+    if (bottom - top >= pageHeight) return -1;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        if (!(g.rowY[static_cast<size_t>(r0)] < y && g.rowY[static_cast<size_t>(r1)] > y)) continue;
+        if (g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)] >= pageHeight) return -1;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        for (const model::Paragraph& p : table.lists[static_cast<size_t>(c.listIndex)]) {
+            for (const auto& k : p.controls) {
+                if (LineLayout::placementOf(*k) != nullptr) return -1;
+            }
+        }
+        top = std::min(top, g.rowY[static_cast<size_t>(r0)]);
+    }
+    return top;
+}
 } // namespace
 
 const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::TableControl& table) {
@@ -164,6 +192,20 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         rs.push_back(c.row);
         rsp.push_back(c.rowSpan);
         rh.push_back(c.height);
+    }
+    // A row is as tall as the tallest one-row cell in it: cells of one row may store different
+    // heights (one 100 shorter than the others), and taking the first would shrink the row.
+    // [한글] 한 행의 한 행짜리 칸들이 서로 다른 높이를 저장한 경우(한 칸만 100 작게 저장 등)
+    // 한컴 2024처럼 가장 큰 높이를 행 높이로 쓴다. 처음 만난 칸의 높이를 쓰면 행이 줄어 쪽마다
+    // 행이 더 들어간다.
+    {
+        std::map<int32_t, int32_t> tallest;
+        for (size_t i = 0; i < rs.size(); i++) {
+            if (rsp[i] == 1 && rh[i] > 0) tallest[rs[i]] = std::max(tallest[rs[i]], rh[i]);
+        }
+        for (size_t i = 0; i < rs.size(); i++) {
+            if (rsp[i] == 1 && rh[i] > 0) rh[i] = tallest[rs[i]];
+        }
     }
     TableGeometry g;
     g.colX = solve(std::max(1, cols), cs, csp, cw, table.placement.width);
@@ -203,6 +245,141 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 }
                 for (int32_t r = r1; r <= nRows; r++) g.rowY[static_cast<size_t>(r)] += extra;
             }
+        }
+    }
+    // [한글] 여러 행에 걸친 칸의 저장 높이를 맞추느라 어떤 행이 자기 칸들보다 크게 잡혔는데, 위의
+    // 단계에서 그 칸이 걸친 다른 행들이 내용 때문에 커졌다면, 그 행은 커진 만큼 다시 줄인다.
+    // (저장된 행 높이가 옛 여백 기준이라 한컴 2024가 행을 다시 키우면, 걸친 칸의 저장 높이는 이미
+    // 채워지므로 마지막 행에 몰린 여분이 남을 이유가 없다.) 줄이는 양은 그 행을 지나는 모든 걸친 칸이
+    // 저장 높이와 내용 높이를 여전히 채우는 범위로 제한한다.
+    // A row made taller than its own cells only to reach a spanning cell's stored height gives the
+    // extra back once the other rows of the span grew with their text.
+    {
+        std::vector<double> own(static_cast<size_t>(nRows), -1.0);
+        std::vector<double> spanNeed(table.cells.size(), 0.0);
+        for (size_t i = 0; i < table.cells.size(); i++) {
+            const model::TableCell& c = table.cells[i];
+            int32_t r0 = std::min(c.row, nRows);
+            int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+            if (r1 <= r0) continue;
+            double need = c.height;
+            if (c.listIndex >= 0 && c.listIndex < static_cast<int32_t>(table.lists.size())) {
+                const int32_t* pad = padding(table, c);
+                int32_t c0 = std::min(c.col, nCols);
+                int32_t c1 = std::min(c.col + c.colSpan, nCols);
+                double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+                need = std::max(need, ParagraphRenderer::listHeight(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
+                                          pad[2] + pad[3]);
+            }
+            spanNeed[i] = need;
+            if (r1 - r0 == 1 && c.height > 0) own[static_cast<size_t>(r0)] = std::max(own[static_cast<size_t>(r0)], need);
+        }
+        for (int32_t r = nRows - 1; r >= 0; r--) {
+            if (own[static_cast<size_t>(r)] < 0) continue;
+            double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
+            double excess = h - own[static_cast<size_t>(r)];
+            if (excess <= 1) continue;
+            double allowed = excess;
+            bool spanned = false;
+            for (size_t i = 0; i < table.cells.size(); i++) {
+                const model::TableCell& c = table.cells[i];
+                int32_t r0 = std::min(c.row, nRows);
+                int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+                if (r1 - r0 <= 1 || r0 > r || r1 <= r) continue;
+                spanned = true;
+                double sum = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
+                allowed = std::min(allowed, sum - spanNeed[i]);
+            }
+            if (!spanned || allowed <= 1) continue;
+            for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= allowed;
+        }
+    }
+    // [한글] 칸 안에서 쪽을 나누는 표(쪽 경계에서 셀 나눔)에서는, 옛 버전이 행을 여러 쪽에 나눠 놓을 때
+    // 앞 쪽 끝에 남은 빈 자리까지 행 높이에 더해 저장한다. 한컴 2024는 이 높이를 쓰지 않고 내용으로
+    // 행을 다시 잡으므로(편람류 문서의 쪽 위치로 확인), 그런 행은 내용이 필요한 높이로 줄인다.
+    // 다음 경우만 해당한다: 행의 모든 칸이 한 행짜리이고 위쪽 정렬이며, 내용이 어느 정도 길고
+    // (10000 HWPUNIT 이상), 남는 높이가 내용 높이를 넘지 않는다. 일부러 크게 잡은 빈 행이나
+    // 서식용 작은 행, 가운데/아래 정렬 칸은 저장된 높이를 그대로 쓴다.
+    // Tables that split inside cells: older versions saved a row that crossed a page with the
+    // empty space left at the bottom of that page added to its height. Hancom 2024 lays such rows
+    // out from their content, so a long top-aligned row of single-row cells whose extra height is
+    // at most its content height shrinks to what its content needs.
+    if (table.pageBreak == 2) {
+        const double minContent = 10000;
+        for (int32_t r = nRows - 1; r >= 0; r--) {
+            double need = 0;
+            bool plain = true;
+            bool any = false;
+            for (const model::TableCell& c : table.cells) {
+                int32_t r0 = std::min(c.row, nRows);
+                int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+                if (r1 <= r || r0 > r) continue;
+                any = true;
+                if (r1 - r0 != 1 || c.vertAlign != 0 || c.listIndex < 0 ||
+                    c.listIndex >= static_cast<int32_t>(table.lists.size())) {
+                    plain = false;
+                    break;
+                }
+                const int32_t* pad = padding(table, c);
+                int32_t c0 = std::min(c.col, nCols);
+                int32_t c1 = std::min(c.col + c.colSpan, nCols);
+                double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+                const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+                need = std::max(need, std::max(ParagraphRenderer::listHeight(ctx, list, innerW),
+                                               ParagraphRenderer::floatExtent(ctx, list, innerW)) +
+                                          pad[2] + pad[3]);
+            }
+            if (!any || !plain || need < minContent) continue;
+            double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
+            double excess = h - need;
+            if (excess <= 1 || excess > need) continue;
+            for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= excess;
+        }
+    }
+    // [한글] 높이를 저장하지 않은 행(칸 높이가 모두 0)은 표 전체 높이에서 남는 만큼을 받는다.
+    // 다른 행이 내용 때문에 커져 표가 저장된 높이보다 길어지면, 그 행은 늘어난 만큼 다시 줄인다
+    // (자기 내용 높이 아래로는 줄이지 않는다). 그렇지 않으면 그림 표의 설명 행이 쪽 절반만큼 커진다.
+    // Rows that store no height and took what the table's height left give back what other rows grew.
+    int32_t zeroRows = 0;
+    for (int32_t r = 0; r < nRows; r++) {
+        bool any = false;
+        bool allZero = true;
+        for (const model::TableCell& c : table.cells) {
+            if (c.row != r) continue;
+            any = true;
+            allZero = allZero && c.height <= 0;
+        }
+        if (any && allZero) zeroRows++;
+    }
+    // (높이 없는 행이 여러 개여도 같다. 각 행은 자기 내용 높이 아래로는 줄지 않는다.)
+    if (emptyRows.empty() && nRows > 1 && zeroRows >= 1 && g.rowY.back() > table.placement.height + 1) {
+        double over = g.rowY.back() - table.placement.height;
+        for (int32_t r = nRows - 1; r >= 0 && over > 1; r--) {
+            bool zero = false;
+            bool other = false;
+            double need = 0;
+            for (const model::TableCell& c : table.cells) {
+                if (c.row != r) continue;
+                if (c.rowSpan != 1 || c.height > 0) { other = true; break; }
+                zero = true;
+                if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+                const int32_t* pad = padding(table, c);
+                int32_t c0 = std::min(c.col, nCols);
+                int32_t c1 = std::min(c.col + c.colSpan, nCols);
+                double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+                need = std::max(need, ParagraphRenderer::listHeight(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
+                                          pad[2] + pad[3]);
+            }
+            if (!zero || other) continue;
+            // 다른 행의 칸이 이 행까지 걸쳐 있으면 건드리지 않는다.
+            bool spanned = false;
+            for (const model::TableCell& c : table.cells) spanned = spanned || (c.row < r && c.row + c.rowSpan > r);
+            if (spanned) continue;
+            double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
+            double cut = std::min(over, h - need);
+            if (cut <= 1) continue;
+            for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= cut;
+            over -= cut;
         }
     }
     // A table of one row placed as a character whose own height is larger than the row stores
@@ -307,22 +484,82 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
             for (size_t i = 0; i < segs.size(); i++) {
                 double a = contentTop + tops[k][i];
                 double b = a + segs[i].lineHeight;
-                // The cell keeps its bottom padding below the last line on the page.
+                // The cell keeps its bottom padding below the last line on the page, measured from
+                // the page's limit (not from a cut already moved up, which would push the lines above
+                // it off the page one after another). Lines crossing a moved cut follow it.
                 // A line taller than a page is cut through instead.
+                // [한글] 쪽 끝 줄 아래에는 칸의 아래 여백이 남아야 한다. 이 검사는 쪽 한계 기준이다.
+                // 이미 위로 옮겨진 자르는 위치를 기준으로 하면 그 위 줄들이 연달아 다음 쪽으로 밀려
+                // 쪽마다 한두 줄씩 덜 들어간다. 옮겨진 위치에 걸치는 줄은 그 위치를 따라 함께 넘어간다.
                 if (pageHeight > 0 && b - a > pageHeight) continue;
-                if (a < cutAt && b > cutAt - pad[3] && a > from + 1) cutAt = a;
+                if (a < cutAt && (b > cutAt || b > limit - pad[3]) && a > from + 1) cutAt = a;
             }
             // Floating objects that would cross the cut start the next part, unless taller than a page.
             double paraTop = contentTop + anchors[k];
             for (const ParagraphRenderer::FloatSpot& s :
                  ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
                 if (!s.stacked && s.y <= top + pad[2] + 1) continue;
-                if (pageHeight > 0 && s.height > pageHeight) continue;
+                if (pageHeight > 0 && s.height > pageHeight) {
+                    // A table in the cell taller than a page splits at its own row boundaries
+                    // where the row crossing the cut holds only text and is shorter than a page.
+                    // Rows holding tables of their own are still cut through, as before.
+                    // [한글] 칸 안의 표가 한 쪽보다 길면, 자르는 위치에 걸친 그 표의 행이 글만 담고
+                    // 한 쪽보다 짧을 때 그 행 위 경계에서 자른다. 한컴은 칸 속 표의 글 행을 쪽 끝에서
+                    // 가로질러 자르지 않고 다음 쪽으로 넘긴다. 표를 품은 행은 전처럼 자른다.
+                    if (s.control->kind() == model::ControlKind::Table && s.y < cutAt && s.y + s.height > cutAt) {
+                        const auto& inner = static_cast<const model::TableControl&>(*s.control);
+                        double at = textRowTop(ctx, inner, cutAt - s.y, pageHeight);
+                        if (at >= 0 && s.y + at < cutAt && s.y + at > from + 1) cutAt = s.y + at;
+                    }
+                    continue;
+                }
                 if (s.y < cutAt && s.y + s.height > cutAt && s.y > from + 1) cutAt = s.y;
             }
         }
     }
     return cutAt > from + 1 ? cutAt : limit;
+}
+
+double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& table, double from) {
+    // [한글] 여러 쪽으로 나뉜 마지막 행의 남은 부분 높이. 한컴은 나뉜 칸의 행 높이를 앞 쪽의 남는
+    // 자리까지 더해 저장하므로, 새 쪽에서는 남은 줄이 필요한 만큼만 차지하게 줄인다.
+    const TableGeometry& g = geometry(ctx, table);
+    double total = g.rowY.back();
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    if (from <= 0 || nRows <= 0) return total;
+    double rowTop = g.rowY[static_cast<size_t>(nRows - 1)];
+    if (!(from > rowTop + 1 && from < total - 1)) return total;
+    double bottom = from;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        if (r1 != nRows) continue;
+        double top = g.rowY[static_cast<size_t>(r0)];
+        if (top >= from) return total;  // a cell that starts below the cut: keep the row as stored
+        // (쪽에서 나뉜 칸은 정렬과 관계없이 위에서부터 채워진다 — drawSlice 참고)
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const int32_t* pad = padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        double contentTop = top + pad[2];
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, list, innerW, tops);
+        for (size_t k = 0; k < list.size(); k++) {
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                double b = contentTop + tops[k][i] + segs[i].lineHeight;
+                if (b > from) bottom = std::max(bottom, b + pad[3]);
+            }
+            double paraTop = contentTop + anchors[k];
+            for (const ParagraphRenderer::FloatSpot& sp : ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
+                if (sp.y + sp.height > from) bottom = std::max(bottom, sp.y + sp.height + pad[3]);
+            }
+        }
+    }
+    return std::min(total, bottom);
 }
 
 void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y,
@@ -334,13 +571,16 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
     if (sliceBottom < 0 || sliceBottom > total) sliceBottom = total;
     if (sliceBottom <= sliceTop) return;
     bool partial = sliceTop > 0 || sliceBottom < total;
+    // 마지막 조각이 마지막 행 안에서 시작하면 그 행은 남은 줄 높이만큼만 그린다 (tailBottom).
+    double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop) : total;
+    double shrink = total - tail;
     double dy = y - sliceTop;
     double sliceH = sliceBottom - sliceTop;
     double width = g.colX.back();
     const double borderSlack = 60;  // keep border lines on the table's outer edges visible
     if (partial) {
         double top = sliceTop > 0 ? y : y - borderSlack;
-        double bottom = sliceBottom < total ? y + sliceH : y + sliceH + borderSlack;
+        double bottom = sliceBottom < total ? y + sliceH : y + sliceH - shrink + borderSlack;
         dev.pushClip(x - borderSlack, top, width + 2 * borderSlack, bottom - top);
     }
 
@@ -360,6 +600,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         cw = g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)];
         cy = dy + g.rowY[static_cast<size_t>(r0)];
         ch = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
+        if (shrink > 0 && r1 == rows) ch -= shrink;
     };
 
     for (const model::TableCell* c : visible) {
@@ -396,7 +637,14 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         double contentH = std::max(ParagraphRenderer::listHeight(ctx, list, innerW),
                                    ParagraphRenderer::floatExtent(ctx, list, innerW));
         double top = cy + pad[2];
-        if (contentH < innerH) {
+        // [한글] 쪽에서 나뉜 칸(조각 경계에 걸친 칸)은 가운데·아래 정렬이어도 위에서부터 채운다.
+        // 한컴은 나뉜 행 높이에 앞 쪽의 남는 자리까지 넣어 저장하므로, 정렬을 적용하면 내용이
+        // 아래로 밀려 쪽 끝 줄이 잘린다.
+        int32_t cr0 = std::min(c->row, rows);
+        int32_t cr1 = std::min(c->row + c->rowSpan, rows);
+        bool crossesCut = (sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1) ||
+                          (sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1);
+        if (contentH < innerH && !crossesCut) {
             if (c->vertAlign == 1) top += (innerH - contentH) / 2;
             else if (c->vertAlign == 2) top += innerH - contentH;
         }
