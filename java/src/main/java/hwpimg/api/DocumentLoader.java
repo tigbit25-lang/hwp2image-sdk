@@ -20,6 +20,8 @@ import hwpimg.util.ByteList;
  * Detects the input format (HWP 5.0 or HWPX) and runs the matching parser.
  */
 public final class DocumentLoader {
+    private static final String HEX = "0123456789ABCDEF";
+
     /** `password` (UTF-8) opens password-protected documents; it is ignored for others. */
     public static Document load(ByteList data, String password) {
         if (CfbReader.isCfb(data)) {
@@ -31,7 +33,19 @@ public final class DocumentLoader {
         if (Hwp3Parser.isHwp3(data)) {
             return Hwp3Parser.parse(data, password);
         }
-        throw new HwpException(ErrorCode.UNSUPPORTED_FORMAT, "Input is not an HWP 5.0, HWPX or HWP 3.x document");
+        // [한글] 어떤 형식에도 맞지 않으면, 실제로 읽은 크기와 앞 8바이트를 오류에 함께 적는다.
+        // 정상 파일이 가끔 이 오류를 낸다는 보고가 있어, 그때 무엇을 읽었는지 알 수 있게 한다.
+        StringBuilder head = new StringBuilder();
+        for (int i = 0; i < data.size() && i < 8; ++i) {
+            if (i > 0) {
+                head.append(' ');
+            }
+            head.append(HEX.charAt(data.get(i) >> 4));
+            head.append(HEX.charAt(data.get(i) & 0xF));
+        }
+        throw new HwpException(ErrorCode.UNSUPPORTED_FORMAT,
+                "Input is not an HWP 5.0, HWPX or HWP 3.x document (read " + String.valueOf(data.size())
+                + " bytes, starting " + (head.length() == 0 ? "-" : head.toString()) + ")");
     }
 
     // 읽은 내용이 비었거나 앞부분이 전부 0이면 파일을 아직 제대로 읽지 못한 것으로 본다

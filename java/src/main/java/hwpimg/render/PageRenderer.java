@@ -52,8 +52,12 @@ public final class PageRenderer {
                 double full = TableRenderer.geometry(ctx, table).rowY.back();
                 double top = Math.max(0.0, b.sliceTop);
                 double bottom = b.sliceBottom >= 0 ? b.sliceBottom : full;
+                boolean last = bottom >= full - 1;
+                if (last && top > 0) {
+                    bottom = Math.min(bottom, TableRenderer.tailBottom(ctx, table, top));
+                }
                 ObjectRenderer.drawCaption(ctx, dev, table, b.x, b.y, table.placement.width, bottom - top, top <= 0,
-                        bottom >= full - 1);
+                        last);
             }
         } else {
             ObjectRenderer.draw(ctx, dev, b.control, b.x, b.y);

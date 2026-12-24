@@ -41,8 +41,10 @@ import hwpimg.util.Maps;
 import hwpimg.util.Str;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -112,6 +114,8 @@ public final class RenderContext {
     private ParaShape defaultParaShape = new ParaShape();
     private Map<Paragraph, ArrayList<LineSeg>> brokenLines = new IdentityHashMap<>();
     private Map<Paragraph, Boolean> usable = new IdentityHashMap<>(); // storedLinesUsable() results
+    // paragraphs given to discardStoredLines()
+    private Set<Paragraph> discarded = Collections.newSetFromMap(new IdentityHashMap<>());
 
     /**
      * Number or bullet shown before the first line of a paragraph (outline, numbering or
@@ -141,7 +145,19 @@ public final class RenderContext {
     public FontManager fonts() { return fonts; }
 
     /** Has lineSegs() break the paragraph here from now on (its stored lines are stale). */
-    public void discardStoredLines(Paragraph para) { usable.put(para, false); }
+    public void discardStoredLines(Paragraph para) {
+        usable.put(para, false);
+        discarded.add(para);
+    }
+
+    /**
+     * True when discardStoredLines() was called for the paragraph.
+     * [한글] 낡은 줄 정보를 버리고 다시 배치하기로 한 문단인지. 목록을 다시 잴 때도 처음과 같이
+     * "다시 배치한 목록"으로 다뤄야 표 높이 계산과 그리기가 같은 위치를 쓴다.
+     */
+    public boolean storedLinesDiscarded(Paragraph para) {
+        return (discarded.contains(para) ? 1 : 0) != 0;
+    }
 
     /**
      * Number shown by an AutoNumber control of a picture, table or equation caption (types 3-5):

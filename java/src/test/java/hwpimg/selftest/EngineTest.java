@@ -103,6 +103,14 @@ public final class EngineTest {
     private static int g_failed = 0;
     private static int g_passed = 0;
 
+    private interface MakeTableFn {
+        TableControl call(int rows, int rowHeight);
+    }
+
+    private interface MakeTableFn2 {
+        TableControl call(int rows, int rowHeight, int pageBreak);
+    }
+
     private interface InkFn {
         int call(int cp);
     }
@@ -212,7 +220,7 @@ public final class EngineTest {
     }
 
     private static void testCellMargins() {
-        // A cell without its own margins: the table's left/right, the smaller top/bottom.
+        // A cell without its own margins takes the table's inner margins on all four sides (Hancom 2024).
         TableControl t = new TableControl();
         t.padding[0] = 283;
         t.padding[1] = 283;
@@ -224,7 +232,7 @@ public final class EngineTest {
         c.padding[2] = 141;
         c.padding[3] = 141;
         Document.applyTableMargins(c, t);
-        check(c.padding[0] == 283 && c.padding[1] == 283 && c.padding[2] == 0 && c.padding[3] == 141,
+        check(c.padding[0] == 283 && c.padding[1] == 283 && c.padding[2] == 0 && c.padding[3] == 566,
                 "cell without own margins takes the table's");
     }
 
@@ -614,6 +622,25 @@ public final class EngineTest {
         TableGeometry ge = TableRenderer.geometry(ctx, e);
         check(ge.rowY.size() == 6 && Math.abs(ge.rowY.get(2) - ge.rowY.get(1) - 1000) < 1
                 && Math.abs(ge.rowY.get(5) - 10000) < 1, "stored row height kept below an empty top row");
+        // 한 행의 한 행짜리 칸들이 서로 다른 높이를 저장하면 가장 큰 높이가 행 높이다
+        // (첫 칸만 100 작게 저장된 경우). One row whose cells store different heights is as tall
+        // as the tallest of them.
+        TableControl m = new TableControl();
+        m.rows = 2;
+        m.cols = 2;
+        for (int r = 0; r < 2; r++) {
+            for (int col = 0; col < 2; col++) {
+                TableCell cell = new TableCell();
+                cell.row = r;
+                cell.col = col;
+                cell.width = 1000;
+                cell.height = col == 0 ? 1282 : 1382;
+                m.cells.add(cell);
+            }
+        }
+        TableGeometry gm = TableRenderer.geometry(ctx, m);
+        check(gm.rowY.size() == 3 && Math.abs(gm.rowY.get(1) - 1382) < 1 && Math.abs(gm.rowY.get(2) - 2764) < 1,
+                "row takes the tallest stored cell height");
         check(RenderContext.formatNumber(14, 2).equals("XIV") && RenderContext.formatNumber(3, 5).equals("c"),
                 "page number formats");
     }
@@ -876,6 +903,255 @@ public final class EngineTest {
                     "endnote below body, gap and separator");
             check(pages.get(0).rules.size() == 1, "endnote separator rule");
         }
+    }
+
+    private static void testParagraphFollowsLastTablePart() {
+        // 다음 쪽으로 이어진 표의 마지막 조각 뒤 문단이 옛 저장 위치에서는 자기 표가 이 쪽에 들어가지 않지만
+        // 조각 바로 아래로 올리면 들어가면, 한컴 2024처럼 조각 바로 아래에 놓는다.
+        // The paragraph after the last part of a continued table, stored so far down that its own
+        // table would not fit on the page, follows the part directly.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        MakeTableFn makeTable = (rows, rowHeight) -> {
+            TableControl t = new TableControl();
+            t.rows = rows;
+            t.cols = 1;
+            t.pageBreak = 1; // 행 경계에서 나눔
+            t.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+            t.placement.width = 10000;
+            t.placement.height = rows * rowHeight;
+            for (int r = 0; r < rows; r++) {
+                TableCell cell = new TableCell();
+                cell.row = r;
+                cell.width = 10000;
+                cell.height = rowHeight;
+                t.cells.add(cell);
+            }
+            return t;
+        };
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        Paragraph owner = new Paragraph();
+        owner.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        owner.controls.add(makeTable.call(2, 40000)); // 한 쪽에 한 행씩 들어간다
+        owner.lineSegs.add(seg.copy());
+        Paragraph next = new Paragraph();
+        next.text = Str.repeat(Document.OBJECT_CHAR, 1) + "x";
+        next.controls.add(makeTable.call(1, 20000));
+        seg.vertPos = 50000; // 옛 행 높이로 놓였던 자리 (표가 이 쪽에 들어가지 않는다)
+        next.lineSegs.add(seg);
+        sec.paragraphs = new ArrayList<>(Arrays.asList(owner, next));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() == 2 && pages.get(1).lines.size() == 1;
+        if (ok) {
+            ok = pages.get(1).lines.get(0).y - pages.get(1).bodyY < 45000;
+        }
+        check(ok, "paragraph after the last part of a continued table follows it");
+    }
+
+    private static void testParagraphWithStackedTablesFollowsPart() {
+        // 칸 안에서 나뉜 표의 마지막 조각 뒤 문단에 위아래 배치 표가 둘 쌓여 있으면 두 표를 합쳐서는 한 쪽에
+        // 들어가지 않아도, 첫 표가 조각 바로 아래에서 들어가면 한컴 2024처럼 조각 바로 아래에 놓는다.
+        // The paragraph after the last part of a table split inside its row, holding two stacked
+        // tables that together never fit on a page, follows the part when its first table fits there.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        MakeTableFn2 makeTable = (rows, rowHeight, pageBreak) -> {
+            TableControl t = new TableControl();
+            t.rows = rows;
+            t.cols = 1;
+            t.pageBreak = pageBreak;
+            t.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+            t.placement.width = 10000;
+            t.placement.height = rows * rowHeight;
+            for (int r = 0; r < rows; r++) {
+                TableCell cell = new TableCell();
+                cell.row = r;
+                cell.width = 10000;
+                cell.height = rowHeight;
+                t.cells.add(cell);
+            }
+            return t;
+        };
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        Paragraph owner = new Paragraph();
+        owner.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        // 한 행(줄 90개)이 칸 안에서 두 쪽으로 나뉜다
+        TableControl split = makeTable.call(1, 90000, 2);
+        Paragraph cellPara = new Paragraph();
+        for (int i = 0; i < 90; i++) {
+            LineSeg ls = seg.copy();
+            ls.textStart = i;
+            ls.vertPos = i * 1000;
+            ls.lineSpacing = 0;
+            cellPara.text += "a";
+            cellPara.lineSegs.add(ls);
+        }
+        split.lists.add(new ArrayList<>(Arrays.asList(cellPara)));
+        split.cells.get(0).listIndex = 0;
+        owner.controls.add(split);
+        owner.lineSegs.add(seg.copy());
+        Paragraph next = new Paragraph();
+        next.text = Str.repeat(Document.OBJECT_CHAR, 2) + "x";
+        next.controls.add(makeTable.call(1, 20000, 1));
+        next.controls.add(makeTable.call(1, 50000, 1)); // 둘째 표: 첫 표와 합치면 한 쪽보다 크다
+        seg.vertPos = 50000; // 옛 자리 (첫 표가 이 쪽에 들어가지 않는다)
+        next.lineSegs.add(seg);
+        sec.paragraphs = new ArrayList<>(Arrays.asList(owner, next));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() >= 2 && pages.get(1).lines.size() == 1;
+        if (ok) {
+            ok = pages.get(1).lines.get(0).y - pages.get(1).bodyY < 40000;
+        }
+        check(ok, "paragraph with stacked tables follows the last part of a table split inside a row");
+    }
+
+    private static void testRowSplitTableLeavesOuterMargins() {
+        // 행 경계에서만 나누는 표는 이어지는 쪽에서 표 위·아래 바깥 여백과 1pt(100)를 남기고 자른다.
+        // A table split at row boundaries leaves both outer margins and 1 pt free on a continuation page.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl t = new TableControl();
+        t.rows = 300;
+        t.cols = 1;
+        t.pageBreak = 1;
+        t.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        t.placement.width = 10000;
+        t.placement.height = 300 * 500;
+        for (int i = 0; i < 4; i++) {
+            t.placement.outerMargin[i] = 141;
+        }
+        for (int r = 0; r < 300; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 10000;
+            cell.height = 500;
+            t.cells.add(cell);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(t);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 10000;
+        host.lineSegs.add(seg);
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(host));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() >= 3 && !pages.get(1).blocks.isEmpty();
+        if (ok) {
+            PageLayout.Block b = pages.get(1).blocks.get(0);
+            double h = b.sliceBottom - b.sliceTop;
+            // 본문 65764 - 141 - 141 - 100 = 65382 → 500 행 130개 (65000). 아래 여백만 남기면 131개.
+            ok = b.sliceTop > 0 && Math.abs(h - 65000) < 1;
+        }
+        check(ok, "row-split table leaves both outer margins and 1 pt on a continuation page");
+    }
+
+    private static void testParagraphFollowsPartAfterPageLoop() {
+        // 앞 문단의 표가 칸 안에서 나뉘어 둘째·셋째 쪽에 걸치고, 다음 문단의 저장 위치가 그 표를 품은 문단보다
+        // 위(옛 배치에서 새 쪽)라 쪽을 넘기는 반복으로 셋째 쪽에 오는 경우에도, 첫 표가 조각 바로 아래에
+        // 들어가면 조각 바로 아래로 끌어올린다.
+        // The paragraph after a table split inside its row over three pages, reaching the last page
+        // through the page loop (stored above its owner), still follows the last part directly.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        MakeTableFn2 makeTable = (rows, rowHeight, pageBreak) -> {
+            TableControl t = new TableControl();
+            t.rows = rows;
+            t.cols = 1;
+            t.pageBreak = pageBreak;
+            t.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+            t.placement.width = 10000;
+            t.placement.height = rows * rowHeight;
+            for (int r = 0; r < rows; r++) {
+                TableCell cell = new TableCell();
+                cell.row = r;
+                cell.width = 10000;
+                cell.height = rowHeight;
+                t.cells.add(cell);
+            }
+            return t;
+        };
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        Paragraph lead = new Paragraph(); // 첫 쪽을 거의 채우는 글 (줄 63개)
+        for (int i = 0; i < 63; i++) {
+            LineSeg ls = seg.copy();
+            ls.textStart = i;
+            ls.vertPos = i * 1000;
+            ls.lineSpacing = 0;
+            lead.text += "x";
+            lead.lineSegs.add(ls);
+        }
+        // 줄 67개짜리 한 행: 첫 쪽 끝 줄 아래라 둘째 쪽에서 시작해 셋째 쪽까지 이어진다
+        TableControl split = makeTable.call(1, 67000, 2);
+        Paragraph cellPara = new Paragraph();
+        for (int i = 0; i < 67; i++) {
+            LineSeg ls = seg.copy();
+            ls.textStart = i;
+            ls.vertPos = i * 1000;
+            ls.lineSpacing = 0;
+            cellPara.text += "a";
+            cellPara.lineSegs.add(ls);
+        }
+        split.lists.add(new ArrayList<>(Arrays.asList(cellPara)));
+        split.cells.get(0).listIndex = 0;
+        split.placement.vertOffset = 1307; // 표는 자기 줄 아래에서 시작
+        for (int k = 0; k < 4; k++) {
+            split.placement.outerMargin[k] = 283;
+        }
+        Paragraph owner = new Paragraph();
+        owner.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        owner.controls.add(split);
+        seg.vertPos = 63525;
+        owner.lineSegs.add(seg.copy());
+        Paragraph next = new Paragraph();
+        next.text = Str.repeat(Document.OBJECT_CHAR, 2) + "x";
+        for (int h : new int[] {57527, 63502}) { // 위아래로 쌓이는 표 둘 (합치면 한 쪽보다 크다)
+            TableControl nt = makeTable.call(1, h, 2);
+            nt.placement.vertOffset = 1307;
+            for (int k = 0; k < 4; k++) {
+                nt.placement.outerMargin[k] = 283;
+            }
+            next.controls.add(nt);
+        }
+        seg.vertPos = 33694; // 표를 품은 문단보다 위 (옛 배치에서는 다음 쪽)
+        next.lineSegs.add(seg);
+        sec.paragraphs = new ArrayList<>(Arrays.asList(lead, owner, next));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() >= 3 && pages.get(2).lines.size() == 1 && !pages.get(2).blocks.isEmpty()
+                && pages.get(2).blocks.get(0).sliceTop > 0;
+        // 조각(2000) + 바깥 여백(283) 바로 아래. 끌어올리지 않으면 저장 위치 33694에 남는다.
+        if (ok) {
+            ok = pages.get(2).lines.get(0).y - pages.get(2).bodyY < 5000;
+        }
+        check(ok, "paragraph reached through the page loop follows the last part of a table");
     }
 
     private static void testGuideTextReflow() {
@@ -1194,6 +1470,84 @@ public final class EngineTest {
         check(Math.abs(ParagraphRenderer.listHeight(ctx, list, 10000) - 3600) < 0.5, "split list height");
     }
 
+    private static void testNestedTableCutAtRows() {
+        // 여러 쪽에 걸친 칸 안의 한 쪽보다 긴 표는 글만 있는 행의 위 경계에서 잘린다 (행 가운데를
+        // 가로지르지 않는다). A table taller than a page inside a page-spanning cell is cut at the top
+        // of the text row crossing the page end.
+        TableControl inner = new TableControl();
+        inner.rows = 40;
+        inner.cols = 1;
+        inner.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        inner.placement.width = 3000;
+        inner.placement.height = 40000;
+        for (int r = 0; r < 40; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 3000;
+            cell.height = 1000;
+            inner.cells.add(cell);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(inner);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 4000;
+        seg.vertPos = 1600;
+        host.lineSegs.add(seg.copy());
+        // 칸 맨 위의 개체는 자르는 위치 계산에서 빠지므로 앞에 글 한 줄을 둔다.
+        Paragraph lead = new Paragraph();
+        lead.text = "x";
+        seg.vertPos = 0;
+        lead.lineSegs.add(seg);
+        TableControl outer = new TableControl();
+        outer.rows = 1;
+        outer.cols = 1;
+        outer.pageBreak = 2;
+        outer.placement.width = 5000;
+        outer.placement.height = 45000;
+        TableCell big = new TableCell();
+        big.width = 5000;
+        big.height = 45000;
+        big.listIndex = 0;
+        outer.cells = new ArrayList<>(Arrays.asList(big));
+        outer.lists.add(new ArrayList<>(Arrays.asList(lead, host)));
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        double a = TableRenderer.cut(ctx, outer, 0, 10500, 20000);
+        double b = TableRenderer.cut(ctx, outer, 0, 10530, 20000);
+        check(Math.abs(a - b) < 0.5 && a < 10500 - 0.5, "table in a page-spanning cell is cut at its row boundary");
+    }
+
+    private static void testSameStoredLineInParagraph() {
+        // A later line of one paragraph stored at the same position as the line before it (a cell
+        // stored with height 0) follows that line instead of printing on top of it.
+        // [한글] 한 문단 안 둘째 줄이 첫 줄과 같은 저장 위치이면 겹치지 않게 앞 줄 다음에 놓는다.
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<Paragraph> list = Lists.filled(1, Paragraph::new);
+        list.get(0).text = Str.repeat('x', 81);
+        int[] vps = {0, 0, 1920};
+        int[] starts = {0, 39, 78};
+        for (int i = 0; i < 3; i++) {
+            LineSeg seg = new LineSeg();
+            seg.textStart = starts[i];
+            seg.vertPos = vps[i];
+            seg.lineHeight = 1200;
+            seg.textHeight = 1200;
+            seg.lineSpacing = 720;
+            seg.segmentWidth = 40712;
+            list.get(0).lineSegs.add(seg);
+        }
+        ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, 40712, null);
+        boolean ok = tops.size() == 1 && tops.get(0).size() == 3 && Math.abs(tops.get(0).get(1) - 1920) < 0.5
+                && tops.get(0).get(2) >= tops.get(0).get(1) + 1920 - 0.5;
+        check(ok, "lines stored at the same position in one paragraph do not overlap");
+    }
+
     private static ByteList hexBytes(String hex) {
         ByteList out = new ByteList();
         for (int i = 0; i + 1 < hex.length(); i += 2) {
@@ -1365,8 +1719,14 @@ public final class EngineTest {
         testEquations();
         testMetafiles();
         testEndnotes();
+        testParagraphFollowsLastTablePart();
+        testParagraphWithStackedTablesFollowsPart();
+        testRowSplitTableLeavesOuterMargins();
+        testParagraphFollowsPartAfterPageLoop();
         testGuideTextReflow();
         testSplitListPositions();
+        testSameStoredLineInParagraph();
+        testNestedTableCutAtRows();
         testImageAdjust();
         testObjectNumbers();
         testParaHeads();

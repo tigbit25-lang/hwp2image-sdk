@@ -49,6 +49,10 @@ public final class Paginator {
     // A segment counts as moving back up the page when it starts this much above the previous bottom.
     private static final double BACKWARD_TOLERANCE = 1.0;
     private static final int MAX_PAGES = 100000;
+
+    // 행 경계에서만 나누는 표가 이어지는 쪽에서 바깥 여백 외에 더 남기는 자리 (1pt, 한컴 2024 실측).
+    // Extra room a row-split table leaves free on a continuation page besides its outer margins.
+    private static final double ROW_SPLIT_RESERVE = 100.0;
     private static final double FULL_WIDTH_SLACK = 3000; // narrower room beside an object holds no text
 
     private ArrayList<PageLayout.Note> carriedNotes = new ArrayList<>();
@@ -102,6 +106,8 @@ public final class Paginator {
     private Control[] footers = {null, null, null};
     private GenericControl pageNumberPos = null;
     private ArrayList<Pending> pending = new ArrayList<>();
+    // Page on which a waiting table was put off to the next page while text flows on (see placePending).
+    private int deferredPage = 0;
     private int nextPageNumber = 1;
     private int footnoteCount = 0;
     private int endnoteCount = 0;
@@ -111,7 +117,7 @@ public final class Paginator {
         void call(int index);
     }
 
-    private interface OwnTablesMoveFn {
+    private interface LiftAfterSliceFn {
         void call();
     }
 
@@ -163,6 +169,16 @@ public final class Paginator {
             // Endnotes go at the end of their section or, by default, of the document.
             if (doc.sections.get(s).endnoteShape.placement == 1 || s + 1 == doc.sections.size()) {
                 placeEndnotes(doc.sections.get(s).endnoteShape);
+            }
+            // [한글] 구역 끝에서 아직 다 놓지 못한 표 조각은 이 구역의 쪽 모양으로 마저 놓는다.
+            // 다음 구역(가로 쪽 등 쪽 크기가 다를 수 있다)의 쪽으로 넘기면 쪽 높이가 달라져 쪽수가 바뀐다.
+            // A table still continuing at the end of a section goes on on pages of that section, not on
+            // pages of the next one (whose paper may differ).
+            if (s + 1 < doc.sections.size() && !pages.isEmpty()) {
+                while (!pending.isEmpty() && pages.size() <= MAX_PAGES) {
+                    finishPage();
+                    addPage();
+                }
             }
         }
         if (pages.isEmpty()) {
@@ -419,6 +435,33 @@ public final class Paginator {
         }
     }
 
+    private boolean textStoredBelow(TableControl table, double top, double bodyHeight) {
+        // The paragraph that owns the table stores its last line just below top (where the other
+        // table's last part ends here): the stored layout kept its text on this page and the table
+        // went on. The next paragraph is stored on this page too.
+        // [한글] 표를 품은 문단의 마지막 줄이 이 쪽의 앞 표 조각 바로 아래(top 근처)에 저장되어 있고,
+        // 다음 문단도 이 쪽 안에 저장되어 있으면, 저장된 배치는 이 쪽에 글을 두고 표를 다음 쪽으로 보냈다.
+        if (sectionParas == null) return false;
+        ArrayList<Paragraph> ps = sectionParas;
+        for (int i = 0; i + 1 < ps.size(); i++) {
+            boolean own = false;
+            for (Control c : ps.get(i).controls) {
+                own = own || c == table;
+            }
+            if (!own) continue;
+            Paragraph next = ps.get(i + 1);
+            if (ps.get(i).lineSegs.isEmpty() || next.lineSegs.isEmpty() || ctx.synthesized(ps.get(i))
+                    || ctx.synthesized(next)) {
+                return false;
+            }
+            double ownTop = Lists.back(ps.get(i).lineSegs).vertPos;
+            LineSeg seg = next.lineSegs.get(0);
+            return ownTop >= top - 1000 && ownTop <= top + 3000 && seg.vertPos + BACKWARD_TOLERANCE >= ownTop
+                    && seg.vertPos + seg.lineHeight <= bodyHeight;
+        }
+        return false;
+    }
+
     /**
      * Places the waiting parts of split tables at the top of the current column, going on
      * into the next columns of the page while rows remain. Returns how far down the current
@@ -447,9 +490,25 @@ public final class Paginator {
             // Footnotes carried over from the previous page keep their place at the bottom.
             double space = pg.bodyHeight - used - gap - header - notesHeight;
             double end = TableRenderer.cut(ctx, p.table, p.sliceTop, space, pg.bodyHeight);
+            // [한글] 이 쪽에서 자른 위치가 마지막 행의 남은 줄보다 아래이고 남은 것이 얇은 빈 띠뿐이면
+            // 표는 여기서 끝난다. 저장된 행 높이의 빈 자리 때문에 빈 조각만 있는 쪽을 하나 더 만들지 않는다.
+            if (end < g.rowY.back() - 1 && p.sliceTop > 0 && g.rowY.back() - end < pg.bodyHeight / 10
+                    && TableRenderer.tailBottom(ctx, p.table, p.sliceTop) <= end + 1) {
+                end = g.rowY.back();
+            }
             // 한컴은 이어지는 쪽에서 행 경계로 자를 때 표 아래 바깥 여백까지 남긴다 (마지막 조각이 아닐 때).
             // 행 안을 자르는 경우는 그대로 둔다.
+            // [한글] 행 경계에서만 나누는 표(pageBreak 1)는 한컴 2024가 이어지는 쪽에서 표 위·아래 바깥 여백을
+            // 모두 남기고, 거기에 1pt(100 HU)를 더 남긴다. 자체 제작 시험 문서(바깥 여백 0/141/1000, 제목 행
+            // 2000/5000, 반복 켬/끔, 아래 여백 2834/5000)를 한컴 2024로 출력해 쪽마다 들어간 행 높이 합으로
+            // 역산한 값이다: 남는 자리 = 위 여백 + 아래 여백 + (83~112 HU), 칸 안 여백·테두리 굵기·세로
+            // 오프셋·문단 글자 크기와는 무관.
+            // Tables that split only at row boundaries leave both outer margins plus 1 pt free on a
+            // continuation page (measured from Hancom 2024 output of purpose-made probe documents).
             double margin = Math.max(0, p.table.placement.outerMargin[3]);
+            if (p.table.pageBreak == 1) {
+                margin += Math.max(0, p.table.placement.outerMargin[2]) + ROW_SPLIT_RESERVE;
+            }
             if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
                 double reduced = TableRenderer.cut(ctx, p.table, p.sliceTop, space - margin, pg.bodyHeight);
                 boolean rowEdge = Lists.binarySearch(g.rowY, reduced) && Lists.binarySearch(g.rowY, end);
@@ -458,6 +517,18 @@ public final class Paginator {
                 }
             }
             if (used > 0 && end <= p.sliceTop + 1) break;
+            // [한글] 앞 표의 마지막 조각 뒤에 기다리던 다른 표가 이 쪽에 다 들어가지 않고, 저장된 배치가
+            // 그 표를 품은 문단 다음 문단을 이 쪽의 남은 자리(앞 표 조각 아래)에 두었다면, 한컴은 그 표를
+            // 다음 쪽 맨 위로 보내고 글은 이 쪽에 이어 흐르게 한다. 이 쪽은 글로 채우고, 표는 다음 쪽에서
+            // 시작한다 (newPage 가 이 표만을 위한 쪽을 바로 만들지 않도록 deferredPage_ 에 적어 둔다).
+            // A waiting table that does not fit whole below the last part of another table moves to
+            // the top of the next page when the stored layout put the paragraph after its own in the
+            // room left here; the text flows on this page meanwhile.
+            if (used > 0 && p.sliceTop <= 0 && end < g.rowY.back() - 1 && textStoredBelow(p.table, used,
+                    pg.bodyHeight)) {
+                deferredPage = pages.size();
+                break;
+            }
             pending.remove(0);
             tableNotes(p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop
                     + header);
@@ -474,7 +545,9 @@ public final class Paginator {
             // Text stored below the last rows may share this page.
             columnHasContent = true;
             afterSlice = done;
-            prevBottom = used + gap + end - b.sliceTop + header;
+            // 마지막 조각은 남은 줄이 필요한 만큼만 자리를 차지한다 (TableRenderer.tailBottom).
+            double tail = done ? TableRenderer.tailBottom(ctx, p.table, b.sliceTop) : end;
+            prevBottom = used + gap + Math.min(end, tail) - b.sliceTop + header;
             prevTop = 0;
             if (!done) {
                 p.sliceTop = end;
@@ -529,8 +602,9 @@ public final class Paginator {
         if (keep > 0 && keep < columnCount) {
             column = keep;
         }
-        // Pages that only carry the rest of a split table.
-        while (!pending.isEmpty()) {
+        // Pages that only carry the rest of a split table (not when a waiting table was put off so
+        // that text fills this page first).
+        while (!pending.isEmpty() && deferredPage != pages.size()) {
             finishPage();
             addPage();
             if (pages.size() > MAX_PAGES) break;
@@ -800,10 +874,58 @@ public final class Paginator {
         if (from <= 0) {
             gatherList.call(table.caption.list);
         }
+        int cols = g.colX.size() - 1;
         for (TableCell cell : table.cells) {
-            double top = g.rowY.get(Math.max(0, Math.min(cell.row, rows)));
-            if (top + 1 < from || top + 1 >= to) continue;
-            gatherList.call(cell.listIndex);
+            int r0 = Math.max(0, Math.min(cell.row, rows));
+            int r1 = Math.max(0, Math.min(cell.row + cell.rowSpan, rows));
+            double top = g.rowY.get(r0);
+            double bottom = g.rowY.get(r1);
+            boolean crosses = (top + 1 < from && bottom > from + 1) || (top + 1 < to && bottom > to + 1);
+            if (!crosses) {
+                if (top + 1 < from || top + 1 >= to) continue;
+                gatherList.call(cell.listIndex);
+                continue;
+            }
+            // [한글] 쪽에서 나뉜 칸은 각주가 있는 줄이 이 조각에 들어간 것만 이 쪽 각주로 모은다.
+            // (예전에는 칸이 시작한 쪽에 칸 안 각주를 모두 넣어 그 쪽 본문이 줄어들었다.)
+            if (cell.listIndex < 0 || cell.listIndex >= table.lists.size()) continue;
+            int[] pad = TableRenderer.padding(table, cell);
+            int c0 = Math.min(cell.col, cols);
+            int c1 = Math.min(cell.col + cell.colSpan, cols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            ArrayList<Paragraph> list = table.lists.get(cell.listIndex);
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            for (int k = 0; k < list.size(); k++) {
+                Paragraph p = list.get(k);
+                ArrayList<LineSeg> segs = ctx.lineSegs(p, innerW);
+                ArrayList<Control> objects = new ArrayList<>();
+                ArrayList<Control> fields = new ArrayList<>();
+                LineLayout.inlineControls(p, objects, fields);
+                int f = 0;
+                int o = 0;
+                int line = 0;
+                for (int i = 0; i < p.text.length(); i++) {
+                    char ch = p.text.charAt(i);
+                    if (ch != Document.OBJECT_CHAR && ch != Document.FIELD_CHAR) continue;
+                    while (line + 1 < segs.size() && segs.get(line + 1).textStart <= i) {
+                        line++;
+                    }
+                    double y = top + pad[2] + (line < tops.get(k).size() ? tops.get(k).get(line) : 0.0);
+                    boolean here = y + 1 >= (from <= 0 ? -1e18 : from) && y + 1 < to;
+                    if (ch == Document.OBJECT_CHAR) {
+                        if (here && o < objects.size()) {
+                            gatherNotes(objects.get(o), 1, notes);
+                        }
+                        o++;
+                    } else {
+                        if (here && f < fields.size() && (fields.get(f).kind() == ControlKind.FOOTNOTE
+                                || fields.get(f).kind() == ControlKind.ENDNOTE)) {
+                            notes.add(fields.get(f));
+                        }
+                        f++;
+                    }
+                }
+            }
         }
         for (Control c : notes) {
             placeNote(c, contentBottom);
@@ -947,7 +1069,7 @@ public final class Paginator {
             }
         } else if ((para.breakType & 8) != 0 && parallel && column + 1 < columnCount) {
             parallelColumnBreak();
-        } else if ((para.breakType & 8) != 0 && columnHasContent) {
+        } else if ((para.breakType & 8) != 0 && columnHasContent && !(columnCount == 1 && onlyBlankLinesInColumn())) {
             nextColumn();
         } else if ((para.breakType & 2) != 0 && hasContent) {
             startColumnRegion(para);
@@ -977,387 +1099,509 @@ public final class Paginator {
         }
         boolean flowed = flowAll && !synth;
         double synthBase = flow;
-        double paraTop = flow + ps.spacingBefore;
+        double[] paraTop = {flow + ps.spacingBefore};
         int anchorPage = pages.size() - 1;
         double anchorX = columnX();
         boolean controlsApplied = false;
         boolean floatsPlaced = false;
-        for (int j = 0; j < segs.size(); j++) {
-            LineSeg seg = segs.get(j);
-            // A line the stored layout starts on the next page, whose first character anchors an
-            // object placed above and below text: the object stands where the line would have
-            // followed on this page (Hancom fills the page with it), and the line moves on.
-            boolean floatsEarly = false;
-            if (!flowed && !synth && j > 0 && seg.vertPos + BACKWARD_TOLERANCE < segs.get(j - 1).vertPos
-                    && columnHasContent && !parallel) {
-                ArrayList<Control> objects = new ArrayList<>();
-                ArrayList<Control> fields = new ArrayList<>();
-                LineLayout.inlineControls(para, objects, fields);
-                int idx = 0;
-                for (int k = 0; k < para.text.length() && !floatsEarly; k++) {
-                    if (para.text.charAt(k) != Document.OBJECT_CHAR) continue;
-                    Control c = idx < objects.size() ? objects.get(idx) : null;
-                    idx++;
-                    if (c == null || k != seg.textStart) continue;
-                    ObjectPlacement pl = LineLayout.placementOf(c);
-                    floatsEarly = pl != null && !pl.treatAsChar() && pl.textWrap() == 1 && pl.vertRelTo() == 2
-                            && floatLine(para, c) == j && nextLineY + 1000 < Lists.back(pages).bodyHeight
-                            - notesHeight;
-                }
-                if (floatsEarly) {
-                    placeFloats(para, pages.size() - 1, Lists.back(pages).bodyY + nextLineY, columnX(), j);
-                }
-            }
-            double[] vp = {0};
-            if (flowed || synth) {
-                // Lines laid out here (or whose stored positions are unusable) follow each other;
-                // floating objects above and below text are placed first and the text goes below them.
-                int adv = seg.textHeight > 0 ? Math.min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
-                int fit = synth ? seg.lineHeight : adv;
-                if (synth) {
-                    vp[0] = synthBase + seg.vertPos;
-                } else {
-                    vp[0] = j == 0 ? flow + ps.spacingBefore : nextLineY;
-                }
-                boolean blank = para.controls.isEmpty();
-                for (int k2 = 0; k2 < para.text.length(); k2++) {
-                    char c = para.text.charAt(k2);
-                    blank = blank && c <= 32;
-                }
-                if (j == 0) {
-                    // Where the section hides the first empty line of a page, an empty paragraph that
-                    // starts on the page stays there even when it runs past the bottom.
-                    boolean stays = hideFirstEmptyLine && blank && vp[0] < Lists.back(pages).bodyHeight - notesHeight;
-                    if (vp[0] + fit > Lists.back(pages).bodyHeight - notesHeight && columnHasContent && !stays) {
-                        nextColumn();
-                        overflowTop = true;
-                        vp[0] = regionTop + (synth ? ps.spacingBefore : 0);
+        {
+            int[] j = {0};
+            for (; j[0] < segs.size(); j[0]++) {
+                LineSeg seg = segs.get(j[0]);
+                // A line the stored layout starts on the next page, whose first character anchors an
+                // object placed above and below text: the object stands where the line would have
+                // followed on this page (Hancom fills the page with it), and the line moves on.
+                boolean floatsEarly = false;
+                if (!flowed && !synth && j[0] > 0 && seg.vertPos + BACKWARD_TOLERANCE < segs.get(j[0] - 1).vertPos
+                        && columnHasContent && !parallel) {
+                    ArrayList<Control> objects = new ArrayList<>();
+                    ArrayList<Control> fields = new ArrayList<>();
+                    LineLayout.inlineControls(para, objects, fields);
+                    int idx = 0;
+                    for (int k = 0; k < para.text.length() && !floatsEarly; k++) {
+                        if (para.text.charAt(k) != Document.OBJECT_CHAR) continue;
+                        Control c = idx < objects.size() ? objects.get(idx) : null;
+                        idx++;
+                        if (c == null || k != seg.textStart) continue;
+                        ObjectPlacement pl = LineLayout.placementOf(c);
+                        floatsEarly = pl != null && !pl.treatAsChar() && pl.textWrap() == 1 && pl.vertRelTo() == 2
+                                && floatLine(para, c) == j[0] && nextLineY + 1000 < Lists.back(pages).bodyHeight
+                                - notesHeight;
                     }
-                    paraTop = vp[0];
-                    anchorPage = pages.size() - 1;
-                    anchorX = columnX();
-                    // Objects of a paragraph that holds nothing but objects placed above and below
-                    // text start below the ones already there instead of on top of them.
-                    if (anchorOnlyPara(para)) {
-                        paraTop = belowFloats(vp[0], 1, null, false);
-                    }
-                    int before = Lists.back(pages).blocks.size();
-                    placeFloats(para, anchorPage, pages.get(anchorPage).bodyY + paraTop, anchorX, 0);
-                    floatsPlaced = true;
-                    if (Lists.back(pages).blocks.size() > before) {
-                        columnHasContent = true;
+                    if (floatsEarly) {
+                        placeFloats(para, pages.size() - 1, Lists.back(pages).bodyY + nextLineY, columnX(), j[0]);
                     }
                 }
-                // A table of this paragraph that moved whole to the next page takes the paragraph along.
-                if (j == 0 && floatsPlaced) {
-                    boolean movedWhole = false;
-                    for (Pending w : pending) {
-                        if (w.sliceTop > 0) continue;
-                        for (Control c : para.controls) {
-                            movedWhole = movedWhole || c == w.table;
-                        }
+                double[] vp = {0};
+                if (flowed || synth) {
+                    // Lines laid out here (or whose stored positions are unusable) follow each other;
+                    // floating objects above and below text are placed first and the text goes below them.
+                    int adv = seg.textHeight > 0 ? Math.min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
+                    int fit = synth ? seg.lineHeight : adv;
+                    if (synth) {
+                        vp[0] = synthBase + seg.vertPos;
+                    } else {
+                        vp[0] = j[0] == 0 ? flow + ps.spacingBefore : nextLineY;
                     }
-                    // Not when another object of the paragraph stayed on this page.
-                    for (PageLayout.Block blk : Lists.back(pages).blocks) {
-                        for (Control c : para.controls) {
-                            movedWhole = movedWhole && blk.control != c;
-                        }
-                    }
-                    if (movedWhole && columnHasContent) {
-                        nextColumn();
-                        overflowTop = true;
-                        vp[0] = regionTop;
-                        paraTop = regionTop;
-                        anchorPage = pages.size() - 1;
-                        anchorX = columnX();
-                    }
-                }
-                // A paragraph holding nothing but objects keeps its line beside its own objects
-                // placed above and below text; the text after it goes below them.
-                boolean anchorOnly = anchorOnlyPara(para);
-                // Not when one of them continues on the next page: the line goes after it.
-                for (Pending w : pending) {
-                    for (Control c : para.controls) {
-                        anchorOnly = anchorOnly && c != w.table;
-                    }
-                }
-                double pushed = anchorOnly && j == 0 && floatsPlaced ? vp[0] : belowFloats(vp[0], adv, null, false);
-                if (pushed > vp[0]) {
-                    vp[0] = pushed;
-                }
-                // An empty paragraph that starts on the page stays there even when it runs past the
-                // bottom; it would only open a blank page.
-                boolean keepBlank = blank && vp[0] < Lists.back(pages).bodyHeight - notesHeight;
-                if (vp[0] + fit > Lists.back(pages).bodyHeight - notesHeight && columnHasContent && !keepBlank) {
-                    nextColumn();
-                    overflowTop = true;
-                    vp[0] = belowFloats(regionTop, adv, null, false);
-                }
-                if (synth) {
-                    synthBase = vp[0] - seg.vertPos;
-                }
-                // "Hide the first empty line": an empty paragraph pushed to the top of a page by
-                // the text before it takes no room there.
-                if (hideFirstEmptyLine && blank && overflowTop && !columnHasContent && segs.size() == 1) {
-                    overflowTop = false;
-                    if (!controlsApplied) {
-                        applyPageControls(para, 0);
-                    }
-                    flow = 0;
-                    return;
-                }
-            } else {
-                vp[0] = seg.vertPos + shift;
-                // Empty lines that overflow the bottom of a page are stored stacked at the same
-                // position as the previous line; they stay on that page. A repeated position at the
-                // very top means the previous line filled the page.
-                boolean[] stacked = {vp[0] == prevTop && vp[0] > 0};
-                boolean[] blankPara = {para.controls.isEmpty()};
-                for (int k2 = 0; k2 < para.text.length(); k2++) {
-                    char c = para.text.charAt(k2);
-                    blankPara[0] = blankPara[0] && c <= 32;
-                }
-                // An empty line stored overlapping a line already past the bottom of the body,
-                // itself still at the very bottom, stays on that page
-                // (it prints nothing), instead of opening a page of its own.
-                if (!stacked[0] && blankPara[0] && segs.size() == 1 && vp[0] > 0
-                        && vp[0] + BACKWARD_TOLERANCE < prevBottom && columnHasContent
-                        && nextLineY > Lists.back(pages).bodyHeight - notesHeight && vp[0] + seg.lineHeight
-                        + Math.max(0, seg.lineSpacing) > Lists.back(pages).bodyHeight - notesHeight) {
-                    stacked[0] = true;
-                }
-                // Text wrapped around an object stores one segment on each side at the same position.
-                if (j > 0 && seg.vertPos == segs.get(j - 1).vertPos
-                        && seg.columnStart != segs.get(j - 1).columnStart) {
-                    stacked[0] = true;
-                }
-                // Text stored below a table that continues on the next page is stored on that page.
-                if (splitAnchor != null && para != splitAnchor && vp[0] >= splitTop && !stacked[0]
-                        && columnHasContent) {
-                    nextColumn();
-                    vp[0] = seg.vertPos + regionTop;
-                    if (j == 0) {
-                        paraTop = Math.max(regionTop, vp[0] - ps.spacingBefore - ownFloatRoom(para,
-                                vp[0] - regionTop));
-                    }
-                }
-                // Text stored just below the last rows of a table continued here: the rows came out
-                // a little taller than stored (or the repeated title rows were not counted), so the
-                // text moves down instead of to another page.
-                double repeated = 0;
-                boolean columnLines = false; // lines already in this column
-                for (PageLayout.Line l : Lists.back(pages).lines) {
-                    columnLines = columnLines || Math.abs(l.x - columnX()) < 1;
-                }
-                if (!columnLines && !Lists.back(pages).blocks.isEmpty()) {
-                    repeated = Lists.back(Lists.back(pages).blocks).headerHeight;
-                }
-                if (afterSlice && seg.vertPos > 0 && vp[0] < prevBottom && vp[0] + repeated + 2000 > prevBottom) {
-                    shift += prevBottom - vp[0];
-                    vp[0] = prevBottom;
-                }
-                afterSlice = false;
-                // A page that so far holds only tables carried over from the previous page: a line of
-                // the paragraph that owns one of them, stored below the others, starts there as stored
-                // and its own table moves below it.
-                OwnTablesMoveFn ownTablesMove = () -> {
-                    PageLayout pg = Lists.back(pages);
-                    if (stacked[0] || column != 0 || !pg.lines.isEmpty()
-                            || vp[0] + BACKWARD_TOLERANCE >= prevBottom) return;
-                    double othersBottom = 0;
-                    boolean ownAny = false;
-                    for (PageLayout.Block b : pg.blocks) {
-                        boolean own = false;
-                        for (Control c : para.controls) {
-                            own = own || c == b.control;
-                        }
-                        if (own && b.sliceTop <= 0) {
-                            ownAny = true;
-                            continue;
-                        }
-                        double h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight : prevBottom;
-                        othersBottom = Math.max(othersBottom, b.y - pg.bodyY + h);
-                    }
-                    if (!ownAny || othersBottom > vp[0] + BACKWARD_TOLERANCE) return;
-                    double lineBottom = vp[0] + seg.lineHeight + Math.max(0, seg.lineSpacing);
-                    for (PageLayout.Block b : pg.blocks) {
-                        boolean own = false;
-                        for (Control c : para.controls) {
-                            own = own || c == b.control;
-                        }
-                        if (own && b.sliceTop <= 0 && b.y - pg.bodyY < lineBottom) {
-                            b.y = pg.bodyY + lineBottom;
-                        }
-                    }
-                    prevBottom = othersBottom;
-                };
-                // The empty paragraph that ends the document, stored at the top of a page of its
-                // own because the last page had no room left for it, stays at the end of that page
-                // (Hancom prints no page for it).
-                if (para == lastPara && segs.size() == 1 && para.controls.isEmpty() && columnHasContent
-                        && vp[0] + BACKWARD_TOLERANCE < prevBottom && nextLineY
-                        + seg.lineHeight > Lists.back(pages).bodyHeight - notesHeight) {
-                    boolean empty = true;
+                    boolean blank = para.controls.isEmpty();
                     for (int k2 = 0; k2 < para.text.length(); k2++) {
                         char c = para.text.charAt(k2);
-                        empty = empty && c <= 32;
+                        blank = blank && c <= 32;
                     }
-                    if (empty) {
+                    if (j[0] == 0) {
+                        // Where the section hides the first empty line of a page, an empty paragraph that
+                        // starts on the page stays there even when it runs past the bottom.
+                        boolean stays = hideFirstEmptyLine && blank && vp[0] < Lists.back(pages).bodyHeight
+                                - notesHeight;
+                        if (vp[0] + fit > Lists.back(pages).bodyHeight - notesHeight && columnHasContent && !stays) {
+                            nextColumn();
+                            overflowTop = true;
+                            vp[0] = regionTop + (synth ? ps.spacingBefore : 0);
+                        }
+                        paraTop[0] = vp[0];
+                        anchorPage = pages.size() - 1;
+                        anchorX = columnX();
+                        // Objects of a paragraph that holds nothing but objects placed above and below
+                        // text start below the ones already there instead of on top of them.
+                        // (그 개체는 문단 위 여백 앞, 즉 문단 맨 위에 놓인다. 저장 위치를 쓰는 경우와 같은 규칙)
+                        if (anchorOnlyPara(para)) {
+                            double top = synth ? vp[0] : Math.max(regionTop, vp[0] - ps.spacingBefore);
+                            paraTop[0] = belowFloats(top, 1, null, false);
+                        }
+                        int before = Lists.back(pages).blocks.size();
+                        placeFloats(para, anchorPage, pages.get(anchorPage).bodyY + paraTop[0], anchorX, 0);
+                        floatsPlaced = true;
+                        if (Lists.back(pages).blocks.size() > before) {
+                            columnHasContent = true;
+                        }
+                    }
+                    // A table of this paragraph that moved whole to the next page takes the paragraph along.
+                    if (j[0] == 0 && floatsPlaced) {
+                        boolean movedWhole = false;
+                        for (Pending w : pending) {
+                            if (w.sliceTop > 0) continue;
+                            for (Control c : para.controls) {
+                                movedWhole = movedWhole || c == w.table;
+                            }
+                        }
+                        // Not when another object of the paragraph stayed on this page.
+                        for (PageLayout.Block blk : Lists.back(pages).blocks) {
+                            for (Control c : para.controls) {
+                                movedWhole = movedWhole && blk.control != c;
+                            }
+                        }
+                        if (movedWhole && columnHasContent) {
+                            nextColumn();
+                            overflowTop = true;
+                            vp[0] = regionTop;
+                            paraTop[0] = regionTop;
+                            anchorPage = pages.size() - 1;
+                            anchorX = columnX();
+                        }
+                    }
+                    // A paragraph holding nothing but objects keeps its line beside its own objects
+                    // placed above and below text; the text after it goes below them.
+                    boolean anchorOnly = anchorOnlyPara(para);
+                    // Not when one of them continues on the next page: the line goes after it.
+                    for (Pending w : pending) {
+                        for (Control c : para.controls) {
+                            anchorOnly = anchorOnly && c != w.table;
+                        }
+                    }
+                    double pushed = anchorOnly && j[0] == 0 && floatsPlaced ? vp[0] : belowFloats(vp[0], adv, null,
+                            false);
+                    if (pushed > vp[0]) {
+                        vp[0] = pushed;
+                    }
+                    // An empty paragraph that starts on the page stays there even when it runs past the
+                    // bottom; it would only open a blank page.
+                    boolean keepBlank = blank && vp[0] < Lists.back(pages).bodyHeight - notesHeight;
+                    if (vp[0] + fit > Lists.back(pages).bodyHeight - notesHeight && columnHasContent && !keepBlank) {
+                        nextColumn();
+                        overflowTop = true;
+                        vp[0] = belowFloats(regionTop, adv, null, false);
+                    }
+                    if (synth) {
+                        synthBase = vp[0] - seg.vertPos;
+                    }
+                    // "Hide the first empty line": an empty paragraph pushed to the top of a page by
+                    // the text before it takes no room there.
+                    if (hideFirstEmptyLine && blank && overflowTop && !columnHasContent && segs.size() == 1) {
+                        overflowTop = false;
+                        if (!controlsApplied) {
+                            applyPageControls(para, 0);
+                        }
+                        flow = 0;
+                        return;
+                    }
+                } else {
+                    vp[0] = seg.vertPos + shift;
+                    // [한글] 개체(위아래 배치 표 등)만 있는 문단은 한컴이 저장한 줄 위치에 '문단 위 여백'이
+                    // 더해져 있다. 개체는 문단 맨 위(여백 앞)를 기준으로 놓이므로 그만큼 위로 올린다.
+                    // 그러지 않으면 표가 여백만큼 아래로 밀려 쪽 끝에서 줄이 잘리거나 다음 쪽으로 넘어간다.
+                    // Objects of a paragraph that holds only objects are placed from the paragraph's top,
+                    // above its spacing before; the stored line position includes that spacing.
+                    if (j[0] == 0 && ps.spacingBefore > 0 && anchorOnlyPara(para)) {
+                        paraTop[0] = Math.max(regionTop, vp[0] - ps.spacingBefore);
+                    }
+                    // Empty lines that overflow the bottom of a page are stored stacked at the same
+                    // position as the previous line; they stay on that page. A repeated position at the
+                    // very top means the previous line filled the page.
+                    boolean[] stacked = {vp[0] == prevTop && vp[0] > 0};
+                    boolean[] blankPara = {para.controls.isEmpty()};
+                    for (int k2 = 0; k2 < para.text.length(); k2++) {
+                        char c = para.text.charAt(k2);
+                        blankPara[0] = blankPara[0] && c <= 32;
+                    }
+                    // An empty line stored overlapping a line already past the bottom of the body,
+                    // itself still at the very bottom, stays on that page
+                    // (it prints nothing), instead of opening a page of its own.
+                    if (!stacked[0] && blankPara[0] && segs.size() == 1 && vp[0] > 0
+                            && vp[0] + BACKWARD_TOLERANCE < prevBottom && columnHasContent
+                            && nextLineY > Lists.back(pages).bodyHeight - notesHeight && vp[0] + seg.lineHeight
+                            + Math.max(0, seg.lineSpacing) > Lists.back(pages).bodyHeight - notesHeight) {
                         stacked[0] = true;
-                        vp[0] = prevBottom;
                     }
-                }
-                // 어울림(글 옆으로 흐름) 표의 이어진 조각만 있는 새 쪽에서, 저장된 위치가 그 쪽 맨 위부터
-                // 다시 시작하는 빈 줄은 한컴처럼 표 옆(같은 쪽)에 둔다. 빈 줄은 아무것도 찍지 않으므로
-                // 다음 쪽으로 밀면 빈 쪽만 생긴다.
-                BesideSquareSlicesFn besideSquareSlices = () -> {
-                    PageLayout pg = Lists.back(pages);
-                    if (!blankPara[0] || !pg.lines.isEmpty() || pg.blocks.isEmpty()
-                            || vp[0] + seg.lineHeight > pg.bodyHeight - notesHeight) {
-                        return false;
-                    }
-                    for (PageLayout.Block blk : pg.blocks) {
-                        ObjectPlacement bp = blk.control != null ? LineLayout.placementOf(blk.control) : null;
-                        if (blk.sliceTop <= 0 || bp == null || bp.textWrap() != 0) return false;
-                    }
-                    return true;
-                };
-                int guard = 0;
-                ownTablesMove.call();
-                while (vp[0] + BACKWARD_TOLERANCE < prevBottom && columnHasContent && !stacked[0] && guard++ < 1000) {
-                    nextColumn();
-                    vp[0] = seg.vertPos + regionTop;
-                    if (besideSquareSlices.call()) {
+                    // Text wrapped around an object stores one segment on each side at the same position.
+                    if (j[0] > 0 && seg.vertPos == segs.get(j[0] - 1).vertPos
+                            && seg.columnStart != segs.get(j[0] - 1).columnStart) {
                         stacked[0] = true;
                     }
-                    ownTablesMove.call();
-                    if (j == 0) {
-                        paraTop = Math.max(regionTop, vp[0] - ps.spacingBefore - ownFloatRoom(para,
-                                vp[0] - regionTop));
+                    // Text stored below a table that continues on the next page is stored on that page.
+                    if (splitAnchor != null && para != splitAnchor && vp[0] >= splitTop && !stacked[0]
+                            && columnHasContent) {
+                        nextColumn();
+                        vp[0] = seg.vertPos + regionTop;
+                        if (j[0] == 0) {
+                            paraTop[0] = Math.max(regionTop, vp[0] - ps.spacingBefore - ownFloatRoom(para,
+                                    vp[0] - regionTop));
+                        }
                     }
-                    // 새 쪽에 이어진 표 조각 위에 제목 행이 반복되면 그만큼 저장 위치보다 아래로 밀린다
-                    // (위의 같은 규칙과 똑같이 반복된 제목 행 높이를 더해 준다).
-                    double carriedHeader = 0;
-                    if (Lists.back(pages).lines.isEmpty() && !Lists.back(pages).blocks.isEmpty()) {
-                        carriedHeader = Lists.back(Lists.back(pages).blocks).headerHeight;
+                    // Text stored just below the last rows of a table continued here: the rows came out
+                    // a little taller than stored (or the repeated title rows were not counted), so the
+                    // text moves down instead of to another page.
+                    double repeated = 0;
+                    boolean columnLines = false; // lines already in this column
+                    for (PageLayout.Line l : Lists.back(pages).lines) {
+                        columnLines = columnLines || Math.abs(l.x - columnX()) < 1;
                     }
-                    if (afterSlice && seg.vertPos > 0 && vp[0] < prevBottom && vp[0] + carriedHeader
-                            + 2000 > prevBottom) {
+                    if (!columnLines && !Lists.back(pages).blocks.isEmpty()) {
+                        repeated = Lists.back(Lists.back(pages).blocks).headerHeight;
+                    }
+                    if (afterSlice && seg.vertPos > 0 && vp[0] < prevBottom && vp[0] + repeated + 2000 > prevBottom) {
                         shift += prevBottom - vp[0];
                         vp[0] = prevBottom;
                     }
-                    afterSlice = false;
-                }
-                // A line stored where an earlier object placed above and below text ended up (its rows
-                // came out taller than stored) goes below the object, and the text after it follows.
-                // (An empty paragraph only leaves room; moving it could open a blank page.)
-                if (!stacked[0] && columnHasContent && !blankPara[0]) {
-                    int adv = seg.textHeight > 0 ? Math.min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
-                    double pushed = belowFloats(vp[0], adv, para, true);
-                    if (pushed > vp[0] + 1) {
-                        shift += pushed - vp[0];
-                        vp[0] = pushed;
-                        if (j == 0) {
-                            paraTop = Math.max(paraTop, vp[0] - ps.spacingBefore);
+                    // [한글] 이어진 표의 마지막 조각만 있는 쪽에서, 그 표를 품은 문단 바로 다음 문단이 조각 끝보다
+                    // 아래(저장 위치)에 있으면 그 저장 값은 옛 행 높이로 표를 놓았을 때의 자리다. 한컴 2024는
+                    // 표의 실제 끝 바로 아래(표 아래 바깥 여백 다음)에 이어 놓으므로 그 자리로 끌어올린다.
+                    // (조각 끝과 차이가 작으면 문단 자체의 간격이므로 저장된 대로 둔다.)
+                    // The paragraph right after a table whose last part fills the top of this page,
+                    // stored further down (where the stored row heights put the table's end), follows the
+                    // part directly, as Hancom 2024 lays it out. (A small gap is the paragraph's own spacing
+                    // and stays as stored.)
+                    // [한글] 아래 검사는 쪽을 넘기는 반복(앞 문단의 표가 여러 쪽에 걸쳐 이 문단 저장 위치보다 아래에서
+                    // 끝나는 경우) 안에서 마지막 조각이 놓인 새 쪽에서도 다시 한다.
+                    // Also checked again on the page the loop below opens for the last part.
+                    LiftAfterSliceFn liftAfterSlice = () -> {
+                        if (afterSlice && j[0] == 0 && !stacked[0] && seg.vertPos > 0
+                                && Lists.back(pages).lines.isEmpty() && !Lists.back(pages).blocks.isEmpty()
+                                && sectionParas != null) {
+                            PageLayout.Block last = Lists.back(Lists.back(pages).blocks);
+                            ArrayList<Paragraph> all = sectionParas;
+                            boolean followsOwner = false;
+                            int at = Lists.identityIndex(all, para);
+                            if (at > 0) {
+                                for (Control c : all.get(at - 1).controls) {
+                                    followsOwner = followsOwner || c == last.control;
+                                }
+                            }
+                            double target = prevBottom;
+                            if (last.control != null) {
+                                ObjectPlacement pl = LineLayout.placementOf(last.control);
+                                if (pl != null) {
+                                    target += Math.max(0, pl.outerMargin[3]);
+                                }
+                            }
+                            // 저장 위치에 두면 문단(줄과 문단 기준 위아래 배치 표)이 이 쪽에 다 들어가지 않지만 끌어올리면
+                            // 들어갈 때만 한다. 저장 위치에서도 들어가면 저장된 대로 둔다 (그 자리가 맞는 문서가 있다).
+                            // 문단에 그런 표가 여럿이면 차례로 아래에 쌓이므로 (둘째 표부터는 다음 쪽으로 넘어가도 된다)
+                            // 첫 표만 이 쪽에 들어가는지 본다.
+                            // Only when the paragraph (its line and its first table placed above and below
+                            // text; later tables stack below it and may move on) does not fit below the stored
+                            // position but fits once moved up.
+                            double need = seg.lineHeight;
+                            for (Control c : para.controls) {
+                                if (c.kind() != ControlKind.TABLE) continue;
+                                TableControl t = (TableControl) c;
+                                ObjectPlacement tp = t.placement;
+                                if (tp.treatAsChar() || tp.vertRelTo() != 2 || tp.textWrap() != 1) continue;
+                                need = Math.max(need, Math.max(0, tp.vertOffset) + tp.outerMargin[2]
+                                        + TableRenderer.geometry(ctx, t).rowY.back() + tp.outerMargin[3]);
+                                break; // 첫 표만
+                            }
+                            double room = Lists.back(pages).bodyHeight - notesHeight;
+                            if (followsOwner && last.sliceTop > 0 && vp[0] > target + 2000 && vp[0] + need > room
+                                    && target + need <= room) {
+                                shift -= vp[0] - target;
+                                vp[0] = target;
+                                if (j[0] == 0) {
+                                    paraTop[0] = Math.min(paraTop[0], Math.max(regionTop, vp[0] - ps.spacingBefore));
+                                }
+                            }
                         }
-                        if (vp[0] + adv > Lists.back(pages).bodyHeight - notesHeight) {
-                            nextColumn();
-                            vp[0] = belowFloats(regionTop, adv, para, true);
-                            shift = vp[0] - seg.vertPos;
-                            if (j == 0) {
-                                paraTop = vp[0];
+                    };
+                    liftAfterSlice.call();
+                    afterSlice = false;
+                    // A page that so far holds only tables carried over from the previous page: a line of
+                    // the paragraph that owns one of them, stored below the others, starts there as stored
+                    // and its own table moves below it.
+                    LiftAfterSliceFn ownTablesMove = () -> {
+                        PageLayout pg = Lists.back(pages);
+                        if (stacked[0] || column != 0 || !pg.lines.isEmpty()
+                                || vp[0] + BACKWARD_TOLERANCE >= prevBottom) return;
+                        double othersBottom = 0;
+                        boolean ownAny = false;
+                        for (PageLayout.Block b : pg.blocks) {
+                            boolean own = false;
+                            for (Control c : para.controls) {
+                                own = own || c == b.control;
+                            }
+                            if (own && b.sliceTop <= 0) {
+                                ownAny = true;
+                                continue;
+                            }
+                            double h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight : prevBottom;
+                            othersBottom = Math.max(othersBottom, b.y - pg.bodyY + h);
+                        }
+                        if (!ownAny || othersBottom > vp[0] + BACKWARD_TOLERANCE) return;
+                        double lineBottom = vp[0] + seg.lineHeight + Math.max(0, seg.lineSpacing);
+                        for (PageLayout.Block b : pg.blocks) {
+                            boolean own = false;
+                            for (Control c : para.controls) {
+                                own = own || c == b.control;
+                            }
+                            if (own && b.sliceTop <= 0 && b.y - pg.bodyY < lineBottom) {
+                                b.y = pg.bodyY + lineBottom;
+                            }
+                        }
+                        prevBottom = othersBottom;
+                    };
+                    // The empty paragraph that ends the document, stored at the top of a page of its
+                    // own because the last page had no room left for it, stays at the end of that page
+                    // (Hancom prints no page for it).
+                    if (para == lastPara && segs.size() == 1 && para.controls.isEmpty() && columnHasContent
+                            && vp[0] + BACKWARD_TOLERANCE < prevBottom && nextLineY
+                            + seg.lineHeight > Lists.back(pages).bodyHeight - notesHeight) {
+                        boolean empty = true;
+                        for (int k2 = 0; k2 < para.text.length(); k2++) {
+                            char c = para.text.charAt(k2);
+                            empty = empty && c <= 32;
+                        }
+                        if (empty) {
+                            stacked[0] = true;
+                            vp[0] = prevBottom;
+                        }
+                    }
+                    // 한 단 쪽에서 단 나누기 문단은 저장 위치가 0 으로 다시 시작하지만, 쪽에 빈 줄만 있으면
+                    // 한컴은 새 쪽을 열지 않고 그 쪽에 둔다 (빈 줄은 아무것도 찍지 않는다).
+                    if (!stacked[0] && j[0] == 0 && (para.breakType & 8) != 0 && columnCount == 1 && !parallel
+                            && vp[0] >= 0 && vp[0] + BACKWARD_TOLERANCE < prevBottom
+                            && !Lists.back(pages).lines.isEmpty() && onlyBlankLinesInColumn()
+                            && vp[0] + seg.lineHeight <= Lists.back(pages).bodyHeight - notesHeight
+                            && vp[0] + BACKWARD_TOLERANCE >= Lists.back(pages).lines.get(0).y
+                            - Lists.back(pages).bodyY) {
+                        stacked[0] = true; // (빈 줄보다 위로 올라가는 줄은 제외)
+                    }
+                    // 어울림(글 옆으로 흐름) 표의 이어진 조각만 있는 새 쪽에서, 저장된 위치가 그 쪽 맨 위부터
+                    // 다시 시작하는 빈 줄은 한컴처럼 표 옆(같은 쪽)에 둔다. 빈 줄은 아무것도 찍지 않으므로
+                    // 다음 쪽으로 밀면 빈 쪽만 생긴다.
+                    BesideSquareSlicesFn besideSquareSlices = () -> {
+                        PageLayout pg = Lists.back(pages);
+                        if (!blankPara[0] || !pg.lines.isEmpty() || pg.blocks.isEmpty()
+                                || vp[0] + seg.lineHeight > pg.bodyHeight - notesHeight) {
+                            return false;
+                        }
+                        for (PageLayout.Block blk : pg.blocks) {
+                            ObjectPlacement bp = blk.control != null ? LineLayout.placementOf(blk.control) : null;
+                            if (blk.sliceTop <= 0 || bp == null || bp.textWrap() != 0) return false;
+                        }
+                        return true;
+                    };
+                    // [한글] 저장된 위치가 다시 위에서 시작하는(옛 배치에서 새 쪽으로 넘어간) 문단이 글 위아래로
+                    // 놓이는 나눌 수 있는 표를 품고 있고, 지금 쪽에 글줄이 있으며 남은 자리가 본문 높이의 10%
+                    // 이상이고 그 자리에 표의 제목 행 다음 첫 행까지 들어가면, 한컴 2024는 새 쪽을 열지 않고 표를
+                    // 여기서 시작해 나눈다. 옛 버전이 표를 다음 쪽으로 보낸 저장 위치는 따르지 않는다.
+                    // A paragraph whose stored position restarts at the top (the stored layout moved it to a
+                    // new page) and that holds a splittable table placed above and below text starts here
+                    // when the page already has text, at least a tenth of the body is left and the table's
+                    // rows past its title rows begin to fit: Hancom 2024 splits the table instead.
+                    if (j[0] == 0 && !stacked[0] && columnHasContent && !Lists.back(pages).lines.isEmpty()
+                            && vp[0] + BACKWARD_TOLERANCE < prevBottom && (para.breakType & 13) == 0) {
+                        TableControl first = null;
+                        for (Control c : para.controls) {
+                            if (c.kind() != ControlKind.TABLE) continue;
+                            TableControl t = (TableControl) c;
+                            if (t.placement.treatAsChar() || t.placement.textWrap() != 1
+                                    || t.placement.vertRelTo() != 2) {
+                                continue;
+                            }
+                            first = t;
+                            break;
+                        }
+                        double room = Lists.back(pages).bodyHeight - notesHeight - prevBottom - seg.lineHeight;
+                        if (first != null && first.pageBreak != 0 && room > Lists.back(pages).bodyHeight * 0.1) {
+                            TableGeometry tg = TableRenderer.geometry(ctx, first);
+                            double head = TableRenderer.headerHeight(ctx, first);
+                            double part = TableRenderer.cut(ctx, first, 0, room - first.placement.vertOffset,
+                                    Lists.back(pages).bodyHeight);
+                            if (tg.rowY.size() > 1 && part > head + 1 && part > tg.rowY.get(1) + 1) {
+                                shift += prevBottom - vp[0];
+                                vp[0] = prevBottom;
+                                paraTop[0] = vp[0];
                             }
                         }
                     }
-                }
-                // Stored positions that run on past the bottom of the page (the stored layout never
-                // restarted them) continue at the top of the next page.
-                // (Empty lines stored past the bottom before more text stay on their page, where
-                // they print nothing, as Hancom keeps them; the document's last one still moves.)
-                boolean below = runOn ? vp[0] > Lists.back(pages).bodyHeight + BACKWARD_TOLERANCE
-                        : vp[0] >= Lists.back(pages).bodyHeight && (overflowing.contains(seg) ? 1 : 0) != 0
-                        && !(blankPara[0] && segs.size() == 1 && para != lastPara);
-                if (below && columnHasContent && !stacked[0]) {
-                    nextColumn();
-                    shift = regionTop - seg.vertPos + (j == 0 ? ps.spacingBefore : 0);
-                    vp[0] = seg.vertPos + shift;
-                    if (j == 0) {
-                        paraTop = regionTop;
-                    }
-                }
-            }
-            if (j == 0) {
-                anchorPage = pages.size() - 1;
-                anchorX = columnX();
-            }
-            if (!controlsApplied) {
-                applyPageControls(para, 0);
-                controlsApplied = true;
-            }
-            PageLayout.Line line = new PageLayout.Line();
-            line.para = para;
-            line.seg = j;
-            line.x = columnX();
-            line.y = Lists.back(pages).bodyY + vp[0];
-            line.width = columnWidth();
-            Lists.back(pages).lines.add(line);
-            columnHasContent = true;
-            overflowTop = false;
-            // The next line starts after the text height plus line spacing (the line height can be
-            // larger, e.g. for a tall equation); negative spacing lets it start inside this one.
-            prevTop = vp[0];
-            int advance = seg.textHeight > 0 ? Math.min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
-            prevBottom = vp[0] + advance + Math.min(0, seg.lineSpacing);
-            nextLineY = prevBottom + Math.max(0, seg.lineSpacing);
-            int from = seg.textStart;
-            int to = j + 1 < segs.size() ? segs.get(j + 1).textStart : para.text.length();
-            collectNotes(para, from, to);
-            // Floating objects go with the first line, before later lines can move to another page
-            // (a table split from here must continue on the very next page).
-            if (j == 0 && !floatsPlaced) {
-                // A paragraph that starts beside an earlier object placed above and below text
-                // starts below it (its stored line shows where), so its own objects go there too.
-                if (anchorPage == pages.size() - 1) {
-                    double below = belowFloats(paraTop, 1, null, false);
-                    if (below > paraTop) {
-                        paraTop = Math.max(paraTop, Math.min(below, vp[0]));
-                    }
-                }
-                placeFloats(para, anchorPage, pages.get(anchorPage).bodyY + paraTop, anchorX, 0);
-                // A table set in the line as a character goes below the paragraph's own object
-                // placed above and below text (the stored line may sit on top of it); when it no
-                // longer fits there it moves to the next page (on pages of one column).
-                boolean inlineTable = false;
-                for (Control c : para.controls) {
-                    ObjectPlacement pl = Document.isObjectKind(c.kind()) ? LineLayout.placementOf(c) : null;
-                    inlineTable = inlineTable || (c.kind() == ControlKind.TABLE && pl != null && pl.treatAsChar());
-                }
-                if (!flowed && !synth && inlineTable && columnCount == 1 && anchorPage == pages.size() - 1) {
-                    double pushed = belowFloats(vp[0], advance, null, false);
-                    if (pushed > vp[0] + 1) {
-                        PageLayout.Line moved = Lists.back(Lists.back(pages).lines).copy();
-                        if (pushed + advance > Lists.back(pages).bodyHeight - notesHeight) {
-                            Lists.back(pages).lines.remove(Lists.back(pages).lines.size() - 1);
-                            nextColumn();
-                            pushed = belowFloats(0, advance, null, false);
-                            moved.x = columnX();
-                            moved.width = columnWidth();
-                            Lists.back(pages).lines.add(moved);
-                            columnHasContent = true;
-                            shift = pushed - seg.vertPos;
-                        } else {
-                            shift += pushed - vp[0];
+                    int guard = 0;
+                    ownTablesMove.call();
+                    while (vp[0] + BACKWARD_TOLERANCE < prevBottom && columnHasContent && !stacked[0]
+                            && guard++ < 1000) {
+                        nextColumn();
+                        vp[0] = seg.vertPos + regionTop;
+                        if (besideSquareSlices.call()) {
+                            stacked[0] = true;
                         }
-                        Lists.back(Lists.back(pages).lines).y = Lists.back(pages).bodyY + pushed;
-                        vp[0] = pushed;
-                        prevTop = vp[0];
-                        prevBottom = vp[0] + advance + Math.min(0, seg.lineSpacing);
-                        nextLineY = prevBottom + Math.max(0, seg.lineSpacing);
+                        ownTablesMove.call();
+                        if (j[0] == 0) {
+                            paraTop[0] = Math.max(regionTop, vp[0] - ps.spacingBefore - ownFloatRoom(para,
+                                    vp[0] - regionTop));
+                        }
+                        // 새 쪽에 이어진 표 조각 위에 제목 행이 반복되면 그만큼 저장 위치보다 아래로 밀린다
+                        // (위의 같은 규칙과 똑같이 반복된 제목 행 높이를 더해 준다).
+                        double carriedHeader = 0;
+                        if (Lists.back(pages).lines.isEmpty() && !Lists.back(pages).blocks.isEmpty()) {
+                            carriedHeader = Lists.back(Lists.back(pages).blocks).headerHeight;
+                        }
+                        if (afterSlice && seg.vertPos > 0 && vp[0] < prevBottom && vp[0] + carriedHeader
+                                + 2000 > prevBottom) {
+                            shift += prevBottom - vp[0];
+                            vp[0] = prevBottom;
+                        }
+                        liftAfterSlice.call();
+                        afterSlice = false;
+                    }
+                    // A line stored where an earlier object placed above and below text ended up (its rows
+                    // came out taller than stored) goes below the object, and the text after it follows.
+                    // (An empty paragraph only leaves room; moving it could open a blank page.)
+                    if (!stacked[0] && columnHasContent && !blankPara[0]) {
+                        int adv = seg.textHeight > 0 ? Math.min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
+                        double pushed = belowFloats(vp[0], adv, para, true);
+                        if (pushed > vp[0] + 1) {
+                            shift += pushed - vp[0];
+                            vp[0] = pushed;
+                            if (j[0] == 0) {
+                                paraTop[0] = Math.max(paraTop[0], vp[0] - ps.spacingBefore);
+                            }
+                            if (vp[0] + adv > Lists.back(pages).bodyHeight - notesHeight) {
+                                nextColumn();
+                                vp[0] = belowFloats(regionTop, adv, para, true);
+                                shift = vp[0] - seg.vertPos;
+                                if (j[0] == 0) {
+                                    paraTop[0] = vp[0];
+                                }
+                            }
+                        }
+                    }
+                    // Stored positions that run on past the bottom of the page (the stored layout never
+                    // restarted them) continue at the top of the next page.
+                    // (Empty lines stored past the bottom before more text stay on their page, where
+                    // they print nothing, as Hancom keeps them; the document's last one still moves.)
+                    boolean below = runOn ? vp[0] > Lists.back(pages).bodyHeight + BACKWARD_TOLERANCE
+                            : vp[0] >= Lists.back(pages).bodyHeight && (overflowing.contains(seg) ? 1 : 0) != 0
+                            && !(blankPara[0] && segs.size() == 1 && para != lastPara);
+                    if (below && columnHasContent && !stacked[0]) {
+                        nextColumn();
+                        shift = regionTop - seg.vertPos + (j[0] == 0 ? ps.spacingBefore : 0);
+                        vp[0] = seg.vertPos + shift;
+                        if (j[0] == 0) {
+                            paraTop[0] = regionTop;
+                        }
                     }
                 }
-            }
-            if (j > 0 && !floatsEarly) {
-                placeFloats(para, pages.size() - 1, Lists.back(pages).bodyY + vp[0], columnX(), j);
+                if (j[0] == 0) {
+                    anchorPage = pages.size() - 1;
+                    anchorX = columnX();
+                }
+                if (!controlsApplied) {
+                    applyPageControls(para, 0);
+                    controlsApplied = true;
+                }
+                PageLayout.Line line = new PageLayout.Line();
+                line.para = para;
+                line.seg = j[0];
+                line.x = columnX();
+                line.y = Lists.back(pages).bodyY + vp[0];
+                line.width = columnWidth();
+                Lists.back(pages).lines.add(line);
+                columnHasContent = true;
+                overflowTop = false;
+                // The next line starts after the text height plus line spacing (the line height can be
+                // larger, e.g. for a tall equation); negative spacing lets it start inside this one.
+                prevTop = vp[0];
+                int advance = seg.textHeight > 0 ? Math.min(seg.textHeight, seg.lineHeight) : seg.lineHeight;
+                prevBottom = vp[0] + advance + Math.min(0, seg.lineSpacing);
+                nextLineY = prevBottom + Math.max(0, seg.lineSpacing);
+                int from = seg.textStart;
+                int to = j[0] + 1 < segs.size() ? segs.get(j[0] + 1).textStart : para.text.length();
+                collectNotes(para, from, to);
+                // Floating objects go with the first line, before later lines can move to another page
+                // (a table split from here must continue on the very next page).
+                if (j[0] == 0 && !floatsPlaced) {
+                    // A paragraph that starts beside an earlier object placed above and below text
+                    // starts below it (its stored line shows where), so its own objects go there too.
+                    if (anchorPage == pages.size() - 1) {
+                        double below = belowFloats(paraTop[0], 1, null, false);
+                        if (below > paraTop[0]) {
+                            paraTop[0] = Math.max(paraTop[0], Math.min(below, vp[0]));
+                        }
+                    }
+                    placeFloats(para, anchorPage, pages.get(anchorPage).bodyY + paraTop[0], anchorX, 0);
+                    // A table set in the line as a character goes below the paragraph's own object
+                    // placed above and below text (the stored line may sit on top of it); when it no
+                    // longer fits there it moves to the next page (on pages of one column).
+                    boolean inlineTable = false;
+                    for (Control c : para.controls) {
+                        ObjectPlacement pl = Document.isObjectKind(c.kind()) ? LineLayout.placementOf(c) : null;
+                        inlineTable = inlineTable || (c.kind() == ControlKind.TABLE && pl != null
+                                && pl.treatAsChar());
+                    }
+                    if (!flowed && !synth && inlineTable && columnCount == 1 && anchorPage == pages.size() - 1) {
+                        double pushed = belowFloats(vp[0], advance, null, false);
+                        if (pushed > vp[0] + 1) {
+                            PageLayout.Line moved = Lists.back(Lists.back(pages).lines).copy();
+                            if (pushed + advance > Lists.back(pages).bodyHeight - notesHeight) {
+                                Lists.back(pages).lines.remove(Lists.back(pages).lines.size() - 1);
+                                nextColumn();
+                                pushed = belowFloats(0, advance, null, false);
+                                moved.x = columnX();
+                                moved.width = columnWidth();
+                                Lists.back(pages).lines.add(moved);
+                                columnHasContent = true;
+                                shift = pushed - seg.vertPos;
+                            } else {
+                                shift += pushed - vp[0];
+                            }
+                            Lists.back(Lists.back(pages).lines).y = Lists.back(pages).bodyY + pushed;
+                            vp[0] = pushed;
+                            prevTop = vp[0];
+                            prevBottom = vp[0] + advance + Math.min(0, seg.lineSpacing);
+                            nextLineY = prevBottom + Math.max(0, seg.lineSpacing);
+                        }
+                    }
+                }
+                if (j[0] > 0 && !floatsEarly) {
+                    placeFloats(para, pages.size() - 1, Lists.back(pages).bodyY + vp[0], columnX(), j[0]);
+                }
             }
         }
         if (!controlsApplied) {
@@ -1368,22 +1612,28 @@ public final class Paginator {
             flow = prevBottom + Math.max(0, Lists.back(segs).lineSpacing) + ps.spacingAfter;
         }
         if (segs.isEmpty()) {
-            placeFloats(para, anchorPage, pages.get(anchorPage).bodyY + paraTop, anchorX, -1);
+            placeFloats(para, anchorPage, pages.get(anchorPage).bodyY + paraTop[0], anchorX, -1);
         }
     }
 
     private double ownFloatRoom(Paragraph para, double room) {
         // Room the stored layout left above a paragraph's first line for its own objects placed
         // above and below text (they go above the line, at the top of the page).
-        double extent = 0;
+        // [한글] 개체마다 따로 본다. 한 문단에 위아래 배치 개체가 여럿이면(앞 표는 이 쪽, 뒤 표는 다음
+        // 쪽 등) 가장 큰 개체만 보면 저장된 첫 줄 위의 빈 자리가 어느 개체 몫인지 놓친다.
+        // Each object on its own: with several, the room above the line may belong to one of them.
+        // (Up to 2000 more than the object: the line spacing and paragraph spacing stored with it.)
+        double best = 0;
         for (Control c : para.controls) {
             if (!Document.isObjectKind(c.kind())) continue;
             ObjectPlacement pl = LineLayout.placementOf(c);
             if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
-            extent = Math.max(extent, (double) (pl.vertOffset + pl.outerMargin[2] + pl.height + pl.outerMargin[3]));
+            double extent = (double) (pl.vertOffset + pl.outerMargin[2] + pl.height + pl.outerMargin[3]);
+            if (extent > 0 && room >= extent - 100 && room <= extent + 2000) {
+                best = Math.max(best, extent);
+            }
         }
-        if (extent <= 0 || room < extent - 100 || room > extent + 1000) return 0;
-        return extent;
+        return best;
     }
 
     private boolean objectCoversPlacedLines(Paragraph para) {
@@ -1424,6 +1674,21 @@ public final class Paginator {
         double vp = segs.get(0).vertPos + shift;
         return vp + BACKWARD_TOLERANCE >= prevBottom && vp + segs.get(0).lineHeight <= Lists.back(pages).bodyHeight
                 - notesHeight;
+    }
+
+    private boolean onlyBlankLinesInColumn() {
+        // 한 단 쪽에서 단 나누기 앞에 빈 줄만 있으면 한컴은 새 쪽을 열지 않는다 (빈 줄은 아무것도 찍지 않음).
+        PageLayout pg = Lists.back(pages);
+        if (!pg.blocks.isEmpty()) return false;
+        for (PageLayout.Line l : pg.lines) {
+            if (l.para == null || l.noteNumber > 0) return false;
+            if (!l.para.controls.isEmpty()) return false;
+            for (int k = 0; k < l.para.text.length(); k++) {
+                char c = l.para.text.charAt(k);
+                if (c > 32) return false;
+            }
+        }
+        return true;
     }
 
     /** The paragraph holds only objects placed above and below text (and blanks). */
@@ -1473,8 +1738,8 @@ public final class Paginator {
                 double h = pl.height;
                 if (b.control.kind() == ControlKind.TABLE) {
                     TableControl table = (TableControl) b.control;
-                    h = b.sliceBottom >= 0 ? b.sliceBottom - b.sliceTop + b.headerHeight : TableRenderer.geometry(ctx,
-                            table).rowY.back();
+                    h = b.sliceBottom >= 0 ? Math.min(b.sliceBottom, TableRenderer.tailBottom(ctx, table, b.sliceTop))
+                            - b.sliceTop + b.headerHeight : TableRenderer.geometry(ctx, table).rowY.back();
                 }
                 double top = b.y - page.bodyY - pl.outerMargin[2];
                 double bottom = b.y - page.bodyY + h + pl.outerMargin[3];
@@ -1716,6 +1981,7 @@ public final class Paginator {
             double bottom = page.bodyY + page.bodyHeight;
             // Objects anchored to one paragraph that may not overlap stack below each other.
             boolean stackedDown = false;
+            boolean belowSplit = false; // stacked below an object of the paragraph that continues on the next page
             if ((wrap == 0 || wrap == 1) && pl.vertRelTo() == 2 && pl.flowWithText() && !pl.allowOverlap()) {
                 double w = pl.width;
                 double h = blockHeight(c, pl);
@@ -1737,11 +2003,33 @@ public final class Paginator {
                             y[0] = o.y + oh + op.outerMargin[3] + pl.outerMargin[2];
                             moved = true;
                             stackedDown = true;
+                            if (o.sliceBottom >= 0 && o.control.kind() == ControlKind.TABLE
+                                    && o.sliceBottom < TableRenderer.geometry(ctx,
+                                    (TableControl) o.control).rowY.back() - 1) {
+                                belowSplit = true;
+                            }
                         }
                     }
                     if (!moved) break;
                 }
                 b.y = y[0];
+            }
+            // [한글] 같은 문단의 앞 표가 이 쪽에서 끝나지 않고 다음 쪽으로 이어지면, 그 아래에 쌓일 표는
+            // 앞 표가 끝난 뒤에 온다. 이 쪽 바닥(앞 표 조각 바로 아래)에 놓아 두 표가 나란히 이어지게
+            // 하지 않고, 앞 표의 남은 조각 다음 차례로 기다리게 한다.
+            // A table stacked below a table of the same paragraph that continues on the next page
+            // follows that table's last part instead of starting beside its continuation.
+            if (belowSplit && c.kind() == ControlKind.TABLE) {
+                Pending p = new Pending();
+                p.table = (TableControl) c;
+                p.x = x[0];
+                p.sliceTop = 0;
+                p.zOrder = b.zOrder;
+                if (columnCount > 1 && !parallel && pl.width <= columnWidth() + 300) {
+                    p.columnOffset = x[0] - colX;
+                }
+                pending.add(p);
+                continue;
             }
             if (c.kind() == ControlKind.TABLE) {
                 TableControl table = (TableControl) c;

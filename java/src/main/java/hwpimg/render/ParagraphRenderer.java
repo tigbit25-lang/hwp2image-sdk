@@ -483,6 +483,15 @@ public final class ParagraphRenderer {
         // Stored lines that run over a table placed above and below text in an earlier paragraph
         // were laid out for other cell sizes (written by another program): the list is laid out
         // again here, as Hancom does.
+        // A list laid out again once is laid out again every time it is measured or drawn: its
+        // paragraphs no longer have stored lines, so the check below would not find it stale again
+        // and the list would be placed differently (e.g. the table's row height measured with the
+        // list laid out again, the cell drawn with it placed the other way).
+        // [한글] 한 번 다시 배치한 목록은 그 뒤로도 늘 다시 배치한 목록이다. 줄 정보를 버린 뒤에는 아래
+        // 검사가 낡음을 다시 찾지 못해, 처음(표 높이 계산)과 나중(그리기)에 위치가 달라졌다.
+        for (Paragraph para : paras) {
+            if (ctx.storedLinesDiscarded(para)) return true;
+        }
         double floatBottom = 0;
         double prevEnd = 0;
         double lastVp = -1e18;
@@ -535,6 +544,15 @@ public final class ParagraphRenderer {
         }
     }
 
+    // [한글] 문단에 공백이 아닌 글자가 하나라도 있는지 (빈 줄·공백 줄은 겹쳐도 아무것도 찍히지 않는다).
+    private static boolean visibleText(Paragraph para) {
+        for (int k = 0; k < para.text.length(); k++) {
+            char c = para.text.charAt(k);
+            if (c > 32 && c != 0x3000) return true;
+        }
+        return false;
+    }
+
     /**
      * Top of each line of a list; `columns`, when given, receives each line's column (lists laid
      * out in columns start a column where their stored positions start again).
@@ -543,10 +561,23 @@ public final class ParagraphRenderer {
             IntList columnsOut) {
         // Lines laid out again go below the tables placed above and below text before them.
         boolean relaid = discardStaleLines(ctx, paras, width);
+        // [한글] 저장된 줄 정보가 하나도 없는 목록(다른 프로그램이 만든 문서 등)은 위아래 배치 표 아래로
+        // 다음 문단을 놓아 줄 저장 위치가 없으므로, 다시 배치한 목록처럼 표 아래에서 이어 간다.
+        // A list with no stored lines at all has no stored positions below its tables either: its
+        // paragraphs go below them, as in a list laid out again.
+        boolean anyStored = false;
+        for (Paragraph p : paras) {
+            anyStored = anyStored || !p.lineSegs.isEmpty();
+        }
+        boolean flowBelowFloats = relaid || !anyStored;
         ArrayList<DoubleList> tops = new ArrayList<>();
         double flow = 0; // bottom of the previous paragraph, for paragraphs without stored lines
         double base = 0; // shift of stored positions after a split point
         double lastVp = -1e18; // previous stored position
+        int lastColumnStart = -1; // previous stored line's start and width
+        int lastSegWidth = -1;
+        boolean lastHadControls = false; // the previous paragraph holds controls (objects, equations, fields)
+        boolean lastHadText = false; // the previous paragraph prints some text
         double lastEnd = 0; // where the line after the previous one starts
         double floatBottom = 0; // bottom of tables placed above and below text in earlier paragraphs
         double prevFlow = 0; // bottom of the previous paragraph
@@ -564,7 +595,7 @@ public final class ParagraphRenderer {
             for (LineSeg seg : segs) {
                 double top = 0;
                 if (synth) {
-                    if (relaid && t.isEmpty() && flow < floatBottom) {
+                    if (flowBelowFloats && t.isEmpty() && flow < floatBottom) {
                         flow = floatBottom;
                     }
                     top = flow + seg.vertPos;
@@ -585,12 +616,33 @@ public final class ParagraphRenderer {
                         base = 0;
                     } else if (seg.vertPos + 1 < lastVp) {
                         base = Math.max(lastEnd, t.isEmpty() ? floatBottom : 0.0) - seg.vertPos;
+                    } else if (t.isEmpty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1
+                            && visibleText(para) && lastHadText && para.controls.isEmpty() && !lastHadControls
+                            && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
+                        // [한글] 글자가 있는 새 문단이 글자가 있는 앞 문단의 마지막 줄과 같은 저장 위치·폭에
+                        // 있으면(저장 값이 낡음) 그대로 두면 두 줄이 겹쳐 찍힌다. 앞 줄 다음 자리로 이어
+                        // 놓는다. 개체가 있는 문단과 빈 줄은 저장된 대로 둔다.
+                        // A paragraph stored at the same position as the previous line (stale stored
+                        // positions) would print on top of it: it follows that line instead.
+                        base = lastEnd - seg.vertPos;
+                    } else if (!t.isEmpty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1
+                            && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
+                        // [한글] 한 문단 안에서 다음 줄이 앞 줄과 같은 저장 위치에 있으면(저장 값이 낡음,
+                        // 예: 높이가 0으로 저장된 칸의 둘째 줄) 두 줄이 겹쳐 찍힌다. 한컴 2024는 줄을 따로
+                        // 놓으므로 앞 줄 다음 자리로 잇는다. 같은 높이에 시작 위치가 다른 조각(개체를 피해
+                        // 나뉜 한 줄)은 저장된 대로 둔다.
+                        // A later line of the same paragraph stored at the same position as the line
+                        // before it (stale stored positions) would print on top of it: it follows that
+                        // line. Pieces of one line split around an object (other start) stay as stored.
+                        base = lastEnd - seg.vertPos;
                     }
                     if (columnsOut != null) {
                         columnsOut.add(column);
                     }
                     top = base + seg.vertPos;
                     lastVp = seg.vertPos;
+                    lastColumnStart = seg.columnStart;
+                    lastSegWidth = seg.segmentWidth;
                 }
                 // A table in the line that grew past the stored line height pushes what follows.
                 double extra = inlineOverflow(ctx, para, segs, t.size());
@@ -605,6 +657,8 @@ public final class ParagraphRenderer {
                         + ctx.paraShape(para.paraShapeId).spacingAfter;
             }
             prevFlow = flow;
+            lastHadControls = !para.controls.isEmpty();
+            lastHadText = visibleText(para);
             if (!t.isEmpty()) {
                 for (Control c : para.controls) {
                     if (c.kind() != ControlKind.TABLE) continue;
@@ -743,7 +797,8 @@ public final class ParagraphRenderer {
                 double h = TableRenderer.geometry(ctx, table).rowY.back();
                 // Only tables that grew past their stored size: the stored cell heights already
                 // hold the others as the authoring program placed them.
-                if (h <= pl.height + 1) continue;
+                // (줄 정보가 저장되지 않은 문단은 칸 높이도 믿을 수 없으므로 항상 센다.)
+                if (h <= pl.height + 1 && !ctx.synthesized(paras.get(k))) continue;
                 bottom = Math.max(bottom, paraTop + pl.vertOffset + pl.outerMargin[2] + h + pl.outerMargin[3]);
             }
             // Objects pushed below each other reach past the stored layout.

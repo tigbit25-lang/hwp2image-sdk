@@ -45,16 +45,18 @@ public final class Document {
     }
 
     /**
-     * A cell without its own margins ("hasMargin" off): Hancom sets its text in the table's
-     * inner width (the stored line widths show the table's left and right margins), while the
-     * smaller of the cell's and the table's top and bottom margins matches the row heights it
-     * stores.
+     * A cell without its own margins ("hasMargin" off) uses the table's inner margins on all four
+     * sides. Older Hancom versions stored row heights with the cell's smaller top and bottom
+     * margins, but Hancom 2024 lays the rows out with the table's margins (row pitch measured
+     * in its PDFs), so the rows grow to that.
+     * [한글] 자체 여백이 없는 칸은 네 방향 모두 표의 안쪽 여백을 쓴다. 옛 버전이 저장한 행 높이는
+     * 칸의 작은 위아래 여백 기준이지만, 한컴 2024는 표 여백으로 행을 다시 잡는다(PDF에서 행 간격 확인).
      */
     public static void applyTableMargins(TableCell cell, TableControl table) {
         cell.padding[0] = table.padding[0];
         cell.padding[1] = table.padding[1];
-        cell.padding[2] = cell.padding[2] < table.padding[2] ? cell.padding[2] : table.padding[2];
-        cell.padding[3] = cell.padding[3] < table.padding[3] ? cell.padding[3] : table.padding[3];
+        cell.padding[2] = table.padding[2];
+        cell.padding[3] = table.padding[3];
     }
 
     /** True for controls that FIELD_CHAR stands for in the text. */
