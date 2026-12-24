@@ -287,7 +287,7 @@ double ParagraphRenderer::anchorOffset(RenderContext& ctx, const model::Paragrap
 // [한글] 문단에 고정된 떠 있는 개체들의 위치. 서로 겹치면 안 되는 개체는 한컴처럼 아래로 차례로 쌓는다.
 std::vector<ParagraphRenderer::FloatSpot> ParagraphRenderer::floatSpots(RenderContext& ctx,
                                                                         const model::Paragraph& para, double paraTop,
-                                                                        double areaX, double areaWidth) {
+                                                                        double areaX, double areaWidth, double listTop) {
     std::vector<FloatSpot> spots;
     for (const auto& c : para.controls) {
         const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
@@ -302,6 +302,10 @@ std::vector<ParagraphRenderer::FloatSpot> ParagraphRenderer::floatSpots(RenderCo
         if ((pl->textWrap() == 0 || pl->textWrap() == 1) && pl->vertRelTo() == 2 && ctx.depth == 0) {
             s.y = std::max(s.y, ctx.floatMinY);
         }
+        // [한글] 칸 속 문단 기준 개체는 위로 비켜 놓아도 칸 위 끝(목록 위)보다 위로 나가지 않는다 (한컴 2024 표지:
+        // 세로 오프셋 -1774, -1559 인 그림이 모두 칸 맨 위에 놓임).
+        // Objects of a cell do not go above the cell's top.
+        if (pl->vertRelTo() == 2) s.y = std::max(s.y, listTop);
         // Only square-wrapped objects: the stored lines already place objects above and below text.
         if (pl->textWrap() == 0 && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap()) {
             for (int32_t pass = 0; pass < 16; pass++) {
@@ -330,8 +334,8 @@ std::vector<ParagraphRenderer::FloatSpot> ParagraphRenderer::floatSpots(RenderCo
 
 // [한글] 떠 있는 개체 중 지정한 층(-1 전부, 2 글 뒤, 3 글 앞, 0/1 글과 함께)만 그린다.
 void ParagraphRenderer::drawFloats(RenderContext& ctx, Device& dev, const model::Paragraph& para, double paraTop,
-                                   double areaX, double areaWidth, int32_t layer) {
-    std::vector<FloatSpot> spots = floatSpots(ctx, para, paraTop, areaX, areaWidth);
+                                   double areaX, double areaWidth, int32_t layer, double listTop) {
+    std::vector<FloatSpot> spots = floatSpots(ctx, para, paraTop, areaX, areaWidth, listTop);
     std::vector<const FloatSpot*> chosen;
     for (const FloatSpot& s : spots) {
         int32_t wrap = LineLayout::placementOf(*s.control)->textWrap();
@@ -390,7 +394,24 @@ double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragr
     double start = prevEnd + ctx.paraShape(para.paraShapeId).spacingBefore;
     // Only when the gap is the room for these objects (not for an earlier object beside the text).
     double gap = top - start;
-    return gap >= extent - 100 && gap <= extent + 1000 ? start : top;
+    if (gap >= extent - 100 && gap <= extent + 1000) return start;
+    // [한글] 목록 맨 앞 문단은 위로 비켜 놓은 개체를 오프셋 0 으로 보고(위 끝 밖으로 나가지 않음) 그 아래에
+    // 첫 줄을 둔다. 문단 위 간격은 개체 자리 위에 더하지 않는다 (한컴 2024 표지: 위 간격 200, 오프셋
+    // -1559, 높이 3240 인 그림 아래 첫 줄이 3240).
+    // The first paragraph of a list: objects moved above count from offset 0, and the first line
+    // sits right below them (its spacing before is not added on top).
+    if (prevEnd <= 0) {
+        double room = 0;
+        for (const auto& c : para.controls) {
+            if (!model::isObjectKind(c->kind())) continue;
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
+            if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() > 1) continue;
+            room = std::max(room, static_cast<double>(std::max(0, pl->vertOffset) + pl->outerMargin[2] + pl->height +
+                                                      pl->outerMargin[3]));
+        }
+        if (room > 0 && std::abs(top - room) <= 100) return 0;
+    }
+    return top;
 }
 
 // [한글] 목록의 문단마다 떠 있는 개체를 놓을 기준 위치: 보통 첫 줄 위, 저장된 배치가 첫 줄을 자기 표 아래에 둔 경우엔 문단이 시작한 곳.
@@ -649,6 +670,9 @@ void drawListBackgrounds(RenderContext& ctx, Device& dev, const std::vector<mode
 // [한글] 문단 목록을 (x, y) 에 그린다: 배경 → 떠 있는 개체(글 뒤) → 줄 → 떠 있는 개체(나머지).
 void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                                  double x, double y, double width) {
+    // [한글] 칸 목록이면 그 위 끝(TableRenderer 가 넘김). 안쪽 목록(칸 속 글상자 등)에는 넘기지 않는다.
+    const double listTop = ctx.cellListTop;
+    ctx.cellListTop = -1e18;
     std::vector<int32_t> lineColumn;
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, width, &lineColumn);
     std::vector<double> anchors = floatTops(ctx, paras, width, tops);
@@ -665,7 +689,7 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(para, width);
         const std::vector<double>& t = tops[k];
         double paraTop = y + anchors[k];
-        drawFloats(ctx, dev, para, paraTop, x, width, 2);
+        drawFloats(ctx, dev, para, paraTop, x, width, 2, listTop);
         for (int32_t i = 0; i < static_cast<int32_t>(segs.size()); i++, n++) {
             double cx = x;
             if (columns > 1 && n < lineColumn.size()) {
@@ -677,8 +701,8 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
             }
             drawLine(ctx, dev, para, segs, i, cx, y + t[static_cast<size_t>(i)], columns > 1 ? columnWidth : width);
         }
-        drawFloats(ctx, dev, para, paraTop, x, width, 0);
-        drawFloats(ctx, dev, para, paraTop, x, width, 3);
+        drawFloats(ctx, dev, para, paraTop, x, width, 0, listTop);
+        drawFloats(ctx, dev, para, paraTop, x, width, 3, listTop);
     }
     // [한글] 글상자·칸 안 단의 구분선: 단 사이 간격 가운데에, 목록 위에서 양옆 단 가운데 더 긴 단의
     // 아래 끝까지 (한컴 2024: 선마다 아래 끝이 다르다).
@@ -696,7 +720,8 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
 }
 
 // [한글] 목록의 떠 있는 개체가 닿는 가장 아래 (마지막 줄보다 아래일 수 있음).
-double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
+double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width,
+                                      bool inCell) {
     // How far objects placed beside or above and below the text of their paragraph reach.
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
     std::vector<double> anchors = floatTops(ctx, paras, width, tops);
@@ -708,7 +733,10 @@ double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<mode
             if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2) continue;
             int32_t wrap = pl->textWrap();
             if (wrap != 0 && wrap != 1) continue;
-            bottom = std::max(bottom, anchors[k] + pl->vertOffset + pl->height + pl->outerMargin[3]);
+            // (칸 속 개체는 칸 위 끝 아래에 놓인다: floatSpots 의 listTop)
+            double top = anchors[k] + pl->vertOffset;
+            if (inCell) top = std::max(0.0, top);
+            bottom = std::max(bottom, top + pl->height + pl->outerMargin[3]);
         }
     }
     return bottom;
@@ -759,7 +787,8 @@ void ParagraphRenderer::drawListVertical(RenderContext& ctx, Device& dev, const 
 }
 
 // [한글] 글 뒤·글 앞 배치(textWrap 2, 3)로 문단 기준(vertRelTo 2)에 놓인 개체가 목록 맨 위에서 닿는 깊이.
-double ParagraphRenderer::layeredExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
+double ParagraphRenderer::layeredExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width,
+                                        bool inCell) {
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
     std::vector<double> anchors = floatTops(ctx, paras, width, tops);
     double bottom = 0;
@@ -770,7 +799,9 @@ double ParagraphRenderer::layeredExtent(RenderContext& ctx, const std::vector<mo
             if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2) continue;
             int32_t wrap = pl->textWrap();
             if (wrap != 2 && wrap != 3) continue;
-            bottom = std::max(bottom, anchors[k] + pl->vertOffset + pl->height + pl->outerMargin[3]);
+            double top = anchors[k] + pl->vertOffset;
+            if (inCell) top = std::max(0.0, top);
+            bottom = std::max(bottom, top + pl->height + pl->outerMargin[3]);
         }
     }
     return bottom;

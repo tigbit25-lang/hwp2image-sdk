@@ -58,13 +58,15 @@ public:
                                                      double width, std::vector<int32_t>* columns = nullptr);
     /// Bottom of the objects of the list placed beside or above and below the text of their
     /// paragraph (they can reach below the last line).
-    static double floatExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
+    static double floatExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width,
+                              bool inCell = false);
     /// How far objects behind or in front of the text (textWrap 2, 3), anchored to their
     /// paragraph, reach from the top of the list. A cell or text box aligned to the middle or the
     /// bottom is not lowered so far that they pass its bottom.
     /// [한글] 글 뒤·글 앞 배치로 문단 기준에 놓인 개체가 목록 맨 위에서 닿는 깊이. 칸·글상자의 세로 정렬이
     /// 이 개체를 아래 끝 밖으로 밀지 않게 할 때 쓴다.
-    static double layeredExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
+    static double layeredExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width,
+                                bool inCell = false);
     static double listHeight(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
     /// Where the floating objects of each paragraph of a list are placed from (relative to the
     /// list's top), given lineTops(): the first line's top, or where the paragraph began when the
@@ -85,13 +87,15 @@ public:
     };
     /// Positions of the floating objects anchored in `para`. Objects kept with the text that may
     /// not overlap stack below each other, as Hancom places them.
+    /// `listTop`: top of the cell list holding `para`; objects of a cell do not go above it
+    /// (Hancom 2024). Unlimited by default.
     static std::vector<FloatSpot> floatSpots(RenderContext& ctx, const model::Paragraph& para, double paraTop,
-                                             double areaX, double areaWidth);
+                                             double areaX, double areaWidth, double listTop = -1e18);
 
     /// Draws the floating (not treat-as-char) objects anchored in `para` whose layer matches:
     /// -1 any, otherwise the object's text wrap (2 behind text, 3 in front, 0/1 with text).
     static void drawFloats(RenderContext& ctx, Device& dev, const model::Paragraph& para, double paraTop,
-                           double areaX, double areaWidth, int32_t layer);
+                           double areaX, double areaWidth, int32_t layer, double listTop = -1e18);
 };
 
 } // namespace render

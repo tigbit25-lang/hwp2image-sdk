@@ -140,6 +140,10 @@ public:
     /// Top of the header or footer area being drawn: objects there that push text aside stay
     /// inside the area even with a negative offset (as Hancom draws them). Unlimited elsewhere.
     double floatMinY = -1e18;
+    /// Top of the cell list that the next drawList call draws (set by TableRenderer just before
+    /// it; drawList takes it and resets it). Objects of a cell do not go above the cell's top.
+    /// [한글] 다음 drawList 가 그릴 칸 목록의 위 끝. 칸 속 문단 기준 개체는 칸 위로 나가지 않는다.
+    double cellListTop = -1e18;
 
 private:
     const model::Document& doc_;

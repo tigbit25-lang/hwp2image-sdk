@@ -94,6 +94,8 @@ public final class RenderContext {
      * inside the area even with a negative offset (as Hancom draws them). Unlimited elsewhere.
      */
     public double floatMinY = -1e18;
+    /** Top of the cell list the next drawList call draws (set by TableRenderer; drawList resets it). */
+    public double cellListTop = -1e18;
     private Document doc;
     private FontManager fonts;
     private Map<Long, CharStyle> styles = new TreeMap<>();
