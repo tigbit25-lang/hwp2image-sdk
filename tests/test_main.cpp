@@ -1844,6 +1844,36 @@ std::vector<uint8_t> hwpxWithSection(const std::string& dir, const std::string& 
     return out;
 }
 
+void testHwpxPageNumberFormatAndHyphen(const std::string& dir) {
+    // [한글] HWPX 쪽 번호 위치의 번호 모양(formatType)을 읽고, 하이픈(hp:hypen)은 숨은 하이픈 글자 하나로 읽는다.
+    // The page number shape and the soft hyphen element of HWPX are read.
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> raw = zip.read("Contents/section0.xml");
+    std::string xml(raw.begin(), raw.end());
+    size_t at = xml.find("<hp:t>");
+    bool ok = at != std::string::npos;
+    if (ok) {
+        xml.insert(at + 6, "<hp:hypen/>");
+        xml.insert(at, "<hp:ctrl><hp:pageNum pos=\"BOTTOM_CENTER\" formatType=\"ROMAN_SMALL\" sideChar=\"-\"/></hp:ctrl>");
+        std::unique_ptr<model::Document> doc = api::DocumentLoader::load(hwpxWithSection(dir, xml));
+        bool format = false, hyphen = false;
+        for (const model::Section& sec : doc->sections) {
+            for (const model::Paragraph& p : sec.paragraphs) {
+                if (p.text.find(u'\u00AD') != std::u16string::npos) hyphen = true;
+                for (const auto& c : p.controls) {
+                    const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+                    if (g != nullptr && g->kind() == model::ControlKind::PageNumberPos && g->numberFormat == 3 &&
+                        g->pageNumberPosition == 5) {
+                        format = true;
+                    }
+                }
+            }
+        }
+        ok = format && hyphen;
+    }
+    check(ok, "an HWPX page number keeps its roman shape and a soft hyphen is one hidden character");
+}
+
 void testHwpxFormCheckBox(const std::string& dir) {
     // [한글] HWPX 양식 개체(선택 상자)는 버리지 않고 제 크기의 글자처럼 취급한 상자로 읽는다 (줄에서 폭을 차지).
     // A form check box in HWPX is read as a boxed object set in the line with its own size.
@@ -1999,6 +2029,11 @@ void testBallotBoxMark() {
     int32_t boxed = ink(0xF00C3);
     check(syllable > 0 && boxed > syllable, "a boxed syllable mark shows a square and its syllable");
     check(std::abs(font::TextPainter::advance(*set, 0xF00C3, 48, 1.0) - 48) < 0.01, "a boxed mark is one em wide");
+    // [한글] 한 자리 네모 숫자(U+F02B4)도 네모 안에 숫자로 그린다. 가운뎃점으로 쓰는 U+2024 는 빈칸이 아니다.
+    check(ink(0xF02B4) > ink('4'), "a boxed digit shows a square and its digit");
+    int32_t dotGlyph = 0;
+    set->find(0x2024, dotGlyph);
+    check(dotGlyph != 0, "one dot leader falls back to a middle dot");
 }
 
 void testColumnSeparatorLine() {
@@ -3205,6 +3240,10 @@ void testLineMetrics() {
     check(LineBreaker::canBreakBefore(soft, 5, 0, 0), "break after a soft hyphen");
     check(!LineBreaker::canBreakBefore(soft, 4, 0, 0), "no break before a soft hyphen");
     check(hwpimg::font::TextPainter::isInvisible(0xAD), "a soft hyphen is not drawn inside a line");
+    // [한글] 한 자리 네모 숫자 (U+F02B6 = 네모 6), 두 자리 네모 10.
+    int32_t frame = 0;
+    check(hwpimg::render::LineLayout::circledNumber(u"\U000F02B6", &frame) == 6 && frame == 3, "one-digit boxed number");
+    check(hwpimg::render::LineLayout::circledNumber(u"\U000F02BA\U000F02C3", &frame) == 10 && frame == 3, "two-digit boxed number");
 }
 
 void testCrypto() {
@@ -3440,6 +3479,7 @@ int main(int argc, char** argv) {
         std::string dir = argv[1];
         testVectorPdfSample(dir);
         testHwpxFormCheckBox(dir);
+        testHwpxPageNumberFormatAndHyphen(dir);
         testSample(dir, "sample.hwp", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");   // "가나다라"
         testSample(dir, "sample.hwpx", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");  // "가나다라"
         testRenderSample(dir, "sample.hwp", 3);

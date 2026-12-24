@@ -1242,6 +1242,11 @@ public final class EngineTest {
         int boxed = ink.call(0xF00C3);
         check(syllable > 0 && boxed > syllable, "a boxed syllable mark shows a square and its syllable");
         check(Math.abs(TextPainter.advance(set, 0xF00C3, 48, 1.0) - 48) < 0.01, "a boxed mark is one em wide");
+        // [한글] 한 자리 네모 숫자(U+F02B4)도 네모 안에 숫자로 그린다. 가운뎃점으로 쓰는 U+2024 는 빈칸이 아니다.
+        check(ink.call(0xF02B4) > ink.call('4'), "a boxed digit shows a square and its digit");
+        int[] dotGlyph = {0};
+        set.find(0x2024, dotGlyph);
+        check(dotGlyph[0] != 0, "one dot leader falls back to a middle dot");
     }
 
     private static void testColumnSeparatorLine() {
@@ -2359,6 +2364,12 @@ public final class EngineTest {
         check(LineBreaker.canBreakBefore(soft, 5, 0, 0), "break after a soft hyphen");
         check(!LineBreaker.canBreakBefore(soft, 4, 0, 0), "no break before a soft hyphen");
         check(TextPainter.isInvisible(0xAD), "a soft hyphen is not drawn inside a line");
+        // [한글] 한 자리 네모 숫자 (U+F02B6 = 네모 6), 두 자리 네모 10.
+        int[] frame = {0};
+        check(LineLayout.circledNumber(new String(Character.toChars(0xF02B6)), frame) == 6 && frame[0] == 3,
+                "one-digit boxed number");
+        check(LineLayout.circledNumber(new String(Character.toChars(0xF02BA)) + new String(Character.toChars(0xF02C3)),
+                frame) == 10 && frame[0] == 3, "two-digit boxed number");
     }
 
     private static void testCrypto() {

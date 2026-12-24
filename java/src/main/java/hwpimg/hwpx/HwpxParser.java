@@ -1137,6 +1137,7 @@ public final class HwpxParser {
             c.newNumber = el.attrInt("num", 1);
         } else if (kind == ControlKind.PAGE_NUMBER_POS) {
             c.pageNumberPosition = indexOf(el.attr("pos", ""), POS, 11, 0);
+            c.numberFormat = indexOf(el.attr("formatType", ""), FORMATS, 17, 0); // [한글] 쪽 번호 모양 (로마 숫자 등)
             String side = toU16(el.attr("sideChar", ""));
             if (!side.isEmpty()) {
                 c.sideChar = side.charAt(0);
