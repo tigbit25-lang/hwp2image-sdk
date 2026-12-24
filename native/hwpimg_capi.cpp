@@ -25,6 +25,8 @@
 
 using namespace hwpimg;
 
+// [한글] C API 의 문서 핸들. 읽은 문서 모델과, 그 문서의 쪽 배치·그리기 상태를 가진다.
+// 같은 문서를 여러 스레드에서 부르면 lock 으로 한 번에 하나씩 처리한다.
 struct HwpDoc {
     std::shared_ptr<model::Document> document;
     // Layout and render state; rebuilt when the process-wide fonts change.
@@ -35,6 +37,7 @@ struct HwpDoc {
 
 namespace {
 
+// [한글] 마지막 오류 메시지 (스레드마다 따로; hwpimg_last_error 가 돌려줌).
 thread_local std::u16string g_lastError;
 // Fonts are process-wide: the embedded fonts, plus the folder from hwpimg_set_font_dir when one
 // is set. Fonts installed on the computer are never used, so Windows and Linux give the same
@@ -42,6 +45,7 @@ thread_local std::u16string g_lastError;
 std::mutex g_fontLock;
 std::shared_ptr<font::FontManager> g_fonts;
 
+// [한글] 프로세스 공용 글꼴 관리자 (처음 쓸 때 만듦; 내장 글꼴만).
 std::shared_ptr<font::FontManager> fonts() {
     std::lock_guard<std::mutex> lock(g_fontLock);
     if (!g_fonts) {
@@ -50,10 +54,12 @@ std::shared_ptr<font::FontManager> fonts() {
     return g_fonts;
 }
 
+// [한글] 오류 메시지를 UTF-16 으로 저장한다.
 void setError(const std::string& utf8) {
     g_lastError = io::FileUtil::utf8ToUtf16(utf8);
 }
 
+// [한글] NUL 로 끝나는 UTF-16 경로를 UTF-8 로.
 std::string pathOf(const char16_t* p) {
     std::u16string s;
     while (*p != 0) s.push_back(*p++);
@@ -62,6 +68,8 @@ std::string pathOf(const char16_t* p) {
 
 /// Runs `body`, converting exceptions into result codes.
 template <typename F>
+// [한글] 모든 API 함수의 공통 틀: 예외를 결과 코드로 바꾼다. C 호출자에게 예외가 새지 않게 한다.
+// HwpException 은 그 오류 코드로, 메모리 부족과 그 밖의 예외는 HWPIMG_E_INTERNAL 로. 성공하면 오류 메시지를 비운다.
 HwpImgResult guard(F body) {
     try {
         g_lastError.clear();
@@ -82,10 +90,12 @@ HwpImgResult guard(F body) {
     }
 }
 
+// [한글] 인수 검사: 조건이 거짓이면 InvalidArgument.
 void require(bool cond, const char* message) {
     if (!cond) throw HwpException(ErrorCode::InvalidArgument, message);
 }
 
+// [한글] NUL 로 끝나는 UTF-16 문자열 (nullptr 은 빈 문자열).
 std::u16string stringOf(const char16_t* p) {
     std::u16string s;
     if (p != nullptr) {
@@ -94,6 +104,9 @@ std::u16string stringOf(const char16_t* p) {
     return s;
 }
 
+// [한글] C 옵션 구조체를 내부 옵션으로. nullptr 이면 기본값.
+// structSize 로 버전을 구분한다: API 3 호출자는 pdfVector 없는 짧은 구조체를 넘긴다 (뒤 필드를 읽지 않음).
+// 형식 값과 dpi 등의 범위가 틀리면 InvalidArgument.
 api::RenderOptions optionsOf(const HwpRenderOptions* o) {
     api::RenderOptions r;
     if (o == nullptr) return r;
@@ -111,6 +124,7 @@ api::RenderOptions optionsOf(const HwpRenderOptions* o) {
     return r;
 }
 
+// [한글] 결과 바이트를 malloc 버퍼에 복사해 돌려준다 (호출자가 hwpimg_free_buffer 로 해제).
 void toBuffer(const std::vector<uint8_t>& data, uint8_t** outBuffer, int32_t* outLength) {
     uint8_t* buf = static_cast<uint8_t*>(std::malloc(data.empty() ? 1 : data.size()));
     if (buf == nullptr) throw std::bad_alloc();
@@ -120,6 +134,7 @@ void toBuffer(const std::vector<uint8_t>& data, uint8_t** outBuffer, int32_t* ou
 }
 
 /// The document's renderer for the current fonts. Call with doc->lock held.
+// [한글] 문서의 렌더러. 글꼴 폴더가 바뀌었으면 새 글꼴로 다시 만든다 (쪽 배치가 글꼴 폭에 달려 있음).
 api::DocumentRenderer& rendererOf(HwpDoc& doc) {
     std::shared_ptr<font::FontManager> current = fonts();
     if (!doc.renderer || doc.fonts != current) {
@@ -133,10 +148,12 @@ api::DocumentRenderer& rendererOf(HwpDoc& doc) {
 
 extern "C" {
 
+// [한글] API 버전 번호 (래퍼가 DLL 과 맞는지 확인).
 int32_t HWPIMG_CALL hwpimg_api_version(void) {
     return HWPIMG_API_VERSION;
 }
 
+// [한글] 기본 옵션: PNG, 96dpi, JPEG 품질 90, TIFF LZW, 흰 바탕, 쪽 그림 PDF.
 void HWPIMG_CALL hwpimg_default_options(HwpRenderOptions* o) {
     if (o == nullptr) return;
     o->structSize = static_cast<int32_t>(sizeof(HwpRenderOptions));
@@ -148,6 +165,7 @@ void HWPIMG_CALL hwpimg_default_options(HwpRenderOptions* o) {
     o->pdfVector = 0;
 }
 
+// [한글] 파일을 연다 (HWP 5.x, HWPX, HWP 3.x 를 내용으로 판별). 실패하면 *outDoc 은 nullptr.
 HwpImgResult HWPIMG_CALL hwpimg_open_file(const char16_t* path, HwpDoc** outDoc) {
     return guard([&] {
         require(path != nullptr && outDoc != nullptr, "path and outDoc must not be null");
@@ -158,6 +176,7 @@ HwpImgResult HWPIMG_CALL hwpimg_open_file(const char16_t* path, HwpDoc** outDoc)
     });
 }
 
+// [한글] 메모리의 문서 바이트를 연다 (데이터는 복사하므로 호출 뒤 버려도 됨).
 HwpImgResult HWPIMG_CALL hwpimg_open_memory(const uint8_t* data, int32_t length, HwpDoc** outDoc) {
     return guard([&] {
         require(data != nullptr && length > 0 && outDoc != nullptr, "data, length and outDoc are required");
@@ -169,6 +188,7 @@ HwpImgResult HWPIMG_CALL hwpimg_open_memory(const uint8_t* data, int32_t length,
     });
 }
 
+// [한글] 암호가 걸린 문서를 연다. 암호가 틀리면 암호 오류 코드.
 HwpImgResult HWPIMG_CALL hwpimg_open_file_with_password(const char16_t* path, const char16_t* password,
                                                         HwpDoc** outDoc) {
     return guard([&] {
@@ -181,6 +201,7 @@ HwpImgResult HWPIMG_CALL hwpimg_open_file_with_password(const char16_t* path, co
     });
 }
 
+// [한글] 메모리의 암호 문서를 연다.
 HwpImgResult HWPIMG_CALL hwpimg_open_memory_with_password(const uint8_t* data, int32_t length,
                                                           const char16_t* password, HwpDoc** outDoc) {
     return guard([&] {
@@ -194,10 +215,13 @@ HwpImgResult HWPIMG_CALL hwpimg_open_memory_with_password(const uint8_t* data, i
     });
 }
 
+// [한글] 문서 핸들을 닫는다 (nullptr 도 허용).
 void HWPIMG_CALL hwpimg_close(HwpDoc* doc) {
     delete doc;
 }
 
+// [한글] 추가 글꼴 폴더를 지정한다 (빈 문자열이면 내장 글꼴만). 이후 쪽 수/그리기는 새 글꼴로 다시 배치한다.
+// 컴퓨터에 설치된 글꼴은 쓰지 않는다.
 HwpImgResult HWPIMG_CALL hwpimg_set_font_dir(const char16_t* dir) {
     return guard([&] {
         require(dir != nullptr, "dir must not be null");
@@ -208,6 +232,7 @@ HwpImgResult HWPIMG_CALL hwpimg_set_font_dir(const char16_t* dir) {
     });
 }
 
+// [한글] 쪽 수 (처음 부르면 쪽 배치를 한다).
 HwpImgResult HWPIMG_CALL hwpimg_page_count(HwpDoc* doc, int32_t* outCount) {
     return guard([&] {
         require(doc != nullptr && outCount != nullptr, "doc and outCount are required");
@@ -216,6 +241,7 @@ HwpImgResult HWPIMG_CALL hwpimg_page_count(HwpDoc* doc, int32_t* outCount) {
     });
 }
 
+// [한글] 문서의 텍스트 전체 (NUL 로 끝나는 UTF-16, hwpimg_free_buffer 로 해제).
 HwpImgResult HWPIMG_CALL hwpimg_extract_text(HwpDoc* doc, char16_t** outText, int32_t* outLength) {
     return guard([&] {
         require(doc != nullptr && outText != nullptr && outLength != nullptr, "doc, outText and outLength are required");
@@ -229,6 +255,7 @@ HwpImgResult HWPIMG_CALL hwpimg_extract_text(HwpDoc* doc, char16_t** outText, in
     });
 }
 
+// [한글] 쪽 하나(0부터)를 옵션 형식으로 파일에 저장한다. 벡터 PDF 옵션이면 그 쪽만 담은 벡터 PDF.
 HwpImgResult HWPIMG_CALL hwpimg_render_page_to_file(HwpDoc* doc, int32_t page, const HwpRenderOptions* options,
                                                     const char16_t* outPath) {
     return guard([&] {
@@ -248,6 +275,7 @@ HwpImgResult HWPIMG_CALL hwpimg_render_page_to_file(HwpDoc* doc, int32_t page, c
     });
 }
 
+// [한글] 쪽 하나를 메모리 버퍼로 (hwpimg_free_buffer 로 해제).
 HwpImgResult HWPIMG_CALL hwpimg_render_page_to_buffer(HwpDoc* doc, int32_t page, const HwpRenderOptions* options,
                                                       uint8_t** outBuffer, int32_t* outLength) {
     return guard([&] {
@@ -265,6 +293,7 @@ HwpImgResult HWPIMG_CALL hwpimg_render_page_to_buffer(HwpDoc* doc, int32_t page,
     });
 }
 
+// [한글] 모든 쪽을 여러 쪽 TIFF 나 PDF 파일 하나로 저장한다. PNG/JPEG 는 쪽마다 따로 저장해야 하므로 InvalidArgument.
 HwpImgResult HWPIMG_CALL hwpimg_export_all(HwpDoc* doc, const HwpRenderOptions* options, const char16_t* outPath) {
     return guard([&] {
         require(doc != nullptr && outPath != nullptr, "doc and outPath are required");
@@ -290,6 +319,7 @@ HwpImgResult HWPIMG_CALL hwpimg_export_all(HwpDoc* doc, const HwpRenderOptions* 
     });
 }
 
+// [한글] 글꼴 견본: 글자를 지정한 글꼴·크기(pt)·스타일로 그린 그림 (글꼴 확인용).
 HwpImgResult HWPIMG_CALL hwpimg_render_text(const char16_t* text, const char16_t* faceName, double sizePt,
                                             int32_t style, const HwpRenderOptions* options,
                                             uint8_t** outBuffer, int32_t* outLength) {
@@ -306,10 +336,12 @@ HwpImgResult HWPIMG_CALL hwpimg_render_text(const char16_t* text, const char16_t
     });
 }
 
+// [한글] API 가 돌려준 버퍼를 해제한다.
 void HWPIMG_CALL hwpimg_free_buffer(void* buffer) {
     std::free(buffer);
 }
 
+// [한글] 이 스레드의 마지막 오류 메시지 (다음 API 호출까지 유효).
 const char16_t* HWPIMG_CALL hwpimg_last_error(void) {
     return g_lastError.c_str();
 }

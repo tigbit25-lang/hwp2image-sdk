@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
+// [한글] hwpdump: 문서 정보와 추출 텍스트를 출력한다 (파서 확인용 도구).
+// 사용법: hwpdump <문서> [--info | --records <스트림>]. --records 는 HWP 5 스트림의 레코드 트리를 출력한다.
 // hwpdump: prints document info and extracted text. Used to check the parsers.
 //   hwpdump <file.hwp|file.hwpx> [--info]
 #include "hwpimg/HwpException.h"
@@ -21,6 +23,7 @@
 using namespace hwpimg;
 
 namespace {
+// [한글] 레코드 트리를 들여쓰기로 출력 (태그, 크기, 컨트롤 ID).
 void printRecords(const std::vector<std::shared_ptr<hwp::Record>>& recs, const std::vector<uint8_t>& buf, int depth) {
     for (const auto& r : recs) {
         std::printf("%*s tag=0x%02X size=%d", depth * 2, "", r->tag, r->size);
@@ -33,6 +36,7 @@ void printRecords(const std::vector<std::shared_ptr<hwp::Record>>& recs, const s
 }
 
 /// hwpdump <file.hwp> --records <stream>: prints the record tree of a stream (e.g. BodyText/Section0).
+// [한글] HWP 5 파일의 스트림 하나를 풀어 레코드를 출력한다.
 int dumpRecords(const char* path, const char* stream) {
     io::CfbReader cfb(io::FileUtil::readAll(path));
     std::vector<uint8_t> header = cfb.readStream("FileHeader");
@@ -41,6 +45,7 @@ int dumpRecords(const char* path, const char* stream) {
     printRecords(hwp::Record::readTree(buf), buf, 0);
     return 0;
 }
+// [한글] 개체 배치·모양 정보 출력.
 void dumpGeometry(const model::Control& c, int depth) {
     const model::ShapeGeometry* g = nullptr;
     if (auto* gc = dynamic_cast<const model::GenericControl*>(&c)) g = &gc->geometry;
@@ -57,6 +62,7 @@ void dumpGeometry(const model::Control& c, int depth) {
     for (const auto& ch : c.children) dumpGeometry(*ch, depth + 1);
 }
 
+// [한글] 컨트롤 종류 이름.
 const char* kindName(model::ControlKind k) {
     static const char* names[] = {"unknown", "secd", "cold", "tbl", "pic", "shape", "head", "foot",
                                   "fn", "en", "atno", "pgnp", "pghd", "nwno", "eqed", "tcps", "other"};
@@ -67,11 +73,13 @@ const model::DocInfo* gInfo = nullptr;
 
 // Symbols (boxes, check marks, arrows, circled numbers, private-use pieces) stay visible in
 // structure-only dumps: they carry layout, not content.
+// [한글] 출력 시 코드로 보여 줄 기호 글자인지.
 bool isSymbol(char16_t c) {
     return (c >= 0x2190 && c <= 0x2BFF) || (c >= 0x3200 && c <= 0x33FF) || (c >= 0xD800 && c <= 0xDFFF) ||
            (c >= 0xE000 && c <= 0xF8FF) || c == model::FIELD_CHAR;
 }
 
+// [한글] 문단과 컨트롤(표 칸, 글상자 등 안의 문단 포함)을 들여쓰기로 출력한다.
 void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
     for (size_t pi = 0; pi < paras.size(); pi++) {
         const model::Paragraph& p = paras[pi];
@@ -187,6 +195,7 @@ void dumpParagraphs(const std::vector<model::Paragraph>& paras, int depth) {
 }
 } // namespace
 
+// [한글] 본체 (인수는 UTF-8). 종료 코드: 0 성공, 1 오류, 2 인수 오류.
 int utf8Main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: hwpdump <file.hwp|file.hwpx> [--info | --records <stream>]\n");
@@ -264,6 +273,7 @@ int utf8Main(int argc, char** argv) {
 // Arguments in UTF-8 on every platform: Windows passes them in the ANSI code page to main(),
 // so a path with Korean in it would not open; wmain() gets them as UTF-16.
 #ifdef _WIN32
+// [한글] 윈도우: UTF-16 인수를 UTF-8 로 바꿔 넘긴다.
 int wmain(int argc, wchar_t** wargv) {
     std::vector<std::string> args;
     for (int i = 0; i < argc; i++) {

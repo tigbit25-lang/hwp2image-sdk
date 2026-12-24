@@ -17,12 +17,14 @@ namespace metafile {
 
 namespace {
 
+// [한글] OLE 개체에서 미리보기 그림 꺼내기 (그림을 그릴 수 없는 OLE 개체를 미리보기로 대신 그림).
 uint32_t le32(const std::vector<uint8_t>& d, size_t o) {
     if (o + 4 > d.size()) return 0;
     return static_cast<uint32_t>(d[o]) | (static_cast<uint32_t>(d[o + 1]) << 8) | (static_cast<uint32_t>(d[o + 2]) << 16)
         | (static_cast<uint32_t>(d[o + 3]) << 24);
 }
 
+// [한글] HWP 의 OLE 데이터는 앞에 4바이트 길이가 붙기도 한다: CFB 서명이 나오는 곳부터 돌려준다. 없으면 빈 벡터.
 std::vector<uint8_t> unwrap(const std::vector<uint8_t>& data) {
     if (io::CfbReader::isCfb(data)) return data;
     if (data.size() > 8) {
@@ -32,12 +34,14 @@ std::vector<uint8_t> unwrap(const std::vector<uint8_t>& data) {
     return std::vector<uint8_t>();
 }
 
+// [한글] from 부터 끝까지.
 std::vector<uint8_t> tail(const std::vector<uint8_t>& d, size_t from) {
     if (from >= d.size()) return std::vector<uint8_t>();
     return std::vector<uint8_t>(d.begin() + static_cast<std::ptrdiff_t>(from), d.end());
 }
 
 // Presentation stream: clipboard format, target device, aspect, lindex, advf, reserved, width, height, size, data.
+// [한글] \x02OlePres 스트림에서 그림 데이터를 꺼낸다 (WMF/EMF, DIB, 또는 등록 이름의 PNG/JPEG/GIF).
 std::vector<uint8_t> presentation(const std::vector<uint8_t>& s) {
     if (s.size() < 40) return std::vector<uint8_t>();
     size_t o = 0;
@@ -76,6 +80,7 @@ std::vector<uint8_t> presentation(const std::vector<uint8_t>& s) {
 }
 
 // Image file signatures inside a native data stream.
+// [한글] 원본 데이터 스트림 안에 그림 파일 서명(PNG/JPEG/GIF)이 있으면 그 위치부터.
 std::vector<uint8_t> embeddedImage(const std::vector<uint8_t>& s) {
     for (size_t i = 0; i + 8 < s.size() && i < 4096; i++) {
         bool png = s[i] == 0x89 && s[i + 1] == 'P' && s[i + 2] == 'N' && s[i + 3] == 'G';
@@ -88,10 +93,12 @@ std::vector<uint8_t> embeddedImage(const std::vector<uint8_t>& s) {
 
 } // namespace
 
+// [한글] OLE(복합 문서) 데이터인지.
 bool OlePreview::isOle(const std::vector<uint8_t>& data) {
     return !unwrap(data).empty();
 }
 
+// [한글] 미리보기 그림 바이트 (프레젠테이션 스트림 → 내장 그림 순). 없으면 빈 벡터.
 std::vector<uint8_t> OlePreview::extract(const std::vector<uint8_t>& data) {
     std::vector<uint8_t> cfbData = unwrap(data);
     if (cfbData.empty()) return std::vector<uint8_t>();

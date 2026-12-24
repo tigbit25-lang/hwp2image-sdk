@@ -14,10 +14,13 @@ namespace raster {
 
 namespace {
 // Maximum distance (pixels) between a curve and its flattened polyline.
+// [한글] 패스 래스터라이저: 곡선을 선분으로 펴서 화소별 덮임(안티앨리어싱 알파)을 누적한다. 펴기 허용 오차 0.1화소.
 const double FLATTEN_TOLERANCE = 0.1;
 const int32_t MAX_CURVE_SEGMENTS = 256;
 }
 
+// [한글] 패스를 자르기 영역 안에서 채운 알파 마스크로. fillRule: NONZERO 또는 EVEN_ODD.
+// 범위가 비었거나 값이 유한하지 않으면 빈 마스크, 너무 크면 InvalidArgument.
 AlphaMask Rasterizer::fill(const Path& path, int32_t fillRule,
                            int32_t clipX0, int32_t clipY0, int32_t clipX1, int32_t clipY1) {
     std::vector<double> b;
@@ -42,10 +45,12 @@ AlphaMask Rasterizer::fill(const Path& path, int32_t fillRule,
     return r.toMask(fillRule);
 }
 
+// [한글] 누적 버퍼: 행마다 폭+2 칸 (선분이 지나는 칸에 면적과 덮임 변화량을 쌓음).
 Rasterizer::Rasterizer(int32_t originX, int32_t originY, int32_t width, int32_t height)
     : originX_(originX), originY_(originY), width_(width), height_(height), stride_(width + 2),
       acc_(static_cast<size_t>(width + 2) * static_cast<size_t>(height), 0.0f) {}
 
+// [한글] 패스 명령(이동/직선/2차/3차/닫기)을 선분으로 바꿔 누적한다. 닫지 않은 부분도 채우기 위해 자동으로 닫는다.
 void Rasterizer::addPath(const Path& path) {
     const std::vector<int32_t>& verbs = path.verbs();
     const std::vector<double>& c = path.coords();
@@ -88,6 +93,7 @@ void Rasterizer::addPath(const Path& path) {
     if (open) line(curX, curY, startX, startY);
 }
 
+// [한글] 2차 베지어를 길이에 맞는 개수(최대 256)의 선분으로.
 void Rasterizer::quad(double x0, double y0, double cx, double cy, double x1, double y1) {
     double ddx = x0 - 2 * cx + x1;
     double ddy = y0 - 2 * cy + y1;
@@ -106,6 +112,7 @@ void Rasterizer::quad(double x0, double y0, double cx, double cy, double x1, dou
     }
 }
 
+// [한글] 3차 베지어를 선분으로.
 void Rasterizer::cubic(double x0, double y0, double c1x, double c1y, double c2x, double c2y,
                        double x1, double y1) {
     double ax = x0 - 2 * c1x + c2x, ay = y0 - 2 * c1y + c2y;
@@ -128,6 +135,7 @@ void Rasterizer::cubic(double x0, double y0, double c1x, double c1y, double c2x,
 // Adds the signed area of the segment to the accumulation buffer. Coordinates
 // are relative to the mask origin. x is clamped to [0, width]: area left of the
 // mask still enters the running sum at column 0, which keeps fills correct.
+// [한글] 선분 하나의 부호 있는 덮임(아래로 +1, 위로 -1)을 지나는 화소에 면적 비례로 쌓는다. 가로선은 기여가 없다.
 void Rasterizer::line(double ax, double ay, double bx, double by) {
     if (ay == by) return;
     double dir;
@@ -189,6 +197,7 @@ void Rasterizer::line(double ax, double ay, double bx, double by) {
     }
 }
 
+// [한글] 행마다 누적값을 더해 덮임을 구하고 채우기 규칙(nonzero: |값|, 짝홀: 접어서)으로 0~255 알파를 만든다.
 AlphaMask Rasterizer::toMask(int32_t fillRule) const {
     AlphaMask mask(originX_, originY_, width_, height_);
     for (int32_t y = 0; y < height_; y++) {

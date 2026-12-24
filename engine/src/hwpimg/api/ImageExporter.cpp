@@ -13,6 +13,7 @@
 namespace hwpimg {
 namespace api {
 
+// [한글] 출력 옵션 검사: dpi 1~1200, JPEG 품질 1~100, TIFF 압축 0~2, 형식 0~3 (PNG/JPEG/TIFF/PDF). 틀리면 InvalidArgument.
 void RenderOptions::validate() const {
     if (dpi < 1 || dpi > 1200) throw HwpException(ErrorCode::InvalidArgument, "dpi must be 1..1200");
     if (jpegQuality < 1 || jpegQuality > 100) throw HwpException(ErrorCode::InvalidArgument, "jpegQuality must be 1..100");
@@ -23,6 +24,7 @@ void RenderOptions::validate() const {
     if (f < 0 || f > 3) throw HwpException(ErrorCode::InvalidArgument, "format must be 0..3");
 }
 
+// [한글] 여러 쪽 출력기 (TIFF 또는 쪽 그림 PDF). 다른 형식이면 InvalidArgument.
 ImageExporter::ImageExporter(const RenderOptions& options) : options_(options) {
     options_.validate();
     if (options_.format == ImageFormat::Tiff) {
@@ -36,6 +38,7 @@ ImageExporter::ImageExporter(const RenderOptions& options) : options_(options) {
 
 ImageExporter::~ImageExporter() = default;
 
+// [한글] 비트맵 한 장을 옵션 형식의 파일 바이트로. PDF 는 무손실(Flate) 쪽 그림 PDF.
 std::vector<uint8_t> ImageExporter::encode(const raster::Bitmap& bmp, const RenderOptions& options) {
     options.validate();
     switch (options.format) {
@@ -56,11 +59,13 @@ std::vector<uint8_t> ImageExporter::encode(const raster::Bitmap& bmp, const Rend
     }
 }
 
+// [한글] 쪽을 덧붙인다.
 void ImageExporter::addPage(const raster::Bitmap& bmp) {
     if (tiff_) tiff_->addPage(bmp);
     else pdf_->addPage(bmp);
 }
 
+// [한글] 파일 바이트를 마무리해 돌려준다 (쪽이 없으면 InvalidArgument).
 std::vector<uint8_t> ImageExporter::finish() {
     return tiff_ ? tiff_->finish() : pdf_->finish();
 }

@@ -24,12 +24,16 @@ using model::ControlKind;
 
 namespace {
 
+// [한글] HWP 3.x 문서 파서 (아래아한글 옛 형식). 구조: 30바이트 서명, 128바이트 문서 정보, 1008바이트 요약 정보,
+// 추가 정보 블록들, 그 뒤 (압축되었을 수 있는) 본문: 글꼴 이름, 스타일, 문단 목록. 글자는 조합형(Johab) 2바이트 hchar.
+// 같은 내용의 글자 모양·문단 모양·탭·테두리는 하나로 합쳐(intern) HWP 5 와 같은 DocInfo 표로 만든다.
 const char SIGNATURE[] = "HWP Document File V3.00";
 const int32_t SIGNATURE_SIZE = 30;
 const int32_t DOC_INFO_SIZE = 128;
 const int32_t SUMMARY_SIZE = 1008;
 const int32_t MAX_DEPTH = 16;
 
+// [한글] 리틀엔디언 정수 읽기 (범위 밖은 0).
 int32_t u16At(const std::vector<uint8_t>& b, size_t at) {
     if (at + 1 >= b.size()) return 0;
     return b[at] | (b[at + 1] << 8);
@@ -47,12 +51,14 @@ int64_t u32At(const std::vector<uint8_t>& b, size_t at) {
 }
 
 /// HWP 3.x eight-colour palette (black, blue, green, cyan, red, magenta, yellow, white) as COLORREF.
+// [한글] HWP 3.x 의 8색 팔레트 번호 → 색.
 int32_t paletteColor(int32_t index) {
     static const int32_t COLORS[8] = {0x000000, 0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF, 0xFFFFFF};
     return index >= 0 && index < 8 ? COLORS[index] : 0;
 }
 
 /// Palette colour mixed with white: `ratio` percent of the colour.
+// [한글] 팔레트 색을 흰색과 섞는다 (ratio % 만큼 색).
 int32_t tint(int32_t color, int32_t ratio) {
     ratio = std::max(0, std::min(100, ratio));
     int32_t out = 0;
@@ -64,6 +70,7 @@ int32_t tint(int32_t color, int32_t ratio) {
 }
 
 /// Hancom maps the old HWP 3.x font names to its HFT faces of the same design.
+// [한글] 옛 글꼴 이름을 한컴이 쓰는 같은 모양의 HFT 글꼴 이름으로 바꾼다 (글자 폭 표를 맞추기 위해).
 std::u16string mapFontName(const std::u16string& name) {
     struct Map {
         const char16_t* from;
@@ -82,6 +89,7 @@ std::u16string mapFontName(const std::u16string& name) {
     return trimmed;
 }
 
+// [한글] 그림 데이터 서명으로 확장자 (png/jpg/gif/bmp/tif/wmf/emf; 모르면 bmp).
 std::u16string imageExtension(const std::vector<uint8_t>& d) {
     if (d.size() >= 8 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') return u"png";
     if (d.size() >= 3 && d[0] == 0xFF && d[1] == 0xD8) return u"jpg";
@@ -94,6 +102,7 @@ std::u16string imageExtension(const std::vector<uint8_t>& d) {
 }
 
 /// Table cell border line: 1 thin, 2 thick, 3 dotted, 4 double.
+// [한글] 표 칸 테두리 값: 1 가는 선, 2 굵은 선, 3 점선, 4 이중선.
 model::BorderLine cellLine(int32_t v) {
     model::BorderLine line;
     switch (v) {
@@ -106,6 +115,7 @@ model::BorderLine cellLine(int32_t v) {
     return line;
 }
 
+// [한글] 합치기(intern)용 키 문자열에 값 하나를 덧붙인다.
 void appendKey(std::string& key, int64_t v) {
     key += std::to_string(v);
     key.push_back(',');
@@ -115,6 +125,7 @@ void appendKey(std::string& key, int64_t v) {
 /// Attaches a box or picture caption. HWP 3.x keeps a caption list even when it is empty, and
 /// a position word in menu order: taken clockwise from the top left (top left, top, top right,
 /// right, bottom right, bottom, bottom left, left). Only "top" is confirmed against Hancom output.
+// [한글] 글상자/그림에 캡션을 붙인다. 위치 값은 왼쪽 위부터 시계 방향 8곳. 전체 크기에 캡션과 간격이 포함되어 있다.
 void attachCaption(model::Control& control, const std::vector<uint8_t>& info, std::vector<model::Paragraph> list) {
     bool any = false;
     for (const model::Paragraph& p : list) {
@@ -142,11 +153,15 @@ void attachCaption(model::Control& control, const std::vector<uint8_t>& info, st
 
 } // namespace
 
+// [한글] 서명 'HWP Document File V3.00' 으로 판별.
 bool Hwp3Parser::isHwp3(const std::vector<uint8_t>& data) {
     const size_t n = sizeof(SIGNATURE) - 1;
     return data.size() >= n && std::memcmp(data.data(), SIGNATURE, n) == 0;
 }
 
+// [한글] HWP 3.x 문서를 읽어 공통 문서 모델로 만든다. 구역은 하나.
+// 문서 정보에서 용지·여백·각주 구분선·쪽 테두리·시작 쪽 번호를 읽고, 본문이 압축되어 있으면 푼다.
+// 오류: 서명이 틀리면 CorruptFile, 암호가 있는데 암호를 주지 않으면 Encrypted, 틀리면 WrongPassword.
 std::unique_ptr<model::Document> Hwp3Parser::parse(const std::vector<uint8_t>& data, const std::string& password) {
     if (!isHwp3(data) || data.size() < static_cast<size_t>(SIGNATURE_SIZE + DOC_INFO_SIZE + SUMMARY_SIZE)) {
         throw HwpException(ErrorCode::CorruptFile, "Not an HWP 3.x document");
@@ -230,6 +245,8 @@ std::unique_ptr<model::Document> Hwp3Parser::parse(const std::vector<uint8_t>& d
     return doc;
 }
 
+// [한글] 암호 문서의 본문 복호화: 암호(UTF-16LE)를 7바이트로 접어 DES 키를 만들고 복호화한 뒤
+// raw DEFLATE 를 풀고 CRC-32 와 크기를 확인한다. 맞지 않으면 WrongPassword. 앞 256바이트(암호 확인용)는 뺀다.
 std::vector<uint8_t> Hwp3Parser::decryptBody(const std::vector<uint8_t>& data, size_t bodyStart, const std::string& password) {
     // Key: the UTF-16LE password bytes folded into 7 bytes (xor, rotate left), spread over
     // the 7 high bits of 8 DES key bytes.
@@ -272,6 +289,7 @@ std::vector<uint8_t> Hwp3Parser::decryptBody(const std::vector<uint8_t>& data, s
     return std::vector<uint8_t>(plain.begin() + 256, plain.end());
 }
 
+// [한글] 본문: 언어별 글꼴 이름표, 스타일 표, 그다음 문단 목록. 각 표의 0번은 기본값으로 둔다.
 void Hwp3Parser::parseBody(const std::vector<uint8_t>& body, model::Section& section) {
     io::ByteReader r(body);
     model::DocInfo& info = doc_.docInfo;
@@ -338,6 +356,7 @@ void Hwp3Parser::parseBody(const std::vector<uint8_t>& body, model::Section& sec
               [](const model::BinDataItem& a, const model::BinDataItem& b) { return a.id < b.id; });
 }
 
+// [한글] 글자 모양 원시 값 (크기, 언어별 글꼴·장평·자간, 색, 속성).
 Hwp3Parser::RawCharShape Hwp3Parser::readCharShape(io::ByteReader& r) {
     RawCharShape cs;
     cs.size = r.readU16();
@@ -352,6 +371,7 @@ Hwp3Parser::RawCharShape Hwp3Parser::readCharShape(io::ByteReader& r) {
     return cs;
 }
 
+// [한글] 같은 글자 모양이면 같은 ID 를 돌려주고, 처음 보는 것이면 DocInfo 에 추가한다.
 int32_t Hwp3Parser::internCharShape(const RawCharShape& raw) {
     std::string key;
     appendKey(key, raw.size);
@@ -393,6 +413,7 @@ int32_t Hwp3Parser::internCharShape(const RawCharShape& raw) {
     return id;
 }
 
+// [한글] 문단 모양 (여백, 들여쓰기, 줄 간격, 정렬, 탭, 테두리, 문단 앞뒤 간격)을 읽어 합친 ID 를 돌려준다.
 int32_t Hwp3Parser::readParaShape(io::ByteReader& r) {
     int32_t left = r.readU16();
     int32_t right = r.readU16();
@@ -469,6 +490,7 @@ int32_t Hwp3Parser::readParaShape(io::ByteReader& r) {
     return id;
 }
 
+// [한글] 문단 모양/탭 정의/테두리 채우기를 내용으로 합친다 (같으면 같은 ID).
 int32_t Hwp3Parser::internParaShape(const model::ParaShape& ps) {
     std::string key;
     appendKey(key, ps.attr1);
@@ -523,6 +545,7 @@ int32_t Hwp3Parser::internBorderFill(const model::BorderFill& bf) {
     return id;
 }
 
+// [한글] 그림 이름(내장 그림)을 BinData ID 로. 처음 보는 이름이면 새로 등록한다.
 int32_t Hwp3Parser::pictureId(const std::u16string& name) {
     auto it = pictureIds_.find(name);
     if (it != pictureIds_.end()) return it->second;
@@ -539,6 +562,8 @@ int32_t Hwp3Parser::pictureId(const std::u16string& name) {
     return id;
 }
 
+// [한글] 문단 목록: 문단마다 머리(글자 수, 줄 수, 모양), 줄 정보, 글자 모양 바뀌는 곳, 그다음 글자들.
+// 특수 글자(코드 < 32)는 readControl 로 처리한다. 중첩 깊이 16 을 넘으면 CorruptFile.
 std::vector<model::Paragraph> Hwp3Parser::readParagraphList(io::ByteReader& r, int32_t depth) {
     std::vector<model::Paragraph> out;
     if (depth > MAX_DEPTH) throw HwpException(ErrorCode::CorruptFile, "HWP 3.x objects nested too deeply");
@@ -678,6 +703,8 @@ std::vector<model::Paragraph> Hwp3Parser::readParagraphList(io::ByteReader& r, i
     return out;
 }
 
+// [한글] 특수 글자 하나: 탭, 묶음/고정폭 빈칸, 하이픈, 겹침 글자, 메일 머지·찾아보기·개요 번호, 숨은 설명,
+// 머리말/꼬리말, 각주/미주, 필드·책갈피·날짜, 글상자·표·그림·선 등. 데이터가 모자라면 false (문단을 거기서 끝냄).
 bool Hwp3Parser::readControl(io::ByteReader& r, int32_t ch, int32_t depth, model::Paragraph& para, int32_t& slot) {
     auto need = [&r](int32_t n) { return r.remaining() >= n; };
     switch (ch) {
@@ -858,6 +885,7 @@ bool Hwp3Parser::readControl(io::ByteReader& r, int32_t ch, int32_t depth, model
     return true;
 }
 
+// [한글] 개체 배치: 기준(0 글자처럼, 1 문단, 2 쪽, 3 용지), 위치, 크기, 여백, 감싸기(위아래/투명/사각형).
 void Hwp3Parser::readPlacement(const std::vector<uint8_t>& info, bool picture, model::ObjectPlacement& p) {
     int32_t refPos = info[8];
     int32_t wrap = info[9];
@@ -899,6 +927,7 @@ void Hwp3Parser::readPlacement(const std::vector<uint8_t>& info, bool picture, m
     for (int32_t k = 0; k < 4; k++) p.outerMargin[k] = i16At(info, static_cast<size_t>(18 + 2 * k)) * 4;
 }
 
+// [한글] 글상자 계열 개체 (표, 글상자, 수식, 버튼): 칸 정보와 칸마다 문단 목록, 캡션.
 std::shared_ptr<Control> Hwp3Parser::readBox(io::ByteReader& r, int32_t depth) {
     std::vector<uint8_t> info = r.readBytes(84);
     int32_t objType = u16At(info, 78);  // 0 table, 1 text box, 2 equation, 3 button
@@ -1069,6 +1098,7 @@ std::shared_ptr<Control> Hwp3Parser::readBox(io::ByteReader& r, int32_t depth) {
     return table;
 }
 
+// [한글] 그림 개체: 외부/내장 그림, 그리기 개체 묶음(readDrawing), 캡션.
 std::shared_ptr<Control> Hwp3Parser::readPicture(io::ByteReader& r, int32_t depth) {
     std::vector<uint8_t> info = r.readBytes(348);
     int64_t extra = u32At(info, 0);
@@ -1098,6 +1128,7 @@ std::shared_ptr<Control> Hwp3Parser::readPicture(io::ByteReader& r, int32_t dept
     return shape;
 }
 
+// [한글] 그리기 개체 묶음: 머리 뒤에 개체들이 전위 순서로 온다 (묶음은 묶기만 함). 저장된 개수가 빠지는 경우가 있어 끝까지 읽는다.
 void Hwp3Parser::readDrawing(const std::vector<uint8_t>& data, int32_t depth, model::GenericControl& frame) {
     // Frame header: length (24, or 645 with hypertext information), z-order, object count, extent.
     io::ByteReader r(data);
@@ -1246,6 +1277,7 @@ void Hwp3Parser::readDrawing(const std::vector<uint8_t>& data, int32_t depth, mo
     }
 }
 
+// [한글] 선 개체 (시작·끝 점, 굵기, 종류).
 std::shared_ptr<Control> Hwp3Parser::readLine(io::ByteReader& r) {
     std::vector<uint8_t> info = r.readBytes(84);
     auto line = std::make_shared<model::GenericControl>(ControlKind::Shape, model::ctrlId('$', 'l', 'i', 'n'));

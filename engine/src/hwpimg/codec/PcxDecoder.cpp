@@ -10,6 +10,7 @@ namespace hwpimg {
 namespace codec {
 
 namespace {
+// [한글] PCX 읽기 (옛 한글 문서의 그림). 바이트/2바이트 읽기 도우미.
 int32_t at(const std::vector<uint8_t>& d, int64_t o) {
     return o >= 0 && o < static_cast<int64_t>(d.size()) ? d[static_cast<size_t>(o)] & 0xFF : 0;
 }
@@ -18,10 +19,13 @@ int32_t u16(const std::vector<uint8_t>& d, int64_t o) {
 }
 }
 
+// [한글] 첫 바이트 0x0A, 인코딩 1(RLE) 로 판별.
 bool PcxDecoder::isPcx(const std::vector<uint8_t>& d) {
     return d.size() > 128 && (d[0] & 0xFF) == 0x0A && (d[1] & 0xFF) <= 5 && (d[2] & 0xFF) == 1;
 }
 
+// [한글] RLE 를 풀고 (상위 2비트가 11 이면 반복 횟수), 비트 수·평면 수에 따라 화소를 만든다.
+// 8비트 1평면은 파일 끝 769바이트(0x0C + 256색)의 팔레트를, 그 밖은 머리의 16색 팔레트를 쓴다.
 std::unique_ptr<raster::Bitmap> PcxDecoder::decode(const std::vector<uint8_t>& d) {
     if (!isPcx(d)) throw HwpException(ErrorCode::UnsupportedFormat, "Not a PCX image");
     int32_t bits = at(d, 3);

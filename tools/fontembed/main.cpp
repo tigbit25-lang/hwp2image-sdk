@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
+// [한글] 빌드 도구: 글꼴 파일을 압축해 EmbeddedFontData.cpp 로 만든다 (DLL 에 글꼴을 넣어 외부 글꼴 없이 동작).
 // Build-time tool: compresses font files and writes EmbeddedFontData.cpp.
 //
 //   fontembed <output.cpp> [font files...]
@@ -20,11 +21,13 @@
 using hwpimg::io::Deflate;
 using hwpimg::io::FileUtil;
 
+// [한글] 경로에서 파일 이름만.
 static std::string baseName(const std::string& path) {
     size_t slash = path.find_last_of("/\\");
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+// [한글] 글꼴마다 raw DEFLATE 로 압축해 int32 배열(리틀엔디언 4바이트씩)로 쓰고, 이름·원래 크기 표를 붙인다. 종료 코드: 0 성공, 1 오류, 2 인수 오류.
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "usage: fontembed <output.cpp> [font files...]\n");

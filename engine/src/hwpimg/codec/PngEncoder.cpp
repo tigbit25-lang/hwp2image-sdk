@@ -13,8 +13,10 @@ namespace codec {
 
 namespace {
 
+// [한글] PNG 저장기. 압축된 그림 데이터는 1MB 씩 IDAT 청크로 나눠 쓴다.
 const int32_t IDAT_CHUNK = 1 << 20;
 
+// [한글] PNG 청크 하나: 빅엔디언 길이, 4글자 종류, 데이터, (종류+데이터)의 CRC-32.
 void writeChunk(ByteWriter& w, const char* type, const std::vector<uint8_t>& data, int32_t offset, int32_t length) {
     w.u32be(length);
     std::vector<uint8_t> crcData;
@@ -25,6 +27,7 @@ void writeChunk(ByteWriter& w, const char* type, const std::vector<uint8_t>& dat
     w.u32be(io::Checksum::crc32(crcData, 0, static_cast<int32_t>(crcData.size()), 0));
 }
 
+// [한글] PNG Paeth 예측기: 왼쪽 a, 위 b, 왼쪽 위 c 중 a+b-c 에 가장 가까운 값.
 int32_t paeth(int32_t a, int32_t b, int32_t c) {
     int32_t p = a + b - c;
     int32_t pa = p > a ? p - a : a - p;
@@ -36,6 +39,9 @@ int32_t paeth(int32_t a, int32_t b, int32_t c) {
 
 } // namespace
 
+// [한글] 행마다 PNG 필터(없음/왼쪽/위/평균/Paeth)를 붙인 원시 데이터를 만든다 (RGB 또는 RGBA, 8비트).
+// 필터는 행마다 다섯 가지를 다 해 보고 바이트 절댓값 합이 가장 작은 것을 고른다 (압축이 잘 되는 흔한 방법).
+// 위 행과 똑같은 행(빈 종이)은 바로 '위' 필터로 0만 남긴다.
 std::vector<uint8_t> PngEncoder::filterRows(const raster::Bitmap& bmp, bool withAlpha) {
     int32_t w = bmp.width();
     int32_t h = bmp.height();
@@ -100,6 +106,8 @@ std::vector<uint8_t> PngEncoder::filterRows(const raster::Bitmap& bmp, bool with
     return out;
 }
 
+// [한글] 비트맵을 PNG 파일 바이트로 만든다: 서명, IHDR, (dpi>0 이면) pHYs 해상도, IDAT(zlib 압축), IEND.
+// 알파가 모두 255 면 RGB 로, 아니면 RGBA 로 저장한다.
 std::vector<uint8_t> PngEncoder::encode(const raster::Bitmap& bmp, int32_t dpi) {
     bool alpha = !bmp.isOpaque();
     ByteWriter w;

@@ -13,12 +13,14 @@
 namespace hwpimg {
 namespace font {
 
+// [한글] 글자 그리기 (래스터). 그리지 않는 글자: 제어 문자, 폭 없는 공백·표시, 개체 자리표시, 주석 표시.
 bool TextPainter::isInvisible(int32_t cp) {
     // Controls, zero-width marks, object placeholders and interlinear annotation marks.
     return cp < 0x20 || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F) ||
            (cp >= 0xFFF9 && cp <= 0xFFFB);
 }
 
+// [한글] 상자 안의 체크(mark 1)나 X(mark 2) 표시를 굵은 선 패스로 (글꼴에 ☑/☒ 가 없을 때).
 raster::Path TextPainter::markPath(int32_t mark, double x, double y, double w, double h) {
     // A check mark or a cross inside the box at (x, y, w, h) in pixels, as thick strokes.
     double t = std::max(1.0, std::min(w, h) * 0.12);
@@ -46,6 +48,7 @@ raster::Path TextPainter::markPath(int32_t mark, double x, double y, double w, d
     return p;
 }
 
+// [한글] 네모 친 품사 표시의 사각형 테두리 패스.
 raster::Path TextPainter::boxPath(double x, double baseline, double em, double scaleX) {
     double w = em * scaleX;
     double x0 = x + w * 0.05;
@@ -67,11 +70,13 @@ raster::Path TextPainter::boxPath(double x, double baseline, double em, double s
     return p;
 }
 
+// [한글] markPath 를 캔버스에 채운다.
 void TextPainter::drawMark(raster::Canvas& canvas, int32_t mark, double x, double y, double w, double h,
                            int32_t argb) {
     canvas.fillPath(markPath(mark, x, y, w, h), raster::Rasterizer::NONZERO, argb);
 }
 
+// [한글] UTF-16 문자열의 index 위치 코드포인트. units 에 쓴 길이(1 또는 서로게이트 쌍 2)를 돌려준다.
 int32_t TextPainter::codePointAt(const std::u16string& text, size_t index, int32_t& units) {
     int32_t c = text[index];
     units = 1;
@@ -85,6 +90,7 @@ int32_t TextPainter::codePointAt(const std::u16string& text, size_t index, int32
     return c;
 }
 
+// [한글] 글자 폭(화소): 글꼴 묶음에서 그 글자를 가진 글꼴의 폭 x 크기 x 장평 (+가짜 굵게 폭).
 double TextPainter::advance(const FontSet& fonts, int32_t codePoint, double sizePx, double scaleX) {
     if (isInvisible(codePoint)) return 0;
     if (fonts.drawsBoxed(codePoint)) return sizePx * scaleX;
@@ -96,6 +102,7 @@ double TextPainter::advance(const FontSet& fonts, int32_t codePoint, double size
     return adv;
 }
 
+// [한글] 문자열 전체 폭 (글자 폭 + 자간).
 double TextPainter::measure(const FontSet& fonts, const std::u16string& text, double sizePx, double scaleX,
                             double spacingPx) {
     double w = 0;
@@ -108,6 +115,8 @@ double TextPainter::measure(const FontSet& fonts, const std::u16string& text, do
     return w;
 }
 
+// [한글] 글자 하나를 캔버스에 그리고 폭을 돌려준다. 네모 친 품사 표시는 작은 음절과 사각형으로,
+// 어떤 글꼴에도 없는 글자는 '없음' 상자를 그리지 않고 자리만 비운다.
 double TextPainter::drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, const FontSet& fonts,
                                   int32_t codePoint, double x, double baselineY, double sizePx,
                                   double scaleX, int32_t argb) {
@@ -145,6 +154,7 @@ double TextPainter::drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, con
     return adv;
 }
 
+// [한글] 문자열을 차례로 그린다 (자간 반영). 전체 폭을 돌려준다.
 double TextPainter::drawText(raster::Canvas& canvas, GlyphCache& cache, const FontSet& fonts,
                              const std::u16string& text, double x, double baselineY, double sizePx,
                              double scaleX, double spacingPx, int32_t argb) {

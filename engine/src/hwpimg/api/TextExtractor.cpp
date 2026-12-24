@@ -11,6 +11,7 @@ using model::Control;
 using model::ControlKind;
 using model::Paragraph;
 
+// [한글] 문서의 텍스트를 뽑는다 (구역 순서대로, 문단마다 줄바꿈).
 std::u16string TextExtractor::extract(const model::Document& doc) {
     std::u16string out;
     for (const model::Section& s : doc.sections) {
@@ -19,6 +20,8 @@ std::u16string TextExtractor::extract(const model::Document& doc) {
     return out;
 }
 
+// [한글] 문단 글자를 덧붙인다 (제어 문자 제외). 문단 안의 표·글상자 같은 개체 내용과
+// 각주/미주, 머리말/꼬리말은 그 문단 뒤에 이어 붙인다. 중첩 깊이 16 제한.
 void TextExtractor::appendParagraphs(const std::vector<Paragraph>& paras, std::u16string& out, int32_t depth) {
     if (depth > 16) return; // guard against pathological nesting
     for (const Paragraph& p : paras) {
@@ -50,6 +53,7 @@ void TextExtractor::appendParagraphs(const std::vector<Paragraph>& paras, std::u
     }
 }
 
+// [한글] 컨트롤 하나의 내용: 표는 칸 사이를 탭, 줄 사이를 줄바꿈으로; 그 밖은 안의 문단 목록을 차례로.
 void TextExtractor::appendControl(const Control& c, std::u16string& out, int32_t depth) {
     if (c.kind() == ControlKind::Table) {
         const model::TableControl& t = static_cast<const model::TableControl&>(c);

@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
 
+// [한글] hwprender: 문서의 쪽을 그림 파일로 그린다 (쪽 배치 확인용 도구).
+// 사용법: hwprender <문서> <출력 접두어> [dpi] [첫 쪽] [끝 쪽] [--fonts 폴더] [--list] [--password 암호] [--vector-pdf]
+// --list 는 그림 대신 쪽마다 어떤 문단·줄·개체가 놓였는지와 본문/용지 아래로 넘친 것을 출력한다.
+// 종료 코드: 0 성공, 1 변환 오류, 2 인수 오류.
 // hwprender: renders the pages of a document to image files. Used to check the layout.
 //   hwprender <file.hwp|file.hwpx> <output-prefix> [dpi] [first-page] [last-page] [--fonts <dir> | --builtin-fonts]
 //             [--list] [--password <pw>] [--vector-pdf]
@@ -27,6 +31,7 @@ using namespace hwpimg;
 
 namespace {
 /// Text for the listing; with HWPDUMP_NOTEXT set (private files) only its shape is shown.
+// [한글] 목록 출력용 문단 텍스트. HWPDUMP_NOTEXT 환경 변수가 있으면(내부 문서) 글자를 # 로 가려 모양만 보인다.
 std::string shown(std::u16string t) {
     if (std::getenv("HWPDUMP_NOTEXT") != nullptr) {
         for (char16_t& c : t) {
@@ -37,6 +42,7 @@ std::string shown(std::u16string t) {
 }
 } // namespace
 
+// [한글] 실제 본체 (인수는 UTF-8). 설치된 글꼴은 쓰지 않고 내장 글꼴(+--fonts 폴더)만 쓴다.
 int utf8Main(int argc, char** argv) {
     std::vector<const char*> args;
     const char* fontDir = nullptr;
@@ -181,6 +187,7 @@ int utf8Main(int argc, char** argv) {
 // Arguments in UTF-8 on every platform: Windows passes them in the ANSI code page to main(),
 // so a path with Korean in it would not open; wmain() gets them as UTF-16.
 #ifdef _WIN32
+// [한글] 윈도우: 한글 경로를 열 수 있도록 UTF-16 인수를 받아 UTF-8 로 바꿔 넘긴다.
 int wmain(int argc, wchar_t** wargv) {
     std::vector<std::string> args;
     for (int i = 0; i < argc; i++) {

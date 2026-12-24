@@ -12,6 +12,7 @@ namespace codec {
 
 namespace {
 
+// [한글] BMP/DIB 읽기. 리틀엔디언 정수 읽기 도우미 (범위 밖이면 CorruptFile).
 int32_t u16(const std::vector<uint8_t>& d, int64_t o) {
     if (o < 0 || o + 2 > static_cast<int64_t>(d.size())) throw HwpException(ErrorCode::CorruptFile, "BMP is truncated");
     return (d[static_cast<size_t>(o)] & 0xFF) | ((d[static_cast<size_t>(o + 1)] & 0xFF) << 8);
@@ -32,6 +33,7 @@ int32_t byteAt(const std::vector<uint8_t>& d, int64_t o) {
 }
 
 // Extracts a channel described by a BITFIELDS mask and scales it to 0..255.
+// [한글] 비트 마스크(BI_BITFIELDS)로 채널 값을 꺼내 0..255 로 맞춘다.
 int32_t channel(int64_t pixel, int64_t mask) {
     if (mask == 0) return -1;
     int32_t shift = 0;
@@ -41,17 +43,21 @@ int32_t channel(int64_t pixel, int64_t mask) {
     return static_cast<int32_t>(v * 255 / m);
 }
 
+// [한글] 알려진 DIB 머리 크기(12, 40, 52, 56, 64, 108, 124)인지.
 bool isDibHeaderSize(int64_t s) {
     return s == 12 || s == 40 || s == 52 || s == 56 || s == 64 || s == 108 || s == 124;
 }
 
 } // namespace
 
+// [한글] 'BM' 파일 머리, 또는 파일 머리 없는 DIB(머리 크기로 판별).
 bool BmpDecoder::isBmp(const std::vector<uint8_t>& d) {
     if (d.size() >= 18 && d[0] == 'B' && d[1] == 'M') return true;
     return d.size() >= 16 && isDibHeaderSize(u32(d, 0));
 }
 
+// [한글] 1/4/8비트 팔레트, 16/24/32비트, RLE4/RLE8, 비트필드를 ARGB 로 푼다. 높이가 음수면 위에서 아래 순서.
+// JPEG/PNG 를 품은 BMP(압축 4, 5)는 Unsupported. 32비트 BI_RGB 의 알파 바이트는 무시한다 (윈도우와 같게).
 std::unique_ptr<raster::Bitmap> BmpDecoder::decode(const std::vector<uint8_t>& d) {
     if (!isBmp(d)) throw HwpException(ErrorCode::UnsupportedFormat, "Not a BMP image");
     int64_t dib = (d[0] == 'B' && d[1] == 'M') ? 14 : 0;

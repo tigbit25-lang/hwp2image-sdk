@@ -24,10 +24,12 @@ namespace hwpimg {
 namespace render {
 
 namespace {
+// [한글] 개체(표·그림·도형·수식·글상자) 그리기. 중첩 깊이 12 제한. 크기 정보 없는 그림 자르기는 96dpi 기준.
 const int32_t MAX_DEPTH = 12;
 const double HWPUNIT_PER_PIXEL = 75.0;  // 96 dpi, the usual reference for picture crops
 }
 
+// [한글] 캡션이 왼쪽/위에 있을 때 개체 본체를 얼마나 옮겨야 하는지.
 void ObjectRenderer::captionShift(RenderContext& ctx, const model::Control& control, double w, double& dx,
                                   double& dy) {
     dx = 0;
@@ -41,6 +43,7 @@ void ObjectRenderer::captionShift(RenderContext& ctx, const model::Control& cont
     }
 }
 
+// [한글] 캡션 문단 목록을 개체 위/아래(개체 너비) 또는 옆에 그린다.
 void ObjectRenderer::drawCaption(RenderContext& ctx, Device& dev, const model::Control& control, double x, double y,
                                  double w, double h, bool top, bool bottom) {
     const model::Caption& cap = control.caption;
@@ -60,6 +63,7 @@ void ObjectRenderer::drawCaption(RenderContext& ctx, Device& dev, const model::C
     }
 }
 
+// [한글] 개체 하나를 (x, y) 에 그린다: 종류별로 표/그림/도형/수식/묶음으로 보내고 캡션을 그린다.
 void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control& control, double x, double y) {
     if (ctx.depth >= MAX_DEPTH) return;
     if (control.caption.list >= 0) {
@@ -157,6 +161,7 @@ void drawTextArt(RenderContext& ctx, Device& dev, const model::GenericControl& g
 }
 } // namespace
 
+// [한글] 그리기 개체: 묶음은 자식마다 행렬을 곱해 재귀, 글상자는 도형 뒤 안쪽 여백 안에 문단 목록, 글맵시도 처리.
 void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::GenericControl& g, const double* m,
                                double groupX, double groupY) {
     ShapeRenderer::draw(ctx, dev, g.geometry, m);
@@ -218,6 +223,8 @@ void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::Gen
     }
 }
 
+// [한글] 떠 있는 개체의 실제 위치: 가로 기준(용지/쪽/단/문단)과 세로 기준(용지/쪽/문단)에 정렬(왼쪽/가운데/오른쪽 등)과 오프셋을 더한다.
+// 문단 기준 세로 위치는 문단 위 + 오프셋 + 위쪽 바깥 여백.
 void ObjectRenderer::floatPosition(const RenderContext& ctx, const model::ObjectPlacement& pl, double paraTop,
                                    double areaX, double areaWidth, double& x, double& y) {
     double w = pl.width;
@@ -257,6 +264,7 @@ void ObjectRenderer::floatPosition(const RenderContext& ctx, const model::Object
     else y = refY + pl.vertOffset;
 }
 
+// [한글] WMF/EMF 그림, 또는 미리보기가 없는 차트(OLE 차트, HWPX 의 OOXML 차트)를 데이터로 그린 WMF 를 그린다.
 void ObjectRenderer::drawMetafile(RenderContext& ctx, Device& dev, const model::PictureControl& pic, double x,
                                   double y, double w, double h) {
     std::shared_ptr<const std::vector<uint8_t>> mf = ctx.metafile(pic.binDataId);
@@ -282,6 +290,7 @@ void ObjectRenderer::drawMetafile(RenderContext& ctx, Device& dev, const model::
     drawPictureBorder(dev, pic, x, y, w, h);
 }
 
+// [한글] 그림 테두리 선.
 void ObjectRenderer::drawPictureBorder(Device& dev, const model::PictureControl& pic, double x, double y, double w,
                                        double h) {
     const model::ShapeGeometry& g = pic.geometry;
@@ -295,6 +304,7 @@ void ObjectRenderer::drawPictureBorder(Device& dev, const model::PictureControl&
     }
 }
 
+// [한글] 그림: 자르기(crop)를 반영해 보이는 부분이 상자에 오도록 그림 전체를 그리고 자르기 영역을 건다. 밝기·대비·효과, 테두리도 반영.
 void ObjectRenderer::drawPicture(RenderContext& ctx, Device& dev, const model::PictureControl& pic, double x,
                                  double y, double w, double h) {
     if (w <= 0 || h <= 0) return;

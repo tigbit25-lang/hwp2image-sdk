@@ -14,6 +14,8 @@
 namespace hwpimg {
 namespace codec {
 
+// [한글] 쪽 그림 PDF 저장기: 쪽마다 비트맵 한 장을 이미지로 넣는다.
+// jpegQuality 가 0보다 크면 JPEG(DCTDecode), 0이면 무손실 Flate(PNG 예측기)로 넣는다. dpi 로 쪽 크기를 정한다.
 PdfWriter::PdfWriter(int32_t dpi, int32_t jpegQuality)
     : dpi_(dpi > 0 ? dpi : 96), jpegQuality_(jpegQuality), pagesId_(0) {
     out_.ascii("%PDF-1.4\n");
@@ -29,6 +31,7 @@ PdfWriter::PdfWriter(int32_t dpi, int32_t jpegQuality)
     pagesId_ = 1;
 }
 
+// [한글] PDF 숫자 문자열 (소수 둘째 자리까지, 끝의 0 제거).
 std::string PdfWriter::num(double v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%.4f", v);
@@ -38,6 +41,7 @@ std::string PdfWriter::num(double v) {
     return s;
 }
 
+// [한글] 새 간접 객체를 시작하고 xref 에 쓸 위치를 기록한다. 객체 번호를 돌려준다.
 int32_t PdfWriter::beginObject() {
     offsets_.push_back(out_.size());
     int32_t id = static_cast<int32_t>(offsets_.size());
@@ -45,10 +49,12 @@ int32_t PdfWriter::beginObject() {
     return id;
 }
 
+// [한글] 'endobj' 를 쓴다.
 void PdfWriter::endObject() {
     out_.ascii("\nendobj\n");
 }
 
+// [한글] 쪽 하나: 이미지 XObject, 그것을 쪽 크기로 그리는 내용 스트림, 쪽 객체를 쓴다. 쪽 크기(pt) = 화소 수 x 72 / dpi.
 void PdfWriter::addPage(const raster::Bitmap& bmp) {
     int32_t w = bmp.width();
     int32_t h = bmp.height();
@@ -104,6 +110,7 @@ void PdfWriter::addPage(const raster::Bitmap& bmp) {
     pageIds_.push_back(pageId);
 }
 
+// [한글] 쪽 트리(객체 1), 카탈로그, xref 표, trailer 를 쓰고 파일 바이트를 돌려준다. 쪽이 없으면 InvalidArgument.
 std::vector<uint8_t> PdfWriter::finish() {
     if (pageIds_.empty()) {
         throw HwpException(ErrorCode::InvalidArgument, "PDF needs at least one page");

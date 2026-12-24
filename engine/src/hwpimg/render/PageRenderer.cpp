@@ -19,9 +19,11 @@ namespace hwpimg {
 namespace render {
 
 namespace {
+// [한글] 쪽 하나를 그린다 (쪽 배치 결과 PageLayout 을 받아 장치에 그림). NOTE_SEPARATOR_GAP: 본문과 각주 구분선 사이 3mm.
 const double HWPUNIT_PER_INCH = 7200.0;
 const double NOTE_SEPARATOR_GAP = 850.0;  // 3 mm between the body and the footnote line
 
+// [한글] 배치된 개체 블록 하나(표·그림·도형 등)를 그린다. 잘린 부분(쪽 나눔)만 그릴 때는 자르기 영역을 건다.
 void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block& b) {
     if (b.control->kind() == model::ControlKind::Table) {
         const auto& table = static_cast<const model::TableControl&>(*b.control);
@@ -45,6 +47,7 @@ void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block&
     }
 }
 
+// [한글] 지정한 층의 블록을 그린다. 층: 2 글 뒤, 0 본문과 같은 층, 3 글 앞.
 void drawBlocks(RenderContext& ctx, Device& dev, const layout::PageLayout& page, int32_t layer) {
     std::vector<const layout::PageLayout::Block*> blocks;
     for (const layout::PageLayout::Block& b : page.blocks) {
@@ -58,6 +61,7 @@ void drawBlocks(RenderContext& ctx, Device& dev, const layout::PageLayout& page,
 }
 
 /// The section's page border and background, around the body or inside the paper edge.
+// [한글] 구역의 쪽 테두리와 배경 (본문 기준 또는 종이 기준, 여백 반영).
 void drawPageBorder(RenderContext& ctx, Device& dev, const layout::PageLayout& page) {
     const std::vector<model::Section>& sections = ctx.document().sections;
     if (page.sectionIndex < 0 || page.sectionIndex >= static_cast<int32_t>(sections.size())) return;
@@ -87,6 +91,7 @@ void drawPageBorder(RenderContext& ctx, Device& dev, const layout::PageLayout& p
 
 /// Paragraph borders and backgrounds: one box around each run of lines on the page whose
 /// paragraphs share a border fill, from the paragraph margins to the bottom of the last line.
+// [한글] 문단 테두리/배경: 같은 테두리를 쓰는 연속된 줄 묶음마다 상자 하나 (다단·되돌아감에서 끊음).
 void drawParagraphBorders(RenderContext& ctx, Device& dev, const layout::PageLayout& page) {
     const std::vector<layout::PageLayout::Line>& lines = page.lines;
     size_t i = 0;
@@ -124,6 +129,7 @@ void drawParagraphBorders(RenderContext& ctx, Device& dev, const layout::PageLay
     }
 }
 
+// [한글] 구역의 쪽 번호 위치 설정(위/아래, 왼쪽/가운데/오른쪽, 안쪽/바깥쪽)에 따라 쪽 번호를 머리말·꼬리말 영역 가운데 높이에 그린다.
 void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& page) {
     const model::GenericControl* pn = page.pageNumberPos;
     if (pn == nullptr || pn->pageNumberPosition == 0 || (page.hideFlags & 32) != 0) return;
@@ -157,6 +163,7 @@ void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& p
 }
 } // namespace
 
+// [한글] 쪽의 화소 크기 = 종이 크기(HWPUNIT) x dpi / 7200 (반올림).
 int32_t PageRenderer::pixelWidth(const layout::PageLayout& page, int32_t dpi) {
     return std::max(1, static_cast<int32_t>(std::lround(page.pageDef.paperWidth() * dpi / HWPUNIT_PER_INCH)));
 }
@@ -165,6 +172,7 @@ int32_t PageRenderer::pixelHeight(const layout::PageLayout& page, int32_t dpi) {
     return std::max(1, static_cast<int32_t>(std::lround(page.pageDef.paperHeight() * dpi / HWPUNIT_PER_INCH)));
 }
 
+// [한글] 쪽을 background 색 바탕의 비트맵으로 그린다. 화소 수가 상한을 넘으면 InvalidArgument (dpi 를 낮추라는 뜻).
 raster::Bitmap PageRenderer::render(RenderContext& ctx, const layout::PageLayout& page, int32_t dpi,
                                     int32_t background) {
     int32_t w = pixelWidth(page, dpi);
@@ -178,6 +186,7 @@ raster::Bitmap PageRenderer::render(RenderContext& ctx, const layout::PageLayout
     return bmp;
 }
 
+// [한글] 쪽을 벡터 출력(sink)으로 그린다 (벡터 PDF).
 void PageRenderer::renderVector(RenderContext& ctx, const layout::PageLayout& page, VectorSink& sink, int32_t dpi,
                                 int32_t background) {
     Device dev(sink, ctx.fonts().glyphCache(), dpi);
@@ -187,6 +196,9 @@ void PageRenderer::renderVector(RenderContext& ctx, const layout::PageLayout& pa
     paint(ctx, dev, page);
 }
 
+// [한글] 그리는 순서: 쪽 테두리 → 바탕쪽 → 글 뒤 개체 → 머리말 → 꼬리말 → 본문 층 개체 → 구분선 →
+// 문단 테두리 → 본문 줄 → 글 앞 개체 → 각주(아래에서 위로 쌓고, 쪽을 넘는 각주는 이 쪽 부분만) → 쪽 번호.
+// hideFlags 로 이 쪽에서 감춘 머리말(1)/꼬리말(2)/바탕쪽(4)/테두리(8)/쪽 번호(32)는 건너뛴다.
 void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayout& page) {
     const model::PageDef& pd = page.pageDef;
     ctx.pageNumber = page.pageNumber;

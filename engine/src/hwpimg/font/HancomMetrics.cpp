@@ -12,6 +12,7 @@ namespace font {
 
 namespace {
 
+// [한글] 한컴 글자 폭 표: 한글 2024 가 쓰는 글꼴들의 글자 폭(1000 단위)을 담아, 내장 글꼴로 그려도 줄 나눔과 쪽 수가 한글과 같게 한다. 이름 비교용으로 공백을 없애고 소문자로.
 std::u16string compact(const std::u16string& s) {
     std::u16string out;
     for (char16_t c : s) {
@@ -23,6 +24,7 @@ std::u16string compact(const std::u16string& s) {
 
 } // namespace
 
+// [한글] 글꼴 이름(별칭 포함)으로 폭 표 번호. 굵게 표가 따로 있으면 그것을. 그 밖의 한글 글꼴은 공통 한글 표, 모르면 -1.
 int32_t HancomMetrics::find(const std::u16string& face, bool bold) {
     if (face.empty()) return -1;
     std::u16string key = compact(face);
@@ -42,11 +44,13 @@ int32_t HancomMetrics::find(const std::u16string& face, bool bold) {
     return -1;
 }
 
+// [한글] 옛 한컴 HFT 글꼴의 폭 표인지 (공백 폭을 한글 쪽으로 잡는 글꼴).
 bool HancomMetrics::oldHancomFont(int32_t font) {
     return font >= 0 && font < hancom_metrics::FONT_COUNT &&
            std::u16string(hancom_metrics::FONT_NAMES[font]) == u"HFT";
 }
 
+// [한글] 글자 폭 (1000 단위). 표에 없으면 -1 (그때는 내장 글꼴 폭을 씀).
 int32_t HancomMetrics::width(int32_t font, int32_t codePoint) {
     if (font < 0 || font >= hancom_metrics::FONT_COUNT) return -1;
     int32_t lo = hancom_metrics::OFFSETS[font];

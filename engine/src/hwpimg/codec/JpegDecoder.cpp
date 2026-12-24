@@ -17,6 +17,9 @@ using io::ByteReader;
 
 namespace {
 
+// [한글] JPEG 읽기 (문서 속 사진): 기준선(SOF0/1)과 프로그레시브(SOF2), 허프만 부호화만 지원한다
+// (무손실·산술 부호화는 Unsupported). 회색, YCbCr/RGB 3성분, CMYK/YCCK 4성분과 모든 표본화 비율을 다룬다.
+// ZIGZAG: 지그재그 순서 → 8x8 위치. MAX_COEFFICIENTS: 계수 메모리 상한 (깨진 파일 보호).
 const int32_t ZIGZAG[64] = {0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,
                             12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6,  7,  14, 21, 28,
                             35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
@@ -24,10 +27,12 @@ const int32_t ZIGZAG[64] = {0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 
 
 const int64_t MAX_COEFFICIENTS = 64LL * 1024 * 1024;
 
+// [한글] 손상 오류 (CorruptFile) 를 만든다.
 HwpException corrupt(const char* what) {
     return HwpException(ErrorCode::CorruptFile, std::string("JPEG: ") + what);
 }
 
+// [한글] 허프만 표: 9비트 빠른 찾기 표 + 길이별 최대 코드로 나머지를 찾는다.
 class Huffman {
 public:
     bool defined = false;
@@ -67,6 +72,7 @@ public:
     }
 };
 
+// [한글] 색 성분 하나: 표본화 비율(h, v), 양자화 표 번호, 블록 수, 계수 저장소(프로그레시브), 풀린 화소.
 struct Component {
     int32_t id = 0;
     int32_t h = 1;
@@ -83,6 +89,7 @@ struct Component {
     std::vector<uint8_t> pixels;   // blocksPerLine*8 wide
 };
 
+// [한글] 엔트로피 부호 비트 읽기: 0xFF00 바이트 채우기를 풀고, 마커(RSTn 등)를 만나면 0 비트를 넣는다.
 class BitReader {
 public:
     BitReader(const std::vector<uint8_t>& d, int64_t pos) : data_(d), pos_(pos) {}
@@ -193,6 +200,7 @@ private:
     bool markerHit_ = false;
 };
 
+// [한글] SOF 정보: 크기, 정밀도, 성분들, 최대 표본화 비율, MCU 수, 프로그레시브 여부.
 struct Frame {
     bool progressive = false;
     int32_t width = 0;
@@ -204,6 +212,7 @@ struct Frame {
     std::vector<Component> components;
 };
 
+// [한글] 8x8 역DCT (코사인 표로 행→열 두 번 변환) 후 +128 하고 0~255 로 잘라 out 에 쓴다. AC 가 모두 0이면 DC 값 하나로 채운다 (같은 결과, 빠름).
 void idctBlock(const int32_t* in, const int32_t* q, uint8_t* out, int32_t stride) {
     // 스레드 안전: 정적 지역 변수 초기화는 C++11부터 한 번만, 동시에 안전하게 실행된다.
     struct CosTable {
@@ -263,6 +272,8 @@ void idctBlock(const int32_t* in, const int32_t* q, uint8_t* out, int32_t stride
     }
 }
 
+// [한글] 스캔 하나를 푼다. 기준선은 블록을 풀자마자 역DCT 하고, 프로그레시브는 계수를 모아 두었다가
+// 모든 스캔이 끝난 뒤 역DCT 한다. DC 첫 스캔/세분 스캔, AC 첫 스캔/세분 스캔(EOB 연속 eobrun)을 각각 처리한다.
 class ScanDecoder {
 public:
     ScanDecoder(Frame& frame, Huffman* dc, Huffman* ac, const std::vector<std::vector<int32_t>>& qt)
@@ -391,6 +402,7 @@ private:
 
 // Sample of a component at full-resolution pixel (x, y). Subsampled planes are
 // interpolated linearly between sample centres (like libjpeg's "fancy" upsampling).
+// [한글] 0~255 로 반올림해 자른다.
 int32_t clamp255(double v) {
     // Same as lround() then clamping, without the library call.
     if (v < 0) return 0;
@@ -400,12 +412,14 @@ int32_t clamp255(double v) {
 
 /// Where one output column or row reads a subsampled component: the two neighbouring
 /// samples and the weight of the second, worked out once per line instead of per pixel.
+// [한글] 성분 표본을 출력 화소 위치로 늘릴 때의 이웃 두 표본과 보간 비율 (가운데 맞춤 선형 보간).
 struct SamplePos {
     int32_t i0;
     int32_t i1;
     double f;
 };
 
+// [한글] 출력 크기 outSize 에 대한 성분 표본 위치표 (표본화 비율이 낮은 성분을 늘림).
 std::vector<SamplePos> samplePositions(int32_t outSize, int32_t factor, int32_t maxFactor, int32_t compSize) {
     std::vector<SamplePos> pos(static_cast<size_t>(outSize));
     for (int32_t x = 0; x < outSize; x++) {
@@ -418,6 +432,7 @@ std::vector<SamplePos> samplePositions(int32_t outSize, int32_t factor, int32_t 
 }
 
 /// One output row of component c, bilinear between the nearest samples.
+// [한글] 성분 한 행을 출력 폭으로 늘려 담는다 (최대 비율 성분은 그대로 복사).
 void sampleRow(const Frame& f, const Component& c, const std::vector<SamplePos>& xs, const SamplePos& ys, int32_t y,
                int32_t* row) {
     int32_t stride = c.blocksPerLine * 8;
@@ -440,10 +455,13 @@ void sampleRow(const Frame& f, const Component& c, const std::vector<SamplePos>&
 
 } // namespace
 
+// [한글] SOI(FFD8) 다음 마커 시작(FF)으로 판별.
 bool JpegDecoder::isJpeg(const std::vector<uint8_t>& d) {
     return d.size() >= 3 && (d[0] & 0xFF) == 0xFF && (d[1] & 0xFF) == 0xD8 && (d[2] & 0xFF) == 0xFF;
 }
 
+// [한글] 이 JPEG 를 PDF 에 그대로(DCTDecode) 넣어도 색이 같게 보이면 그 색 공간(/DeviceGray, /DeviceRGB), 아니면 빈 문자열.
+// 8비트 1·3성분이고, 우리 디코더와 PDF 리더가 YCbCr 변환을 같게 판단할 때만 그대로 넣는다.
 std::string JpegDecoder::pdfColorSpace(const std::vector<uint8_t>& data) {
     if (!isJpeg(data)) return std::string();
     int64_t size = static_cast<int64_t>(data.size());
@@ -495,6 +513,9 @@ std::string JpegDecoder::pdfColorSpace(const std::vector<uint8_t>& data) {
     return ours == reader ? "/DeviceRGB" : std::string();
 }
 
+// [한글] JPEG 를 ARGB 비트맵으로 푼다. 마커를 차례로 읽고(DQT, DHT, SOF, SOS, DRI, APP0 JFIF, APP14 Adobe),
+// 스캔마다 MCU 를 풀어 성분 화소를 만든 뒤, 색 공간을 libjpeg 와 같은 규칙(JFIF → YCbCr, 그다음 Adobe 표시, 그다음 성분 ID 'RGB')으로 정해 RGB 로 바꾼다.
+// 데이터가 중간에 끝나도 풀린 데까지 그림을 돌려준다. 머리가 틀리거나 크기가 상한을 넘으면 CorruptFile/Unsupported.
 std::unique_ptr<raster::Bitmap> JpegDecoder::decode(const std::vector<uint8_t>& data) {
     if (!isJpeg(data)) throw HwpException(ErrorCode::UnsupportedFormat, "Not a JPEG image");
     Frame frame;

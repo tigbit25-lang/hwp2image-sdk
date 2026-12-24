@@ -13,9 +13,11 @@ namespace hwpimg {
 namespace render {
 
 namespace {
+// [한글] 수식 그리기: 스크립트를 파싱·배치해 저장된 상자 크기에 맞춰 그린다. 글꼴은 한컴 수식 글꼴과 비슷한 명조(바탕).
 const char16_t* const EQUATION_FACE = u"\uBC14\uD0D5";  // 바탕: serif, like the Hancom equation font
 }
 
+// [한글] 수식 하나: 상자보다 높으면 줄이고 폭을 조금 맞춘 뒤, 배치 결과의 글자와 선을 그린다. 수식 색과 기준선 위치를 반영한다.
 void EquationRenderer::draw(RenderContext& ctx, Device& dev, const model::EquationControl& eq, double x, double y) {
     double w = eq.placement.width;
     double h = eq.placement.height;

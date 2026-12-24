@@ -12,8 +12,11 @@ namespace HwpImageSample
     /// Usage: HwpImage.Sample.exe input.hwp [output-folder] [password]
     /// Prints the start of the text, then writes every page as PNG and JPEG, and the whole document as TIFF and PDF.
     /// </summary>
+    // [한글] 예제 프로그램: 문서 텍스트 앞부분을 출력하고, 쪽마다 PNG·JPEG, 전체를 TIFF·PDF·벡터 PDF 로 저장한다.
+    // 사용법: HwpImage.Sample.exe 입력.hwp [출력 폴더] [암호]
     internal static class Program
     {
+        // [한글] 파일 오류가 나면 잠시 쉬고 최대 몇 번 다시 시도한다 (방금 지운 폴더가 잠겨 있는 경우). 종료 코드: 0 성공, 1 오류, 2 인수 오류.
         private static int Main(string[] args)
         {
             if (args.Length < 1)
@@ -43,6 +46,7 @@ namespace HwpImageSample
 
         /// <summary>Writes an error to both the error and the normal output, so it shows however the
         /// program is run.</summary>
+        // [한글] 오류를 표준 오류와 표준 출력 모두에 쓴다 (어떻게 실행해도 보이도록).
         private static void Report(string message)
         {
             Console.Error.WriteLine(message);
@@ -51,6 +55,7 @@ namespace HwpImageSample
 
         private const int RetryCode = -1;
 
+        // [한글] 한 번의 변환. 변환 오류는 코드와 메시지를 출력하고 1, 파일 오류는 mayRetry 면 다시 시도하라고 알린다.
         private static int Run(string input, string outDir, string[] args, bool mayRetry)
         {
             try

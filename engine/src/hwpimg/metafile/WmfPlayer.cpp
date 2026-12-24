@@ -15,6 +15,7 @@ namespace metafile {
 
 namespace {
 
+// [한글] WMF(윈도우 메타파일) 재생기. 레코드를 16비트 워드 단위로 읽는 도우미 (범위 밖은 0).
 class Reader {
 public:
     Reader(const std::vector<uint8_t>& d, size_t start, size_t end) : d_(d), start_(start), end_(end) {}
@@ -46,6 +47,7 @@ private:
     size_t end_;
 };
 
+// [한글] 리틀엔디언 정수 읽기 (범위 밖은 0).
 uint32_t le32(const std::vector<uint8_t>& d, size_t o) {
     if (o + 4 > d.size()) return 0;
     return static_cast<uint32_t>(d[o]) | (static_cast<uint32_t>(d[o + 1]) << 8) | (static_cast<uint32_t>(d[o + 2]) << 16)
@@ -62,15 +64,18 @@ int32_t s16(const std::vector<uint8_t>& d, size_t o) {
     return v >= 0x8000 ? v - 0x10000 : v;
 }
 
+// [한글] 배치 가능(placeable, 0x9AC6CDD7) 머리 22바이트가 있으면 그 뒤가 WMF 머리 시작.
 size_t headerStart(const std::vector<uint8_t>& d) {
     return le32(d, 0) == WmfPlayer::PLACEABLE_KEY ? 22 : 0;
 }
 
 // Average colour of a packed DIB (COLORREF), for pattern brushes.
+// [한글] DIB 의 평균 색 (DIB 브러시를 단색으로 근사할 때).
 int32_t averageColor(const std::vector<uint8_t>& dib) {
     return MetaPainter::averageColor(dib);
 }
 
+// [한글] 그림의 범위 상자를 점 하나만큼 넓힌다 (창 정보가 없을 때 그림 범위를 구함).
 void growBounds(double* b, double x, double y) {
     b[0] = std::min(b[0], x);
     b[1] = std::min(b[1], y);
@@ -80,6 +85,7 @@ void growBounds(double* b, double x, double y) {
 
 } // namespace
 
+// [한글] WMF 머리(종류 1/2, 머리 크기 9워드, 버전 0x0100/0x0300)로 판별.
 bool WmfPlayer::isWmf(const std::vector<uint8_t>& d) {
     if (d.size() < 18) return false;
     size_t h = headerStart(d);
@@ -90,6 +96,9 @@ bool WmfPlayer::isWmf(const std::vector<uint8_t>& d) {
     return (type == 1 || type == 2) && headerSize == 9 && (version == 0x0100 || version == 0x0300);
 }
 
+// [한글] WMF 를 (x, y, w, h) 상자에 맞춰 그린다. 기준 틀은 배치 가능 머리의 범위, 없으면 첫 SetWindowExt/Org,
+// 그것도 없으면 그림 전체를 한 번 훑어 구한 범위. 매핑 모드, 개체(펜·브러시·글꼴·팔레트), 도형, 글자,
+// 비트맵(StretchDIB 등), 자르기를 처리한다. 레코드 수 상한으로 깨진 파일을 막는다.
 void WmfPlayer::play(render::RenderContext& ctx, render::Device& dev, const std::vector<uint8_t>& d, double x,
                      double y, double w, double h) {
     if (!isWmf(d) || w <= 0 || h <= 0) return;

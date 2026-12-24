@@ -23,9 +23,12 @@ namespace render {
 
 namespace {
 // Decoded pictures kept in memory per document (pixels).
+// [한글] 그림 캐시 상한 (화소 수). 넘으면 캐시를 비우고 다시 채운다 (큰 문서의 메모리 보호).
 const int64_t MAX_CACHED_PIXELS = 64LL * 1024 * 1024;
 }
 
+// [한글] 그림/표/수식 자동 번호(AutoNumber, numberType 3~5) 컨트롤의 번호.
+// 처음 불릴 때 문서 전체를 한 번 훑어 번호를 매기고, 찾지 못하면 1.
 int32_t RenderContext::objectNumber(const model::Control& control) {
     if (!objectNumbersReady_) {
         objectNumbersReady_ = true;
@@ -36,6 +39,7 @@ int32_t RenderContext::objectNumber(const model::Control& control) {
     return it != objectNumbers_.end() ? it->second : 1;
 }
 
+// [한글] 문단 목록을 재귀로 훑으며 종류별 번호를 매긴다. NewNumber 컨트롤은 그 종류의 다음 번호를 바꾼다.
 void RenderContext::countObjectNumbers(const std::vector<model::Paragraph>& paras, int32_t* next) {
     for (const model::Paragraph& para : paras) {
         for (const auto& c : para.controls) {
@@ -55,6 +59,7 @@ void RenderContext::countObjectNumbers(const std::vector<model::Paragraph>& para
     }
 }
 
+// [한글] 문서 하나를 그리는 동안 공유하는 상태와 캐시(글자 모양, 줄 나눔, 그림, 번호). 각주/미주 모양은 첫 구역 것을 쓴다.
 RenderContext::RenderContext(const model::Document& doc, font::FontManager& fonts) : doc_(doc), fonts_(fonts) {
     if (!doc.sections.empty()) {
         footnoteShape = doc.sections[0].footnoteShape;
@@ -62,6 +67,8 @@ RenderContext::RenderContext(const model::Document& doc, font::FontManager& font
     }
 }
 
+// [한글] 글자의 언어 갈래(한글/영문/한자/일어/기호/기타). 한글 문서는 글자 모양에 언어별 글꼴·크기 비율을 따로 두므로
+// 글자마다 이 갈래로 글꼴을 고른다.
 int32_t RenderContext::langOf(int32_t c) {
     if ((c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F) ||
         (c >= 0xA960 && c <= 0xA97F) || (c >= 0xD7B0 && c <= 0xD7FF)) {
@@ -82,6 +89,7 @@ int32_t RenderContext::langOf(int32_t c) {
     return model::LANG_OTHER;
 }
 
+// [한글] HWP 색(0x00BBGGRR, -1 은 없음)을 불투명 ARGB 로. -1 은 0(투명).
 int32_t RenderContext::colorRef(int32_t c) {
     if (c == -1) return 0;
     int32_t r = c & 0xFF;
@@ -90,6 +98,9 @@ int32_t RenderContext::colorRef(int32_t c) {
     return raster::Bitmap::argb(255, r, g, b);
 }
 
+// [한글] (글자 모양 ID, 언어) 의 실제 그리기 값: 글꼴 묶음, 한컴 글자 폭 표, 크기(기준 크기 x 상대 크기),
+// 장평, 자간, 위치 오프셋, 위/아래 첨자, 색, 밑줄·취소선·음영. 결과는 캐시한다.
+// 그 언어의 글꼴 이름이 비어 있으면 한글 글꼴 이름으로 대신한다.
 const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang) {
     if (lang < 0 || lang >= model::LANG_COUNT) lang = model::LANG_OTHER;
     int64_t key = (static_cast<int64_t>(charShapeId) << 4) | lang;
@@ -139,6 +150,8 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang) {
     return styles_.emplace(key, s).first->second;
 }
 
+// [한글] 글자 하나에 맞는 스타일. 공백은 보통 영문 갈래지만, 한글 글꼴이 옛 한컴(HFT) 글꼴이면
+// 한글 쪽 폭을 쓴다 (한컴이 그렇게 공백 폭을 잡는다).
 const CharStyle& RenderContext::styleFor(int32_t charShapeId, int32_t codePoint) {
     int32_t lang = langOf(codePoint);
     if (codePoint == 0x20) {
@@ -162,6 +175,7 @@ const CharStyle& RenderContext::styleFor(int32_t charShapeId, int32_t codePoint)
     return style(charShapeId, lang);
 }
 
+// [한글] ID 로 문단 모양/테두리 채우기/탭 정의를 찾는다 (범위 밖이면 기본값 또는 nullptr).
 const model::ParaShape& RenderContext::paraShape(int32_t id) const {
     const std::vector<model::ParaShape>& v = doc_.docInfo.paraShapes;
     if (id >= 0 && id < static_cast<int32_t>(v.size())) return v[static_cast<size_t>(id)];
@@ -180,6 +194,7 @@ const model::TabDef* RenderContext::tabDef(int32_t id) const {
     return nullptr;
 }
 
+// [한글] 글자처럼 취급한 개체가 저장된 줄 높이보다 훨씬 큰지 (저장된 줄 정보가 개체 높이를 반영하지 못한 경우).
 bool RenderContext::tallInlineObject(const model::Paragraph& para) {
     int32_t tallest = 0;
     for (const model::LineSeg& s : para.lineSegs) tallest = std::max(tallest, s.lineHeight);
@@ -191,6 +206,10 @@ bool RenderContext::tallInlineObject(const model::Paragraph& para) {
     return false;
 }
 
+// [한글] 파일에 저장된 줄 정보(LineSeg)를 그대로 써도 되는지 판단한다.
+// 쓰지 않는 경우: 줄 정보가 없음, 다시 흘리기 표시, 강제 줄바꿈 수보다 줄이 적음, 큰 인라인 개체,
+// 글자 위치가 범위를 벗어남, 또는 한 줄에 너비로는 들어갈 수 없을 만큼 글자가 많음(글자당 최소 크기의 1/3 로 어림).
+// 이런 문서는 다른 프로그램이 만든 것이라 줄 정보가 맞지 않는 경우가 많아 직접 줄을 나눈다.
 bool RenderContext::storedLinesUsable(const model::Paragraph& para, const model::DocInfo& info) {
     const std::vector<model::LineSeg>& segs = para.lineSegs;
     if (segs.empty() || para.reflow) return false;
@@ -220,6 +239,7 @@ bool RenderContext::storedLinesUsable(const model::Paragraph& para, const model:
     return true;
 }
 
+// [한글] 문단의 줄 목록: 저장된 것을 쓸 수 있으면 그것을, 아니면 LineBreaker 로 직접 나눈 결과(캐시).
 const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragraph& para, double width) {
     if (!para.lineSegs.empty()) {
         auto u = usable_.find(&para);
@@ -231,6 +251,7 @@ const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragrap
     return brokenLines_.emplace(&para, LineBreaker::breakLines(*this, para, width)).first->second;
 }
 
+// [한글] 이 문단의 줄이 직접 나눈(합성한) 것인지. 쪽 나눔 규칙 일부가 이 구분에 따라 달라진다.
 bool RenderContext::synthesized(const model::Paragraph& para) const {
     if (para.lineSegs.empty()) return true;
     auto u = usable_.find(&para);
@@ -238,6 +259,8 @@ bool RenderContext::synthesized(const model::Paragraph& para) const {
     return !storedLinesUsable(para, doc_.docInfo);
 }
 
+// [한글] 문단 머리(개요 번호, 문단 번호, 글머리표) 글자. 처음 불릴 때 문서 전체 번호를 한 번에 센다.
+// 머리가 없는 문단은 nullptr.
 const RenderContext::ParaHeadText* RenderContext::paraHead(const model::Paragraph& para) {
     if (!paraHeadsReady_) {
         paraHeadsReady_ = true;
@@ -253,6 +276,7 @@ const RenderContext::ParaHeadText* RenderContext::paraHead(const model::Paragrap
     return it != paraHeads_.end() ? &it->second : nullptr;
 }
 
+// [한글] 구역이 개요 번호 모양을 지정하지 않았을 때 쓰는 기본 개요 번호 (1., 1.1., ...).
 const model::Numbering& RenderContext::defaultOutline() {
     if (!defaultOutlineReady_) {
         defaultOutlineReady_ = true;
@@ -273,6 +297,7 @@ const model::Numbering& RenderContext::defaultOutline() {
     return defaultOutline_;
 }
 
+// [한글] 문단을 차례로 보며 수준별 번호 카운터를 올리고, 상위 수준이 바뀌면 하위 카운터를 다시 시작한다.
 void RenderContext::countParaHeads(const std::vector<model::Paragraph>& paras, int32_t outlineId) {
     const model::DocInfo& info = doc_.docInfo;
     for (const model::Paragraph& para : paras) {
@@ -311,6 +336,7 @@ void RenderContext::countParaHeads(const std::vector<model::Paragraph>& paras, i
     }
 }
 
+// [한글] 번호 형식 문자열(^1, ^2 ... 자리표시)에 수준별 번호를 채워 머리 글자를 만든다.
 std::u16string RenderContext::formatParaHead(const model::ParaHead* levels, int32_t levelCount, int32_t level,
                                              const int32_t* counters) {
     const std::u16string& f = levels[level].format;
@@ -334,6 +360,7 @@ std::u16string RenderContext::formatParaHead(const model::ParaHead* levels, int3
     return out;
 }
 
+// [한글] 문단 머리 글자의 스타일 (머리에 지정한 글자 모양, 없으면 문단 첫 글자 모양).
 const CharStyle& RenderContext::paraHeadStyle(const model::Paragraph& para, const ParaHeadText& head) {
     int32_t shape = head.head != nullptr && head.head->charShapeId >= 0 &&
                             head.head->charShapeId < static_cast<int32_t>(doc_.docInfo.charShapes.size())
@@ -342,6 +369,7 @@ const CharStyle& RenderContext::paraHeadStyle(const model::Paragraph& para, cons
     return style(shape, head.text.empty() ? static_cast<int32_t>(model::LANG_LATIN) : langOf(head.text[0]));
 }
 
+// [한글] 문단 머리가 차지하는 너비 (글자 폭 + 머리 뒤 간격, 0 이상).
 double RenderContext::paraHeadWidth(const model::Paragraph& para, const ParaHeadText& head) {
     const CharStyle& st = paraHeadStyle(para, head);
     double w = 0;
@@ -352,6 +380,7 @@ double RenderContext::paraHeadWidth(const model::Paragraph& para, const ParaHead
     return std::max(0.0, w);
 }
 
+// [한글] 기호 글꼴(Wingdings 배치)의 글머리표를 일반 유니코드 글자로 바꾼다. 대응이 없으면 '•'.
 char16_t RenderContext::bulletChar(char16_t c) {
     // Bullets from a symbol font (Wingdings layout in the private use area).
     if (c >= 0xF000 && c <= 0xF0FF) {
@@ -362,6 +391,8 @@ char16_t RenderContext::bulletChar(char16_t c) {
     return c;
 }
 
+// [한글] 번호 형식에 따라 숫자를 글자로: 아라비아, 원문자, 로마자(대/소), 영문자, 가나다, ㄱㄴㄷ,
+// 원 안 글자, 일이삼, 한자 등. 범위를 벗어나면 아라비아 숫자로 쓴다.
 std::u16string RenderContext::formatNumber(int32_t value, int32_t format) {
     std::u16string out;
     if (value < 1) value = 1;
@@ -434,6 +465,9 @@ std::u16string RenderContext::formatNumber(int32_t value, int32_t format) {
     return out;
 }
 
+// [한글] BinData 그림을 풀어 비트맵으로 (캐시). OLE 개체면 그 안의 미리보기 그림을 쓴다.
+// WMF/EMF 는 여기서 다루지 않는다 (metafile()). 풀 수 없으면 nullptr 이고 그림 자리는 비워 둔다.
+// JPEG 는 원본 바이트를 붙여 두어 벡터 PDF 가 다시 압축하지 않고 그대로 넣게 한다.
 std::shared_ptr<const raster::Bitmap> RenderContext::image(int32_t binDataId) {
     auto it = images_.find(binDataId);
     if (it != images_.end()) return it->second;
@@ -471,6 +505,7 @@ std::shared_ptr<const raster::Bitmap> RenderContext::image(int32_t binDataId) {
     return result;
 }
 
+// [한글] BinData 가 WMF/EMF(또는 OLE 미리보기가 WMF/EMF)이면 그 바이트 (캐시). 아니면 nullptr.
 std::shared_ptr<const std::vector<uint8_t>> RenderContext::metafile(int32_t binDataId) {
     auto it = metafiles_.find(binDataId);
     if (it != metafiles_.end()) return it->second;
@@ -489,6 +524,7 @@ std::shared_ptr<const std::vector<uint8_t>> RenderContext::metafile(int32_t binD
     return result;
 }
 
+// [한글] OLE 차트(VtChart)를 주어진 크기의 WMF 로 그려 둔다. 크기가 같으면 캐시를 쓴다.
 std::shared_ptr<const std::vector<uint8_t>> RenderContext::chart(int32_t binDataId, double width, double height) {
     auto it = charts_.find(binDataId);
     if (it != charts_.end() && std::fabs(it->second.width - width) < 1 && std::fabs(it->second.height - height) < 1)
@@ -505,6 +541,7 @@ std::shared_ptr<const std::vector<uint8_t>> RenderContext::chart(int32_t binData
     return entry.wmf;
 }
 
+// [한글] HWPX 의 OOXML 차트 XML 을 WMF 로 그려 둔다 (크기별 캐시).
 std::shared_ptr<const std::vector<uint8_t>> RenderContext::ooxmlChart(
     const std::shared_ptr<const std::vector<uint8_t>>& xml, double width, double height) {
     if (!xml) return nullptr;

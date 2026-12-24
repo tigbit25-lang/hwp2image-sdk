@@ -14,6 +14,7 @@ namespace hwpimg {
 namespace render {
 
 namespace {
+// [한글] 한 줄 안의 글자 배치. 탭 정의가 없을 때 기본 탭 간격 4000 HWPUNIT.
 const double DEFAULT_TAB = 4000.0;  // HWPUNIT between default tab stops
 
 
@@ -22,6 +23,7 @@ bool isSpace(int32_t cp) {
 }
 } // namespace
 
+// [한글] 문단의 컨트롤을 개체(표·그림·도형)와 필드(쪽 번호, 각주 등)로 나눠 텍스트 속 순서대로 담는다.
 void LineLayout::inlineControls(const model::Paragraph& para, std::vector<const model::Control*>& objects,
                                 std::vector<const model::Control*>& fields) {
     for (const auto& c : para.controls) {
@@ -30,6 +32,7 @@ void LineLayout::inlineControls(const model::Paragraph& para, std::vector<const 
     }
 }
 
+// [한글] 개체 컨트롤의 배치 정보(크기, 위치, 글자처럼 취급 등). 배치가 없는 컨트롤은 nullptr.
 const model::ObjectPlacement* LineLayout::placementOf(const model::Control& control) {
     switch (control.kind()) {
         case model::ControlKind::Table:
@@ -44,6 +47,8 @@ const model::ObjectPlacement* LineLayout::placementOf(const model::Control& cont
     }
 }
 
+// [한글] 필드 컨트롤이 화면에 보일 글자: 각주/미주 번호 '1)', 겹침 글자, 쪽 번호, 전체 쪽 수,
+// 그림/표/수식 번호, 각주/미주 번호(앞뒤 장식 포함). 알 수 없으면 빈 문자열.
 std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& control) {
     if (control.kind() == model::ControlKind::Footnote || control.kind() == model::ControlKind::Endnote) {
         auto it = ctx.noteNumbers.find(&control);
@@ -69,12 +74,15 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
     return u"";
 }
 
+// [한글] 글자 폭: 한컴 글자 폭 표가 있으면 그것을, 없으면 내장 글꼴의 폭을 쓴다 (장평 반영).
 double LineLayout::advance(const CharStyle& style, int32_t codePoint, double size) {
     int32_t w = font::HancomMetrics::width(style.metrics, codePoint);
     if (w >= 0) return w * size / 1000.0 * style.scaleX;
     return font::TextPainter::advance(*style.fonts, codePoint, size, style.scaleX);
 }
 
+// [한글] 한컴이 사용자 영역 글자 조각으로 쓰는 10 이상의 원문자/네모 숫자를 숫자로 읽는다.
+// frame: 1 원, 3 네모. 해당하지 않으면 -1.
 int32_t LineLayout::circledNumber(const std::u16string& text, int32_t* frame) {
     // Hancom writes circled and boxed numbers past the Unicode set as overlapping private-use
     // digit pieces: circled tens U+F0288.., ones U+F0292..; boxed tens U+F02B9.., ones
@@ -108,6 +116,7 @@ int32_t LineLayout::circledNumber(const std::u16string& text, int32_t* frame) {
     return -1;
 }
 
+// [한글] 겹침 글자의 폭: 원문자는 전각 한 칸, 그 밖은 겹친 글자 중 가장 넓은 폭.
 double LineLayout::composeWidth(RenderContext& ctx, int32_t charShapeId, const std::u16string& text) {
     // A circled number takes a full-width cell.
     if (circledNumber(text) >= 0) return ctx.style(charShapeId, model::LANG_HANGUL).size;
@@ -123,10 +132,14 @@ double LineLayout::composeWidth(RenderContext& ctx, int32_t charShapeId, const s
     return w;
 }
 
+// [한글] 스타일의 크기로 잰 글자 폭.
 double LineLayout::charWidth(const CharStyle& style, int32_t codePoint) {
     return advance(style, codePoint, style.size) + style.spacing;
 }
 
+// [한글] 한 줄(LineSeg)의 글자와 개체를 가로로 배치해 항목 목록을 만든다.
+// 정렬(양쪽/왼쪽/가운데/오른쪽/배분/나눔), 탭(정의된 탭과 기본 탭, 채움선), 자간, 들여쓰기·내어쓰기,
+// 문단 머리, 필드 글자, 글자처럼 취급한 개체의 자리를 반영한다.
 std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model::Paragraph& para,
                                                  const std::vector<model::LineSeg>& segs, int32_t segIndex,
                                                  double areaWidth) {

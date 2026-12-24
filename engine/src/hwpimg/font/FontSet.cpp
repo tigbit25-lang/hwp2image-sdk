@@ -9,6 +9,8 @@ namespace font {
 
 namespace {
 // Look-alike characters for symbols the bundled fonts lack: {missing, substitute}.
+// [한글] 글꼴 묶음: 한 글자 모양에 쓸 글꼴을 우선순위대로 담고, 글자마다 그 글자를 가진 첫 글꼴을 쓴다.
+// LOOK_ALIKES: 어떤 글꼴에도 없을 때 대신 쓸 비슷한 글자 (예: ✗ → ×).
 const int32_t LOOK_ALIKES[][2] = {
     {0x2613, 0x00D7},  // SALTIRE -> MULTIPLICATION SIGN
     {0x2715, 0x00D7},  // MULTIPLICATION X
@@ -80,6 +82,7 @@ const int32_t LOOK_ALIKES[][2] = {
 };
 }
 
+// [한글] Wingdings 배치(U+F0xx)의 기호를 비슷한 일반 유니코드 기호로. 대응이 없으면 0.
 int32_t FontSet::symbolLookAlike(int32_t codePoint) {
     if (codePoint < 0xF000 || codePoint > 0xF0FF) return 0;
     switch (codePoint & 0xFF) {
@@ -106,6 +109,7 @@ int32_t FontSet::symbolLookAlike(int32_t codePoint) {
     }
 }
 
+// [한글] 한컴 사용자 영역의 네모 친 품사 표시(명, 부, 관, 접, 형)가 나타내는 음절. 아니면 0.
 int32_t FontSet::boxedSyllable(int32_t codePoint) {
     switch (codePoint) {
         case 0xF00C3: return 0xBA85;  // noun
@@ -117,10 +121,12 @@ int32_t FontSet::boxedSyllable(int32_t codePoint) {
     }
 }
 
+// [한글] 품사 표시를 직접 그려야 하는지 (글꼴에 그 글자가 없을 때).
 bool FontSet::drawsBoxed(int32_t codePoint) const {
     return boxedSyllable(codePoint) != 0 && !hasGlyph(codePoint);
 }
 
+// [한글] 묶음의 어느 글꼴이든 그 글자를 가지고 있는지.
 bool FontSet::hasGlyph(int32_t codePoint) const {
     for (const FontFace& f : faces_) {
         if (f.font().glyphIndex(codePoint) != 0) return true;
@@ -128,6 +134,7 @@ bool FontSet::hasGlyph(int32_t codePoint) const {
     return false;
 }
 
+// [한글] 글꼴에 없는 ☑/☒ 를 빈 상자 + 표시로 그려야 할 때의 표시 종류 (1 체크, 2 X). 아니면 0.
 int32_t FontSet::markOver(int32_t codePoint) const {
     // Ballot boxes the fonts lack are drawn as a white square: the mark inside goes over it.
     int32_t base = codePoint;
@@ -140,6 +147,8 @@ int32_t FontSet::markOver(int32_t codePoint) const {
     return base == 0x2611 ? 1 : 2;
 }
 
+// [한글] 그 글자를 가진 첫 글꼴의 번호와 글리프. 없으면 비슷한 글자로 다시 찾고,
+// 그래도 없으면 글리프 0(그리지 않음)과 글꼴 0.
 int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {
     for (size_t i = 0; i < faces_.size(); i++) {
         int32_t g = faces_[i].font().glyphIndex(codePoint);

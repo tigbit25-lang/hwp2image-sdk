@@ -28,6 +28,7 @@ const double BORDER_WIDTHS_MM[16] = {0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5,
                                      0.6, 0.7,  1.0,  1.5, 2.0, 3.0, 4.0, 5.0};
 
 /// "#RRGGBB" / "#AARRGGBB" -> HWP COLORREF 0x00BBGGRR; "none" -> -1.
+// [한글] HWPX 파서 (ZIP 패키지 안의 XML: Contents/header.xml, section*.xml, BinData). '#RRGGBB' 색을 HWP 색 값으로 (없으면 fallback).
 int32_t parseColor(const std::string& s, int32_t fallback) {
     if (s.empty()) return fallback;
     if (s == "none") return -1;
@@ -49,6 +50,7 @@ int32_t parseColor(const std::string& s, int32_t fallback) {
     return r | (g << 8) | (b << 16);
 }
 
+// [한글] 테두리 종류 이름(SOLID, DASH ...)을 번호로.
 int32_t borderType(const std::string& s) {
     static const char* names[] = {"NONE", "SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE",
                                   "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE",
@@ -59,6 +61,7 @@ int32_t borderType(const std::string& s) {
     return s.empty() ? 0 : 1;
 }
 
+// [한글] '0.12 mm' 같은 굵기를 굵기 번호로 (가장 가까운 값).
 int32_t borderWidth(const std::string& s) {
     double mm = std::strtod(s.c_str(), nullptr);
     int32_t best = 0;
@@ -73,6 +76,7 @@ int32_t borderWidth(const std::string& s) {
     return best;
 }
 
+// [한글] 이름 목록에서의 번호 (없으면 fallback).
 int32_t indexOf(const std::string& v, const char* const* names, int32_t count, int32_t fallback) {
     for (int32_t i = 0; i < count; i++) {
         if (v == names[i]) return i;
@@ -80,10 +84,12 @@ int32_t indexOf(const std::string& v, const char* const* names, int32_t count, i
     return fallback;
 }
 
+// [한글] UTF-8 → UTF-16.
 std::u16string toU16(const std::string& s) {
     return io::FileUtil::utf8ToUtf16(s);
 }
 
+// [한글] 경로의 폴더/확장자.
 std::string dirOf(const std::string& path) {
     size_t slash = path.rfind('/');
     return slash == std::string::npos ? "" : path.substr(0, slash + 1);
@@ -95,6 +101,7 @@ std::string extensionOf(const std::string& path) {
 }
 
 template <typename T>
+// [한글] 벡터의 index 자리에 넣는다 (필요하면 늘림; ID 순서가 뒤섞인 파일 대비).
 void putAt(std::vector<T>& v, int32_t index, const T& item) {
     if (index < 0 || index > 100000) return;
     if (static_cast<int32_t>(v.size()) <= index) v.resize(static_cast<size_t>(index) + 1);
@@ -102,6 +109,7 @@ void putAt(std::vector<T>& v, int32_t index, const T& item) {
 }
 
 // <hh:paraHead> of a numbering level or bullet.
+// [한글] 번호/글머리표 수준 하나의 머리 정보.
 void readParaHead(const XmlElement& h, model::ParaHead& head) {
     static const char* aligns[3] = {"LEFT", "CENTER", "RIGHT"};
     static const char* formats[17] = {"DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL", "LATIN_CAPITAL",
@@ -123,6 +131,7 @@ void readParaHead(const XmlElement& h, model::ParaHead& head) {
 
 } // namespace
 
+// [한글] ZIP 이고 Contents/header.xml 이나 Contents/content.hpf 가 있는지.
 bool HwpxParser::isHwpx(const std::vector<uint8_t>& data) {
     if (!io::ZipReader::isZip(data)) return false;
     try {
@@ -133,6 +142,9 @@ bool HwpxParser::isHwpx(const std::vector<uint8_t>& data) {
     }
 }
 
+// [한글] HWPX 를 공통 문서 모델로 읽는다: 매니페스트로 구역 순서를 정하고 header.xml(모양 표), 구역들, 그림을 읽는다.
+// 암호 패키지는 암호로 부분을 복호화한다 (없으면 Encrypted, 틀리면 WrongPassword).
+// 깨진 패키지는 읽은 데까지 쓰고 damaged 를 켠다. 구역이 없으면 CorruptFile.
 std::unique_ptr<model::Document> HwpxParser::parse(const std::vector<uint8_t>& data, const std::string& password) {
     io::ZipReader zip(data);
     auto doc = std::unique_ptr<model::Document>(new model::Document());
@@ -201,6 +213,7 @@ std::unique_ptr<model::Document> HwpxParser::parse(const std::vector<uint8_t>& d
     return doc;
 }
 
+// [한글] 패키지 안 XML 하나를 (필요하면 복호화해) 읽는다. 깨졌으면 복구 파싱.
 std::shared_ptr<XmlElement> HwpxParser::readXml(const std::string& path) {
     bool complete = true;
     std::vector<uint8_t> bytes = zip_.readSalvage(path, complete);
@@ -210,6 +223,7 @@ std::shared_ptr<XmlElement> HwpxParser::readXml(const std::string& path) {
     return root;
 }
 
+// [한글] content.hpf 의 spine 순서로 구역 파일 경로들 (매니페스트의 그림 파일도 이때 읽음). 매니페스트가 없으면 구역 파일을 이름 순서로.
 std::vector<std::string> HwpxParser::readManifest() {
     std::vector<std::string> sections;
     const std::string hpf = "Contents/content.hpf";
@@ -264,6 +278,7 @@ std::vector<std::string> HwpxParser::readManifest() {
 
 // ----------------------------------------------------------------- header
 
+// [한글] header.xml: 글꼴, 테두리/배경, 글자 모양, 탭, 번호, 글머리표, 문단 모양, 스타일, 시작 번호.
 void HwpxParser::parseHeader(const XmlElement& head) {
     model::DocInfo& info = doc_.docInfo;
     const XmlElement* refList = head.find("refList");
@@ -478,6 +493,7 @@ void HwpxParser::parseHeader(const XmlElement& head) {
 
 // ---------------------------------------------------------------- section
 
+// [한글] 구역 XML 의 문단들.
 void HwpxParser::parseSection(const XmlElement& sec, model::Section& section) {
     section.paragraphs = parseParagraphs(sec);
     for (const model::Paragraph& p : section.paragraphs) {
@@ -496,6 +512,7 @@ void HwpxParser::parseSection(const XmlElement& sec, model::Section& section) {
     }
 }
 
+// [한글] 요소 아래의 hp:p 문단들.
 std::vector<model::Paragraph> HwpxParser::parseParagraphs(const XmlElement& container) {
     std::vector<model::Paragraph> out;
     if (nesting_ >= MAX_NESTING) {
@@ -515,6 +532,8 @@ std::vector<model::Paragraph> HwpxParser::parseParagraphs(const XmlElement& cont
     return out;
 }
 
+// [한글] 문단 하나: run 마다 글자 모양과 텍스트·탭·줄바꿈·컨트롤을 이어 HWP 5 와 같은 문단 텍스트(제어 문자 포함)로 만들고,
+// linesegarray 가 있으면 줄 정보로 읽는다.
 model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
     model::Paragraph para;
     para.paraShapeId = p.attrInt("paraPrIDRef", 0);
@@ -727,6 +746,7 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
     return para;
 }
 
+// [한글] hp:ctrl 안의 컨트롤: 단 정의, 머리말/꼬리말, 각주/미주, 자동 번호, 새 번호, 쪽 감추기, 필드 등.
 std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
     if (el.is("secPr")) {
         auto sec = std::make_shared<model::SectionDefControl>();
@@ -872,6 +892,7 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
     return c;
 }
 
+// [한글] 채우기 (단색·무늬, 그러데이션, 그림, 투명도).
 void HwpxParser::parseFill(const XmlElement& el, model::BorderFill& bf, int32_t& alpha) {
     if (const XmlElement* brush = el.find("winBrush")) {
         bf.backgroundColor = parseColor(brush->attr("faceColor"), -1);
@@ -915,24 +936,28 @@ void HwpxParser::parseFill(const XmlElement& el, model::BorderFill& bf, int32_t&
 }
 
 namespace {
+// [한글] 실수 속성.
 double attrDouble(const XmlElement& el, const char* name, double fallback) {
     std::string v = el.attr(name);
     if (v.empty()) return fallback;
     return std::strtod(v.c_str(), nullptr);
 }
 
+// [한글] 변환 행렬 요소 (e1~e6).
 void readMatrix(const XmlElement& el, double* m) {
     static const char* names[6] = {"e1", "e2", "e3", "e4", "e5", "e6"};
     static const double identity[6] = {1, 0, 0, 0, 1, 0};
     for (int32_t k = 0; k < 6; k++) m[k] = attrDouble(el, names[k], identity[k]);
 }
 
+// [한글] 도형 점 하나를 덧붙인다.
 void addPoint(model::ShapeGeometry& g, const XmlElement* pt) {
     g.points.push_back(pt != nullptr ? pt->attrInt("x", 0) : 0);
     g.points.push_back(pt != nullptr ? pt->attrInt("y", 0) : 0);
 }
 }
 
+// [한글] 그리기 개체의 모양: 크기, 변환 행렬들, 선, 채우기, 그림자, 종류별 점·속성.
 void HwpxParser::parseShape(const XmlElement& el, model::ShapeGeometry& g) {
     g.inGroup = el.attrInt("groupLevel", 0) > 0;
     if (const XmlElement* sz = el.child("orgSz")) {
@@ -1047,6 +1072,7 @@ void HwpxParser::parseShape(const XmlElement& el, model::ShapeGeometry& g) {
     }
 }
 
+// [한글] 개체 배치: 크기, 위치(기준, 정렬, 오프셋), 감싸기, 글자처럼, 바깥 여백, z 순서.
 void HwpxParser::parsePlacement(const XmlElement& el, model::ObjectPlacement& p) {
     static const char* vertRel[3] = {"PAPER", "PAGE", "PARA"};
     static const char* horzRel[4] = {"PAPER", "PAGE", "COLUMN", "PARA"};
@@ -1081,6 +1107,7 @@ void HwpxParser::parsePlacement(const XmlElement& el, model::ObjectPlacement& p)
     }
 }
 
+// [한글] 캡션 (위치, 너비, 간격, 문단 목록).
 void HwpxParser::readCaption(const XmlElement& cap, Control& control) {
     static const char* sides[4] = {"LEFT", "RIGHT", "TOP", "BOTTOM"};
     control.caption.list = static_cast<int32_t>(control.lists.size());
@@ -1089,6 +1116,7 @@ void HwpxParser::readCaption(const XmlElement& cap, Control& control) {
     control.caption.gap = cap.attrInt("gap", 850);
 }
 
+// [한글] 개체 아래의 문단 목록(subList)들을 모은다.
 void HwpxParser::collectSubLists(const XmlElement& el, Control& control, int32_t depth) {
     if (depth > 8) return;
     for (const auto& c : el.children) {
@@ -1101,6 +1129,7 @@ void HwpxParser::collectSubLists(const XmlElement& el, Control& control, int32_t
     }
 }
 
+// [한글] 개체 요소: 표, 그림, 선, 사각형, 타원, 호, 다각형, 곡선, 묶음, OLE, 수식, 차트, 글상자.
 std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
     if (el.is("tbl")) {
         auto t = std::make_shared<model::TableControl>();
@@ -1222,6 +1251,7 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
     return nullptr;
 }
 
+// [한글] 표: 행/열 수, 쪽 나눔(NONE/TABLE/CELL), 칸 간격, 안쪽 여백, 칸마다 위치·병합·크기·테두리·문단 목록.
 void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
     table.rows = tbl.attrInt("rowCnt", 0);
     table.cols = tbl.attrInt("colCnt", 0);

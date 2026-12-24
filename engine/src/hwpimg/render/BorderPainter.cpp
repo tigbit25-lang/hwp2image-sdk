@@ -11,16 +11,19 @@ namespace hwpimg {
 namespace render {
 
 namespace {
+// [한글] 테두리와 배경 채우기. 크기 정보가 없는 그림은 96dpi(화소당 75 HWPUNIT)로 본다. 타일·빗금 개수 상한은 거대한 반복을 막는다.
 const double HWPUNIT_PER_PIXEL = 75.0;  // images without a size of their own: 96 dpi
 const int32_t MAX_TILES = 400;           // per direction
 const double HATCH_GAP = 425;            // HWPUNIT between hatch lines (about 1.5 mm)
 const int32_t MAX_HATCH_LINES = 2000;
 
+// [한글] 색의 알파를 opacity(0~255)로 바꾼다.
 int32_t withOpacity(int32_t argb, int32_t opacity) {
     return raster::Bitmap::argb(opacity, (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
 }
 }
 
+// [한글] 무늬 채우기: 0 가로줄, 1 세로줄, 2 / 빗금, 3 \ 빗금, 4 격자, 5 대각 격자. 줄 간격 약 1.5mm, 굵기 1화소.
 void BorderPainter::hatch(Device& dev, int32_t type, int32_t argb, double x, double y, double w, double h) {
     if (w <= 0 || h <= 0) return;
     double lineWidth = 1.0 / dev.scale();  // one device pixel
@@ -47,6 +50,7 @@ void BorderPainter::hatch(Device& dev, int32_t type, int32_t argb, double x, dou
     dev.popClip();
 }
 
+// [한글] 채우기 종류 비트별로 차례로 그린다: 1 단색(+무늬, 투명도), 4 그러데이션, 2 그림(밝기·대비·효과 반영).
 void BorderPainter::fill(RenderContext& ctx, Device& dev, const model::BorderFill& bf, double x, double y, double w,
                          double h) {
     if ((bf.fillType & 0x1) != 0) {
@@ -73,6 +77,7 @@ void BorderPainter::fill(RenderContext& ctx, Device& dev, const model::BorderFil
     }
 }
 
+// [한글] 그림 밝기(-100~100)·대비(-100~100)와 효과(1 회색조, 2 흑백)를 적용한 복사본.
 raster::Bitmap BorderPainter::adjust(const raster::Bitmap& img, int32_t brightness, int32_t contrast,
                                      int32_t effect) {
     raster::Bitmap out(img.width(), img.height(), 0);
@@ -97,6 +102,8 @@ raster::Bitmap BorderPainter::adjust(const raster::Bitmap& img, int32_t brightne
     return out;
 }
 
+// [한글] 그림 채우기 방식: 0~4 바둑판(전체/가로 위/가로 아래/세로 왼쪽/세로 오른쪽), 5 크기에 맞춰 늘리기,
+// 6~14 원래 크기로 가운데/위/아래 x 가운데/왼쪽/오른쪽, 15 비율 유지하며 맞추기. 알 수 없는 값은 늘리기.
 void BorderPainter::drawImageFill(Device& dev, const raster::Bitmap& img, int32_t mode, double x, double y, double w,
                                   double h) {
     double iw = img.width() * HWPUNIT_PER_PIXEL;
@@ -131,6 +138,7 @@ void BorderPainter::drawImageFill(Device& dev, const raster::Bitmap& img, int32_
     dev.popClip();
 }
 
+// [한글] 테두리 선 하나 (종류 0 은 없음).
 void BorderPainter::line(Device& dev, const model::BorderLine& line, double x1, double y1, double x2, double y2) {
     if (line.type == 0) return;
     int32_t color = RenderContext::colorRef(line.color);
@@ -138,6 +146,7 @@ void BorderPainter::line(Device& dev, const model::BorderLine& line, double x1, 
     dev.drawLine(x1, y1, x2, y2, Device::borderWidth(line.width), color, line.type);
 }
 
+// [한글] 상자의 네 변과 대각선(/, \) 테두리를 그린다.
 void BorderPainter::borders(Device& dev, const model::BorderFill& bf, double x, double y, double w, double h) {
     line(dev, bf.top, x, y, x + w, y);
     line(dev, bf.bottom, x, y + h, x + w, y + h);

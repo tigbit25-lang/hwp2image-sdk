@@ -17,6 +17,7 @@ using io::RandomAccessFile;
 
 namespace {
 
+// [한글] 글꼴 파일의 이름과 스타일만 빠르게 읽는다 (글꼴 폴더를 등록할 때; 전체는 처음 쓸 때 읽음).
 const int64_t TAG_TTCF = 0x74746366LL;  // 'ttcf'
 const int64_t TAG_TRUE = 0x74727565LL;  // 'true'
 const int64_t SFNT_V1 = 0x00010000LL;
@@ -27,11 +28,13 @@ const int64_t TAG_GLYF = 0x676C7966LL;  // 'glyf'
 const int32_t MAX_TABLE_READ = 1024 * 1024;
 
 // Reads `length` bytes at `offset`, or an empty buffer when the range is not in the file.
+// [한글] 파일에서 테이블 하나를 읽는다 (1MB 상한).
 std::vector<uint8_t> readTable(RandomAccessFile& file, int64_t offset, int64_t length) {
     if (length <= 0 || length > MAX_TABLE_READ) return std::vector<uint8_t>();
     return file.read(offset, static_cast<int32_t>(length));
 }
 
+// [한글] base 위치의 글꼴 하나에서 계열 이름들, 굵게/기울임, TrueType 외곽선 여부를 읽는다. 읽을 수 없으면 false.
 bool readFace(RandomAccessFile& file, int64_t base, FontFaceInfo& info) {
     std::vector<uint8_t> header = readTable(file, base, 12);
     if (header.empty()) return false;
@@ -78,6 +81,7 @@ bool readFace(RandomAccessFile& file, int64_t base, FontFaceInfo& info) {
 
 } // namespace
 
+// [한글] 파일 안 모든 글꼴의 정보 (TTC 는 최대 256개). 글꼴이 아니거나 깨진 글꼴은 건너뛴다.
 std::vector<FontFaceInfo> FontInfoReader::read(const std::string& path) {
     std::vector<FontFaceInfo> faces;
     RandomAccessFile file(path);

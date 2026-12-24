@@ -11,18 +11,21 @@
 namespace hwpimg {
 namespace xml {
 
+// [한글] 작은 XML 파서와 요소 트리 (HWPX 의 XML 을 읽음). 접두어(hp: 등)를 뺀 요소 이름.
 std::string XmlElement::localName() const {
     size_t c = name.find(':');
     return c == std::string::npos ? name : name.substr(c + 1);
 }
 
 namespace {
+// [한글] 'ns:name' 에서 'name'.
 std::string localOf(const std::string& q) {
     size_t c = q.find(':');
     return c == std::string::npos ? q : q.substr(c + 1);
 }
 } // namespace
 
+// [한글] 접두어를 무시하고 속성 값을 찾는다. 없으면 fallback.
 std::string XmlElement::attr(const char* local, const std::string& fallback) const {
     for (const auto& a : attributes) {
         if (localOf(a.first) == local) return a.second;
@@ -30,6 +33,7 @@ std::string XmlElement::attr(const char* local, const std::string& fallback) con
     return fallback;
 }
 
+// [한글] 정수 속성 (숫자가 아니면 fallback).
 int64_t XmlElement::attrLong(const char* local, int64_t fallback) const {
     std::string v = attr(local);
     if (v.empty()) return fallback;
@@ -45,6 +49,7 @@ int32_t XmlElement::attrInt(const char* local, int32_t fallback) const {
     return static_cast<int32_t>(static_cast<uint32_t>(static_cast<uint64_t>(v)));
 }
 
+// [한글] 이름이 같은 첫 자식 요소 (없으면 nullptr).
 const XmlElement* XmlElement::child(const char* local) const {
     for (const auto& c : children) {
         if (!c->isText() && c->is(local)) return c.get();
@@ -52,6 +57,7 @@ const XmlElement* XmlElement::child(const char* local) const {
     return nullptr;
 }
 
+// [한글] 이름이 같은 자식 요소 모두.
 std::vector<const XmlElement*> XmlElement::childrenNamed(const char* local) const {
     std::vector<const XmlElement*> out;
     for (const auto& c : children) {
@@ -60,6 +66,7 @@ std::vector<const XmlElement*> XmlElement::childrenNamed(const char* local) cons
     return out;
 }
 
+// [한글] 자손 중 이름이 같은 첫 요소 (깊이 우선).
 const XmlElement* XmlElement::find(const char* local) const {
     for (const auto& c : children) {
         if (c->isText()) continue;
@@ -70,6 +77,7 @@ const XmlElement* XmlElement::find(const char* local) const {
     return nullptr;
 }
 
+// [한글] 자손의 텍스트를 모두 이은 문자열.
 std::string XmlElement::allText() const {
     std::string out;
     for (const auto& c : children) {
@@ -83,6 +91,8 @@ std::string XmlElement::allText() const {
 
 namespace {
 
+// [한글] UTF-8 XML 파서: 요소, 속성, 텍스트, CDATA, 주석, 처리 명령, DOCTYPE, 엔터티(&amp; &#..;)를 다룬다.
+// lenient(복구) 모드에서는 깨진 곳 앞까지 읽은 트리를 돌려주고 damaged 를 켠다.
 class Parser {
 public:
     Parser(const std::vector<uint8_t>& in, bool lenient) : in_(in), pos_(0), lenient_(lenient) {}
@@ -302,11 +312,13 @@ private:
 
 } // namespace
 
+// [한글] 엄격한 파싱: 문법 오류면 CorruptFile.
 std::shared_ptr<XmlElement> XmlParser::parse(const std::vector<uint8_t>& utf8) {
     Parser p(utf8, false);
     return p.run();
 }
 
+// [한글] 복구 파싱: 깨진 XML 에서도 읽은 데까지 돌려준다 (루트조차 없으면 CorruptFile). damaged 에 손상 여부.
 std::shared_ptr<XmlElement> XmlParser::parseSalvage(const std::vector<uint8_t>& utf8, bool& damaged) {
     Parser p(utf8, true);
     std::shared_ptr<XmlElement> root = p.run();

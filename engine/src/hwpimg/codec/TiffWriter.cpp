@@ -10,11 +10,13 @@ namespace hwpimg {
 namespace codec {
 
 namespace {
+// [한글] TIFF 저장기 (여러 쪽 TIFF). IFD 항목 자료형 번호와, 한 스트립의 목표 크기(64KB).
 const int32_t TYPE_SHORT = 3;
 const int32_t TYPE_LONG = 4;
 const int32_t TYPE_RATIONAL = 5;
 const int32_t STRIP_TARGET_BYTES = 64 * 1024;
 
+// [한글] IFD 항목 하나: 태그, 자료형, 개수, 값(또는 값이 있는 위치).
 struct Entry {
     int32_t tag;
     int32_t type;
@@ -23,6 +25,7 @@ struct Entry {
 };
 } // namespace
 
+// [한글] compression: 0 무압축, 1 LZW(가로 차분 예측기 2 사용), 2 PackBits (파일에는 태그 값 1/5/32773 으로 적음). dpi 가 0 이하이면 96.
 TiffWriter::TiffWriter(int32_t compression, int32_t dpi) : compression_(compression), dpi_(dpi > 0 ? dpi : 96) {
     out_.u8('I');
     out_.u8('I');
@@ -31,6 +34,8 @@ TiffWriter::TiffWriter(int32_t compression, int32_t dpi) : compression_(compress
     out_.u32le(0);
 }
 
+// [한글] 쪽 하나를 24비트 RGB 로 덧붙인다: 행들을 스트립으로 나눠 압축해 쓰고 그 쪽의 IFD 를 쓴다.
+// 쪽 번호(PageNumber) 태그의 위치를 기억해 두었다가 finish 에서 전체 쪽 수를 채운다.
 void TiffWriter::addPage(const raster::Bitmap& bmp) {
     int32_t w = bmp.width();
     int32_t h = bmp.height();
@@ -146,6 +151,7 @@ void TiffWriter::addPage(const raster::Bitmap& bmp) {
     out_.u32le(0);
 }
 
+// [한글] 모든 쪽의 PageNumber 에 (쪽 번호, 전체 쪽 수)를 채우고 파일 바이트를 돌려준다. 쪽이 없으면 InvalidArgument.
 std::vector<uint8_t> TiffWriter::finish() {
     if (pageNumberPos_.empty()) {
         throw HwpException(ErrorCode::InvalidArgument, "TIFF needs at least one page");
@@ -158,6 +164,8 @@ std::vector<uint8_t> TiffWriter::finish() {
     return out_.take();
 }
 
+// [한글] TIFF LZW 압축 (높은 비트부터, 9~12비트 코드, 256=CLEAR, 257=EOI).
+// 코드 폭은 libtiff 와 같이 디코더 기준 '한 단계 일찍' 늘린다. 사전이 차면 CLEAR 를 내고 다시 시작한다.
 std::vector<uint8_t> TiffWriter::lzw(const std::vector<uint8_t>& data) {
     const int32_t CLEAR = 256;
     const int32_t EOI = 257;
@@ -218,6 +226,7 @@ std::vector<uint8_t> TiffWriter::lzw(const std::vector<uint8_t>& data) {
     return out;
 }
 
+// [한글] PackBits 압축 (같은 바이트 연속은 반복 코드, 나머지는 그대로). 연속은 행을 넘지 않는다 (TIFF 6.0 9장).
 std::vector<uint8_t> TiffWriter::packBits(const std::vector<uint8_t>& data, int32_t rowBytes) {
     std::vector<uint8_t> out;
     out.reserve(data.size() + data.size() / 64 + 16);

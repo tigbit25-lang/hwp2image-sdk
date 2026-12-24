@@ -8,11 +8,13 @@ namespace hwpimg {
 namespace equation {
 
 namespace {
+// [한글] 수식 기호표: 이름 → 유니코드 글자와 갈래(일반/이항 연산/관계/구두점 등; 간격을 정할 때 씀).
 struct Entry {
     const char16_t* name;
     const char16_t* value;
     int32_t cls;
 };
+// [한글] 그리스 소문자 (alpha → α ...).
 const Entry GREEK_LOWER[] = {
     {u"alpha", u"\u03B1", EqSymbols::ORD},
     {u"beta", u"\u03B2", EqSymbols::ORD},
@@ -45,6 +47,7 @@ const Entry GREEK_LOWER[] = {
     {u"psi", u"\u03C8", EqSymbols::ORD},
     {u"omega", u"\u03C9", EqSymbols::ORD},
 };
+// [한글] 그리스 대문자 (Alpha/ALPHA → Α ...).
 const Entry GREEK_UPPER[] = {
     {u"Alpha", u"\u0391", EqSymbols::ORD},
     {u"Beta", u"\u0392", EqSymbols::ORD},
@@ -72,6 +75,7 @@ const Entry GREEK_UPPER[] = {
     {u"Omega", u"\u03A9", EqSymbols::ORD},
 };
 // Matched case-insensitively (stored upper case).
+// [한글] 이름 붙은 기호 (연산자, 관계, 화살표, 점, 집합 기호 등).
 const Entry NAMED[] = {
     {u"INF", u"\u221E", EqSymbols::ORD},
     {u"INFTY", u"\u221E", EqSymbols::ORD},
@@ -221,6 +225,7 @@ const Entry NAMED[] = {
     {u"RANGLE", u"\u3009", EqSymbols::CLOSE},
 };
 // Upper-case spellings with their own meaning (double arrows).
+// [한글] 대문자로만 쓰는 이름 (대소문자를 구분해 비교).
 const Entry UPPER_ONLY[] = {
     {u"LARROW", u"\u21D0", EqSymbols::REL},
     {u"RARROW", u"\u21D2", EqSymbols::REL},
@@ -230,6 +235,7 @@ const Entry UPPER_ONLY[] = {
     {u"UDARROW", u"\u21D5", EqSymbols::REL},
     {u"VERT", u"\u2016", EqSymbols::REL},
 };
+// [한글] 큰 연산자(합, 곱, 적분 등)와 한계값을 위아래(sideLimits=false)/옆에 붙이는지.
 struct BigEntry {
     const char16_t* name;
     const char16_t* value;
@@ -264,9 +270,11 @@ const BigEntry BIG[] = {
     {u"ODINT", u"\u222F", true},
     {u"OTINT", u"\u2230", true},
 };
+// [한글] 바로 세워 쓰는 함수 이름 (sin, cos, log ...).
 const char16_t* const FUNCTIONS[] = {u"sin", u"cos", u"tan", u"cot", u"sec", u"csc", u"cosec", u"arcsin", u"arccos", u"arctan", u"sinh", u"cosh", u"tanh", u"coth", u"log", u"ln", u"lg", u"exp", u"det", u"dim", u"ker", u"hom", u"arg", u"gcd", u"lcm", u"max", u"min", u"mod", u"lim", u"Lim", u"Pr", u"Exp", u"Max", u"Min", u"Det"};
 } // namespace
 
+// [한글] ASCII 영문을 대문자로 (명령어 비교용).
 std::u16string EqSymbols::upper(const std::u16string& s) {
     std::u16string r = s;
     for (char16_t& c : r) {
@@ -275,6 +283,7 @@ std::u16string EqSymbols::upper(const std::u16string& s) {
     return r;
 }
 
+// [한글] 이름으로 기호를 찾는다 (그리스 문자, 이름 붙은 기호). 찾으면 value 와 갈래를 채우고 true.
 bool EqSymbols::lookup(const std::u16string& name, std::u16string& value, int32_t& cls) {
     for (const Entry& e : GREEK_LOWER) {
         if (name == e.name) {
@@ -311,6 +320,7 @@ bool EqSymbols::lookup(const std::u16string& name, std::u16string& value, int32_
     return false;
 }
 
+// [한글] 이름이 큰 연산자인지. 글자와 한계값 위치를 채운다.
 bool EqSymbols::bigOperator(const std::u16string& name, std::u16string& value, bool& sideLimits) {
     std::u16string up = upper(name);
     for (const BigEntry& e : BIG) {
@@ -323,6 +333,7 @@ bool EqSymbols::bigOperator(const std::u16string& name, std::u16string& value, b
     return false;
 }
 
+// [한글] 이름이 함수 이름인지.
 bool EqSymbols::isFunction(const std::u16string& name) {
     for (const char16_t* f : FUNCTIONS) {
         if (name == f) return true;
@@ -330,6 +341,7 @@ bool EqSymbols::isFunction(const std::u16string& name) {
     return false;
 }
 
+// [한글] 기호 글자 하나의 갈래 (+ - 는 이항 연산, = < > 는 관계, , ; 는 구두점 ...).
 int32_t EqSymbols::classOf(const std::u16string& ch) {
     static const char16_t* const BINS[] = {u"+", u"-", u"\u2212", u"\u00B1", u"\u2213", u"\u00D7", u"\u00F7", u"*", u"+-", u"-+"};
     static const char16_t* const RELS[] = {u"=", u"<", u">", u"<=", u">=", u"!=", u"==", u"<<", u">>", u"->", u"<-",

@@ -11,11 +11,13 @@ namespace codec {
 
 namespace {
 
+// [한글] GIF 읽기 (첫 그림만). o 위치 바이트 (범위 밖이면 CorruptFile).
 int32_t at(const std::vector<uint8_t>& d, int64_t o) {
     if (o < 0 || o >= static_cast<int64_t>(d.size())) throw HwpException(ErrorCode::CorruptFile, "GIF is truncated");
     return d[static_cast<size_t>(o)] & 0xFF;
 }
 
+// [한글] count 개 RGB 색표를 ARGB 로 읽는다.
 std::vector<int32_t> readTable(const std::vector<uint8_t>& d, int64_t o, int32_t count) {
     std::vector<int32_t> t;
     for (int32_t i = 0; i < count; i++) {
@@ -25,6 +27,8 @@ std::vector<int32_t> readTable(const std::vector<uint8_t>& d, int64_t o, int32_t
 }
 
 // LZW decoding of the concatenated sub-blocks (GIF89a appendix F).
+// [한글] GIF LZW 해제 (낮은 비트부터, 최소 코드 크기+1 에서 12비트까지). 색 번호 배열을 expected 개까지 만든다.
+// CLEAR 코드면 사전을 다시 시작하고, END 코드면 멈춘다.
 std::vector<int32_t> lzw(const std::vector<uint8_t>& data, int32_t minCodeSize, int64_t expected) {
     std::vector<int32_t> out;
     out.reserve(static_cast<size_t>(expected));
@@ -90,11 +94,14 @@ std::vector<int32_t> lzw(const std::vector<uint8_t>& data, int32_t minCodeSize, 
 
 } // namespace
 
+// [한글] 'GIF87a' / 'GIF89a' 로 판별.
 bool GifDecoder::isGif(const std::vector<uint8_t>& d) {
     return d.size() >= 6 && d[0] == 'G' && d[1] == 'I' && d[2] == 'F' && d[3] == '8' && (d[4] == '7' || d[4] == '9') &&
            d[5] == 'a';
 }
 
+// [한글] 전체 색표, 그래픽 제어 확장(투명색), 첫 그림 설명자와 그 지역 색표를 읽어 비트맵을 만든다.
+// 비월(interlace) 그림은 행 순서를 되돌린다. 투명색은 알파 0 으로 둔다.
 std::unique_ptr<raster::Bitmap> GifDecoder::decode(const std::vector<uint8_t>& d) {
     if (!isGif(d)) throw HwpException(ErrorCode::UnsupportedFormat, "Not a GIF image");
     int32_t screenW = at(d, 6) | (at(d, 7) << 8);

@@ -11,6 +11,7 @@ namespace hwpimg {
 namespace equation {
 
 namespace {
+// [한글] 수식 스크립트 → 수식 트리(EqNode) 파서. 중첩 깊이 64 제한 (깨진 문서 보호).
 const int32_t MAX_DEPTH = 64;
 
 struct NameKind {
@@ -18,6 +19,7 @@ struct NameKind {
     int32_t kind;
 };
 
+// [한글] 행렬 명령: MATRIX, PMATRIX(괄호), BMATRIX(대괄호), DMATRIX(세로줄), PILE/CPILE/LPILE/RPILE(쌓기), CASES, EQALIGN.
 const NameKind MATRICES[] = {
     {u"MATRIX", EqNode::MATRIX_PLAIN}, {u"PMATRIX", EqNode::MATRIX_PAREN}, {u"BMATRIX", EqNode::MATRIX_BRACKET},
     {u"DMATRIX", EqNode::MATRIX_BAR},  {u"CASES", EqNode::CASES},          {u"PILE", EqNode::PILE_CENTER},
@@ -25,6 +27,7 @@ const NameKind MATRICES[] = {
     {u"EQALIGN", EqNode::EQALIGN},
 };
 
+// [한글] 글자 장식 명령: bar, overline, hat, widehat, vec, dot, ddot, tilde, under, underline, check 등.
 const NameKind DECORATIONS[] = {
     {u"BAR", EqNode::DECO_BAR},       {u"OVERLINE", EqNode::DECO_BAR},      {u"HAT", EqNode::DECO_HAT},
     {u"WIDEHAT", EqNode::DECO_HAT},   {u"VEC", EqNode::DECO_VEC},           {u"DOT", EqNode::DECO_DOT},
@@ -39,6 +42,7 @@ struct Pair {
     const char16_t* to;
 };
 
+// [한글] 기호 글자 바꿈 (스크립트의 ASCII 기호 → 수식용 유니코드).
 const Pair SYMBOL_MAP[] = {
     {u"-", u"\u2212"}, {u"<=", u"\u2264"}, {u">=", u"\u2265"}, {u"!=", u"\u2260"}, {u"==", u"\u2261"},
     {u"<<", u"\u226A"}, {u">>", u"\u226B"}, {u"->", u"\u2192"}, {u"<-", u"\u2190"}, {u"+-", u"\u00B1"},
@@ -47,6 +51,9 @@ const Pair SYMBOL_MAP[] = {
 
 } // namespace
 
+// [한글] 스크립트 전체를 파싱한다. 맨 위에는 여러 줄(#)과 정렬 표시(&)가 올 수 있다.
+// 한 줄 한 칸이면 그 내용을, 정렬 없는 한 줄이면 ROW 를, 그 밖은 줄마다 쌓은 행렬(정렬이면 EQALIGN)을 돌려준다.
+// 짝이 맞지 않는 } 나 RIGHT 는 건너뛴다 (오류를 내지 않고 최대한 그림).
 std::shared_ptr<EqNode> EqParser::parse(const std::u16string& script) {
     EqParser p(EqTokenizer::tokenize(script));
     // The top level may hold several lines (#) and alignment marks (&).
@@ -88,17 +95,21 @@ std::shared_ptr<EqNode> EqParser::parse(const std::u16string& script) {
     return m;
 }
 
+// [한글] 다음 토큰을 꺼낸다 (END 에서는 더 나아가지 않음).
 EqToken EqParser::next() {
     EqToken t = tokens_[pos_];
     if (pos_ + 1 < tokens_.size()) pos_++;
     return t;
 }
 
+// [한글] 현재 토큰이 대문자 비교로 그 낱말인지.
 bool EqParser::atWord(const char16_t* upperName) const {
     const EqToken& t = peek();
     return t.type == EqToken::WORD && EqSymbols::upper(t.text) == upperName;
 }
 
+// [한글] 나란한 항목들(ROW)을 읽는다: 원자, 위/아래 첨자, over(분수), atop, choose 등.
+// cells 가 참이면 & # 에서, 아니면 } 에서 멈춘다.
 std::shared_ptr<EqNode> EqParser::parseRow(bool cells, int32_t depth) {
     auto row = EqNode::make(EqNode::ROW);
     int32_t saved = style_;
@@ -160,6 +171,7 @@ std::shared_ptr<EqNode> EqParser::parseRow(bool cells, int32_t depth) {
     return row;
 }
 
+// [한글] 바로 앞 항목에 위(slot 0)/아래(slot 1) 첨자를 붙인다. 앞 항목이 없으면 빈 항목에 붙인다.
 void EqParser::attachScript(std::vector<std::shared_ptr<EqNode>>& items, int32_t slot, int32_t depth) {
     next();
     std::shared_ptr<EqNode> arg = parseArgument(depth + 1);
@@ -177,6 +189,7 @@ void EqParser::attachScript(std::vector<std::shared_ptr<EqNode>>& items, int32_t
     base->children[static_cast<size_t>(slot)] = arg;
 }
 
+// [한글] 명령의 인수 하나: { ... } 묶음이나 원자 하나.
 std::shared_ptr<EqNode> EqParser::parseArgument(int32_t depth) {
     while (true) {
         const EqToken& t = peek();
@@ -190,6 +203,7 @@ std::shared_ptr<EqNode> EqParser::parseArgument(int32_t depth) {
     }
 }
 
+// [한글] 원자 하나: { } 묶음, 숫자, 따옴표 글자, 낱말(명령/기호/변수), 기호 글자.
 std::shared_ptr<EqNode> EqParser::parseAtom(int32_t depth) {
     EqToken t = next();
     if (depth > MAX_DEPTH) return nullptr;
@@ -245,6 +259,9 @@ std::shared_ptr<EqNode> EqParser::parseAtom(int32_t depth) {
     }
 }
 
+// [한글] 낱말 처리: 글꼴 명령(rm, it, bold), sqrt/root, left ... right, binom, color(값은 무시),
+// quad 간격, lim, 행렬·장식 명령, 큰 연산자(sum, int ...), 함수 이름(sin ...), 그리스 문자와 이름 붙은 기호.
+// 그 밖은 글자 그대로의 변수(기울임).
 std::shared_ptr<EqNode> EqParser::parseWord(const std::u16string& w, int32_t depth) {
     std::u16string up = EqSymbols::upper(w);
     if (up == u"RM") {
@@ -361,6 +378,7 @@ std::shared_ptr<EqNode> EqParser::parseWord(const std::u16string& w, int32_t dep
     return n;
 }
 
+// [한글] left/right 뒤의 괄호 글자 (( [ { | ‖ ⟨ 등; '.' 은 없음).
 std::u16string EqParser::parseDelimiter() {
     while (peek().type == EqToken::SPACE) next();
     const EqToken& t = peek();
@@ -414,6 +432,7 @@ std::u16string EqParser::parseDelimiter() {
     return u"";
 }
 
+// [한글] 행렬 { a & b # c & d }: & 는 칸, # 는 줄을 나눈다.
 std::shared_ptr<EqNode> EqParser::parseMatrix(int32_t kind, int32_t depth) {
     auto m = EqNode::make(EqNode::MATRIX);
     m->kind = kind;

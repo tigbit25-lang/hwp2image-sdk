@@ -22,14 +22,17 @@ namespace render {
 namespace {
 // Share of an inline object's height that sits above the baseline (HWP lays
 // treat-as-char objects out like a glyph with an 85 % ascent).
+// [한글] 문단 그리기: 줄(글자·밑줄·인라인 개체), 떠 있는 개체, 문단 목록(칸·글상자 내용) 배치와 높이 계산.
 const double OBJECT_ASCENT = 0.85;
 
+// [한글] 각주/미주 컨트롤인지.
 bool isNote(const model::Control* c) {
     return c != nullptr && (c->kind() == model::ControlKind::Footnote || c->kind() == model::ControlKind::Endnote);
 }
 
 /// Overlapping characters (e.g. a box and a check mark): each centred in the shared cell,
 /// with the circle or rectangle frame the control asks for.
+// [한글] 겹침 글자: 겹친 글자들을 한 칸 가운데에 겹쳐 그리고, 지정한 원/사각형 틀을 그린다.
 void drawCompose(RenderContext& ctx, Device& dev, const model::Paragraph& para, const LineLayout::Item& it,
                  double x, double base) {
     int32_t shapeId = para.charShapeAt(it.index);
@@ -107,6 +110,8 @@ void drawCompose(RenderContext& ctx, Device& dev, const model::Paragraph& para, 
 }
 } // namespace
 
+// [한글] 문단의 줄 하나를 그린다: LineLayout 으로 배치한 항목마다 글자(음영·밑줄·취소선 포함), 탭 채움선,
+// 문단 머리, 필드 글자, 글자처럼 취급한 개체를 기준선에 맞춰 그린다.
 void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::Paragraph& para,
                                  const std::vector<model::LineSeg>& segs, int32_t segIndex, double areaX,
                                  double lineTop, double areaWidth) {
@@ -247,6 +252,7 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
     }
 }
 
+// [한글] 개체가 들어 있는 줄이 문단 첫 줄에서 얼마나 아래인지 (첫 줄 뒤에 고정된 위아래 배치 개체는 그 줄 위치부터 잰다).
 double ParagraphRenderer::anchorOffset(RenderContext& ctx, const model::Paragraph& para, const model::Control& control,
                                        double width) {
     // Objects placed above and below text that are anchored after the first line go below the
@@ -269,6 +275,7 @@ double ParagraphRenderer::anchorOffset(RenderContext& ctx, const model::Paragrap
     return 0;
 }
 
+// [한글] 문단에 고정된 떠 있는 개체들의 위치. 서로 겹치면 안 되는 개체는 한컴처럼 아래로 차례로 쌓는다.
 std::vector<ParagraphRenderer::FloatSpot> ParagraphRenderer::floatSpots(RenderContext& ctx,
                                                                         const model::Paragraph& para, double paraTop,
                                                                         double areaX, double areaWidth) {
@@ -312,6 +319,7 @@ std::vector<ParagraphRenderer::FloatSpot> ParagraphRenderer::floatSpots(RenderCo
     return spots;
 }
 
+// [한글] 떠 있는 개체 중 지정한 층(-1 전부, 2 글 뒤, 3 글 앞, 0/1 글과 함께)만 그린다.
 void ParagraphRenderer::drawFloats(RenderContext& ctx, Device& dev, const model::Paragraph& para, double paraTop,
                                    double areaX, double areaWidth, int32_t layer) {
     std::vector<FloatSpot> spots = floatSpots(ctx, para, paraTop, areaX, areaWidth);
@@ -328,6 +336,7 @@ void ParagraphRenderer::drawFloats(RenderContext& ctx, Device& dev, const model:
     for (const FloatSpot* s : chosen) ObjectRenderer::draw(ctx, dev, *s->control, s->x, s->y);
 }
 
+// [한글] 글자처럼 취급한 표가 저장된 줄 높이보다 얼마나 더 내려가는지 (저장 뒤 표가 커진 경우; 맞으면 0).
 double ParagraphRenderer::inlineOverflow(RenderContext& ctx, const model::Paragraph& para,
                                          const std::vector<model::LineSeg>& segs, size_t line) {
     if (ctx.synthesized(para)) return 0;  // broken here: line heights already include objects
@@ -353,6 +362,7 @@ double ParagraphRenderer::inlineOverflow(RenderContext& ctx, const model::Paragr
     return std::max(0.0, tallest - segs[line].lineHeight);
 }
 
+// [한글] 문단 하나의 떠 있는 개체 기준 위치 (floatTops 의 한 문단 판).
 double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragraph& para, double top,
                                          double prevEnd) {
     if (ctx.synthesized(para) || para.lineSegs.empty()) return top;
@@ -371,6 +381,7 @@ double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragr
     return gap >= extent - 100 && gap <= extent + 1000 ? start : top;
 }
 
+// [한글] 목록의 문단마다 떠 있는 개체를 놓을 기준 위치: 보통 첫 줄 위, 저장된 배치가 첫 줄을 자기 표 아래에 둔 경우엔 문단이 시작한 곳.
 std::vector<double> ParagraphRenderer::floatTops(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
                                                  double width, const std::vector<std::vector<double>>& tops) {
     std::vector<double> out;
@@ -388,6 +399,7 @@ std::vector<double> ParagraphRenderer::floatTops(RenderContext& ctx, const std::
     return out;
 }
 
+// [한글] 저장된 줄이 앞 문단의 위아래 배치 표와 겹치면 (다른 프로그램이 다른 칸 크기로 배치) 줄 정보를 버리고 다시 배치하게 표시한다. 표시했으면 true.
 bool ParagraphRenderer::discardStaleLines(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
                                           double width) {
     // Stored lines that run over a table placed above and below text in an earlier paragraph
@@ -440,6 +452,7 @@ bool ParagraphRenderer::discardStaleLines(RenderContext& ctx, const std::vector<
 namespace {
 /// Columns set by a column definition at the start of a list (e.g. a text box laid out in two
 /// columns): count and gap, 1 when there is none.
+// [한글] 목록 안 단 정의에서 단 수와 단 간격.
 void listColumns(const std::vector<model::Paragraph>& paras, int32_t& count, double& gap) {
     count = 1;
     gap = 0;
@@ -464,6 +477,8 @@ bool visibleText(const model::Paragraph& para) {
 }
 } // namespace
 
+// [한글] 목록의 줄마다 목록 위에서부터의 위치 (문단별). 저장된 위치를 쓰되, 작성 프로그램이 쪽에서 나눈 곳 뒤는 이어 붙이고,
+// 줄 정보가 없는 문단은 흘려서 놓는다. 다시 배치한 줄은 그 앞의 위아래 배치 표 아래로 간다.
 std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                                                               const std::vector<model::Paragraph>& paras,
                                                               double width, std::vector<int32_t>* columnsOut) {
@@ -577,6 +592,7 @@ namespace {
 /// 표 칸·글상자 안 문단의 배경(문단 모양의 테두리/배경). 같은 테두리/배경을 쓰는 이어진
 /// 문단들을 첫 줄 위부터 마지막 줄 아래까지 한 상자로 칠한다. 한컴은 칸 안 문단의 배경색만
 /// 칠하고 테두리 선은 그리지 않으며, 흰색 배경은 칸 배경을 덮지 않으므로 칠하지 않는다.
+// [한글] 목록 안 문단 테두리/배경을 줄보다 먼저 그린다.
 void drawListBackgrounds(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                          const std::vector<std::vector<double>>& tops, double x, double y, double width) {
     auto visibleFill = [&](int32_t id) -> const model::BorderFill* {
@@ -615,6 +631,7 @@ void drawListBackgrounds(RenderContext& ctx, Device& dev, const std::vector<mode
 }
 } // namespace
 
+// [한글] 문단 목록을 (x, y) 에 그린다: 배경 → 떠 있는 개체(글 뒤) → 줄 → 떠 있는 개체(나머지).
 void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                                  double x, double y, double width) {
     std::vector<int32_t> lineColumn;
@@ -642,6 +659,7 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
     }
 }
 
+// [한글] 목록의 떠 있는 개체가 닿는 가장 아래 (마지막 줄보다 아래일 수 있음).
 double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
     // How far objects placed beside or above and below the text of their paragraph reach.
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
@@ -660,6 +678,7 @@ double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<mode
     return bottom;
 }
 
+// [한글] 목록 내용의 높이 (마지막 줄 아래, 커진 표와 아래로 밀린 개체 포함). 칸 높이와 글상자 크기 계산에 쓴다.
 double ParagraphRenderer::listHeight(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
     std::vector<double> anchors = floatTops(ctx, paras, width, tops);
