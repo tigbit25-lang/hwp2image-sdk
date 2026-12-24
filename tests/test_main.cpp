@@ -960,6 +960,86 @@ void testRowSplitTableLeavesOuterMargins() {
     check(ok, "row-split table leaves both outer margins and 1 pt on a continuation page");
 }
 
+void testParagraphFollowsPartAfterPageLoop() {
+    // 앞 문단의 표가 칸 안에서 나뉘어 둘째·셋째 쪽에 걸치고, 다음 문단의 저장 위치가 그 표를 품은 문단보다
+    // 위(옛 배치에서 새 쪽)라 쪽을 넘기는 반복으로 셋째 쪽에 오는 경우에도, 첫 표가 조각 바로 아래에
+    // 들어가면 조각 바로 아래로 끌어올린다.
+    // The paragraph after a table split inside its row over three pages, reaching the last page
+    // through the page loop (stored above its owner), still follows the last part directly.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto makeTable = [](int32_t rows, int32_t rowHeight, int32_t pageBreak) {
+        auto t = std::make_shared<model::TableControl>();
+        t->rows = rows;
+        t->cols = 1;
+        t->pageBreak = pageBreak;
+        t->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        t->placement.width = 10000;
+        t->placement.height = rows * rowHeight;
+        for (int32_t r = 0; r < rows; r++) {
+            model::TableCell cell;
+            cell.row = r; cell.width = 10000; cell.height = rowHeight;
+            t->cells.push_back(cell);
+        }
+        return t;
+    };
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.lineSpacing = 600;
+    seg.segmentWidth = 10000;
+    model::Paragraph lead;  // 첫 쪽을 거의 채우는 글 (줄 63개)
+    for (int32_t i = 0; i < 63; i++) {
+        model::LineSeg ls = seg;
+        ls.textStart = i;
+        ls.vertPos = i * 1000;
+        ls.lineSpacing = 0;
+        lead.text += u"x";
+        lead.lineSegs.push_back(ls);
+    }
+    // 줄 67개짜리 한 행: 첫 쪽 끝 줄 아래라 둘째 쪽에서 시작해 셋째 쪽까지 이어진다
+    auto split = makeTable(1, 67000, 2);
+    model::Paragraph cellPara;
+    for (int32_t i = 0; i < 67; i++) {
+        model::LineSeg ls = seg;
+        ls.textStart = i;
+        ls.vertPos = i * 1000;
+        ls.lineSpacing = 0;
+        cellPara.text += u"a";
+        cellPara.lineSegs.push_back(ls);
+    }
+    split->lists.push_back({cellPara});
+    split->cells[0].listIndex = 0;
+    split->placement.vertOffset = 1307;  // 표는 자기 줄 아래에서 시작
+    for (int k = 0; k < 4; k++) split->placement.outerMargin[k] = 283;
+    model::Paragraph owner;
+    owner.text = std::u16string(1, model::OBJECT_CHAR);
+    owner.controls.push_back(split);
+    seg.vertPos = 63525;
+    owner.lineSegs.push_back(seg);
+    model::Paragraph next;
+    next.text = std::u16string(2, model::OBJECT_CHAR) + u"x";
+    for (int32_t h : {57527, 63502}) {  // 위아래로 쌓이는 표 둘 (합치면 한 쪽보다 크다)
+        auto nt = makeTable(1, h, 2);
+        nt->placement.vertOffset = 1307;
+        for (int k = 0; k < 4; k++) nt->placement.outerMargin[k] = 283;
+        next.controls.push_back(nt);
+    }
+    seg.vertPos = 33694;  // 표를 품은 문단보다 위 (옛 배치에서는 다음 쪽)
+    next.lineSegs.push_back(seg);
+    sec.paragraphs = {lead, owner, next};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() >= 3 && pages[2].lines.size() == 1 && !pages[2].blocks.empty() &&
+              pages[2].blocks.front().sliceTop > 0;
+    // 조각(2000) + 바깥 여백(283) 바로 아래. 끌어올리지 않으면 저장 위치 33694에 남는다.
+    if (ok) ok = pages[2].lines[0].y - pages[2].bodyY < 5000;
+    check(ok, "paragraph reached through the page loop follows the last part of a table");
+}
+
 void testGuideTextReflow() {
     // 누름틀 안내문을 뺀 문단은 저장된 줄 나눔 대신 줄을 새로 나눈다.
     model::Document doc;
@@ -1518,6 +1598,7 @@ int main(int argc, char** argv) {
     testParagraphFollowsLastTablePart();
     testParagraphWithStackedTablesFollowsPart();
     testRowSplitTableLeavesOuterMargins();
+    testParagraphFollowsPartAfterPageLoop();
     testGuideTextReflow();
     testSplitListPositions();
     testSameStoredLineInParagraph();
