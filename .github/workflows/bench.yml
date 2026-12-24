@@ -12,8 +12,11 @@ permissions:
   contents: read
 
 env:
-  SDK_SHA256: 5a20cd6bfd4040757ca33a07ae906c1b8c4fd2fe25d58087a852c80be81061d7
-  JAVA_COMMIT: f26c092d4c16e8bdb5ca2ab4c6f1e8d08aaba285
+  SDK_SHA256: b4bb91ee9a57ebc50543e40213868b5ed4fbd52729563176f4b9d7b868ddaa85
+  JAVA_COMMIT: 08d0f3af381d809591d56d54a32b9419fd2d323e
+  # 지난번에 잰 빌드. 컴퓨터가 달라서 생기는 차이를 빼고 비교하려고 같은 작업에서 함께 잰다.
+  OLD_DLL_COMMIT: cfd041d4df7e287a1b41e31d769e6c33e529a622
+  OLD_JAVA_COMMIT: f26c092d4c16e8bdb5ca2ab4c6f1e8d08aaba285
 
 jobs:
   bench:
@@ -29,6 +32,14 @@ jobs:
         with:
           ref: ${{ env.JAVA_COMMIT }}
           path: javasrc
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.OLD_JAVA_COMMIT }}
+          path: oldjava
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.OLD_DLL_COMMIT }}
+          path: olddll
       - name: Get the released DLL package
         shell: pwsh
         run: |
@@ -52,6 +63,14 @@ jobs:
             & $csc /nologo /optimize /platform:$arch "/r:app$p\HwpImage.Net.dll" "/out:app$p\Bench.exe" tools\bench\Bench.cs
             if ($LASTEXITCODE) { throw "csc" }
           }
+          Push-Location oldjava/java; mvn -q -B package -DskipTests; if ($LASTEXITCODE) { throw "mvn old" }; Pop-Location
+          cmake -S olddll -B oldbuild -A x64 | Out-Null
+          cmake --build oldbuild --config Release --target hwpimg -- /m /v:q
+          if ($LASTEXITCODE) { throw "cmake old" }
+          mkdir appold/x64 | Out-Null
+          Copy-Item app64/Bench.exe, app64/HwpImage.Net.dll appold/
+          Copy-Item (Get-ChildItem oldbuild -Recurse -Filter hwpimg.dll | Select-Object -First 1).FullName appold/x64/
+          Get-FileHash javasrc/java/target/hwp2image.jar, app64/x64/hwpimg.dll, appold/x64/hwpimg.dll | Format-List Hash, Path
           mkdir docs2 | Out-Null
           Copy-Item samples/public/*.hwp, samples/sample.hwp, samples/sample.hwpx docs2/
           python tools/bench/make_big.py bigout
@@ -62,6 +81,8 @@ jobs:
             "jar-java21" = @("$env:JAVA_HOME_21_X64\bin\java.exe", "-cp", $cp, "Bench")
             "jar-java8" = @("$env:JAVA_HOME_8_X64\bin\java.exe", "-cp", $cp, "Bench")
             "dll-x86" = @("$PWD\app32\Bench.exe")
+            "old-dll-x64" = @("$PWD\appold\Bench.exe")
+            "old-jar-java21" = @("$env:JAVA_HOME_21_X64\bin\java.exe", "-cp", "$PWD\oldjava\java\target\hwp2image.jar;$PWD\jb", "Bench")
             "jar-java21-512m-heap" = @("$env:JAVA_HOME_21_X64\bin\java.exe", "-Xmx512m", "-cp", $cp, "Bench")
           } | ConvertTo-Json | Out-File -Encoding ascii engines.json
           Get-Content engines.json
