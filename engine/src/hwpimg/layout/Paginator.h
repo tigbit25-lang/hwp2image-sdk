@@ -109,7 +109,7 @@ private:
     double belowFloats(double vp, double height, const model::Paragraph* owner = nullptr,
                        bool placedOnly = false) const;
     /// The paragraph holds only objects placed above and below text (and blanks).
-    static bool anchorOnlyPara(const model::Paragraph& para);
+    bool anchorOnlyPara(const model::Paragraph& para) const;
     double columnWidth() const;
     bool unequalColumns() const;
     double columnTotal() const;

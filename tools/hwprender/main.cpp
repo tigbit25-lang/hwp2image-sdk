@@ -4,6 +4,7 @@
 
 // [한글] hwprender: 문서의 쪽을 그림 파일로 그린다 (쪽 배치 확인용 도구).
 // 사용법: hwprender <문서> <출력 접두어> [dpi] [첫 쪽] [끝 쪽] [--fonts 폴더] [--list] [--password 암호] [--vector-pdf]
+// --audit 는 그림 대신 쪽마다 칸 밖으로 잘린 글자, 겹쳐 찍힌 글자 수와 파일 글자 중 안 그려진 수를 출력한다.
 // --list 는 그림 대신 쪽마다 어떤 문단·줄·개체가 놓였는지와 본문/용지 아래로 넘친 것을 출력한다.
 // 종료 코드: 0 성공, 1 변환 오류, 2 인수 오류.
 // hwprender: renders the pages of a document to image files. Used to check the layout.
@@ -17,13 +18,16 @@
 #include "hwpimg/api/ImageExporter.h"
 #include "hwpimg/io/FileUtil.h"
 #include "hwpimg/layout/Paginator.h"
+#include "hwpimg/render/Device.h"
 #include "hwpimg/render/LineLayout.h"
 #include "hwpimg/render/TableRenderer.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -40,6 +44,89 @@ std::string shown(std::u16string t) {
     }
     return hwpimg::io::FileUtil::utf16ToUtf8(t);
 }
+
+/// Counts the visible characters of a paragraph list and of everything nested in it
+/// (cells, text boxes, headers, footnotes, grouped shapes).
+// [한글] 문단 목록과 그 안에 든 모든 것(칸, 글상자, 머리말, 각주, 묶음 개체)의 보이는 글자 수를 센다.
+void countText(const std::vector<model::Paragraph>& paras, std::map<int32_t, int64_t>& out);
+void countControl(const model::Control& c, std::map<int32_t, int64_t>& out) {
+    for (const auto& list : c.lists) countText(list, out);
+    for (const auto& ch : c.children) {
+        if (ch) countControl(*ch, out);
+    }
+}
+void countText(const std::vector<model::Paragraph>& paras, std::map<int32_t, int64_t>& out) {
+    for (const model::Paragraph& p : paras) {
+        for (char16_t c : p.text) {
+            if (c > 0x20 && c != 0xFFFC && c != 0x00A0 && c != 0x2007 && !(c >= 0xD800 && c <= 0xDFFF)) out[c]++;
+        }
+        for (const auto& c : p.controls) {
+            if (c) countControl(*c, out);
+        }
+    }
+}
+
+/// --audit: renders every page with the glyph audit on and reports, per page, characters the
+/// clip hid and characters drawn over other characters; then compares the characters drawn
+/// with the characters in the file (those never drawn are lost content).
+// [한글] --audit: 모든 쪽을 글자 기록을 켜고 그려서, 쪽마다 자르기로 가려진 글자와 다른 글자 위에 겹쳐
+// 찍힌 글자를 알린다. 끝으로 그린 글자와 파일의 글자를 글자별로 비교해 한 번도 안 그린 글자 수를 낸다
+// (머리말처럼 쪽마다 되풀이되는 글자는 더해지기만 하므로, 모자란 수는 빠진 내용을 뜻한다).
+int audit(const model::Document& doc, api::DocumentRenderer& renderer, api::RenderOptions opt) {
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    std::map<int32_t, int64_t> drawn;
+    int64_t clippedAll = 0, overlapAll = 0;
+    int32_t count = renderer.pageCount();
+    for (int32_t p = 0; p < count; p++) {
+        a.boxes.clear();
+        renderer.renderPage(p, opt);
+        int64_t clipped = 0, overlap = 0;
+        std::vector<const render::Device::GlyphAudit::Box*> vis;
+        for (const auto& b : a.boxes) {
+            if (b.clipped) clipped++;
+            else {
+                drawn[b.codePoint]++;
+                vis.push_back(&b);
+            }
+        }
+        // [한글] 겹침: 두 글자 상자가 작은 쪽 넓이의 절반 넘게 겹치고, 같은 자리에 다시 찍은 것(위치가
+        // 거의 같음)은 아닐 때. 줄 단위로 정렬해 가까운 것끼리만 비교한다.
+        std::sort(vis.begin(), vis.end(), [](const auto* l, const auto* r) { return l->y0 < r->y0; });
+        for (size_t i = 0; i < vis.size(); i++) {
+            const auto& u = *vis[i];
+            double hu = u.y1 - u.y0;
+            for (size_t j = i + 1; j < vis.size() && vis[j]->y0 < u.y1; j++) {
+                const auto& v = *vis[j];
+                double ix = std::min(u.x1, v.x1) - std::max(u.x0, v.x0);
+                double iy = std::min(u.y1, v.y1) - std::max(u.y0, v.y0);
+                if (ix <= 0 || iy <= 0) continue;
+                double small = std::min((u.x1 - u.x0) * hu, (v.x1 - v.x0) * double(v.y1 - v.y0));
+                bool same = std::abs(u.x0 - v.x0) < hu * 0.15 && std::abs(u.y0 - v.y0) < hu * 0.15;
+                if (!same && ix * iy > small * 0.5) {
+                    overlap++;
+                    break;
+                }
+            }
+        }
+        clippedAll += clipped;
+        overlapAll += overlap;
+        if (clipped > 0 || overlap > 0) std::printf("page %d clipped %lld overlap %lld\n", p + 1, (long long)clipped, (long long)overlap);
+    }
+    a.enabled = false;
+    std::map<int32_t, int64_t> inFile;
+    for (const model::Section& s : doc.sections) countText(s.paragraphs, inFile);
+    int64_t total = 0, missing = 0;
+    for (const auto& kv : inFile) {
+        total += kv.second;
+        auto it = drawn.find(kv.first);
+        int64_t d = it == drawn.end() ? 0 : it->second;
+        if (d < kv.second) missing += kv.second - d;
+    }
+    std::printf("audit pages %d chars %lld missing %lld clipped %lld overlap %lld\n", count, (long long)total,
+                (long long)missing, (long long)clippedAll, (long long)overlapAll);
+    return 0;
+}
 } // namespace
 
 // [한글] 실제 본체 (인수는 UTF-8). 설치된 글꼴은 쓰지 않고 내장 글꼴(+--fonts 폴더)만 쓴다.
@@ -48,12 +135,14 @@ int utf8Main(int argc, char** argv) {
     const char* fontDir = nullptr;
     bool listPages = false;
     bool vectorPdf = false;
+    bool auditPages = false;
     bool builtinFonts = false;
     std::string password;
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--fonts") == 0 && i + 1 < argc) fontDir = argv[++i];
         else if (std::strcmp(argv[i], "--list") == 0) listPages = true;
         else if (std::strcmp(argv[i], "--vector-pdf") == 0) vectorPdf = true;
+        else if (std::strcmp(argv[i], "--audit") == 0) auditPages = true;
         else if (std::strcmp(argv[i], "--builtin-fonts") == 0) builtinFonts = true;
         else if (std::strcmp(argv[i], "--password") == 0 && i + 1 < argc) password = argv[++i];
         else args.push_back(argv[i]);
@@ -162,6 +251,7 @@ int utf8Main(int argc, char** argv) {
         auto t1 = std::chrono::steady_clock::now();
         std::fprintf(stderr, "%d pages, layout %.0f ms\n", count,
                      std::chrono::duration<double, std::milli>(t1 - t0).count());
+        if (auditPages) return audit(*doc, renderer, opt);
         if (vectorPdf) {
             opt.format = api::ImageFormat::Pdf;
             opt.vectorPdf = true;

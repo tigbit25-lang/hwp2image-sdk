@@ -1185,6 +1185,290 @@ void testCellFloatingTableGrowsRow() {
     check(h >= 4000 - 1 && h <= 6000 + 1, "a floating table in a cell grows its row within the table height");
 }
 
+void testEmptyRowLeavesPictureSlack() {
+    // [한글] 높이를 저장하지 않은 행(칸 높이 0)이 있는 표에서도, 칸 안의 위아래 배치 표가 먼저 표의 남는
+    // 높이를 쓰고 빈 행은 그 나머지만 받는다. 그렇지 않으면 빈 행이 남는 높이를 다 가져가 안쪽 표가
+    // 잘리고 표 전체가 아래로 밀린다.
+    // A row that stores no height takes only what a floating table in another row leaves.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 4;
+    inner->cols = 1;
+    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.width = 8000;
+    inner->placement.height = 4000;
+    for (int32_t r = 0; r < 4; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 8000; cell.height = 1000;
+        inner->cells.push_back(cell);
+    }
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    model::Paragraph p;
+    p.text = std::u16string(1, model::OBJECT_CHAR);
+    p.controls.push_back(inner);
+    p.lineSegs.push_back(seg);
+    model::Paragraph empty;
+    empty.lineSegs.push_back(seg);
+    auto outer = std::make_shared<model::TableControl>();
+    outer->rows = 2;
+    outer->cols = 1;
+    outer->placement.width = 10000;
+    outer->placement.height = 6000;
+    model::TableCell top;  // 높이 0 (저장 안 함)
+    top.row = 0; top.width = 10000; top.height = 0; top.listIndex = 0;
+    model::TableCell body;
+    body.row = 1; body.width = 10000; body.height = 1000; body.listIndex = 1;
+    outer->cells.push_back(top);
+    outer->cells.push_back(body);
+    outer->lists.push_back({empty});
+    outer->lists.push_back({p});
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, *outer);
+    check(g.rowY.size() == 3 && g.rowY[1] <= 2000 + 1 && g.rowY[2] - g.rowY[1] >= 4000 - 1,
+          "an empty row leaves the table height to a floating table in the next row");
+}
+
+void testSquareObjectAnchorsAtParagraphTop() {
+    // [한글] 폭이 넓어 옆에 글이 못 오는 어울림 개체는 저장된 배치가 문단의 첫 줄을 그 아래로 내린다.
+    // 개체는 첫 줄이 아니라 문단이 시작한 곳(앞 문단 끝)에 놓인다. 그렇지 않으면 개체가 아래 문단 위에 겹친다.
+    // A square-wrapped object too wide for text beside it sits where its paragraph starts, above
+    // the first line the stored layout moved below it.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10000;
+    model::Paragraph first;
+    first.text = u"x";
+    first.lineSegs.push_back(seg);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 1;
+    table->placement.attr = (2LL << 3);  // 문단 기준, 어울림(0)
+    table->placement.width = 10000;
+    table->placement.height = 3000;
+    model::TableCell cell;
+    cell.width = 10000; cell.height = 3000;
+    table->cells.push_back(cell);
+    model::Paragraph second;
+    second.text = std::u16string(1, model::OBJECT_CHAR) + u"y";
+    second.controls.push_back(table);
+    seg.vertPos = 1000 + 3000;  // 첫 줄은 개체 아래
+    second.lineSegs.push_back(seg);
+    std::vector<model::Paragraph> paras{first, second};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx, paras, 10000);
+    std::vector<double> anchors = render::ParagraphRenderer::floatTops(ctx, paras, 10000, tops);
+    check(anchors.size() == 2 && std::abs(anchors[1] - 1000) < 1, "a wide square-wrapped object sits at its paragraph's top");
+}
+
+void testColumnTableFillsBothColumns() {
+    // [한글] 2단 구역에서 여러 쪽에 걸친 표는 쪽마다 왼쪽 단, 오른쪽 단 차례로 채운다. 다음 문단이 쪽을
+    // 나누며 1단으로 바꿔도, 표의 나머지는 앞 단 정의로 다 놓은 뒤에 바뀐다. 구역이 쪽 중간에서 시작했으면
+    // 오른쪽 단도 그 높이에서 시작한다.
+    // A table split over a two-column region fills both columns on every page, before the next
+    // paragraph's page break and one-column definition apply; the second column of the first page
+    // starts at the region's top.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto line = [](int32_t vp) {
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 20000;
+        return seg;
+    };
+    auto columns = [](int32_t n) {
+        auto cold = std::make_shared<model::GenericControl>(model::ControlKind::ColumnDef, model::ctrlId('c', 'o', 'l', 'd'));
+        cold->columnCount = n;
+        cold->columnGap = 1000;
+        return cold;
+    };
+    model::Paragraph head;
+    head.text = u"x";
+    head.lineSegs.push_back(line(0));
+    head.controls.push_back(columns(1));
+    sec.paragraphs.push_back(head);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 200;
+    table->cols = 1;
+    table->pageBreak = 2;
+    table->placement.attr = (2LL << 3) | (3LL << 8) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 20000;
+    table->placement.height = 30000;  // 한 쪽 높이만 저장 (행 합은 더 크다)
+    for (int32_t r = 0; r < 200; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 20000; cell.height = 1000;
+        table->cells.push_back(cell);
+    }
+    model::Paragraph tp;
+    tp.text = std::u16string(1, model::OBJECT_CHAR);
+    tp.controls.push_back(columns(2));
+    tp.controls.push_back(table);
+    tp.lineSegs.push_back(line(0));  // 새 단 구역: 저장 위치가 0에서 다시 시작
+    sec.paragraphs.push_back(tp);
+    model::Paragraph next;
+    next.text = u"y";
+    next.breakType = 4;
+    next.lineSegs.push_back(line(0));
+    next.controls.push_back(columns(1));
+    sec.paragraphs.push_back(next);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    // 200000 높이의 표: 쪽마다 두 단(약 64000 x 2)이므로 표는 둘째 쪽의 오른쪽 단에서 끝나고, 다음 문단은 셋째 쪽.
+    check(pages.size() == 3, "a table over two columns takes two pages, the next paragraph a third");
+    if (pages.size() == 3) {
+        check(pages[0].blocks.size() == 2 && pages[1].blocks.size() == 2, "both columns of the first two pages hold rows");
+        if (pages[0].blocks.size() == 2) {
+            check(pages[0].blocks[1].x > pages[0].blocks[0].x + 10000, "the rows go on in the right column");
+            check(std::abs(pages[0].blocks[1].y - pages[0].blocks[0].y) < 1, "the right column starts at the region top");
+        }
+        check(!pages[2].lines.empty() && pages[2].lines[0].para == &sec.paragraphs[2], "the next paragraph starts after the table");
+    }
+}
+
+void testSpacingPushedEmptyParagraphStays() {
+    // [한글] 앞 줄은 본문 안에서 끝났는데 그 줄 간격 때문에 저장 위치가 본문 아래로 밀린 빈 문단은,
+    // 다음 문단이 저장된 배치에서 새 쪽에서 시작하면 이 쪽에 남는다 (빈 쪽을 만들지 않는다).
+    // 줄을 이어 배치하는 경우(글자처럼 취급한 큰 개체 뒤)에도 저장된 위치로 판단한다.
+    // An empty paragraph pushed below the body only by the previous line's spacing stays on the
+    // page, also where lines are laid out one after another.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto para = [](const std::u16string& text, int32_t vp, int32_t lh, int32_t ls) {
+        model::Paragraph p;
+        p.text = text;
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = lh;
+        seg.textHeight = lh;
+        seg.lineSpacing = ls;
+        seg.segmentWidth = 10000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    // 저장된 줄보다 훨씬 큰 글자처럼 취급한 표: 여기부터 줄을 이어 배치한다.
+    model::Paragraph lead = para(std::u16string(1, model::OBJECT_CHAR), 0, 1000, 600);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 1;
+    table->placement.attr = 1;  // 글자처럼 취급
+    table->placement.width = 10000;
+    table->placement.height = 6000;
+    model::TableCell cell;
+    cell.width = 10000; cell.height = 6000;
+    table->cells.push_back(cell);
+    lead.controls.push_back(table);
+    sec.paragraphs.push_back(lead);
+    sec.paragraphs.push_back(para(u"x", 1600, 56000, 20000));  // 본문(65764) 안에서 끝나는 큰 줄
+    sec.paragraphs.push_back(para(u"", 77600, 1000, 600));     // 줄 간격만큼 밀려 본문 아래에 저장
+    sec.paragraphs.push_back(para(u"y", 0, 1000, 600));        // 저장된 배치는 새 쪽에서 시작
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && !pages[1].lines.empty() && pages[1].lines[0].para == &sec.paragraphs[3],
+          "an empty paragraph pushed below the body by line spacing stays on its page");
+}
+
+void testWideSquareTableAnchorsAboveSpacing() {
+    // [한글] 단 폭을 거의 다 차지하는 어울림 표만 있는 문단은 위아래 배치 표처럼 문단 위 여백 앞에 놓인다.
+    // 저장된 줄 위치(여백 포함)에 놓으면 쪽 끝을 조금 넘어 표가 다음 쪽으로 나뉜다.
+    // A paragraph holding only a square-wrapped table as wide as the column places it above its
+    // spacing before, as for a table placed above and below text.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::ParaShape plain;
+    doc.docInfo.paraShapes.push_back(plain);
+    model::ParaShape spaced;
+    spaced.spacingBefore = 1500;
+    doc.docInfo.paraShapes.push_back(spaced);
+    model::Section& sec = doc.sections[0];
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.lineSpacing = 600;
+    seg.segmentWidth = 42520;
+    model::Paragraph first;
+    first.text = u"x";
+    first.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(first);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 1;
+    table->pageBreak = 2;
+    table->placement.attr = (2LL << 3) | (3LL << 8) | (1LL << 13);  // 문단 기준, 어울림(0)
+    table->placement.width = 42520;
+    table->placement.height = 63000;  // 저장 위치 3100 + 63000 > 본문 65764, 여백 앞(1600)부터면 들어간다
+    model::TableCell cell;
+    cell.width = 42520; cell.height = 63000;
+    table->cells.push_back(cell);
+    model::Paragraph host;
+    host.paraShapeId = 1;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(table);
+    seg.vertPos = 1600 + 1500;
+    seg.segmentWidth = 0;
+    host.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(host);
+    model::Paragraph next;
+    next.text = u"y";
+    next.breakType = 4;
+    seg.vertPos = 0;
+    seg.segmentWidth = 42520;
+    next.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(next);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2, "a wide square-wrapped table placed above its spacing stays whole on its page");
+}
+
+void testStaleRowsShrinkToTableHeight() {
+    // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
+    // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
+    // Stored rows adding up to a little more than the table's stored height shrink to it.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 2;
+    table->cols = 1;
+    table->placement.attr = (2LL << 3) | (1LL << 21);
+    table->placement.width = 10000;
+    table->placement.height = 10000;
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 9000;
+    model::Paragraph p;
+    p.text = u"x";
+    p.lineSegs.push_back(seg);
+    for (int32_t r = 0; r < 2; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 10000; cell.height = r == 0 ? 2000 : 8400;  // 합 10400 > 10000
+        cell.listIndex = r;
+        table->cells.push_back(cell);
+        table->lists.push_back({p});
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, *table);
+    check(std::abs(g.rowY.back() - 10000) < 1 && std::abs(g.rowY[1] - 2000) < 1, "stale rows shrink to the table's stored height");
+}
+
 void testBallotBoxMark() {
     // A checked ballot box the fonts lack is drawn as a square with a check mark, not an empty square.
     font::FontManager fonts;
@@ -1681,6 +1965,12 @@ int main(int argc, char** argv) {
     testCellPictureGrowsRow();
     testNestedInlineTableGrowsCell();
     testCellFloatingTableGrowsRow();
+    testEmptyRowLeavesPictureSlack();
+    testSquareObjectAnchorsAtParagraphTop();
+    testColumnTableFillsBothColumns();
+    testSpacingPushedEmptyParagraphStays();
+    testWideSquareTableAnchorsAboveSpacing();
+    testStaleRowsShrinkToTableHeight();
     testShapes();
     testEquations();
     testMetafiles();
