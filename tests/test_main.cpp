@@ -1465,6 +1465,126 @@ void testWideSquareTableAnchorsAboveSpacing() {
     check(pages.size() == 2, "a wide square-wrapped table placed above its spacing stays whole on its page");
 }
 
+void testTextParagraphTableAnchorsAboveSpacing() {
+    // [한글] 글이 있는 문단의 문단 기준 위아래 배치 표도 문단 위 여백 앞을 기준으로 놓인다.
+    // A table anchored to a paragraph with text is placed from above the paragraph's spacing.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::ParaShape plain;
+    doc.docInfo.paraShapes.push_back(plain);
+    model::ParaShape spaced;
+    spaced.spacingBefore = 1500;
+    doc.docInfo.paraShapes.push_back(spaced);
+    model::Section& sec = doc.sections[0];
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.lineSpacing = 600;
+    seg.segmentWidth = 42520;
+    model::Paragraph first;
+    first.text = u"x";
+    first.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(first);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 1;
+    table->placement.attr = (2LL << 3) | (3LL << 8) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.vertOffset = 2000;
+    table->placement.width = 20000;
+    table->placement.height = 3000;
+    model::TableCell cell;
+    cell.width = 20000; cell.height = 3000;
+    table->cells.push_back(cell);
+    model::Paragraph host;
+    host.paraShapeId = 1;
+    host.text = u"y" + std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(table);
+    seg.vertPos = 1600 + 1500;
+    host.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(host);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() == 1 && pages[0].blocks.size() == 1 &&
+              std::fabs(pages[0].blocks[0].y - pages[0].bodyY - (1600 + 2000)) < 1;
+    check(ok, "a table anchored to a paragraph with text is placed above the paragraph's spacing");
+}
+
+void testLineStoredBackOverBlankLinesStays() {
+    // [한글] 저장 위치가 앞 줄보다 위로 돌아갔어도 겹치는 앞 줄이 본문 아래로 넘친 빈 문단뿐이고 그 앞 글줄 아래에서
+    // 시작해 쪽에 들어가면 같은 쪽에 둔다 (장 제목 한 줄만 있는 쪽을 만들지 않는다).
+    // A line stored back over blank lines only stays on the page.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto para = [](const std::u16string& text, int32_t vp, int32_t lh) {
+        model::Paragraph p;
+        p.text = text;
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = lh;
+        seg.textHeight = lh;
+        seg.segmentWidth = 10000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    sec.paragraphs.push_back(para(u"x", 0, 60000));
+    sec.paragraphs.push_back(para(u"", 65000, 1000));     // 본문(65764) 아래로 넘친 빈 문단
+    sec.paragraphs.push_back(para(u"title", 61000, 1000)); // 빈 문단 위로 돌아간 장 제목
+    sec.paragraphs.push_back(para(u"y", 0, 1000));         // 새 쪽
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && pages[0].lines.size() == 3,
+          "a line stored back over blank lines only stays on its page");
+}
+
+void testTableWithOnlyTitleRowsFittingMoves() {
+    // [한글] 표의 첫 조각에 반복되는 제목 행만 들어가면 다음 쪽에서 시작한다.
+    // A table whose first part would hold only its repeated title rows starts on the next page.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    model::LineSeg seg;
+    seg.lineHeight = 60000;
+    seg.textHeight = 60000;
+    seg.segmentWidth = 10000;
+    model::Paragraph first;
+    first.text = u"x";
+    first.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(first);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 10;
+    table->cols = 1;
+    table->pageBreak = 1;
+    table->repeatHeader = true;
+    table->placement.attr = (2LL << 3) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 10000;
+    table->placement.height = 30000;
+    for (int32_t r = 0; r < 10; r++) {
+        model::TableCell c;
+        c.row = r; c.width = 10000; c.height = 3000; c.header = r == 0;
+        table->cells.push_back(c);
+    }
+    model::Paragraph host;
+    host.text = u"y" + std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(table);
+    seg.vertPos = 61500;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    host.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(host);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && pages[0].blocks.empty() && pages[1].blocks.size() == 1 &&
+              pages[1].blocks[0].sliceTop <= 0,
+          "a table with only its title rows fitting starts on the next page");
+}
+
 void testStaleRowsShrinkToTableHeight() {
     // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
     // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -2110,6 +2230,9 @@ int main(int argc, char** argv) {
     testSpacingPushedEmptyParagraphStays();
     testWideSquareTableAnchorsAboveSpacing();
     testLastEmptyParagraphOpensPage();
+    testTextParagraphTableAnchorsAboveSpacing();
+    testLineStoredBackOverBlankLinesStays();
+    testTableWithOnlyTitleRowsFittingMoves();
     testStaleRowsShrinkToTableHeight();
     testShapes();
     testEquations();
