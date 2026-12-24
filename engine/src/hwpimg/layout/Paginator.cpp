@@ -360,7 +360,10 @@ double Paginator::placePending(bool columnOnly) {
         b.sliceBottom = end;
         b.zOrder = p.zOrder;
         pg.blocks.push_back(b);
-        bool done = end >= g.rowY.back() - 1;
+        // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
+        // The next part skips the empty rest of the row this part ends in.
+        const double nextTop = render::TableRenderer::nextPartTop(ctx_, *p.table, end);
+        bool done = nextTop >= g.rowY.back() - 1;
         // Text stored below the last rows may share this page.
         columnHasContent_ = true;
         afterSlice_ = done;
@@ -369,7 +372,7 @@ double Paginator::placePending(bool columnOnly) {
         prevBottom_ = used + gap + std::min(end, tail) - b.sliceTop + header;
         prevTop_ = 0;
         if (!done) {
-            p.sliceTop = end;
+            p.sliceTop = nextTop;
             pending_.insert(pending_.begin(), p);
             // On a page of several columns the rows go on at the top of the next column.
             if (p.columnOffset >= 0 && !parallel_ && column_ + 1 < columnCount_) {
@@ -1156,19 +1159,10 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 }
                 prevBottom_ = othersBottom;
             };
-            // The empty paragraph that ends the document, stored at the top of a page of its
-            // own because the last page had no room left for it, stays at the end of that page
-            // (Hancom prints no page for it).
-            if (&para == lastPara_ && segs.size() == 1 && para.controls.empty() &&
-                columnHasContent_ && vp + BACKWARD_TOLERANCE < prevBottom_ &&
-                nextLineY_ + seg.lineHeight > pages_.back().bodyHeight - notesHeight_) {
-                bool empty = true;
-                for (char16_t c : para.text) empty = empty && c <= 32;
-                if (empty) {
-                    stacked = true;
-                    vp = prevBottom_;
-                }
-            }
+            // [한글] 문서 끝의 빈 문단을 저장된 배치가 새 쪽 맨 위에 두었으면(앞 쪽에 자리가 없어서),
+            // 한컴 2024는 그 빈 쪽을 찍는다 (한컴 2020 PDF는 찍지 않았다). 그래서 앞 쪽에 붙이지 않는다.
+            // The empty paragraph that ends the document, stored at the top of a page of its own,
+            // opens that (blank) page in Hancom 2024 (Hancom 2020 printed none).
             // 한 단 쪽에서 단 나누기 문단은 저장 위치가 0 으로 다시 시작하지만, 쪽에 빈 줄만 있으면
             // 한컴은 새 쪽을 열지 않고 그 쪽에 둔다 (빈 줄은 아무것도 찍지 않는다).
             if (!stacked && j == 0 && (para.breakType & 8) != 0 && columnCount_ == 1 && !parallel_ && vp >= 0 &&

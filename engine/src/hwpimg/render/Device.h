@@ -97,6 +97,7 @@ public:
             float x0, y0, x1, y1;
             int32_t codePoint;
             bool clipped;
+            bool cut;  // 자르기 영역 위·아래 끝이 글자를 가로질러 일부만 보임 (나뉜 줄이 두 번 찍히는 경우)
         };
         std::vector<Box> boxes;
     };

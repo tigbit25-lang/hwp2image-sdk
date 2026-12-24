@@ -6,6 +6,13 @@ protected by copyright (저작권법 제7조 제1호), so they can be stored and
 Each `.pdf` is the reference print that the site publishes next to the form (made by
 Hancom Office from the same file).
 
+Pages are Hancom Office 2024 page counts (`pages.tsv`, used by the unit tests). They equal the
+reference PDF's count except for `law-form-08`, `law-form-10`, `law-form-20`, `law-form-86` and
+`law-form-106`:
+their PDFs were printed by Hwp 2020, which leaves out the blank last page that the document's
+final empty paragraph opens. Hancom 2024 prints that page (checked in Hancom 2024: 3, 3, 3, 5 and 3
+pages), so the expected counts are one more than those PDFs.
+
 | File | Form | Pages | Source |
 | --- | --- | --- | --- |
 | `law-form-01.hwp` / `.pdf` | [별지 제1호서식] (1급, 2급, 3급, 4급) 도선사면허 신청서(도선법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=166915621 (PDF: flSeq=166915623) |
@@ -15,9 +22,9 @@ Hancom Office from the same file).
 | `law-form-05.hwp` / `.pdf` | [별지 제128호서식] (강사, 기능검정원)자격증 기재사항 변경 신청서(도로교통법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=172315119 (PDF: flSeq=172315121) |
 | `law-form-06.hwp` / `.pdf` | [별지 제7호서식] (거점동물원, 거점수족관) 지정신청서(동물원 및 수족관의 관리에 관한 법률 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=156744487 (PDF: flSeq=156744489) |
 | `law-form-07.hwp` / `.pdf` | [별지 제20호의6서식] (검사기간연장, 명령이행기간연장)신청서(건설기계관리법 시행규칙) | 2 | https://www.law.go.kr/LSW/flDownload.do?flSeq=171342835 (PDF: flSeq=171342837) |
-| `law-form-08.hwp` / `.pdf` | [별지 제76호의24서식] (연결법인, 연결집단)최저한세 조정계산서(법인세법 시행규칙) | 2 | https://www.law.go.kr/LSW/flDownload.do?flSeq=168518691 (PDF: flSeq=168518693) |
+| `law-form-08.hwp` / `.pdf` | [별지 제76호의24서식] (연결법인, 연결집단)최저한세 조정계산서(법인세법 시행규칙) | 3 | https://www.law.go.kr/LSW/flDownload.do?flSeq=168518691 (PDF: flSeq=168518693) |
 | `law-form-09.hwp` / `.pdf` | [별지 제17호의2서식] 국가채무증감계산서(계산증명규칙) | 6 | https://www.law.go.kr/LSW/flDownload.do?flSeq=96121945 (PDF: flSeq=96121947) |
-| `law-form-10.hwp` / `.pdf` | [별지 제36호서식] (가압류, 가처분)중의 재산(압류, 압류해제)통지서(지방세징수법 시행규칙) | 2 | https://www.law.go.kr/LSW/flDownload.do?flSeq=169922641 (PDF: flSeq=169922643) |
+| `law-form-10.hwp` / `.pdf` | [별지 제36호서식] (가압류, 가처분)중의 재산(압류, 압류해제)통지서(지방세징수법 시행규칙) | 3 | https://www.law.go.kr/LSW/flDownload.do?flSeq=169922641 (PDF: flSeq=169922643) |
 | `law-form-11.hwp` / `.pdf` | [별지 제21호서식] (석유 수입, 석유 판매, 석유대체연료 수입) 부과금 납부 확인서(석유 및 석유대체연료 사업법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=171711837 (PDF: flSeq=171711839) |
 | `law-form-12.hwp` / `.pdf` | [별지 제46호서식] 간이과세자 부가가치세 간편 신고서(부동산임대업종 외 사업자용), 매입처별 세금계산서합계표(부가가치세법 시행규칙) | 2 | https://www.law.go.kr/LSW/flDownload.do?flSeq=162620023 (PDF: flSeq=162620025) |
 | `law-form-13.hwp` / `.pdf` | [별지 서식] 비밀엄수서약서(통상조약의 체결절차 및 이행에 관한 법률 시행령) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=171854841 (PDF: flSeq=171854843) |
@@ -27,7 +34,7 @@ Hancom Office from the same file).
 | `law-form-17.hwp` / `.pdf` | [별지 제10호서식] (개인 또는 가족봉안묘(탑ㆍ담), 종중ㆍ문중봉안묘(탑ㆍ담), 종교단체봉안묘(탑ㆍ담), 법인봉안묘(탑ㆍ담)) 설치(변경)신고증명서(장사 등에 관한 법률 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=163088603 (PDF: flSeq=163088605) |
 | `law-form-18.hwp` / `.pdf` | [별지 제10호서식] (대지급금, 융자금) 환수 및 부당이득 추가 징수 통지서(임금채권보장법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=172347111 (PDF: flSeq=172347113) |
 | `law-form-19.hwp` / `.pdf` | [별지 제10호서식] (매입, 경영개선)지원금 결정 통지서(연근해어업의 구조개선 및 지원에 관한 법률 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=169197677 (PDF: flSeq=169197679) |
-| `law-form-20.hwp` / `.pdf` | [별지 제10호서식] (전력기술인, 감리원)경력확인서(전력기술관리법 시행규칙) | 2 | https://www.law.go.kr/LSW/flDownload.do?flSeq=156776569 (PDF: flSeq=156776571) |
+| `law-form-20.hwp` / `.pdf` | [별지 제10호서식] (전력기술인, 감리원)경력확인서(전력기술관리법 시행규칙) | 3 | https://www.law.go.kr/LSW/flDownload.do?flSeq=156776569 (PDF: flSeq=156776571) |
 | `law-form-21.hwp` / `.pdf` | [별지 제10호서식] 기부(기증)서약서(문학진흥법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=109994489 (PDF: flSeq=109994491) |
 | `law-form-22.hwp` / `.pdf` | [별지 제10호의3서식] (경비지도사,일반경비원,특수경비원) 교육기관 지정 신청서(경비업법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=143593815 (PDF: flSeq=143593817) |
 | `law-form-23.hwp` / `.pdf` | [별지 제10호의8서식] 고용 증대 기업에 대한 공제세액계산서(조세특례제한법 시행규칙) | 3 | https://www.law.go.kr/LSW/flDownload.do?flSeq=168823195 (PDF: flSeq=168823197) |
@@ -93,7 +100,7 @@ Hancom Office from the same file).
 | `law-form-83.hwp` / `.pdf` | [별지 제35호서식] (국고보조금등, 공사부담금, 보험차익) 상당액 손금산입조정명세서(법인세법 시행규칙) | 2 | https://www.law.go.kr/LSW/flDownload.do?flSeq=168517701 (PDF: flSeq=168517703) |
 | `law-form-84.hwp` / `.pdf` | [별지 제35호서식] (영업허가증, 영업신고증, 영업등록증, 집단급식소 설치ㆍ운영신고증)재발급신청서(식품위생법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=168925517 (PDF: flSeq=168925519) |
 | `law-form-85.hwp` / `.pdf` | [별지 제35호서식] (입목벌채, 임산물 굴취ㆍ채취) 허가증(산림자원의 조성 및 관리에 관한 법률 시행규칙) | 2 | https://www.law.go.kr/LSW/flDownload.do?flSeq=169860115 (PDF: flSeq=169860117) |
-| `law-form-86.hwp` / `.pdf` | [별지 제35호의3서식] (설계, 설계감리)용역 수행현황확인서(전력기술관리법 시행규칙) | 4 | https://www.law.go.kr/LSW/flDownload.do?flSeq=156776799 (PDF: flSeq=156776801) |
+| `law-form-86.hwp` / `.pdf` | [별지 제35호의3서식] (설계, 설계감리)용역 수행현황확인서(전력기술관리법 시행규칙) | 5 | https://www.law.go.kr/LSW/flDownload.do?flSeq=156776799 (PDF: flSeq=156776801) |
 | `law-form-87.hwp` / `.pdf` | [별지 제35호의3서식] (정기점검 유효기간, 정비기간) 연장 확인서(자동차관리법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=172622625 (PDF: flSeq=172622627) |
 | `law-form-88.hwp` / `.pdf` | [별지 제36호서식] (완성, 정기)검사증명서(고압가스 안전관리법 시행규칙) | 2 | https://www.law.go.kr/LSW/flDownload.do?flSeq=164930815 (PDF: flSeq=164930817) |
 | `law-form-89.hwp` / `.pdf` | [별지 제36호의5서식] (배출가스저감장치, 저공해엔진) 반납확인증명서(대기환경보전법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=172515599 (PDF: flSeq=172515601) |
@@ -113,7 +120,7 @@ Hancom Office from the same file).
 | `law-form-103.hwp` / `.pdf` | [별지 제4호의2서식] [악취배출시설, 악취방지시설 (개선명령 이행계획, 조치명령 이행계획, 개선계획서)](악취방지법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=165095137 (PDF: flSeq=165095139) |
 | `law-form-104.hwp` / `.pdf` | [별지 제53호서식] (어업허가증, 어업신고증명서)재발급신청서(수산업법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=171491955 (PDF: flSeq=171491957) |
 | `law-form-105.hwp` / `.pdf` | [별지 제54호서식] (보험차익금·국고보조금)으로 취득한 자산에 대한 필요경비산입 조정명세서(소득세법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=164444719 (PDF: flSeq=164444721) |
-| `law-form-106.hwp` / `.pdf` | [별지 제5호서식] (가족, 종중ㆍ문중, 법인) 묘지 설치(변경)허가신청서(장사 등에 관한 법률 시행규칙) | 2 | https://www.law.go.kr/LSW/flDownload.do?flSeq=163088567 (PDF: flSeq=163088569) |
+| `law-form-106.hwp` / `.pdf` | [별지 제5호서식] (가족, 종중ㆍ문중, 법인) 묘지 설치(변경)허가신청서(장사 등에 관한 법률 시행규칙) | 3 | https://www.law.go.kr/LSW/flDownload.do?flSeq=163088567 (PDF: flSeq=163088569) |
 | `law-form-107.hwp` / `.pdf` | [별지 제5호서식] (대규모점포, 준대규모점포)관리자 확인서(유통산업발전법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=172022525 (PDF: flSeq=172022527) |
 | `law-form-108.hwp` / `.pdf` | [별지 제5호서식] (송전, 배전, 전기판매) 사업허가증(전기사업법 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=170594667 (PDF: flSeq=170594669) |
 | `law-form-109.hwp` / `.pdf` | [별지 제5호서식] (스마트혁신사업, 스마트실증사업) 승인 확인서(스마트도시 조성 및 산업진흥 등에 관한 법률 시행규칙) | 1 | https://www.law.go.kr/LSW/flDownload.do?flSeq=164147337 (PDF: flSeq=164147339) |

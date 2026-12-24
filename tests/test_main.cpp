@@ -1383,6 +1383,34 @@ void testSpacingPushedEmptyParagraphStays() {
           "an empty paragraph pushed below the body by line spacing stays on its page");
 }
 
+void testLastEmptyParagraphOpensPage() {
+    // [한글] 문서 끝의 빈 문단을 저장된 배치가 새 쪽 맨 위에 두었으면(앞 쪽에 자리가 없어서)
+    // 한컴 2024는 그 빈 쪽을 찍는다. The empty paragraph ending the document, stored at the top
+    // of a new page, opens that page (Hancom 2024).
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto para = [](const std::u16string& text, int32_t vp, int32_t lh) {
+        model::Paragraph p;
+        p.text = text;
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = lh;
+        seg.textHeight = lh;
+        seg.lineSpacing = 0;
+        seg.segmentWidth = 10000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    sec.paragraphs.push_back(para(u"x", 0, 65000));  // 쪽을 거의 채운 줄
+    sec.paragraphs.push_back(para(u"", 0, 1000));    // 저장된 배치는 새 쪽 맨 위
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2, "the empty last paragraph stored on a new page opens that page");
+}
+
 void testWideSquareTableAnchorsAboveSpacing() {
     // [한글] 단 폭을 거의 다 차지하는 어울림 표만 있는 문단은 위아래 배치 표처럼 문단 위 여백 앞에 놓인다.
     // 저장된 줄 위치(여백 포함)에 놓으면 쪽 끝을 조금 넘어 표가 다음 쪽으로 나뉜다.
@@ -1769,6 +1797,117 @@ void testNestedTableCutAtRows() {
     check(std::fabs(a - b) < 0.5 && a < 10500 - 0.5, "table in a page-spanning cell is cut at its row boundary");
 }
 
+void testNestedBoxSplitsBetweenLines() {
+    // [한글] 여러 쪽에 걸친 칸 안에 나뉘어도 되는(pageBreak 2) 한 행짜리 상자 표가 쪽 끝에 걸리면
+    // 한컴 2024는 상자를 통째로 다음 쪽으로 넘기지 않고 상자 안의 줄 사이에서 자른다.
+    // A splittable one-row box table inside a page-spanning cell is cut between its lines.
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 1;
+    inner->cols = 1;
+    inner->pageBreak = 2;
+    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.width = 4000;
+    inner->placement.height = 20000;
+    model::Paragraph text;
+    text.text = u"x";
+    model::LineSeg line;
+    line.lineHeight = 1000;
+    line.textHeight = 1000;
+    line.segmentWidth = 3000;
+    for (int32_t i = 0; i < 20; i++) {
+        line.vertPos = i * 1000;
+        line.textStart = 0;
+        text.lineSegs.push_back(line);
+    }
+    model::TableCell boxCell;
+    boxCell.width = 4000; boxCell.height = 20000; boxCell.listIndex = 0;
+    inner->cells = {boxCell};
+    inner->lists.push_back({text});
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(inner);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 5000;
+    seg.vertPos = 1600;
+    host.lineSegs.push_back(seg);
+    model::Paragraph lead;
+    lead.text = u"x";
+    seg.vertPos = 0;
+    lead.lineSegs.push_back(seg);
+    model::TableControl outer;
+    outer.rows = 1;
+    outer.cols = 1;
+    outer.pageBreak = 2;
+    outer.placement.width = 6000;
+    outer.placement.height = 30000;
+    model::TableCell big;
+    big.width = 6000; big.height = 30000; big.listIndex = 0;
+    outer.cells = {big};
+    outer.lists.push_back({lead, host});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double at = render::TableRenderer::cut(ctx, outer, 0, 10500, 40000);
+    check(at > 5000, "a splittable box in a page-spanning cell is cut between its lines, not moved whole");
+}
+
+// [한글] 행마다 글 한 줄짜리 칸 하나인 표 (칸 안 여백 141, 행 안에서도 나눔).
+static model::TableControl rowsTable(const std::vector<int32_t>& heights) {
+    model::TableControl t;
+    t.rows = static_cast<int32_t>(heights.size());
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 5000;
+    for (int32_t& p : t.padding) p = 141;
+    int32_t total = 0;
+    for (size_t r = 0; r < heights.size(); r++) {
+        model::TableCell c;
+        c.row = static_cast<int32_t>(r);
+        c.width = 5000;
+        c.height = heights[r];
+        c.listIndex = static_cast<int32_t>(r);
+        t.cells.push_back(c);
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 4000;
+        p.lineSegs.push_back(seg);
+        t.lists.push_back({p});
+        total += heights[r];
+    }
+    t.placement.height = total;
+    return t;
+}
+
+void testCutInTopPaddingMovesRowWhole() {
+    // [한글] 자르는 위치가 행의 위 여백 안이면(그 행의 첫 줄도 안 들어감) 행 위 경계에서 자른다.
+    // 위 여백만 앞 단에 남기면 같은 행이 두 조각 끝과 맨 위에 두 번 보인다.
+    // A cut inside a row's top padding moves to the row's top.
+    model::TableControl t = rowsTable({1848, 1848, 1848});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double at = render::TableRenderer::cut(ctx, t, 0, 3696 + 100, 40000);
+    check(std::fabs(at - 3696) < 0.5, "a cut inside a row's top padding moves to the row's top");
+}
+
+void testEmptyRowRestIsSkipped() {
+    // [한글] 조각이 행 안에서 끝났는데 그 행에 남은 줄이 없으면(저장된 행 높이의 빈 자리뿐) 다음 조각은
+    // 그 행 아래 경계에서 시작한다. The next part skips the empty rest of the row.
+    model::TableControl t = rowsTable({1848, 6000, 1848});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(std::fabs(render::TableRenderer::nextPartTop(ctx, t, 1848 + 3000) - 7848) < 0.5,
+          "the next part starts below a row whose rest is empty");
+    check(std::fabs(render::TableRenderer::nextPartTop(ctx, t, 1848 + 500) - 2348) < 0.5,
+          "the next part starts at the cut while the row still has lines below it");
+}
+
 void testSameStoredLineInParagraph() {
     // A later line of one paragraph stored at the same position as the line before it (a cell
     // stored with height 0) follows that line instead of printing on top of it.
@@ -1970,6 +2109,7 @@ int main(int argc, char** argv) {
     testColumnTableFillsBothColumns();
     testSpacingPushedEmptyParagraphStays();
     testWideSquareTableAnchorsAboveSpacing();
+    testLastEmptyParagraphOpensPage();
     testStaleRowsShrinkToTableHeight();
     testShapes();
     testEquations();
@@ -1983,6 +2123,9 @@ int main(int argc, char** argv) {
     testSplitListPositions();
     testSameStoredLineInParagraph();
     testNestedTableCutAtRows();
+    testNestedBoxSplitsBetweenLines();
+    testCutInTopPaddingMovesRowWhole();
+    testEmptyRowRestIsSkipped();
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();

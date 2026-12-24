@@ -58,7 +58,8 @@ void countControl(const model::Control& c, std::map<int32_t, int64_t>& out) {
 void countText(const std::vector<model::Paragraph>& paras, std::map<int32_t, int64_t>& out) {
     for (const model::Paragraph& p : paras) {
         for (char16_t c : p.text) {
-            if (c > 0x20 && c != 0xFFFC && c != 0x00A0 && c != 0x2007 && !(c >= 0xD800 && c <= 0xDFFF)) out[c]++;
+            // [한글] 제어용 글자(U+FFF0 이상)와 '-'(줄 끝 하이픈도 '-' 로 저장됨)는 세지 않는다.
+            if (c > 0x20 && c < 0xFFF0 && c != u'-' && c != 0x00A0 && c != 0x2007 && !(c >= 0xD800 && c <= 0xDFFF)) out[c]++;
         }
         for (const auto& c : p.controls) {
             if (c) countControl(*c, out);
@@ -76,14 +77,15 @@ int audit(const model::Document& doc, api::DocumentRenderer& renderer, api::Rend
     render::Device::GlyphAudit& a = render::Device::audit();
     a.enabled = true;
     std::map<int32_t, int64_t> drawn;
-    int64_t clippedAll = 0, overlapAll = 0;
+    int64_t clippedAll = 0, overlapAll = 0, cutAll = 0;
     int32_t count = renderer.pageCount();
     for (int32_t p = 0; p < count; p++) {
         a.boxes.clear();
         renderer.renderPage(p, opt);
-        int64_t clipped = 0, overlap = 0;
+        int64_t clipped = 0, overlap = 0, cut = 0;
         std::vector<const render::Device::GlyphAudit::Box*> vis;
         for (const auto& b : a.boxes) {
+            if (b.cut) cut++;
             if (b.clipped) clipped++;
             else {
                 drawn[b.codePoint]++;
@@ -111,7 +113,9 @@ int audit(const model::Document& doc, api::DocumentRenderer& renderer, api::Rend
         }
         clippedAll += clipped;
         overlapAll += overlap;
-        if (clipped > 0 || overlap > 0) std::printf("page %d clipped %lld overlap %lld\n", p + 1, (long long)clipped, (long long)overlap);
+        cutAll += cut;
+        if (clipped > 0 || overlap > 0 || cut > 0)
+            std::printf("page %d clipped %lld overlap %lld cut %lld\n", p + 1, (long long)clipped, (long long)overlap, (long long)cut);
     }
     a.enabled = false;
     std::map<int32_t, int64_t> inFile;
@@ -121,10 +125,23 @@ int audit(const model::Document& doc, api::DocumentRenderer& renderer, api::Rend
         total += kv.second;
         auto it = drawn.find(kv.first);
         int64_t d = it == drawn.end() ? 0 : it->second;
-        if (d < kv.second) missing += kv.second - d;
+        if (d < kv.second) {
+            missing += kv.second - d;
+            // [한글] HWPAUDIT_DETAIL 이 있으면 모자란 글자를 하나씩 보인다.
+            if (std::getenv("HWPAUDIT_DETAIL") != nullptr) std::printf("missing U+%04X %lld\n", kv.first, (long long)(kv.second - d));
+        }
     }
-    std::printf("audit pages %d chars %lld missing %lld clipped %lld overlap %lld\n", count, (long long)total,
-                (long long)missing, (long long)clippedAll, (long long)overlapAll);
+    // [한글] 같은 글자가 파일보다 많이 찍힌 수(머리말·쪽 번호처럼 되풀이되는 글자도 들어간다)와
+    // 쪽이나 단 끝에서 가로질러 잘린 글자 수(나뉜 줄이 양쪽에 걸쳐 찍힌 경우)를 함께 보인다.
+    int64_t extra = 0;
+    for (const auto& kv : drawn) {
+        auto it = inFile.find(kv.first);
+        int64_t f = it == inFile.end() ? 0 : it->second;
+        if (kv.second > f) extra += kv.second - f;
+    }
+    std::printf("audit pages %d chars %lld missing %lld clipped %lld overlap %lld cut %lld extra %lld\n", count,
+                (long long)total, (long long)missing, (long long)clippedAll, (long long)overlapAll, (long long)cutAll,
+                (long long)extra);
     return 0;
 }
 } // namespace
