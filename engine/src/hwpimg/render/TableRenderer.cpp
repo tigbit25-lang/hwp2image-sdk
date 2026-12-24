@@ -569,11 +569,83 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                     }
                     continue;
                 }
+                // [한글] 칸 속 표가 한 행짜리 상자(글 상자처럼 쓰는 표)이고 나뉘어도 되면(pageBreak 1, 2) 통째로
+                // 넘기지 않고 그 안의 줄 사이에서 자른다 (한컴 2024). 여러 행 표는 전처럼 통째로 넘긴다
+                // (한컴 2024 PDF가 있는 여러 행 표 문서에서 통째로 넘긴 경우가 있어 아직 바꾸지 않는다).
+                // 그 표의 첫 줄도 안 들어가면 표 위에서 자른다.
+                // A one-row table in the cell (a box) that may split is cut between its lines;
+                // tables of several rows still move whole.
+                if (s.control->kind() == model::ControlKind::Table && s.y < cutAt && s.y + s.height > cutAt && s.y > from + 1) {
+                    const auto& inner = static_cast<const model::TableControl&>(*s.control);
+                    if (inner.pageBreak != 0 && inner.rows == 1) {
+                        double at = cut(ctx, inner, 0, cutAt - s.y, pageHeight);
+                        if (at > 1 && at < cutAt - s.y + 1) {
+                            cutAt = s.y + at;
+                            continue;
+                        }
+                    }
+                }
                 if (s.y < cutAt && s.y + s.height > cutAt && s.y > from + 1) cutAt = s.y;
             }
         }
     }
+    // [한글] 자르는 위치가 행의 위 여백 안(그 행의 첫 줄도 안 들어감)이면 행 위 경계에서 자른다.
+    // 위 여백만 앞 쪽(앞 단)에 남기면 그 행의 첫 줄 글자 윗부분이 앞 조각 끝에도 찍혀 같은 행이
+    // 두 번 보인다. 한컴 2024는 그 행을 통째로 다음 쪽(다음 단)으로 넘긴다.
+    // A cut inside a row's top padding (not even its first line fits) moves to the row's top,
+    // so the row is not drawn at the end of both parts.
+    if (cutAt > from + 1) {
+        auto at = std::upper_bound(g.rowY.begin(), g.rowY.end(), cutAt);
+        if (at != g.rowY.begin()) {
+            double rowTop = *(at - 1);
+            double topPad = 0;
+            for (const model::TableCell& c : table.cells) {
+                int32_t r0 = std::min(c.row, nRows);
+                if (g.rowY[static_cast<size_t>(r0)] == rowTop) topPad = std::max(topPad, static_cast<double>(padding(table, c)[2]));
+            }
+            if (rowTop > from + 1 && cutAt > rowTop && cutAt <= rowTop + topPad + 1) cutAt = rowTop;
+        }
+    }
     return cutAt > from + 1 ? cutAt : limit;
+}
+
+double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl& table, double end) {
+    // [한글] 조각이 행 안에서 끝났는데 그 행에 자르는 위치 아래로 남은 줄이나 개체가 없으면(저장된 행
+    // 높이의 남는 자리뿐), 다음 조각은 그 행 아래 경계에서 시작한다. 한컴은 쪽에서 나눈 행을 앞 쪽의
+    // 남는 자리까지 넣어 저장하므로 그 나머지는 비어 있다. 빈 자리를 다음 쪽(다음 단) 맨 위에 두면
+    // 그 행의 아래 테두리와 글자 끝이 다시 찍히고 행 하나만큼 덜 들어간다.
+    const TableGeometry& g = geometry(ctx, table);
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    auto at = std::upper_bound(g.rowY.begin(), g.rowY.end(), end);
+    if (at == g.rowY.end() || at == g.rowY.begin() || *(at - 1) >= end - 1) return end;
+    double rowTop = *(at - 1);
+    double rowBottom = *at;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        double top = g.rowY[static_cast<size_t>(r0)];
+        double bottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(top < end && bottom > end)) continue;
+        if (bottom > rowBottom + 1 || top < rowTop - 1) return end;  // 여러 행에 걸친 칸
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const int32_t* pad = padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        double contentTop = top + pad[2];
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, list, innerW, tops);
+        for (size_t k = 0; k < list.size(); k++) {
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                if (contentTop + tops[k][i] + segs[i].lineHeight > end) return end;
+            }
+            if (!ParagraphRenderer::floatSpots(ctx, list[k], contentTop + anchors[k], 0, innerW).empty()) return end;
+        }
+    }
+    return rowBottom;
 }
 
 double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& table, double from) {

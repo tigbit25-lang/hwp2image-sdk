@@ -55,6 +55,14 @@ public:
     /// Returns the full table height when `from` is not inside the last row.
     static double tailBottom(RenderContext& ctx, const model::TableControl& table, double from);
 
+    /// Where the next part starts after a part ending at `end`: the bottom of the row that
+    /// `end` is inside when nothing of that row (no line, no object) is left below `end`.
+    /// Hancom stores a row it split as tall as the room left on the earlier page, so the rest
+    /// is empty there. Returns `end` otherwise.
+    /// [한글] `end` 에서 끝난 조각 다음 조각의 시작 위치. `end` 가 든 행에 그 아래로 남은 줄이나
+    /// 개체가 없으면 그 행 아래 경계, 아니면 `end`.
+    static double nextPartTop(RenderContext& ctx, const model::TableControl& table, double end);
+
 private:
     static std::vector<double> solve(int32_t count, const std::vector<int32_t>& starts,
                                      const std::vector<int32_t>& spans, const std::vector<int32_t>& sizes,

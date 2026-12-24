@@ -1387,22 +1387,10 @@ public final class Paginator {
                         }
                         prevBottom = othersBottom;
                     };
-                    // The empty paragraph that ends the document, stored at the top of a page of its
-                    // own because the last page had no room left for it, stays at the end of that page
-                    // (Hancom prints no page for it).
-                    if (para == lastPara && segs.size() == 1 && para.controls.isEmpty() && columnHasContent
-                            && vp[0] + BACKWARD_TOLERANCE < prevBottom && nextLineY
-                            + seg.lineHeight > Lists.back(pages).bodyHeight - notesHeight) {
-                        boolean empty = true;
-                        for (int k2 = 0; k2 < para.text.length(); k2++) {
-                            char c = para.text.charAt(k2);
-                            empty = empty && c <= 32;
-                        }
-                        if (empty) {
-                            stacked[0] = true;
-                            vp[0] = prevBottom;
-                        }
-                    }
+                    // [한글] 문서 끝의 빈 문단을 저장된 배치가 새 쪽 맨 위에 두었으면(앞 쪽에 자리가 없어서),
+                    // 한컴 2024는 그 빈 쪽을 찍는다 (한컴 2020 PDF는 찍지 않았다). 그래서 앞 쪽에 붙이지 않는다.
+                    // The empty paragraph that ends the document, stored at the top of a page of its own,
+                    // opens that (blank) page in Hancom 2024 (Hancom 2020 printed none).
                     // 한 단 쪽에서 단 나누기 문단은 저장 위치가 0 으로 다시 시작하지만, 쪽에 빈 줄만 있으면
                     // 한컴은 새 쪽을 열지 않고 그 쪽에 둔다 (빈 줄은 아무것도 찍지 않는다).
                     if (!stacked[0] && j[0] == 0 && (para.breakType & 8) != 0 && columnCount == 1 && !parallel

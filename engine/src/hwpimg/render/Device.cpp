@@ -313,7 +313,11 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
         float x0 = static_cast<float>(x * scale_), x1 = static_cast<float>(x * scale_ + std::max(adv, sizePx * 0.3));
         float y0 = static_cast<float>(baseline * scale_ - sizePx * 0.8), y1 = static_cast<float>(baseline * scale_ + sizePx * 0.2);
         bool hidden = x1 <= canvas_.clipX0() || x0 >= canvas_.clipX1() || y1 <= canvas_.clipY0() || y0 >= canvas_.clipY1();
-        a.boxes.push_back({x0, y0, x1, y1, codePoint, hidden});
+        // [한글] 위·아래 자르기 끝이 글자 높이의 3%~85% 사이를 지나면 일부만 보이는 글자다.
+        double h = y1 - y0;
+        double top = std::max<double>(y0, canvas_.clipY0()), bottom = std::min<double>(y1, canvas_.clipY1());
+        bool cut = !hidden && h > 0 && bottom - top < h * 0.85 && bottom - top > h * 0.03;
+        a.boxes.push_back({x0, y0, x1, y1, codePoint, hidden, cut});
     }
     return adv / scale_;
 }
