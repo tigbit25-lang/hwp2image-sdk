@@ -858,6 +858,67 @@ void testParagraphFollowsLastTablePart() {
     check(ok, "paragraph after the last part of a continued table follows it");
 }
 
+void testParagraphWithStackedTablesFollowsPart() {
+    // 칸 안에서 나뉜 표의 마지막 조각 뒤 문단에 위아래 배치 표가 둘 쌓여 있으면 두 표를 합쳐서는 한 쪽에
+    // 들어가지 않아도, 첫 표가 조각 바로 아래에서 들어가면 한컴 2024처럼 조각 바로 아래에 놓는다.
+    // The paragraph after the last part of a table split inside its row, holding two stacked
+    // tables that together never fit on a page, follows the part when its first table fits there.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto makeTable = [](int32_t rows, int32_t rowHeight, int32_t pageBreak) {
+        auto t = std::make_shared<model::TableControl>();
+        t->rows = rows;
+        t->cols = 1;
+        t->pageBreak = pageBreak;
+        t->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        t->placement.width = 10000;
+        t->placement.height = rows * rowHeight;
+        for (int32_t r = 0; r < rows; r++) {
+            model::TableCell cell;
+            cell.row = r; cell.width = 10000; cell.height = rowHeight;
+            t->cells.push_back(cell);
+        }
+        return t;
+    };
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.lineSpacing = 600;
+    seg.segmentWidth = 10000;
+    model::Paragraph owner;
+    owner.text = std::u16string(1, model::OBJECT_CHAR);
+    // 한 행(줄 90개)이 칸 안에서 두 쪽으로 나뉜다
+    auto split = makeTable(1, 90000, 2);
+    model::Paragraph cellPara;
+    for (int32_t i = 0; i < 90; i++) {
+        model::LineSeg ls = seg;
+        ls.textStart = i;
+        ls.vertPos = i * 1000;
+        ls.lineSpacing = 0;
+        cellPara.text += u"a";
+        cellPara.lineSegs.push_back(ls);
+    }
+    split->lists.push_back({cellPara});
+    split->cells[0].listIndex = 0;
+    owner.controls.push_back(split);
+    owner.lineSegs.push_back(seg);
+    model::Paragraph next;
+    next.text = std::u16string(2, model::OBJECT_CHAR) + u"x";
+    next.controls.push_back(makeTable(1, 20000, 1));
+    next.controls.push_back(makeTable(1, 50000, 1));  // 둘째 표: 첫 표와 합치면 한 쪽보다 크다
+    seg.vertPos = 50000;  // 옛 자리 (첫 표가 이 쪽에 들어가지 않는다)
+    next.lineSegs.push_back(seg);
+    sec.paragraphs = {owner, next};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() >= 2 && pages[1].lines.size() == 1;
+    if (ok) ok = pages[1].lines[0].y - pages[1].bodyY < 40000;
+    check(ok, "paragraph with stacked tables follows the last part of a table split inside a row");
+}
+
 void testGuideTextReflow() {
     // 누름틀 안내문을 뺀 문단은 저장된 줄 나눔 대신 줄을 새로 나눈다.
     model::Document doc;
@@ -1414,6 +1475,7 @@ int main(int argc, char** argv) {
     testMetafiles();
     testEndnotes();
     testParagraphFollowsLastTablePart();
+    testParagraphWithStackedTablesFollowsPart();
     testGuideTextReflow();
     testSplitListPositions();
     testSameStoredLineInParagraph();

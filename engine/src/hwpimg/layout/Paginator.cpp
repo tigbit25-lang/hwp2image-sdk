@@ -998,8 +998,11 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 }
                 // 저장 위치에 두면 문단(줄과 문단 기준 위아래 배치 표)이 이 쪽에 다 들어가지 않지만 끌어올리면
                 // 들어갈 때만 한다. 저장 위치에서도 들어가면 저장된 대로 둔다 (그 자리가 맞는 문서가 있다).
-                // Only when the paragraph (its line and its tables placed above and below text)
-                // does not fit below the stored position but fits once moved up.
+                // 문단에 그런 표가 여럿이면 차례로 아래에 쌓이므로 (둘째 표부터는 다음 쪽으로 넘어가도 된다)
+                // 첫 표만 이 쪽에 들어가는지 본다.
+                // Only when the paragraph (its line and its first table placed above and below
+                // text; later tables stack below it and may move on) does not fit below the stored
+                // position but fits once moved up.
                 double need = seg.lineHeight;
                 for (const auto& c : para.controls) {
                     if (c->kind() != model::ControlKind::Table) continue;
@@ -1008,6 +1011,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     if (tp.treatAsChar() || tp.vertRelTo() != 2 || tp.textWrap() != 1) continue;
                     need = std::max(need, std::max(0, tp.vertOffset) + tp.outerMargin[2] +
                                               render::TableRenderer::geometry(ctx_, t).rowY.back() + tp.outerMargin[3]);
+                    break;  // 첫 표만
                 }
                 double room = pages_.back().bodyHeight - notesHeight_;
                 if (followsOwner && last.sliceTop > 0 && vp > target + 2000 && vp + need > room && target + need <= room) {
