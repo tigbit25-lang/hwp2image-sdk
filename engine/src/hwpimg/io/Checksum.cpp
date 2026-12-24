@@ -8,6 +8,7 @@ namespace hwpimg {
 namespace io {
 
 namespace {
+// [한글] CRC-32 (다항식 0xEDB88320) 바이트별 표. 처음 쓸 때 한 번 만든다.
 struct CrcTable {
     int64_t v[256];
     CrcTable() {
@@ -23,6 +24,8 @@ struct CrcTable {
 const CrcTable CRC_TABLE;
 } // namespace
 
+// [한글] data[offset, offset+length) 의 CRC-32 (ZIP, PNG 청크에서 씀).
+// previous 에 앞 구간의 결과를 넘기면 이어서 계산한다 (처음은 0). 결과는 0..2^32-1 을 int64 로.
 int64_t Checksum::crc32(const std::vector<uint8_t>& data, int32_t offset, int32_t length, int64_t previous) {
     int64_t c = previous ^ 0xFFFFFFFFLL;
     for (int32_t i = 0; i < length; i++) {
@@ -31,6 +34,7 @@ int64_t Checksum::crc32(const std::vector<uint8_t>& data, int32_t offset, int32_
     return c ^ 0xFFFFFFFFLL;
 }
 
+// [한글] zlib 스트림 끝에 붙는 Adler-32 검사값 (PNG 의 zlib 압축, PDF Flate 에서 씀).
 int64_t Checksum::adler32(const std::vector<uint8_t>& data, int32_t offset, int32_t length) {
     int64_t a = 1;
     int64_t b = 0;

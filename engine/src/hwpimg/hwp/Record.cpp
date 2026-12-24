@@ -9,6 +9,10 @@
 namespace hwpimg {
 namespace hwp {
 
+// [한글] HWP 5.0 스트림(DocInfo, BodyText/SectionN)을 레코드 트리로 읽는다.
+// 레코드 머리 4바이트: 태그 10비트, 레벨 10비트, 크기 12비트(0xFFF 이면 다음 4바이트가 실제 크기).
+// 레벨이 앞 레코드보다 크면 그 자식으로, 같거나 작으면 해당 레벨의 부모 아래 형제로 붙인다.
+// 결과: 최상위 레코드 목록. 잘린 레코드를 만나면 거기서 멈추고 앞까지 읽은 것을 돌려준다 (깨진 문서도 열기 위함).
 std::vector<std::shared_ptr<Record>> Record::readTree(const std::vector<uint8_t>& stream) {
     io::ByteReader r(stream);
     std::vector<std::shared_ptr<Record>> roots;

@@ -15,12 +15,15 @@ namespace crypto {
 
 namespace {
 
+// [한글] 암호 걸린 HWPX (ODF 방식 암호) 풀기. 반복 횟수 상한은 악의적인 파일이 오래 붙잡지 못하게 하려는 것.
 const int32_t MAX_ITERATIONS = 1000000;
 
+// [한글] s 가 tail 로 끝나는지 (알고리즘 이름 URI 비교).
 bool endsWith(const std::string& s, const std::string& tail) {
     return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
+// [한글] manifest 안의 file-entry 요소를 모두 모은다 (깊이 상관없이).
 void collect(const xml::XmlElement& e, std::vector<const xml::XmlElement*>& out) {
     if (e.is("file-entry")) out.push_back(&e);
     for (const auto& c : e.children) {
@@ -30,6 +33,7 @@ void collect(const xml::XmlElement& e, std::vector<const xml::XmlElement*>& out)
 
 } // namespace
 
+// [한글] Base64 문자열을 바이트로 (공백 등 다른 글자는 건너뜀).
 std::vector<uint8_t> OdfCrypto::base64(const std::string& text) {
     std::vector<uint8_t> out;
     int32_t acc = 0;
@@ -52,6 +56,9 @@ std::vector<uint8_t> OdfCrypto::base64(const std::string& text) {
     return out;
 }
 
+// [한글] META-INF/manifest.xml 에서 암호화된 항목마다 경로, 검사값, IV, 솔트, 반복 횟수, 키 크기를 읽는다.
+// 지원하는 방식은 AES-256-CBC + PBKDF2 + SHA-256 시작 키 + 앞 1KB 의 SHA-256 검사값뿐이다.
+// 오류: 정보가 빠졌으면 CorruptFile, 다른 방식이면 Unsupported.
 std::vector<OdfCrypto::Entry> OdfCrypto::readManifest(const std::vector<uint8_t>& manifest) {
     std::shared_ptr<xml::XmlElement> root = xml::XmlParser::parse(manifest);
     std::vector<const xml::XmlElement*> files;
@@ -84,6 +91,9 @@ std::vector<OdfCrypto::Entry> OdfCrypto::readManifest(const std::vector<uint8_t>
     return entries;
 }
 
+// [한글] 암호로 항목 하나를 푼다: SHA-256(암호) → PBKDF2 로 키 → AES-CBC 복호화 → Deflate 해제 →
+// 앞 1KB 의 SHA-256 이 검사값과 같으면 성공. 한컴 버전에 따라 PBKDF2 의 HMAC 이 SHA-1 또는 SHA-256 이라 둘 다 시도한다.
+// 오류: 둘 다 맞지 않으면 WrongPassword(8).
 std::vector<uint8_t> OdfCrypto::decrypt(const Entry& entry, const std::string& password,
                                         const std::vector<uint8_t>& ciphertext) {
     if (ciphertext.empty() || ciphertext.size() % 16 != 0) {

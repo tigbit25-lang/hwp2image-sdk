@@ -10,6 +10,9 @@ namespace crypto {
 namespace {
 
 // Bit positions count from 1 at the most significant bit, as in FIPS 46-3.
+// [한글] DES 블록 암호 (FIPS 46-3). 암호가 걸린 HWP 3.x 문서를 풀 때 쓴다 (Hwp3Parser).
+// 아래 표: 초기 순열 IP, 마지막 순열 FP, 확장 E, 순열 P, 키 순열 PC1/PC2, 라운드별 키 회전 수, S-상자 8개.
+// 표의 숫자는 1부터 센 비트 위치(가장 높은 비트가 1)이다.
 const uint8_t IP[64] = {58, 50, 42, 34, 26, 18, 10, 2, 60, 52, 44, 36, 28, 20, 12, 4,
                         62, 54, 46, 38, 30, 22, 14, 6, 64, 56, 48, 40, 32, 24, 16, 8,
                         57, 49, 41, 33, 25, 17, 9,  1, 59, 51, 43, 35, 27, 19, 11, 3,
@@ -50,12 +53,14 @@ const uint8_t SBOX[8][64] = {
      7, 11, 4, 1, 9, 12, 14, 2, 0, 6, 10, 13, 15, 3, 5, 8, 2, 1, 14, 7, 4, 10, 8, 13, 15, 12, 9, 0, 3, 5, 6, 11}};
 
 /// Picks bits of `in` (a `width`-bit value) in the order of `table`.
+// [한글] width 비트 입력의 비트를 table 순서대로 골라 count 비트 출력을 만든다 (DES 의 모든 순열에 공통).
 uint64_t permute(uint64_t in, int32_t width, const uint8_t* table, int32_t count) {
     uint64_t out = 0;
     for (int32_t i = 0; i < count; i++) out = (out << 1) | ((in >> (width - table[i])) & 1);
     return out;
 }
 
+// [한글] DES 라운드 함수 f: 오른쪽 반 32비트를 E 로 48비트로 늘려 서브키와 XOR, S-상자 8개로 32비트로 줄인 뒤 P 순열.
 uint32_t feistel(uint32_t r, uint64_t subkey) {
     uint64_t x = permute(r, 32, E, 48) ^ subkey;
     uint32_t s = 0;
@@ -70,6 +75,7 @@ uint32_t feistel(uint32_t r, uint64_t subkey) {
 
 } // namespace
 
+// [한글] 8바이트 키로 16개 라운드 서브키(48비트)를 만든다: PC1 → 반쪽씩 SHIFTS 만큼 회전 → PC2.
 Des::Des(const uint8_t* key) {
     uint64_t k = 0;
     for (int32_t i = 0; i < 8; i++) k = (k << 8) | key[i];
@@ -85,6 +91,7 @@ Des::Des(const uint8_t* key) {
     }
 }
 
+// [한글] 8바이트 블록 하나를 제자리에서 암호화/복호화한다 (복호화는 서브키를 거꾸로 씀). IP → 16 라운드 → FP.
 void Des::crypt(uint8_t* block, bool decrypt) const {
     uint64_t v = 0;
     for (int32_t i = 0; i < 8; i++) v = (v << 8) | block[i];
@@ -103,14 +110,17 @@ void Des::crypt(uint8_t* block, bool decrypt) const {
     }
 }
 
+// [한글] 블록 하나 암호화.
 void Des::encryptBlock(uint8_t* block) const {
     crypt(block, false);
 }
 
+// [한글] 블록 하나 복호화.
 void Des::decryptBlock(uint8_t* block) const {
     crypt(block, true);
 }
 
+// [한글] offset 부터 8바이트씩 ECB 로 제자리 복호화한다. 끝의 8바이트가 안 되는 나머지는 그대로 둔다.
 void Des::decryptEcb(std::vector<uint8_t>& data, size_t offset) const {
     for (size_t i = offset; i + 8 <= data.size(); i += 8) crypt(&data[i], true);
 }
