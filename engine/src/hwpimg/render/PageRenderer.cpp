@@ -31,7 +31,11 @@ double areaOffset(RenderContext& ctx, const model::Control& c, double areaHeight
     if (g == nullptr || g->textVertAlign == 0) return 0;
     double room = areaHeight - ParagraphRenderer::listHeight(ctx, c.lists[0], width);
     if (room <= 0) return 0;
-    return g->textVertAlign == 1 ? room / 2 : room;
+    double offset = g->textVertAlign == 1 ? room / 2 : room;
+    // [한글] 글 앞·글 뒤에 놓인 문단 기준 개체(로고 그림 등)가 정렬로 내린 자리에서 영역 아래를 넘으면, 넘지 않을
+    // 만큼만 내린다 (칸·글상자와 같은 규칙, TableRenderer::drawSlice).
+    // Objects in front of or behind the text are not pushed below the area by the alignment.
+    return std::min(offset, std::max(0.0, areaHeight - ParagraphRenderer::layeredExtent(ctx, c.lists[0], width)));
 }
 
 // [한글] 배치된 개체 블록 하나(표·그림·도형 등)를 그린다. 잘린 부분(쪽 나눔)만 그릴 때는 자르기 영역을 건다.

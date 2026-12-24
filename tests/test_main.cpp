@@ -2949,6 +2949,66 @@ void testFooterBottomAlignment() {
     check(atTop > 0 && std::fabs(atBottom - atTop - shift) < 1.5, "a footer aligned to the bottom sits on the bottom of its area");
 }
 
+void testFooterAlignmentKeepsLayeredObjectInside() {
+    // [한글] 꼬리말 문단에 글 앞 개체(문단 기준)가 있으면, 아래 정렬은 그 개체가 영역 아래를 넘지 않을 만큼만
+    // 내린다 (칸·글상자와 같은 규칙). 글줄(900)이 아니라 개체 아래 끝(100 + 1784)에 맞춘다.
+    // The footer's bottom alignment keeps an object in front of the text inside the area.
+    auto glyphTop = [](bool withLogo) {
+        model::Document doc;
+        doc.sections.resize(1);
+        auto footer = std::make_shared<model::GenericControl>(model::ControlKind::Footer, 0);
+        footer->textVertAlign = 2;
+        model::Paragraph line;
+        line.text = u"x";
+        model::LineSeg seg;
+        seg.lineHeight = 900;
+        seg.textHeight = 900;
+        seg.segmentWidth = 20000;
+        line.lineSegs.push_back(seg);
+        if (withLogo) {
+            auto logo = std::make_shared<model::TableControl>();
+            logo->rows = 1;
+            logo->cols = 1;
+            logo->placement.attr = (2LL << 3) | (3LL << 21);  // 문단 기준, 글 앞
+            logo->placement.vertOffset = 100;
+            logo->placement.horzOffset = 30000;
+            logo->placement.width = 5000;
+            logo->placement.height = 1784;
+            model::TableCell cell;
+            cell.width = 5000; cell.height = 1784; cell.listIndex = 0;
+            logo->cells.push_back(cell);
+            logo->lists.push_back({model::Paragraph()});
+            line.text = std::u16string(1, model::OBJECT_CHAR) + u"x";
+            line.controls.push_back(logo);
+        }
+        footer->lists.push_back({line});
+        model::Paragraph body;
+        body.text = std::u16string(1, model::OBJECT_CHAR) + u"y";
+        body.controls.push_back(footer);
+        body.lineSegs.push_back(seg);
+        doc.sections[0].paragraphs = {body};
+        font::FontManager fonts;
+        render::RenderContext ctx(doc, fonts);
+        layout::Paginator pager(ctx);
+        std::vector<layout::PageLayout> pages = pager.paginate();
+        render::Device::GlyphAudit& a = render::Device::audit();
+        a.enabled = true;
+        a.boxes.clear();
+        render::PageRenderer::render(ctx, pages[0], 72, raster::Bitmap::argb(255, 255, 255, 255));
+        a.enabled = false;
+        double top = -1;
+        for (const auto& b : a.boxes) {
+            if (b.codePoint == 'x') top = b.y0;
+        }
+        a.boxes.clear();
+        return top;
+    };
+    double plain = glyphTop(false);
+    double withLogo = glyphTop(true);
+    check(plain > 0 && std::fabs(plain - withLogo - (1884 - 900) / 100.0) < 1.5,
+          "a footer object in front of the text stays inside the area when aligned to the bottom");
+}
+
 void testSameStoredLineInParagraph() {
     // A later line of one paragraph stored at the same position as the line before it (a cell
     // stored with height 0) follows that line instead of printing on top of it.
@@ -3212,6 +3272,7 @@ int main(int argc, char** argv) {
     testRowWithSpanningCellMovesWhole();
     testVerticalTextBoxColumns();
     testFooterBottomAlignment();
+    testFooterAlignmentKeepsLayeredObjectInside();
     testSplitRowKeepsFittingLinesOfOtherCells();
     testTableAvoidsEarlierParagraphTableBelow();
     testLineAfterOwnSplitTableFollowsIt();
