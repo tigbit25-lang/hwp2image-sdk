@@ -81,7 +81,7 @@ double LineLayout::advance(const CharStyle& style, int32_t codePoint, double siz
     // A fixed-width space is half the font size wide, whatever the font.
     if (codePoint == 0x2007) return size * 0.5 * style.scaleX;
     // [한글] 숨은 하이픈은 폭이 없다 (줄 끝에서만 '-' 를 그린다).
-    if (codePoint == 0xAD) return 0;
+    if (codePoint == model::SOFT_HYPHEN) return 0;
     int32_t w = font::HancomMetrics::width(style.metrics, codePoint);
     if (w >= 0) return w * size / 1000.0 * style.scaleX;
     return font::TextPainter::advance(*style.fonts, codePoint, size, style.scaleX);
@@ -100,6 +100,12 @@ int32_t LineLayout::circledNumber(const std::u16string& text, int32_t* frame) {
         k += static_cast<size_t>(units);
     }
     auto digit = [](int32_t cp, int32_t base) { return cp >= base && cp < base + 10 ? cp - base : -1; };
+    // [한글] 한 자리 네모 숫자 1~9 는 U+F02B1~U+F02B9 한 글자 (문단 앞 번호로 쓰는 글자 겹치기).
+    // A one-digit boxed number 1-9 is a single piece U+F02B1..U+F02B9.
+    if (cps.size() == 1 && cps[0] >= 0xF02B1 && cps[0] <= 0xF02B9) {
+        if (frame != nullptr) *frame = 3;
+        return cps[0] - 0xF02B0;
+    }
     if (cps.size() == 2) {
         int32_t t = digit(cps[0], 0xF0288), o = digit(cps[1], 0xF0292);
         if (t >= 0 && o >= 0) {

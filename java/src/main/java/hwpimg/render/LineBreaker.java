@@ -121,7 +121,7 @@ public final class LineBreaker {
         int prev = text.charAt(k - 1);
         if (c >= 0xDC00 && c <= 0xDFFF) return false; // inside a surrogate pair
         if (prev == ' ' || prev == 0x3000) return true;
-        if (prev == 0xAD) return true; // [한글] 숨은 하이픈 뒤에서 나눌 수 있다
+        if (prev == Document.SOFT_HYPHEN) return true; // [한글] 숨은 하이픈 뒤에서 나눌 수 있다
         if (startForbidden(c) || endForbidden(prev)) return false;
         boolean cl = isLatinLetter(c);
         boolean pl = isLatinLetter(prev);

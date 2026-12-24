@@ -625,7 +625,7 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
             if (isCharControl(ch)) {
                 char16_t mapped = 0;
                 if (ch == 10) mapped = u'\n';
-                else if (ch == 24) mapped = 0x00AD;  // [한글] 하이픈: 줄 끝에서만 '-' 로 보이는 숨은 하이픈
+                else if (ch == 24) mapped = u'-';  // [한글] 하이픈: 줄 가운데서도 보인다 (목차 점선 "-----" 등)
                 else if (ch == 30) mapped = 0x00A0;
                 else if (ch == 31) mapped = 0x2007;
                 if (mapped != 0 && guideDepth == 0) {
@@ -1092,6 +1092,19 @@ std::shared_ptr<Control> HwpParser::parseShapeComponent(const Record& component,
                 p->brightness = static_cast<int8_t>(r.readU8());
                 p->effect = r.readU8();
                 p->binDataId = r.readU16();
+                // [한글] 이어서 테두리 투명도(u8), 개체 번호(u32), 그림 효과 플래그(u32), 효과가 없으면 바로
+                // 그림 원본 크기(너비·높이, HWPUNIT). 자르기 값은 이 원본 크기 기준이다 (96dpi 가 아닌 그림).
+                // Original image size follows when the picture has no effects; crop values refer to it.
+                if (r.remaining() >= 17) {
+                    r.seek(78);
+                    uint32_t effects = r.readU32();
+                    int32_t ow = r.readI32();
+                    int32_t oh = r.readI32();
+                    if (effects == 0 && ow >= p->cropRight && oh >= p->cropBottom && ow > 0 && oh > 0) {
+                        p->originalWidth = ow;
+                        p->originalHeight = oh;
+                    }
+                }
             }
             return p;
         }

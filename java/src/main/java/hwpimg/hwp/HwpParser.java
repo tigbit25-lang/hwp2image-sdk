@@ -704,7 +704,7 @@ public final class HwpParser {
                     if (ch == 10) {
                         mapped = '\n';
                     } else if (ch == 24) {
-                        mapped = (char) 0x00AD; // [한글] 하이픈: 줄 끝에서만 '-' 로 보이는 숨은 하이픈
+                        mapped = '-'; // [한글] 하이픈: 줄 가운데서도 보인다 (목차 점선 "-----" 등)
                     } else if (ch == 30) {
                         mapped = (char) 0x00A0;
                     } else if (ch == 31) {
@@ -1246,6 +1246,18 @@ public final class HwpParser {
                     p.brightness = (byte) r.readU8();
                     p.effect = r.readU8();
                     p.binDataId = r.readU16();
+                    // [한글] 이어서 테두리 투명도(u8), 개체 번호(u32), 그림 효과 플래그(u32), 효과가 없으면 바로
+                    // 그림 원본 크기(너비·높이, HWPUNIT). 자르기 값은 이 원본 크기 기준이다 (96dpi 가 아닌 그림).
+                    if (r.remaining() >= 17) {
+                        r.seek(78);
+                        long effects = r.readU32();
+                        int ow = r.readI32();
+                        int oh = r.readI32();
+                        if (effects == 0 && ow >= p.cropRight && oh >= p.cropBottom && ow > 0 && oh > 0) {
+                            p.originalWidth = ow;
+                            p.originalHeight = oh;
+                        }
+                    }
                 }
                 return p;
             }

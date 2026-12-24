@@ -21,6 +21,10 @@ namespace model {
 
 /// Character placed in Paragraph::text where an object control (table, picture, ...) sits.
 const char16_t OBJECT_CHAR = 0xFFFC;
+/// HWPX soft hyphen element (hp:hypen): takes one character place, shows '-' only at the end of
+/// a line. A U+00AD written in the text itself is drawn as a hyphen everywhere (Hancom 2024).
+/// [한글] HWPX 하이픈 요소(hp:hypen)의 내부 글자. 글 속의 U+00AD 와 달리 줄 끝에서만 '-' 로 보인다.
+const char16_t SOFT_HYPHEN = 0xFFF0;
 /// Character placed where an inline field control sits: footnote/endnote reference or
 /// automatic number. Not part of the extracted text.
 const char16_t FIELD_CHAR = 0xFFF9;

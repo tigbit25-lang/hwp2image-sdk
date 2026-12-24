@@ -108,15 +108,18 @@ void putAt(std::vector<T>& v, int32_t index, const T& item) {
     v[index] = item;
 }
 
+// Number shapes in OWPML order (paraHead numFormat, pageNum formatType).
+// [한글] 번호 모양 이름 (문단 번호 numFormat, 쪽 번호 formatType 공용).
+const char* const NUMBER_FORMATS[17] = {"DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL", "LATIN_CAPITAL",
+                                        "LATIN_SMALL", "CIRCLED_LATIN_CAPITAL", "CIRCLED_LATIN_SMALL",
+                                        "HANGUL_SYLLABLE", "CIRCLED_HANGUL_SYLLABLE", "HANGUL_JAMO",
+                                        "CIRCLED_HANGUL_JAMO", "HANGUL_PHONETIC", "IDEOGRAPH", "CIRCLED_IDEOGRAPH",
+                                        "DECAGON_CIRCLE", "DECAGON_CIRCLE_HANJA"};
+
 // <hh:paraHead> of a numbering level or bullet.
 // [한글] 번호/글머리표 수준 하나의 머리 정보.
 void readParaHead(const XmlElement& h, model::ParaHead& head) {
     static const char* aligns[3] = {"LEFT", "CENTER", "RIGHT"};
-    static const char* formats[17] = {"DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL", "LATIN_CAPITAL",
-                                      "LATIN_SMALL", "CIRCLED_LATIN_CAPITAL", "CIRCLED_LATIN_SMALL",
-                                      "HANGUL_SYLLABLE", "CIRCLED_HANGUL_SYLLABLE", "HANGUL_JAMO",
-                                      "CIRCLED_HANGUL_JAMO", "HANGUL_PHONETIC", "IDEOGRAPH", "CIRCLED_IDEOGRAPH",
-                                      "DECAGON_CIRCLE", "DECAGON_CIRCLE_HANJA"};
     head.align = indexOf(h.attr("align"), aligns, 3, 0);
     head.useInstWidth = h.attr("useInstWidth") != "0";
     head.autoIndent = h.attr("autoIndent") != "0";
@@ -125,7 +128,7 @@ void readParaHead(const XmlElement& h, model::ParaHead& head) {
     head.textOffset = h.attrInt("textOffset", 50);
     int64_t cs = h.attrLong("charPrIDRef", -1);
     head.charShapeId = cs < 0 || cs >= 0xFFFFFFFFLL ? -1 : static_cast<int32_t>(cs);
-    head.numberFormat = indexOf(h.attr("numFormat"), formats, 17, 0);
+    head.numberFormat = indexOf(h.attr("numFormat"), NUMBER_FORMATS, 17, 0);
     head.start = h.attrInt("start", 1);
 }
 
@@ -606,7 +609,7 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                         put(0x2007, 1);
                     } else if (t.is("hypen") || t.is("hyphen")) {
                         // [한글] 하이픈 (한컴은 hypen 으로 씀): 글자 자리 하나를 차지하고, 줄 끝에서만 '-' 로 보인다.
-                        put(0x00AD, 1);
+                        put(model::SOFT_HYPHEN, 1);
                     } else if (t.is("markpenBegin")) {
                         markpen(t);
                     } else if (t.is("markpenEnd")) {
@@ -899,6 +902,7 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
         static const char* pos[11] = {"NONE", "TOP_LEFT", "TOP_CENTER", "TOP_RIGHT", "BOTTOM_LEFT", "BOTTOM_CENTER",
                                       "BOTTOM_RIGHT", "OUTSIDE_TOP", "OUTSIDE_BOTTOM", "INSIDE_TOP", "INSIDE_BOTTOM"};
         c->pageNumberPosition = indexOf(el.attr("pos"), pos, 11, 0);
+        c->numberFormat = indexOf(el.attr("formatType"), NUMBER_FORMATS, 17, 0);  // [한글] 쪽 번호 모양 (로마 숫자 등)
         std::u16string side = toU16(el.attr("sideChar"));
         if (!side.empty()) c->sideChar = side[0];
     }

@@ -15,8 +15,8 @@ namespace font {
 
 // [한글] 글자 그리기 (래스터). 그리지 않는 글자: 제어 문자, 폭 없는 공백·표시, 개체 자리표시, 주석 표시.
 bool TextPainter::isInvisible(int32_t cp) {
-    // Controls, zero-width marks, soft hyphens, object placeholders and interlinear annotation marks.
-    return cp < 0x20 || cp == 0xAD || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F) ||
+    // Controls, zero-width marks, HWPX soft hyphens, object placeholders and interlinear annotation marks.
+    return cp < 0x20 || cp == 0xFFF0 || cp == 0x200B || cp == 0xFEFF || cp == 0xFFFC || (cp >= 0x200C && cp <= 0x200F) ||
            (cp >= 0xFFF9 && cp <= 0xFFFB);
 }
 

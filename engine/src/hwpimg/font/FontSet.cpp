@@ -23,6 +23,7 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2E3A, 0x2014},  // TWO-EM DASH -> EM DASH
     {0x22C5, 0x00B7},  // DOT OPERATOR -> MIDDLE DOT
     {0x2219, 0x00B7},  // BULLET OPERATOR
+    {0x2024, 0x00B7},  // ONE DOT LEADER (가운뎃점으로 씀) -> MIDDLE DOT
     {0x223C, 0x007E},  // TILDE OPERATOR -> TILDE
     {0x2218, 0x00B0},  // RING OPERATOR -> DEGREE SIGN
     {0x27E8, 0x3008},  // MATHEMATICAL ANGLE BRACKETS -> CJK ANGLE BRACKETS
@@ -110,7 +111,9 @@ int32_t FontSet::symbolLookAlike(int32_t codePoint) {
 }
 
 // [한글] 한컴 사용자 영역의 네모 친 품사 표시(명, 부, 관, 접, 형)가 나타내는 음절. 아니면 0.
+// 한 자리 네모 숫자(U+F02B1~U+F02B9, 문단 앞 번호)도 같은 모양으로 그린다.
 int32_t FontSet::boxedSyllable(int32_t codePoint) {
+    if (codePoint >= 0xF02B1 && codePoint <= 0xF02B9) return '1' + (codePoint - 0xF02B1);  // boxed digit
     switch (codePoint) {
         case 0xF00C3: return 0xBA85;  // noun
         case 0xF00CC: return 0xBD80;  // adverb

@@ -790,7 +790,7 @@ public final class HwpxParser {
                             put.call((char) 0x2007, 1);
                         } else if (t.is("hypen") || t.is("hyphen")) {
                             // [한글] 하이픈 (한컴은 hypen 으로 씀): 글자 자리 하나를 차지하고, 줄 끝에서만 '-' 로 보인다.
-                            put.call((char) 0x00AD, 1);
+                            put.call(Document.SOFT_HYPHEN, 1);
                         } else if (t.is("markpenBegin")) {
                             markpen.call(t);
                         } else if (t.is("markpenEnd")) {
@@ -1137,6 +1137,7 @@ public final class HwpxParser {
             c.newNumber = el.attrInt("num", 1);
         } else if (kind == ControlKind.PAGE_NUMBER_POS) {
             c.pageNumberPosition = indexOf(el.attr("pos", ""), POS, 11, 0);
+            c.numberFormat = indexOf(el.attr("formatType", ""), FORMATS, 17, 0); // [한글] 쪽 번호 모양 (로마 숫자 등)
             String side = toU16(el.attr("sideChar", ""));
             if (!side.isEmpty()) {
                 c.sideChar = side.charAt(0);

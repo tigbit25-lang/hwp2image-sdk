@@ -154,7 +154,7 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
         switch (it.kind) {
             case LineLayout::CHAR: {
                 double base = baseline + st->baselineShift;
-                if (it.codePoint == 0xAD) {
+                if (it.codePoint == model::SOFT_HYPHEN) {
                     if (&it == lastItem) dev.drawChar(*st->fonts, u'-', x, base, st->size, st->scaleX, st->color);
                     break;
                 }
@@ -465,15 +465,18 @@ namespace {
 /// Columns set by a column definition at the start of a list (e.g. a text box laid out in two
 /// columns): count and gap, 1 when there is none.
 // [한글] 목록 안 단 정의에서 단 수와 단 간격.
-void listColumns(const std::vector<model::Paragraph>& paras, int32_t& count, double& gap) {
+void listColumns(const std::vector<model::Paragraph>& paras, int32_t& count, double& gap,
+                 const model::GenericControl** def = nullptr) {
     count = 1;
     gap = 0;
+    if (def != nullptr) *def = nullptr;
     if (paras.empty()) return;
     for (const auto& c : paras[0].controls) {
         const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
         if (g != nullptr && g->kind() == model::ControlKind::ColumnDef && g->columnCount > 1) {
             count = std::min<int32_t>(g->columnCount, 255);
             gap = g->columnGap;
+            if (def != nullptr) *def = g;
         }
     }
 }
@@ -651,9 +654,11 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
     std::vector<double> anchors = floatTops(ctx, paras, width, tops);
     int32_t columns = 1;
     double columnGap = 0;
-    listColumns(paras, columns, columnGap);
+    const model::GenericControl* columnDef = nullptr;
+    listColumns(paras, columns, columnGap, &columnDef);
     double columnWidth = (width - columnGap * (columns - 1)) / columns;
     if (columns == 1) drawListBackgrounds(ctx, dev, paras, tops, x, y, width);
+    std::vector<double> columnBottom(static_cast<size_t>(columns), 0.0);  // [한글] 단마다 가장 아래 줄의 아래 끝
     size_t n = 0;
     for (size_t k = 0; k < paras.size(); k++) {
         const model::Paragraph& para = paras[k];
@@ -663,11 +668,30 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
         drawFloats(ctx, dev, para, paraTop, x, width, 2);
         for (int32_t i = 0; i < static_cast<int32_t>(segs.size()); i++, n++) {
             double cx = x;
-            if (columns > 1 && n < lineColumn.size()) cx += lineColumn[n] * (columnWidth + columnGap);
+            if (columns > 1 && n < lineColumn.size()) {
+                cx += lineColumn[n] * (columnWidth + columnGap);
+                size_t col = static_cast<size_t>(std::max(0, std::min(columns - 1, lineColumn[n])));
+                const model::LineSeg& seg = segs[static_cast<size_t>(i)];
+                columnBottom[col] = std::max(columnBottom[col], t[static_cast<size_t>(i)] +
+                                                                    (seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight));
+            }
             drawLine(ctx, dev, para, segs, i, cx, y + t[static_cast<size_t>(i)], columns > 1 ? columnWidth : width);
         }
         drawFloats(ctx, dev, para, paraTop, x, width, 0);
         drawFloats(ctx, dev, para, paraTop, x, width, 3);
+    }
+    // [한글] 글상자·칸 안 단의 구분선: 단 사이 간격 가운데에, 목록 위에서 양옆 단 가운데 더 긴 단의
+    // 아래 끝까지 (한컴 2024: 선마다 아래 끝이 다르다).
+    // Separator lines of columns inside a text box: from the top to the bottom of the longer of
+    // the two columns beside each line.
+    if (columnDef != nullptr && columnDef->columnLineType > 0) {
+        for (int32_t k = 0; k + 1 < columns; k++) {
+            double bottom = std::max(columnBottom[static_cast<size_t>(k)], columnBottom[static_cast<size_t>(k) + 1]);
+            if (bottom <= 0) continue;
+            double lx = x + (k + 1) * columnWidth + k * columnGap + columnGap / 2;
+            dev.drawLine(lx, y, lx, y + bottom, Device::borderWidth(columnDef->columnLineWidth),
+                         RenderContext::colorRef(columnDef->columnLineColor), columnDef->columnLineType);
+        }
     }
 }
 
