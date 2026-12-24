@@ -1610,7 +1610,9 @@ public final class HwpParser {
                 if (cell.width > 0 && cell.padding[0] + cell.padding[1] >= cell.width) {
                     bad = true;
                 }
-                if (cell.height > 0 && cell.padding[2] + cell.padding[3] >= cell.height) {
+                // [한글] 저장 높이가 위아래 여백의 합과 같은 칸(내용 높이 0으로 저장, 행은 내용에 맞춰 커짐)은
+                // 정상이다. 한컴 2024는 칸 자체 여백을 쓴다.
+                if (cell.height > 0 && cell.padding[2] + cell.padding[3] > cell.height) {
                     bad = true;
                 }
                 if (bad) {

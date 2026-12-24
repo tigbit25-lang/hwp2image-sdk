@@ -1443,6 +1443,62 @@ public final class EngineTest {
                 "background fills the paper corner on the first page only");
     }
 
+    private static void testCellKeepsHeightForPictureBehindText() {
+        // [한글] 쪽 경계에서 나뉘는 표(pageBreak 2)의 긴 행은 내용 높이로 줄이지만, 칸 속 글 뒤 그림이 닿는
+        // 높이는 필요한 높이로 친다 (한컴 2024).
+        TableControl table = new TableControl();
+        table.rows = 2;
+        table.cols = 1;
+        table.pageBreak = 2;
+        table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 40000;
+        table.placement.height = 22000;
+        ArrayList<Paragraph> cover = new ArrayList<>();
+        for (int k = 0; k < 12; k++) { // 12000 높이의 글 (줄이기 규칙의 대상)
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg s = new LineSeg();
+            s.lineHeight = 1000;
+            s.textHeight = 1000;
+            s.segmentWidth = 40000;
+            s.vertPos = k * 1000;
+            p.lineSegs.add(s);
+            cover.add(p);
+        }
+        PictureControl pic = new PictureControl();
+        pic.placement.attr = (2L << 3) | (2L << 21); // 문단 기준, 글 뒤로
+        pic.placement.width = 40000;
+        pic.placement.height = 20000;
+        cover.get(0).text = Str.repeat(Document.OBJECT_CHAR, 1) + "x";
+        cover.get(0).controls.add(pic);
+        TableCell top = new TableCell();
+        top.row = 0;
+        top.width = 40000;
+        top.height = 282;
+        top.listIndex = 0;
+        top.padding[2] = 141;
+        top.padding[3] = 141;
+        TableCell band = new TableCell();
+        band.row = 1;
+        band.width = 40000;
+        band.height = 1765;
+        band.listIndex = 1;
+        table.cells = new ArrayList<>(Arrays.asList(top, band));
+        Paragraph empty = new Paragraph();
+        empty.text = "y";
+        LineSeg s = new LineSeg();
+        s.lineHeight = 1000;
+        s.textHeight = 1000;
+        s.segmentWidth = 40000;
+        empty.lineSegs.add(s);
+        table.lists.add(cover);
+        table.lists.add(new ArrayList<>(Arrays.asList(empty)));
+        Document doc = new Document();
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        TableGeometry g = TableRenderer.geometry(ctx, table);
+        check(g.rowY.size() == 3 && g.rowY.get(1) >= 20000 + 282 - 1, "a cell keeps the height of the picture behind its text");
+    }
+
     private static void testTextBelowGrownTable() {
         // A table placed above and below text comes out taller than the stored layout had it;
         // the next paragraph moves below it instead of overlapping it.
@@ -2417,6 +2473,7 @@ public final class EngineTest {
         testObjectNumbers();
         testParaHeads();
         testMasterPages();
+        testCellKeepsHeightForPictureBehindText();
         testPageBackgroundFirstPageOnPaper();
         testTextBelowGrownTable();
         testCrypto();

@@ -1407,7 +1407,10 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
             bool bad = false;
             for (int32_t k = 0; k < 4; k++) bad = bad || cell.padding[k] < 0;
             if (cell.width > 0 && cell.padding[0] + cell.padding[1] >= cell.width) bad = true;
-            if (cell.height > 0 && cell.padding[2] + cell.padding[3] >= cell.height) bad = true;
+            // [한글] 저장 높이가 위아래 여백의 합과 같은 칸(내용 높이 0으로 저장, 행은 내용에 맞춰 커짐)은
+            // 정상이다. 한컴 2024는 칸 자체 여백을 쓴다 (표 여백을 쓰면 내용이 오른쪽으로 밀려 잘림).
+            // A cell stored exactly as tall as its top and bottom margins is fine.
+            if (cell.height > 0 && cell.padding[2] + cell.padding[3] > cell.height) bad = true;
             if (bad) {
                 for (int32_t k = 0; k < 4; k++) cell.padding[k] = table.padding[k];
             } else if (!ownMargins) {
