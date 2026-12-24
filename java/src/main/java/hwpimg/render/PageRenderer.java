@@ -1,0 +1,307 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
+package hwpimg.render;
+
+import hwpimg.ErrorCode;
+import hwpimg.HwpException;
+import hwpimg.layout.PageLayout;
+import hwpimg.model.BorderFill;
+import hwpimg.model.ControlKind;
+import hwpimg.model.GenericControl;
+import hwpimg.model.Lang;
+import hwpimg.model.LineSeg;
+import hwpimg.model.PageBorder;
+import hwpimg.model.PageDef;
+import hwpimg.model.ParaShape;
+import hwpimg.model.Section;
+import hwpimg.model.TableControl;
+import hwpimg.raster.Bitmap;
+import hwpimg.util.Lists;
+import hwpimg.util.MathUtil;
+import hwpimg.util.Str;
+
+import java.util.ArrayList;
+
+/**
+ * [한글] 쪽 하나를 그린다 (바탕쪽, 머리말, 본문, 각주).
+ *
+ * Paints one laid-out page into a bitmap: objects behind the text, header
+ * and footer, floating objects, body lines, objects in front of the text,
+ * footnotes and the page number.
+ */
+public final class PageRenderer {
+    private static final double HWPUNIT_PER_INCH = 7200.0;
+    private static final double NOTE_SEPARATOR_GAP = 850.0; // 3 mm between the body and the footnote line
+
+    private interface PartHeightFn {
+        double call(PageLayout.Note n);
+    }
+
+    private static void drawBlock(RenderContext ctx, Device dev, PageLayout.Block b) {
+        if (b.control.kind() == ControlKind.TABLE) {
+            TableControl table = (TableControl) b.control;
+            if (b.headerHeight > 0) {
+                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, 0, b.headerHeight);
+                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y + b.headerHeight, b.sliceTop, b.sliceBottom);
+            } else {
+                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom);
+            }
+            if (table.caption.list >= 0) {
+                double full = TableRenderer.geometry(ctx, table).rowY.back();
+                double top = Math.max(0.0, b.sliceTop);
+                double bottom = b.sliceBottom >= 0 ? b.sliceBottom : full;
+                boolean last = bottom >= full - 1;
+                if (last && top > 0) {
+                    bottom = Math.min(bottom, TableRenderer.tailBottom(ctx, table, top));
+                }
+                ObjectRenderer.drawCaption(ctx, dev, table, b.x, b.y, table.placement.width, bottom - top, top <= 0,
+                        last);
+            }
+        } else {
+            ObjectRenderer.draw(ctx, dev, b.control, b.x, b.y);
+        }
+    }
+
+    private static void drawBlocks(RenderContext ctx, Device dev, PageLayout page, int layer) {
+        ArrayList<PageLayout.Block> blocks = new ArrayList<>();
+        for (PageLayout.Block b : page.blocks) {
+            if (b.layer == layer) {
+                blocks.add(b);
+            }
+        }
+        Lists.sort(blocks, (a, b) -> a.zOrder < b.zOrder);
+        for (PageLayout.Block b : blocks) {
+            drawBlock(ctx, dev, b);
+        }
+    }
+
+    /** The section's page border and background, around the body or inside the paper edge. */
+    private static void drawPageBorder(RenderContext ctx, Device dev, PageLayout page) {
+        ArrayList<Section> sections = ctx.document().sections;
+        if (page.sectionIndex < 0 || page.sectionIndex >= sections.size()) return;
+        if ((page.hideFlags & 8) != 0) return; // border hidden on this page
+        PageBorder pb = sections.get(page.sectionIndex).pageBorder;
+        BorderFill bf = ctx.borderFill(pb.borderFillId);
+        if (bf == null) return;
+        PageDef pd = page.pageDef;
+        double x = 0;
+        double y = 0;
+        double w = 0;
+        double h = 0;
+        if (pb.paper) {
+            x = pb.offset[0];
+            y = pb.offset[2];
+            w = pd.paperWidth() - pb.offset[0] - pb.offset[1];
+            h = pd.paperHeight() - pb.offset[2] - pb.offset[3];
+        } else {
+            double top = pb.headerInside ? pd.marginTop : page.bodyY;
+            double bottom = pb.footerInside ? pd.paperHeight() - pd.marginBottom : page.bodyY + page.bodyHeight;
+            x = page.bodyX - pb.offset[0];
+            y = top - pb.offset[2];
+            w = page.bodyWidth + pb.offset[0] + pb.offset[1];
+            h = bottom - top + pb.offset[2] + pb.offset[3];
+        }
+        if (w <= 0 || h <= 0) return;
+        BorderPainter.fill(ctx, dev, bf, x, y, w, h);
+        BorderPainter.borders(dev, bf, x, y, w, h);
+    }
+
+    /**
+     * Paragraph borders and backgrounds: one box around each run of lines on the page whose
+     * paragraphs share a border fill, from the paragraph margins to the bottom of the last line.
+     */
+    private static void drawParagraphBorders(RenderContext ctx, Device dev, PageLayout page) {
+        ArrayList<PageLayout.Line> lines = page.lines;
+        int i = 0;
+        while (i < lines.size()) {
+            PageLayout.Line first = lines.get(i);
+            ParaShape ps = ctx.paraShape(first.para.paraShapeId);
+            BorderFill bf = first.noteNumber == 0 ? ctx.borderFill(ps.borderFillId) : null;
+            int j = i + 1;
+            if (bf == null || (bf.fillType == 0 && bf.left.type == 0 && bf.right.type == 0 && bf.top.type == 0
+                    && bf.bottom.type == 0)) {
+                i = j;
+                continue;
+            }
+            double bottom = 0;
+            for (int k = i; k < lines.size(); k++) {
+                PageLayout.Line l = lines.get(k);
+                if (l.x != first.x || l.noteNumber != 0) break;
+                if (ctx.paraShape(l.para.paraShapeId).borderFillId != ps.borderFillId) break;
+                if (k > i && l.y + 1 < lines.get(k - 1).y) break; // next column or a jump back
+                ArrayList<LineSeg> segs = ctx.lineSegs(l.para, l.width);
+                if (l.seg >= 0 && l.seg < segs.size()) {
+                    bottom = Math.max(bottom, l.y + segs.get(l.seg).lineHeight);
+                }
+                j = k + 1;
+            }
+            double x = first.x + ps.leftMargin - ps.borderSpacing[0];
+            double w = first.width - ps.leftMargin - ps.rightMargin + ps.borderSpacing[0] + ps.borderSpacing[1];
+            double y = first.y - ps.borderSpacing[2];
+            double h = bottom - first.y + ps.borderSpacing[2] + ps.borderSpacing[3];
+            if (w > 0 && h > 0) {
+                BorderPainter.fill(ctx, dev, bf, x, y, w, h);
+                BorderPainter.borders(dev, bf, x, y, w, h);
+            }
+            i = j;
+        }
+    }
+
+    private static void drawPageNumber(RenderContext ctx, Device dev, PageLayout page) {
+        GenericControl pn = page.pageNumberPos;
+        if (pn == null || pn.pageNumberPosition == 0 || (page.hideFlags & 32) != 0) return;
+        String text = RenderContext.formatNumber(page.pageNumber, pn.numberFormat);
+        if (pn.sideChar != 0) {
+            String side = Str.repeat(pn.sideChar, 1);
+            text = side + " " + text + " " + side;
+        }
+        CharStyle st = ctx.style(0, Lang.LANG_HANGUL);
+        double size = 1000; // 10 pt
+        double width = 0;
+        for (int k = 0; k < text.length(); k++) {
+            char c = text.charAt(k);
+            width += LineLayout.charWidth(st, c) * size / st.size;
+        }
+        PageDef pd = page.pageDef;
+        int pos = pn.pageNumberPosition;
+        boolean even = page.pageNumber % 2 == 0;
+        boolean top = pos == 1 || pos == 2 || pos == 3 || pos == 7 || pos == 9;
+        int h = 0; // 0 left, 1 centre, 2 right
+        if (pos == 2 || pos == 5) {
+            h = 1;
+        } else if (pos == 3 || pos == 6) {
+            h = 2;
+        } else if (pos == 7 || pos == 8) {
+            h = even ? 0 : 2; // outside
+        } else if (pos == 9 || pos == 10) {
+            h = even ? 2 : 0; // inside
+        }
+        double x = page.bodyX;
+        if (h == 1) {
+            x = page.bodyX + (page.bodyWidth - width) / 2;
+        } else if (h == 2) {
+            x = page.bodyX + page.bodyWidth - width;
+        }
+        // Vertically in the middle of the header or footer area.
+        double baseline = top ? pd.marginTop + pd.marginHeader / 2.0 + size * 0.35 : pd.paperHeight()
+                - pd.marginBottom - pd.marginFooter / 2.0 + size * 0.35;
+        for (int k = 0; k < text.length(); k++) {
+            char c = text.charAt(k);
+            x += dev.drawChar(st.fonts, c, x, baseline, size, 1.0, Bitmap.argb(255, 0, 0, 0), 0);
+        }
+    }
+
+    /** Size of the page bitmap in pixels at `dpi`. */
+    public static int pixelWidth(PageLayout page, int dpi) {
+        return Math.max(1, (int) MathUtil.lround(page.pageDef.paperWidth() * dpi / HWPUNIT_PER_INCH));
+    }
+
+    public static int pixelHeight(PageLayout page, int dpi) {
+        return Math.max(1, (int) MathUtil.lround(page.pageDef.paperHeight() * dpi / HWPUNIT_PER_INCH));
+    }
+
+    public static Bitmap render(RenderContext ctx, PageLayout page, int dpi, int background) {
+        int w = pixelWidth(page, dpi);
+        int h = pixelHeight(page, dpi);
+        if ((long) w * h > Bitmap.MAX_PIXELS) {
+            throw new HwpException(ErrorCode.INVALID_ARGUMENT, "Page image would be too large; use a lower DPI");
+        }
+        Bitmap bmp = new Bitmap(w, h, background);
+        Device dev = new Device(bmp, ctx.fonts().glyphCache(), dpi);
+        paint(ctx, dev, page);
+        return bmp;
+    }
+
+    /**
+     * Sends the page to a vector sink (PDF); `dpi` sets the size of hairlines and of effects
+     * drawn as pictures.
+     */
+    public static void renderVector(RenderContext ctx, PageLayout page, VectorSink sink, int dpi, int background) {
+        Device dev = new Device(sink, ctx.fonts().glyphCache(), dpi);
+        if (((background >> 24) & 0xFF) != 0 && (background & 0xFFFFFF) != 0xFFFFFF) {
+            dev.fillRect(0, 0, page.pageDef.paperWidth(), page.pageDef.paperHeight(), background);
+        }
+        paint(ctx, dev, page);
+    }
+
+    private static void paint(RenderContext ctx, Device dev, PageLayout page) {
+        PageDef pd = page.pageDef;
+        ctx.pageNumber = page.pageNumber;
+        ctx.paperWidth = pd.paperWidth();
+        ctx.paperHeight = pd.paperHeight();
+        ctx.bodyX = page.bodyX;
+        ctx.bodyY = page.bodyY;
+        ctx.bodyWidth = page.bodyWidth;
+        ctx.bodyHeight = page.bodyHeight;
+        ctx.depth = 0;
+        drawPageBorder(ctx, dev, page);
+        if (page.masterPage != null && (page.hideFlags & 4) == 0) {
+            // The master page lies behind everything on the page, laid out in the body area.
+            ParagraphRenderer.drawList(ctx, dev, page.masterPage, page.bodyX, page.bodyY, page.bodyWidth);
+        }
+        drawBlocks(ctx, dev, page, 2);
+        if (page.header != null && !page.header.lists.isEmpty() && (page.hideFlags & 1) == 0) {
+            ctx.floatMinY = pd.marginTop;
+            ParagraphRenderer.drawList(ctx, dev, page.header.lists.get(0), page.bodyX, pd.marginTop, page.bodyWidth);
+            ctx.floatMinY = -1e18;
+        }
+        if (page.footer != null && !page.footer.lists.isEmpty() && (page.hideFlags & 2) == 0) {
+            double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
+            ctx.floatMinY = footerTop;
+            ParagraphRenderer.drawList(ctx, dev, page.footer.lists.get(0), page.bodyX, footerTop, page.bodyWidth);
+            ctx.floatMinY = -1e18;
+        }
+        drawBlocks(ctx, dev, page, 0);
+        for (PageLayout.Rule rule : page.rules) {
+            dev.drawLine(rule.x, rule.y, rule.x + rule.length, rule.y, Device.borderWidth(rule.lineWidth),
+                    RenderContext.colorRef(rule.color), rule.lineType);
+        }
+        drawParagraphBorders(ctx, dev, page);
+        for (PageLayout.Line line : page.lines) {
+            if (line.noteNumber > 0) {
+                ctx.currentNote = line.noteNumber;
+            }
+            ctx.inEndnote = line.noteNumber > 0;
+            ArrayList<LineSeg> segs = ctx.lineSegs(line.para, line.width);
+            ParagraphRenderer.drawLine(ctx, dev, line.para, segs, line.seg, line.x, line.y, line.width);
+        }
+        ctx.inEndnote = false;
+        drawBlocks(ctx, dev, page, 3);
+        if (!page.notes.isEmpty()) {
+            // Height of each note's part on this page (a long note may continue on the next).
+            PartHeightFn partHeight = (n) -> {
+                if (n.control.lists.isEmpty()) return 0.0;
+                double full = ParagraphRenderer.listHeight(ctx, n.control.lists.get(0), page.bodyWidth);
+                double bottom = n.sliceBottom >= 0 ? Math.min(full, n.sliceBottom) : full;
+                return Math.max(0.0, bottom - n.sliceTop);
+            };
+            double total = 0;
+            for (PageLayout.Note n : page.notes) {
+                total += partHeight.call(n);
+            }
+            double y = page.bodyY + page.bodyHeight - total;
+            dev.drawLine(page.bodyX, y - NOTE_SEPARATOR_GAP / 2, page.bodyX + page.bodyWidth / 3,
+                    y - NOTE_SEPARATOR_GAP / 2, 34, Bitmap.argb(255, 0, 0, 0), Device.LINE_SOLID);
+            for (PageLayout.Note n : page.notes) {
+                if (n.control.lists.isEmpty()) continue;
+                ctx.currentNote = n.number;
+                double h = partHeight.call(n);
+                boolean part = n.sliceTop > 0 || n.sliceBottom >= 0;
+                if (part) {
+                    dev.pushClip(page.bodyX - 1000, y, page.bodyWidth + 2000, h);
+                }
+                ParagraphRenderer.drawList(ctx, dev, n.control.lists.get(0), page.bodyX, y - n.sliceTop,
+                        page.bodyWidth);
+                if (part) {
+                    dev.popClip();
+                }
+                y += h;
+            }
+        }
+        drawPageNumber(ctx, dev, page);
+    }
+
+    private PageRenderer() {}
+}

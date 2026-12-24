@@ -1,0 +1,1743 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
+package hwpimg.selftest;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import hwpimg.ErrorCode;
+import hwpimg.HwpException;
+import hwpimg.api.DocumentLoader;
+import hwpimg.api.DocumentRenderer;
+import hwpimg.api.ImageExporter;
+import hwpimg.api.ImageFormat;
+import hwpimg.api.RenderOptions;
+import hwpimg.api.TextExtractor;
+import hwpimg.api.TextSampleRenderer;
+import hwpimg.codec.ImageDecoder;
+import hwpimg.codec.JpegDecoder;
+import hwpimg.codec.JpegEncoder;
+import hwpimg.codec.PngEncoder;
+import hwpimg.codec.TiffWriter;
+import hwpimg.crypto.Aes;
+import hwpimg.crypto.Des;
+import hwpimg.crypto.HwpCrypto;
+import hwpimg.crypto.OdfCrypto;
+import hwpimg.crypto.Sha;
+import hwpimg.equation.EqBox;
+import hwpimg.equation.EqLayout;
+import hwpimg.equation.EqNode;
+import hwpimg.equation.EqParser;
+import hwpimg.font.FontFace;
+import hwpimg.font.FontManager;
+import hwpimg.font.FontSet;
+import hwpimg.font.FontSubsetter;
+import hwpimg.font.HancomMetrics;
+import hwpimg.font.TextPainter;
+import hwpimg.font.TrueTypeFont;
+import hwpimg.hwp3.Hwp3Parser;
+import hwpimg.hwp3.Johab;
+import hwpimg.io.Cp949;
+import hwpimg.io.Deflate;
+import hwpimg.io.FileUtil;
+import hwpimg.io.Inflate;
+import hwpimg.layout.PageLayout;
+import hwpimg.layout.Paginator;
+import hwpimg.metafile.EmfPlayer;
+import hwpimg.metafile.VtChart;
+import hwpimg.metafile.WmfPlayer;
+import hwpimg.model.Bullet;
+import hwpimg.model.ControlKind;
+import hwpimg.model.Document;
+import hwpimg.model.GenericControl;
+import hwpimg.model.LineSeg;
+import hwpimg.model.Numbering;
+import hwpimg.model.ParaShape;
+import hwpimg.model.Paragraph;
+import hwpimg.model.PictureControl;
+import hwpimg.model.Section;
+import hwpimg.model.SectionDefControl;
+import hwpimg.model.ShapeGeometry;
+import hwpimg.model.ShapeMath;
+import hwpimg.model.TableCell;
+import hwpimg.model.TableControl;
+import hwpimg.pdf.PdfVectorWriter;
+import hwpimg.raster.AlphaMask;
+import hwpimg.raster.Bitmap;
+import hwpimg.raster.Canvas;
+import hwpimg.raster.Path;
+import hwpimg.raster.Rasterizer;
+import hwpimg.render.BorderPainter;
+import hwpimg.render.Device;
+import hwpimg.render.LineBreaker;
+import hwpimg.render.LineLayout;
+import hwpimg.render.ParagraphRenderer;
+import hwpimg.render.RenderContext;
+import hwpimg.render.ShapeRenderer;
+import hwpimg.render.TableGeometry;
+import hwpimg.render.TableRenderer;
+import hwpimg.util.ByteList;
+import hwpimg.util.DoubleList;
+import hwpimg.util.IntList;
+import hwpimg.util.Lists;
+import hwpimg.util.LongList;
+import hwpimg.util.Str;
+import hwpimg.xml.XmlElement;
+import hwpimg.xml.XmlParser;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * Minimal self-contained test runner (no third-party test framework).
+ *   hwpimg_tests &lt;samples-dir&gt;
+ */
+/** 엔진 부품별 시험. C++ 판의 tests/test_main.cpp와 같은 내용입니다. */
+public final class EngineTest {
+    private static int g_failed = 0;
+    private static int g_passed = 0;
+
+    private interface MakeTableFn {
+        TableControl call(int rows, int rowHeight);
+    }
+
+    private interface MakeTableFn2 {
+        TableControl call(int rows, int rowHeight, int pageBreak);
+    }
+
+    private interface InkFn {
+        int call(int cp);
+    }
+
+    private interface LineFn {
+        LineSeg call(int vp);
+    }
+
+    private interface ParaFn {
+        Paragraph call(int breakType, int vp);
+    }
+
+    private static void check(boolean cond, String what) {
+        if (cond) {
+            g_passed++;
+        } else {
+            g_failed++;
+            Str.log("FAIL: " + what);
+        }
+    }
+
+    private static ByteList bytes(IntList v) {
+        ByteList out = new ByteList();
+        for (int k = 0; k < v.size(); k++) {
+            int b = v.get(k);
+            out.add(b & 0xFF);
+        }
+        return out;
+    }
+
+    private static void testInflate() {
+        // zlib.compress(b"hello hello hello hello", 9)[2:-4] (fixed Huffman with a back-reference)
+        ByteList fixed = bytes(IntList.values(0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x27, 0x01));
+        ByteList out = Inflate.inflateRaw(fixed);
+        check(out.utf8(0, out.size()).equals("hello hello hello hello"), "inflate fixed huffman");
+        // Stored block: BFINAL=1, BTYPE=00, LEN=3, NLEN=~3, "abc"
+        ByteList stored = bytes(IntList.values(0x01, 0x03, 0x00, 0xfc, 0xff, 'a', 'b', 'c'));
+        out = Inflate.inflateRaw(stored);
+        check(out.utf8(0, out.size()).equals("abc"), "inflate stored block");
+        boolean threw = false;
+        try {
+            Inflate.inflateRaw(bytes(IntList.values(0x07)));
+        } catch (RuntimeException e) {
+            threw = true;
+        }
+        check(threw, "inflate rejects invalid block type");
+    }
+
+    private static void testXml() {
+        String s = "<?xml version=\"1.0\"?><a:root x=\"1&amp;2\"><a:t>A&lt;B<b/>&#xAC00;</a:t><![CDATA[<raw>]]></a:root>";
+        XmlElement root = XmlParser.parse(ByteList.utf8Bytes(s));
+        check(root.is("root"), "xml root local name");
+        check(root.attr("x", "").equals("1&2"), "xml attribute entity");
+        XmlElement t = root.child("t");
+        check(t != null && t.allText().equals("A<B가"), "xml text, entities and numeric reference");
+        check(root.allText().indexOf("<raw>") != -1, "xml CDATA");
+    }
+
+    private static void testUtf() {
+        String utf8 = "한글 A \uD83D\uDE00";
+        String u16 = utf8;
+        check(u16.length() == 7, "utf8 -> utf16 length with surrogate pair");
+        check(u16.equals(utf8), "utf16 -> utf8 round trip");
+    }
+
+    private static void testDeflateRoundTrip() {
+        ArrayList<ByteList> inputs = new ArrayList<>();
+        inputs.add(new ByteList());
+        inputs.add(bytes(IntList.values('a')));
+        ByteList text = new ByteList();
+        for (int i = 0; i < 200000; i++) {
+            text.add("HWP document text ".charAt(i % 18) & 0xFF);
+        }
+        inputs.add(text.copy());
+        ByteList noise = new ByteList();
+        int seed = 12345;
+        for (int i = 0; i < 150000; i++) {
+            seed = seed * 1103515245 + 12345;
+            noise.add(seed >>> 16 & 0xFF);
+        }
+        inputs.add(noise.copy());
+        ByteList mixed = noise.sub(0, 70000);
+        mixed.addRange(text, 0, 90000);
+        inputs.add(mixed);
+        for (int level : new int[] {1, 6, 9}) {
+            for (ByteList in : inputs) {
+                ByteList z = Deflate.deflateRaw(in, level);
+                check(Inflate.inflateRaw(z).equals(in), "deflate -> inflate round trip");
+            }
+        }
+        ByteList zl = Deflate.deflateZlib(text, 6);
+        check(Inflate.inflateZlib(zl).equals(text), "zlib round trip");
+        check(zl.size() < text.size() / 50, "deflate compresses repetitive text");
+        // A damaged stream keeps the data decoded before the damage.
+        ByteList z = Deflate.deflateRaw(text, 6);
+        z.resize(z.size() / 2);
+        boolean[] complete = {true};
+        ByteList part = Inflate.inflateRawSalvage(z, complete);
+        check(!complete[0] && part.size() > 1000 && part.size() < text.size()
+                && text.sub(0, part.size()).equals(part), "a truncated deflate stream keeps its decoded start");
+        // Damaged XML keeps the elements before the damage.
+        String x = "<a><b k=\"1\"/><c>text</d><e x=";
+        boolean[] damaged = {false};
+        XmlElement root = XmlParser.parseSalvage(ByteList.utf8Bytes(x), damaged);
+        check(damaged[0] && root.name.equals("a") && root.child("b") != null && root.child("c") != null,
+                "damaged XML keeps the elements read before the damage");
+    }
+
+    private static void testCellMargins() {
+        // A cell without its own margins takes the table's inner margins on all four sides (Hancom 2024).
+        TableControl t = new TableControl();
+        t.padding[0] = 283;
+        t.padding[1] = 283;
+        t.padding[2] = 0;
+        t.padding[3] = 566;
+        TableCell c = new TableCell();
+        c.padding[0] = 141;
+        c.padding[1] = 141;
+        c.padding[2] = 141;
+        c.padding[3] = 141;
+        Document.applyTableMargins(c, t);
+        check(c.padding[0] == 283 && c.padding[1] == 283 && c.padding[2] == 0 && c.padding[3] == 566,
+                "cell without own margins takes the table's");
+    }
+
+    private static void testVtChart() {
+        // 미리보기 없는 옛 차트: 읽은 값으로 WMF 차트를 만든다.
+        VtChart.Data d = new VtChart.Data();
+        d.categories = new ArrayList<>(Arrays.asList("2010", "2020"));
+        d.series = new ArrayList<>(Arrays.asList("A", "B"));
+        d.values = new ArrayList<>(Arrays.asList(DoubleList.values(328, 812), DoubleList.values(50, 70)));
+        for (int type : new int[] {VtChart.BAR, VtChart.HBAR, VtChart.LINE, VtChart.PIE, VtChart.COMBINATION,
+                VtChart.AREA}) {
+            d.type = type;
+            ByteList wmf = VtChart.toWmf(d, 20000, 15000);
+            check(WmfPlayer.isWmf(wmf), "chart becomes a WMF");
+        }
+        check(VtChart.toWmf(d, 0, 15000).isEmpty(), "chart needs a box");
+        VtChart.Data none = new VtChart.Data();
+        check(VtChart.toWmf(none, 20000, 15000).isEmpty(), "chart without values draws nothing");
+        VtChart.Data out = new VtChart.Data();
+        check(!VtChart.parse(new ByteList(64, 0), out), "not an OLE chart");
+        // HWPX OOXML 차트
+        String x = "<c:chartSpace xmlns:c=\"c\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:tx><c:v>A_x005F_x0041_</c:v></c:tx><c:cat><c:strLit><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>x</c:v></c:pt><c:pt idx=\"1\"><c:v>y</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>1.5</c:v></c:pt><c:pt idx=\"1\"><c:v>2e1</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>";
+        VtChart.Data ox = new VtChart.Data();
+        check(VtChart.parseOoxml(ByteList.utf8Bytes(x), ox), "OOXML chart parses");
+        check(ox.series.size() == 1 && ox.series.get(0).equals("A_x0041_") && ox.categories.size() == 2
+                && ox.values.get(0).get(1) == 20, "OOXML chart series, categories and values");
+        check(Cp949.encode("가A").equals(Str.latin1(bytes(IntList.values(0xB0, 0xA1, 0x41)), 0, 3)), "CP949 encode");
+    }
+
+    private static void testEncoders() {
+        Bitmap bmp = new Bitmap(37, 23, 0xFF336699);
+        bmp.set(5, 5, 0x80FF0000);
+        RenderOptions o = new RenderOptions();
+        o.format = ImageFormat.PNG;
+        ByteList png = ImageExporter.encode(bmp, o);
+        check(png.size() > 8 && png.get(0) == 0x89 && png.get(1) == 'P' && png.get(25) == 6,
+                "PNG signature, RGBA colour type");
+        o.format = ImageFormat.JPEG;
+        ByteList jpg = ImageExporter.encode(bmp, o);
+        check(jpg.size() > 4 && jpg.get(0) == 0xFF && jpg.get(1) == 0xD8 && jpg.get(jpg.size() - 2) == 0xFF
+                && jpg.get(jpg.size() - 1) == 0xD9, "JPEG SOI/EOI markers");
+        o.format = ImageFormat.TIFF;
+        ByteList tif = ImageExporter.encode(bmp, o);
+        check(tif.size() > 8 && tif.get(0) == 'I' && tif.get(1) == 'I' && tif.get(2) == 42, "TIFF header");
+        o.format = ImageFormat.PDF;
+        ByteList pdf = ImageExporter.encode(bmp, o);
+        String pdfText = pdf.utf8(0, pdf.size());
+        check(Str.compare(pdfText, 0, 8, "%PDF-1.4") == 0 && pdfText.indexOf("%%EOF") != -1,
+                "PDF header and trailer");
+        // PackBits: a run and a literal stretch, decoded by hand.
+        ByteList row = bytes(IntList.values(7, 7, 7, 7, 1, 2, 3));
+        ByteList pb = TiffWriter.packBits(row, 7);
+        check(pb.equals(bytes(IntList.values(0xFD, 7, 2, 1, 2, 3))), "PackBits encoding");
+        boolean threw = false;
+        try {
+            o.dpi = 0;
+            ImageExporter.encode(bmp, o);
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            threw = e.code() == ErrorCode.INVALID_ARGUMENT;
+        }
+        check(threw, "invalid dpi rejected");
+    }
+
+    private static void testSample(String dir, String file, String expect) {
+        String path = dir + "/" + file;
+        String what = "parse " + file;
+        try {
+            Document doc = DocumentLoader.loadFile(path, "");
+            String text = TextExtractor.extract(doc);
+            check(!doc.sections.isEmpty(), what);
+            String what2 = what + " contains expected text";
+            check(text.indexOf(expect) != -1, what2);
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            Str.log(file + ": " + e.getMessage());
+            check(false, what);
+        }
+    }
+
+    private static void testPageCount(String dir, String file, int pages) {
+        try {
+            Document doc = DocumentLoader.loadFile(dir + "/" + file, "");
+            FontManager fonts = new FontManager();
+            DocumentRenderer renderer = new DocumentRenderer(doc, fonts);
+            check(renderer.pageCount() == pages, file + " page count");
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            check(false, file + ": " + e.getMessage());
+        }
+    }
+
+    private static void testRasterizer() {
+        // Half-pixel offset square: interior fully covered, edges half, corners a quarter.
+        Path p = new Path();
+        p.addRect(1.5, 1.5, 4, 4);
+        AlphaMask m = Rasterizer.fill(p, Rasterizer.NONZERO, 0, 0, 10, 10);
+        check(m.x() == 1 && m.y() == 1 && m.width() == 5 && m.height() == 5, "rasterizer mask bounds");
+        check(m.get(2, 2) == 255, "rasterizer interior coverage");
+        check(Math.abs(m.get(0, 2) - 128) <= 1, "rasterizer edge coverage");
+        check(Math.abs(m.get(0, 0) - 64) <= 1, "rasterizer corner coverage");
+        long total = 0;
+        for (int y = 0; y < m.height(); y++) {
+            for (int x = 0; x < m.width(); x++) {
+                total += m.get(x, y);
+            }
+        }
+        check(Math.abs(total - 16 * 255) <= 8, "rasterizer total area");
+        // Two overlapping squares, same direction: nonzero fills the overlap, even-odd leaves a hole.
+        Path two = new Path();
+        two.addRect(0, 0, 4, 4);
+        two.addRect(2, 0, 4, 4);
+        AlphaMask nz = Rasterizer.fill(two, Rasterizer.NONZERO, 0, 0, 10, 10);
+        AlphaMask eo = Rasterizer.fill(two, Rasterizer.EVEN_ODD, 0, 0, 10, 10);
+        check(nz.get(3, 1) == 255 && eo.get(3, 1) == 0 && eo.get(1, 1) == 255, "nonzero and even-odd fill rules");
+        // Clipping: a shape larger than the clip still fills the clip correctly.
+        Path big = new Path();
+        big.addRect(-100, -100, 300, 300);
+        AlphaMask c = Rasterizer.fill(big, Rasterizer.NONZERO, 0, 0, 8, 8);
+        check(c.width() == 8 && c.get(0, 0) == 255 && c.get(7, 7) == 255, "rasterizer clip");
+        // Curves: a circle of radius 20 covers about pi*r^2.
+        Path circle = new Path();
+        double k = 0.5522847498 * 20;
+        circle.moveTo(50, 30);
+        circle.cubicTo(50 + k, 30, 70, 50 - k, 70, 50);
+        circle.cubicTo(70, 50 + k, 50 + k, 70, 50, 70);
+        circle.cubicTo(50 - k, 70, 30, 50 + k, 30, 50);
+        circle.cubicTo(30, 50 - k, 50 - k, 30, 50, 30);
+        circle.close();
+        AlphaMask cm = Rasterizer.fill(circle, Rasterizer.NONZERO, 0, 0, 100, 100);
+        double area = 0;
+        for (int y = 0; y < cm.height(); y++) {
+            for (int x = 0; x < cm.width(); x++) {
+                area += cm.get(x, y) / 255.0;
+            }
+        }
+        check(Math.abs(area - 3.14159265 * 400) < 10, "rasterizer circle area (within flattening tolerance)");
+    }
+
+    private static void testCanvas() {
+        Bitmap b = new Bitmap(4, 4, -1);
+        Canvas c = new Canvas(b);
+        c.blendPixel(0, 0, Bitmap.argb(255, 0, 0, 0), 128);
+        int g = b.get(0, 0) & 0xFF;
+        check(g >= 126 && g <= 128 && ((b.get(0, 0) >> 24) & 0xFF) == 255, "canvas 50% black over white");
+        c.fillRect(1, 1, 2, 2, Bitmap.argb(255, 255, 0, 0));
+        check(b.get(1, 1) == Bitmap.argb(255, 255, 0, 0) && b.get(3, 3) == -1, "canvas fillRect");
+        Bitmap t = new Bitmap(1, 1, 0);
+        Canvas ct = new Canvas(t);
+        ct.blendPixel(0, 0, Bitmap.argb(128, 0, 0, 255), 255);
+        check(((t.get(0, 0) >> 24) & 0xFF) == 128 && (t.get(0, 0) & 0xFF) == 255, "canvas over transparent");
+    }
+
+    private static void testFonts() {
+        check(FontManager.classify("함초롬돋움") == FontManager.CLASS_SANS, "classify 돋움 as sans");
+        check(FontManager.classify("함초롬바탕") == FontManager.CLASS_SERIF, "classify 바탕 as serif");
+        check(FontManager.classify("Malgun Gothic") == FontManager.CLASS_SANS, "classify Malgun Gothic");
+        check(FontManager.classify("Times New Roman") == FontManager.CLASS_SERIF, "classify Times");
+        check(TrueTypeFont.faceCount(bytes(IntList.values(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))) == 0,
+                "faceCount rejects non-font");
+        FontManager fonts = new FontManager();
+        FontSet serif = null;
+        try {
+            serif = fonts.resolve("함초롬바탕", false, false);
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            check(false, e.getMessage());
+            return;
+        }
+        check(serif.faces().size() == 4, "embedded serif set has primary and fallbacks");
+        TrueTypeFont f = serif.primary().font();
+        boolean named = false;
+        for (String n : f.familyNames()) {
+            if (n.equals("나눔명조") || n.equals("NanumMyeongjo")) {
+                named = true;
+            }
+        }
+        check(named, "serif face is Nanum Myeongjo");
+        int[] glyph = {0};
+        check(serif.find(0xAC00, glyph) == 0 && glyph[0] != 0, "Hangul from primary font");
+        check(serif.find(0x6F22, glyph) == 3 && glyph[0] != 0, "Hanja from fallback font");
+        Path outline = new Path();
+        f.appendOutline(f.glyphIndex(0xAC00), outline);
+        check(!outline.isEmpty(), "glyph outline read");
+        Path composite = new Path(); // Nanum builds many glyphs from components
+        f.appendOutline(f.glyphIndex(0xD55C), composite);
+        check(!composite.isEmpty(), "composite glyph outline read");
+        FontSet bold = fonts.resolve("돋움", true, false);
+        check(bold.primary().font().isBold() && !bold.primary().syntheticBold(), "real bold sans");
+        int hanjaFace = bold.find(0x6F22, glyph);
+        check(bold.faces().get(hanjaFace).syntheticBold(), "synthetic bold for regular-only fallback");
+        double w = TextPainter.measure(serif, "가나", 20, 1.0, 0);
+        double w2 = TextPainter.measure(serif, "가나", 20, 0.5, 0);
+        check(w > 30 && w < 45 && Math.abs(w2 - w / 2) < 0.01, "measure with horizontal scale");
+        Bitmap page = new Bitmap(200, 60, -1);
+        Canvas canvas = new Canvas(page);
+        TextPainter.drawText(canvas, fonts.glyphCache(), serif, "한글 \u6F22\u5B57", 10, 40, 24, 1.0, 0,
+                Bitmap.argb(255, 0, 0, 0));
+        int dark = 0;
+        for (int k = 0; k < page.editPixels().size(); k++) {
+            int p = page.editPixels().get(k);
+            if ((p & 0xFF) < 128) {
+                dark++;
+            }
+        }
+        check(dark > 200 && dark < 4000, "text drawn on canvas");
+        RenderOptions o = new RenderOptions();
+        o.dpi = 144;
+        Bitmap sample = TextSampleRenderer.render(fonts, "가나다\nabc", "돋움", 10, true, false, o);
+        check(sample.height() > 40 && sample.width() > 40, "text sample image sized for two lines at 144 dpi");
+        boolean threw = false;
+        try {
+            TextSampleRenderer.render(fonts, "x", "", 0, false, false, o);
+        } catch (RuntimeException e2) {
+            threw = true;
+        }
+        check(threw, "text sample rejects size 0");
+    }
+
+    private static Bitmap gradient(int w, int h, boolean alpha) {
+        Bitmap b = new Bitmap(w, h, 0);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                b.set(x, y, Bitmap.argb(alpha ? x * 255 / (w - 1) : 255, x * 255 / (w - 1), y * 255 / (h - 1),
+                        (x * y) & 0xFF));
+            }
+        }
+        return b;
+    }
+
+    private static void testDecoders() {
+        Bitmap src = gradient(61, 47, true);
+        Bitmap png = ImageDecoder.decode(PngEncoder.encode(src, 96));
+        check(png.width() == 61 && png.editPixels().equals(src.editPixels()), "PNG encode -> decode is lossless");
+        Bitmap opaque = gradient(61, 47, false);
+        for (int c = 0; c < 3; c++) {
+            TiffWriter w = new TiffWriter(c, 96);
+            w.addPage(opaque);
+            Bitmap t = ImageDecoder.decode(w.finish());
+            check(t.editPixels().equals(opaque.editPixels()), c == 0 ? "TIFF none round trip" : c == 1
+                    ? "TIFF LZW round trip" : "TIFF PackBits round trip");
+        }
+        Bitmap jpg = ImageDecoder.decode(JpegEncoder.encode(opaque, 95, 96));
+        double se = 0;
+        for (int i = 0; i < opaque.editPixels().size(); i++) {
+            int a = opaque.editPixels().get(i);
+            int b = jpg.editPixels().get(i);
+            for (int sh = 0; sh < 24; sh += 8) {
+                double d = ((a >> sh) & 0xFF) - ((b >> sh) & 0xFF);
+                se += d * d;
+            }
+        }
+        double mse = se / (opaque.editPixels().size() * 3.0);
+        double psnr = 10 * Math.log10(255.0 * 255.0 / (mse > 0 ? mse : 1e-9));
+        check(jpg.width() == 61 && psnr > 35, "JPEG encode -> decode PSNR above 35 dB");
+        {
+            // A vector PDF embeds a YCbCr JPEG as it is; a changed bitmap drops its JPEG source.
+            ByteList file = JpegEncoder.encode(opaque, 95, 96);
+            check(JpegDecoder.pdfColorSpace(file).equals("/DeviceRGB"), "JPEG embeds in PDF as DeviceRGB");
+            check(JpegDecoder.pdfColorSpace(bytes(IntList.values(1, 2, 3))).isEmpty(), "non-JPEG is not embedded");
+            Bitmap copy = jpg.copy();
+            copy.setJpegSource(file);
+            check(copy.jpegSource() != null, "bitmap keeps its JPEG source");
+            copy.set(0, 0, 0);
+            check(copy.jpegSource() == null, "editing pixels drops the JPEG source");
+        }
+        boolean threw = false;
+        try {
+            ImageDecoder.decode(bytes(IntList.values(1, 2, 3, 4, 5, 6, 7, 8, 9)));
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            threw = e.code() == ErrorCode.UNSUPPORTED_FORMAT;
+        }
+        check(threw, "unknown image format rejected");
+    }
+
+    /** 열리지 않았거나 아직 다 읽히지 않은(전부 0) 파일은 형식 오류가 아니라 입출력 오류로 보고한다. */
+    private static void testUnreadFileIsIoError() {
+        String path = FileUtil.tempFile("hwpimg_unread_test.hwp");
+        FileUtil.writeAll(path, new ByteList(4096, 0));
+        ErrorCode code = ErrorCode.INTERNAL;
+        try {
+            DocumentLoader.loadFile(path, "");
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            code = e.code();
+        }
+        check(code == ErrorCode.IO_ERROR, "all-zero file reported as an I/O error");
+        FileUtil.remove(path);
+        code = ErrorCode.INTERNAL;
+        try {
+            DocumentLoader.loadFile(path, "");
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            code = e.code();
+        }
+        check(code == ErrorCode.IO_ERROR, "missing file reported as an I/O error");
+    }
+
+    /** Share of pixels that are not white. */
+    private static double inkRatio(Bitmap bmp) {
+        long ink = 0;
+        for (int k = 0; k < bmp.pixels().size(); k++) {
+            int p = bmp.pixels().get(k);
+            if ((p & 0xFFFFFF) != 0xFFFFFF) {
+                ink++;
+            }
+        }
+        return (double) ink / (double) bmp.pixels().size();
+    }
+
+    private static void testShapeCurrentSize() {
+        // A text box that grew taller with its text keeps a stale object height; its current size
+        // and matrix give the real one.
+        GenericControl g = new GenericControl(ControlKind.SHAPE, 0);
+        g.hasPlacement = true;
+        g.placement.width = 48403;
+        g.placement.height = 1750;
+        g.geometry.originalWidth = 31740;
+        g.geometry.originalHeight = 2580;
+        g.geometry.currentWidth = 48403;
+        g.geometry.currentHeight = 3999;
+        double[] m = {1.525, 0, 0, 0, 1.550, 0};
+        for (int k = 0; k < 6; k++) {
+            g.geometry.matrix[k] = m[k];
+        }
+        g.lists.add(new ArrayList<>());
+        Document.adoptCurrentSize(g);
+        check(g.placement.height == 3999, "text box takes its current height");
+        // A shape scaled as a whole keeps its object size.
+        GenericControl s = new GenericControl(ControlKind.SHAPE, 0);
+        s.hasPlacement = true;
+        s.placement.width = 7312;
+        s.placement.height = 1300;
+        s.geometry.originalWidth = 30880;
+        s.geometry.originalHeight = 6832;
+        s.geometry.currentWidth = 30880;
+        s.geometry.currentHeight = 6832;
+        s.lists.add(new ArrayList<>());
+        Document.adoptCurrentSize(s);
+        check(s.placement.height == 1300 && s.placement.width == 7312, "scaled shape keeps its size");
+    }
+
+    private static void testTableGeometry() {
+        // 2 x 2 table where row 0 is one merged cell: column boundaries come from row 1.
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 2;
+        TableCell a = new TableCell();
+        a.col = 0;
+        a.row = 0;
+        a.colSpan = 2;
+        a.width = 3000;
+        a.height = 500;
+        TableCell b = new TableCell();
+        b.col = 0;
+        b.row = 1;
+        b.width = 1000;
+        b.height = 700;
+        TableCell c = new TableCell();
+        c.col = 1;
+        c.row = 1;
+        c.width = 2000;
+        c.height = 700;
+        t.cells = new ArrayList<>(Arrays.asList(a, b, c));
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableGeometry g = TableRenderer.geometry(ctx, t);
+        check(g.colX.size() == 3 && g.colX.get(1) == 1000 && g.colX.get(2) == 3000,
+                "table columns solved from cell widths");
+        check(g.rowY.size() == 3 && g.rowY.get(1) == 500 && g.rowY.get(2) == 1200,
+                "table rows solved from cell heights");
+        // Top row and most others store no height: the row that stores one keeps it, and the empty
+        // rows share what the table's height leaves.
+        TableControl e = new TableControl();
+        e.rows = 5;
+        e.cols = 1;
+        e.placement.height = 10000;
+        for (int r = 0; r < 5; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 3000;
+            cell.height = r == 1 ? 1000 : 0;
+            e.cells.add(cell);
+        }
+        TableGeometry ge = TableRenderer.geometry(ctx, e);
+        check(ge.rowY.size() == 6 && Math.abs(ge.rowY.get(2) - ge.rowY.get(1) - 1000) < 1
+                && Math.abs(ge.rowY.get(5) - 10000) < 1, "stored row height kept below an empty top row");
+        // 한 행의 한 행짜리 칸들이 서로 다른 높이를 저장하면 가장 큰 높이가 행 높이다
+        // (첫 칸만 100 작게 저장된 경우). One row whose cells store different heights is as tall
+        // as the tallest of them.
+        TableControl m = new TableControl();
+        m.rows = 2;
+        m.cols = 2;
+        for (int r = 0; r < 2; r++) {
+            for (int col = 0; col < 2; col++) {
+                TableCell cell = new TableCell();
+                cell.row = r;
+                cell.col = col;
+                cell.width = 1000;
+                cell.height = col == 0 ? 1282 : 1382;
+                m.cells.add(cell);
+            }
+        }
+        TableGeometry gm = TableRenderer.geometry(ctx, m);
+        check(gm.rowY.size() == 3 && Math.abs(gm.rowY.get(1) - 1382) < 1 && Math.abs(gm.rowY.get(2) - 2764) < 1,
+                "row takes the tallest stored cell height");
+        check(RenderContext.formatNumber(14, 2).equals("XIV") && RenderContext.formatNumber(3, 5).equals("c"),
+                "page number formats");
+    }
+
+    private static void testShapes() {
+        // Matrix composition: translate after scale.
+        double[] m = {1, 0, 100, 0, 1, 50};
+        double[] sc = {2, 0, 0, 0, 3, 0};
+        ShapeMath.compose(m, sc);
+        check(m[0] == 2 && m[4] == 3 && m[2] == 100 && m[5] == 50, "shape matrix compose");
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(100, 100, Bitmap.argb(255, 255, 255, 255));
+        Device dev = new Device(bmp, fonts.glyphCache(), 72); // 72 dpi: 100 HWPUNIT per pixel
+        // Filled rectangle, 2000 x 1000 own units drawn into a 4000 x 4000 box at (1000, 1000).
+        ShapeGeometry rect = new ShapeGeometry();
+        rect.type = ShapeGeometry.RECT;
+        rect.originalWidth = 2000;
+        rect.originalHeight = 1000;
+        rect.fill.fillType = 1;
+        rect.fill.backgroundColor = 0x0000FF; // COLORREF red
+        rect.lineType = 1;
+        rect.lineColor = 0;
+        double[] bm = new double[6];
+        ShapeRenderer.boxMatrix(rect, 1000, 1000, 4000, 4000, bm);
+        ShapeRenderer.draw(ctx, dev, rect, bm);
+        int inside = bmp.get(30, 30);
+        check(((inside >> 16) & 0xFF) > 200 && (inside & 0xFF) < 50, "rectangle filled with its colour");
+        check((bmp.get(10, 30) & 0xFF) < 60, "rectangle outline drawn on its left edge");
+        check(bmp.get(60, 60) == Bitmap.argb(255, 255, 255, 255), "nothing drawn outside the box");
+        // Line with an arrowhead at its end: the head is wider than the line.
+        {
+            Bitmap ab = new Bitmap(100, 100, Bitmap.argb(255, 255, 255, 255));
+            Device adev = new Device(ab, fonts.glyphCache(), 72);
+            ShapeGeometry line = new ShapeGeometry();
+            line.type = ShapeGeometry.LINE;
+            line.originalWidth = 8000;
+            line.originalHeight = 0;
+            line.points = IntList.values(0, 0, 8000, 0);
+            line.lineType = 1;
+            line.lineColor = 0;
+            line.lineWidth = 28;
+            line.tailStyle = 1;
+            line.tailSize = 4;
+            double[] lm = {1, 0, 1000, 0, 1, 5000};
+            ShapeRenderer.draw(ctx, adev, line, lm);
+            check((ab.get(82, 47) & 0xFF) < 128, "arrowhead drawn beside the line near its end");
+            check(ab.get(30, 47) == Bitmap.argb(255, 255, 255, 255), "no head along the line");
+        }
+        // Parallel shadow to the lower right, 600 HWPUNIT (6 px here) beyond the body.
+        {
+            Bitmap sb = new Bitmap(100, 100, Bitmap.argb(255, 255, 255, 255));
+            Device sdev = new Device(sb, fonts.glyphCache(), 72);
+            ShapeGeometry box = rect;
+            box.shadowType = 4;
+            box.shadowColor = 0x000000;
+            double[] sm = new double[6];
+            ShapeRenderer.boxMatrix(box, 1000, 1000, 4000, 4000, sm);
+            ShapeRenderer.draw(ctx, sdev, box, sm);
+            check((sb.get(53, 53) & 0xFFFFFF) == 0, "shadow drawn beyond the body");
+            check((sb.get(5, 53) & 0xFFFFFF) == 0xFFFFFF, "no shadow on the other side");
+        }
+        // Group member: its matrix places it relative to the group origin.
+        ShapeGeometry ell = new ShapeGeometry();
+        ell.type = ShapeGeometry.ELLIPSE;
+        ell.inGroup = true;
+        ell.originalWidth = 1000;
+        ell.originalHeight = 1000;
+        ell.matrix[2] = 1000; // 10 px right of the group origin
+        ell.fill.fillType = 1;
+        ell.fill.backgroundColor = 0xFF0000; // blue
+        double[] gm = new double[6];
+        ShapeRenderer.groupMatrix(ell, 6000, 6000, gm);
+        ShapeRenderer.draw(ctx, dev, ell, gm);
+        int c = bmp.get(75, 65);
+        check((c & 0xFF) > 200 && ((c >> 16) & 0xFF) < 50, "group member drawn at its matrix position");
+        check(bmp.get(70, 60) == Bitmap.argb(255, 255, 255, 255), "ellipse corner left empty");
+    }
+
+    private static void testEquations() {
+        EqNode f = EqParser.parse("{1} over {2}");
+        check(f.type == EqNode.FRACTION && f.children.size() == 2, "equation: over makes a fraction");
+        EqNode r = EqParser.parse("sqrt {3} of {5}");
+        check(r.type == EqNode.ROOT && r.children.size() == 2, "equation: sqrt n of x has an index");
+        EqNode sc = EqParser.parse("a_{n}^{2}");
+        check(sc.type == EqNode.SCRIPT && sc.children.get(1) != null && sc.children.get(2) != null,
+                "equation: sub and sup on one base");
+        EqNode fe = EqParser.parse("LEFT ( x RIGHT )");
+        check(fe.type == EqNode.FENCE && fe.left.equals("(") && fe.right.equals(")"), "equation: left/right fence");
+        EqNode ca = EqParser.parse("cases{a && b # c && d}");
+        check(ca.type == EqNode.MATRIX && ca.children.size() == 2 && ca.children.get(0).children.size() == 2,
+                "equation: cases rows and columns");
+        EqNode gr = EqParser.parse("alpha + SIGMA + Sigma");
+        check(gr.type == EqNode.ROW && gr.children.size() == 5 && gr.children.get(2).text.equals("\u03A3")
+                && gr.children.get(4).text.equals("\u03A3"), "equation: Greek letters by case");
+        // Malformed scripts must not crash or loop.
+        EqParser.parse("}}}{{ LEFT RIGHT over over ^ _ sqrt root of matrix{ # & } RIGHT (");
+        EqParser.parse("");
+        FontManager fonts = new FontManager();
+        FontSet roman = fonts.resolve("바탕", false, false);
+        FontSet italic = fonts.resolve("바탕", false, true);
+        FontSet bold = fonts.resolve("바탕", true, false);
+        EqLayout layout = new EqLayout(roman, italic, bold);
+        EqBox one = layout.layout(EqParser.parse("x"), 1000, 0);
+        EqBox frac = layout.layout(f, 1000, 0);
+        check(Math.abs(one.height() - 1020) < 1, "equation: text box height");
+        check(frac.height() > 2200 && frac.height() < 2500 && frac.ascent > 1400,
+                "equation: fraction box like Hancom's");
+    }
+
+    private static void testRenderSample(String dir, String file, int minPages) {
+        String what = "render " + file;
+        try {
+            Document doc = DocumentLoader.loadFile(dir + "/" + file, "");
+            DocumentRenderer r = new DocumentRenderer(doc, new FontManager());
+            int pages = r.pageCount();
+            String w1 = what + ": page count";
+            check(pages >= minPages, w1);
+            RenderOptions o = new RenderOptions();
+            o.dpi = 48;
+            double ink = 0;
+            for (int i = 0; i < pages; i++) {
+                Bitmap bmp = r.renderPage(i, o);
+                ink = Math.max(ink, inkRatio(bmp));
+                String w2 = what + ": A4 page size";
+                check(bmp.width() == 397 && bmp.height() == 561, w2);
+            }
+            String w3 = what + ": pages have content";
+            check(ink > 0.02, w3);
+            boolean threw = false;
+            try {
+                r.renderPage(pages, o);
+            } catch (RuntimeException error) {
+                HwpException e = HwpException.of(error);
+                threw = e.code() == ErrorCode.PAGE_OUT_OF_RANGE;
+            }
+            String w4 = what + ": page index checked";
+            check(threw, w4);
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            Str.log(file + ": " + e.getMessage());
+            check(false, what);
+        }
+    }
+
+    private static void put16(ByteList v, int x) {
+        v.add(x & 0xFF);
+        v.add((x >> 8) & 0xFF);
+    }
+
+    private static void put32(ByteList v, long x) {
+        put16(v, (int) (x & 0xFFFF));
+        put16(v, (int) ((x >> 16) & 0xFFFF));
+    }
+
+    private static void wmfRecord(ByteList v, int fn, IntList params) {
+        put32(v, 3 + (long) params.size());
+        put16(v, fn);
+        for (int k = 0; k < params.size(); k++) {
+            int p = params.get(k);
+            put16(v, p);
+        }
+    }
+
+    private static void emfRecord(ByteList v, long type, LongList params) {
+        put32(v, type);
+        put32(v, 8 + 4 * (long) params.size());
+        for (int k = 0; k < params.size(); k++) {
+            long p = params.get(k);
+            put32(v, p);
+        }
+    }
+
+    private static void testMetafiles() {
+        check(Cp949.decode(bytes(IntList.values(0xB0, 0xA1, 0x41)), 0, 3).equals("가A"), "cp949 decode");
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        int white = Bitmap.argb(255, 255, 255, 255);
+        // WMF: window 0..100, a red brush, a rectangle covering the left half.
+        ByteList wmf = new ByteList();
+        put16(wmf, 1);
+        put16(wmf, 9);
+        put16(wmf, 0x300);
+        put32(wmf, 0);
+        put16(wmf, 2);
+        put32(wmf, 0);
+        put16(wmf, 0);
+        wmfRecord(wmf, 0x020B, IntList.values(0, 0));
+        wmfRecord(wmf, 0x020C, IntList.values(100, 100));
+        wmfRecord(wmf, 0x02FC, IntList.values(0, 0x00FF, 0x0000, 0)); // solid brush, COLORREF red
+        wmfRecord(wmf, 0x012D, IntList.values(0));
+        wmfRecord(wmf, 0x02FA, IntList.values(5, 0, 0, 0, 0)); // null pen
+        wmfRecord(wmf, 0x012D, IntList.values(1));
+        wmfRecord(wmf, 0x041B, IntList.values(100, 50, 0, 0)); // bottom, right, top, left
+        wmfRecord(wmf, 0x0000, new IntList());
+        check(WmfPlayer.isWmf(wmf), "wmf detected");
+        {
+            Bitmap bmp = new Bitmap(100, 100, white);
+            Device dev = new Device(bmp, fonts.glyphCache(), 72);
+            WmfPlayer.play(ctx, dev, wmf, 0, 0, 10000, 10000);
+            int left = bmp.get(20, 50);
+            check(((left >> 16) & 0xFF) > 200 && (left & 0xFF) < 50, "wmf rectangle filled red");
+            check(bmp.get(80, 50) == white, "wmf right half untouched");
+        }
+        // EMF: frame 0..1000 (0.01 mm) on a 100 px / 10 mm device, a blue ellipse filling it.
+        ByteList emf = new ByteList();
+        emfRecord(emf, 1, LongList.values(0, 0, 99, 99, 0, 0, 1000, 1000, 0x464D4520, 0x10000, 0, 0, 0, 0, 0, 0, 100,
+                100, 10, 10));
+        emfRecord(emf, 39, LongList.values(1, 0, 0xFF0000, 0)); // brush #1: COLORREF blue
+        emfRecord(emf, 37, LongList.values(1));
+        emfRecord(emf, 37, LongList.values(0x80000008L)); // NULL_PEN
+        emfRecord(emf, 42, LongList.values(0, 0, 100, 100));
+        emfRecord(emf, 14, LongList.values(0, 16, 20));
+        check(EmfPlayer.isEmf(emf), "emf detected");
+        {
+            Bitmap bmp = new Bitmap(100, 100, white);
+            Device dev = new Device(bmp, fonts.glyphCache(), 72);
+            EmfPlayer.play(ctx, dev, emf, 0, 0, 10000, 10000);
+            int centre = bmp.get(50, 50);
+            check((centre & 0xFF) > 200 && ((centre >> 16) & 0xFF) < 50, "emf ellipse filled blue");
+            check(bmp.get(2, 2) == white, "emf ellipse leaves the corner");
+        }
+    }
+
+    private static void testEndnotes() {
+        // One body line with an endnote mark; the note flows after the body below a separator.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        sec.endnoteShape.aboveLine = 1000;
+        sec.endnoteShape.belowLine = 500;
+        Paragraph body = new Paragraph();
+        body.text = "A" + Document.FIELD_CHAR;
+        LineSeg seg = new LineSeg();
+        seg.textStart = 0;
+        seg.vertPos = 0;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        body.lineSegs.add(seg.copy());
+        GenericControl note = new GenericControl(ControlKind.ENDNOTE, Document.ctrlId('e', 'n', ' ', ' '));
+        Paragraph noteText = new Paragraph();
+        noteText.text = "note";
+        noteText.lineSegs.add(seg);
+        note.lists.add(new ArrayList<>(Arrays.asList(noteText)));
+        body.controls.add(note);
+        sec.paragraphs.add(body);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 1 && pages.get(0).lines.size() == 2, "endnote line placed after the body");
+        if (pages.size() == 1 && pages.get(0).lines.size() == 2) {
+            PageLayout.Line l = pages.get(0).lines.get(1);
+            check(l.noteNumber == 1, "endnote line carries its number");
+            check(Math.abs(l.y - pages.get(0).bodyY - (1000 + 1000 + 500)) < 1,
+                    "endnote below body, gap and separator");
+            check(pages.get(0).rules.size() == 1, "endnote separator rule");
+        }
+    }
+
+    private static void testParagraphFollowsLastTablePart() {
+        // 다음 쪽으로 이어진 표의 마지막 조각 뒤 문단이 옛 저장 위치에서는 자기 표가 이 쪽에 들어가지 않지만
+        // 조각 바로 아래로 올리면 들어가면, 한컴 2024처럼 조각 바로 아래에 놓는다.
+        // The paragraph after the last part of a continued table, stored so far down that its own
+        // table would not fit on the page, follows the part directly.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        MakeTableFn makeTable = (rows, rowHeight) -> {
+            TableControl t = new TableControl();
+            t.rows = rows;
+            t.cols = 1;
+            t.pageBreak = 1; // 행 경계에서 나눔
+            t.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+            t.placement.width = 10000;
+            t.placement.height = rows * rowHeight;
+            for (int r = 0; r < rows; r++) {
+                TableCell cell = new TableCell();
+                cell.row = r;
+                cell.width = 10000;
+                cell.height = rowHeight;
+                t.cells.add(cell);
+            }
+            return t;
+        };
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        Paragraph owner = new Paragraph();
+        owner.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        owner.controls.add(makeTable.call(2, 40000)); // 한 쪽에 한 행씩 들어간다
+        owner.lineSegs.add(seg.copy());
+        Paragraph next = new Paragraph();
+        next.text = Str.repeat(Document.OBJECT_CHAR, 1) + "x";
+        next.controls.add(makeTable.call(1, 20000));
+        seg.vertPos = 50000; // 옛 행 높이로 놓였던 자리 (표가 이 쪽에 들어가지 않는다)
+        next.lineSegs.add(seg);
+        sec.paragraphs = new ArrayList<>(Arrays.asList(owner, next));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() == 2 && pages.get(1).lines.size() == 1;
+        if (ok) {
+            ok = pages.get(1).lines.get(0).y - pages.get(1).bodyY < 45000;
+        }
+        check(ok, "paragraph after the last part of a continued table follows it");
+    }
+
+    private static void testParagraphWithStackedTablesFollowsPart() {
+        // 칸 안에서 나뉜 표의 마지막 조각 뒤 문단에 위아래 배치 표가 둘 쌓여 있으면 두 표를 합쳐서는 한 쪽에
+        // 들어가지 않아도, 첫 표가 조각 바로 아래에서 들어가면 한컴 2024처럼 조각 바로 아래에 놓는다.
+        // The paragraph after the last part of a table split inside its row, holding two stacked
+        // tables that together never fit on a page, follows the part when its first table fits there.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        MakeTableFn2 makeTable = (rows, rowHeight, pageBreak) -> {
+            TableControl t = new TableControl();
+            t.rows = rows;
+            t.cols = 1;
+            t.pageBreak = pageBreak;
+            t.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+            t.placement.width = 10000;
+            t.placement.height = rows * rowHeight;
+            for (int r = 0; r < rows; r++) {
+                TableCell cell = new TableCell();
+                cell.row = r;
+                cell.width = 10000;
+                cell.height = rowHeight;
+                t.cells.add(cell);
+            }
+            return t;
+        };
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        Paragraph owner = new Paragraph();
+        owner.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        // 한 행(줄 90개)이 칸 안에서 두 쪽으로 나뉜다
+        TableControl split = makeTable.call(1, 90000, 2);
+        Paragraph cellPara = new Paragraph();
+        for (int i = 0; i < 90; i++) {
+            LineSeg ls = seg.copy();
+            ls.textStart = i;
+            ls.vertPos = i * 1000;
+            ls.lineSpacing = 0;
+            cellPara.text += "a";
+            cellPara.lineSegs.add(ls);
+        }
+        split.lists.add(new ArrayList<>(Arrays.asList(cellPara)));
+        split.cells.get(0).listIndex = 0;
+        owner.controls.add(split);
+        owner.lineSegs.add(seg.copy());
+        Paragraph next = new Paragraph();
+        next.text = Str.repeat(Document.OBJECT_CHAR, 2) + "x";
+        next.controls.add(makeTable.call(1, 20000, 1));
+        next.controls.add(makeTable.call(1, 50000, 1)); // 둘째 표: 첫 표와 합치면 한 쪽보다 크다
+        seg.vertPos = 50000; // 옛 자리 (첫 표가 이 쪽에 들어가지 않는다)
+        next.lineSegs.add(seg);
+        sec.paragraphs = new ArrayList<>(Arrays.asList(owner, next));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() >= 2 && pages.get(1).lines.size() == 1;
+        if (ok) {
+            ok = pages.get(1).lines.get(0).y - pages.get(1).bodyY < 40000;
+        }
+        check(ok, "paragraph with stacked tables follows the last part of a table split inside a row");
+    }
+
+    private static void testRowSplitTableLeavesOuterMargins() {
+        // 행 경계에서만 나누는 표는 이어지는 쪽에서 표 위·아래 바깥 여백과 1pt(100)를 남기고 자른다.
+        // A table split at row boundaries leaves both outer margins and 1 pt free on a continuation page.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl t = new TableControl();
+        t.rows = 300;
+        t.cols = 1;
+        t.pageBreak = 1;
+        t.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        t.placement.width = 10000;
+        t.placement.height = 300 * 500;
+        for (int i = 0; i < 4; i++) {
+            t.placement.outerMargin[i] = 141;
+        }
+        for (int r = 0; r < 300; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 10000;
+            cell.height = 500;
+            t.cells.add(cell);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(t);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 10000;
+        host.lineSegs.add(seg);
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(host));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() >= 3 && !pages.get(1).blocks.isEmpty();
+        if (ok) {
+            PageLayout.Block b = pages.get(1).blocks.get(0);
+            double h = b.sliceBottom - b.sliceTop;
+            // 본문 65764 - 141 - 141 - 100 = 65382 → 500 행 130개 (65000). 아래 여백만 남기면 131개.
+            ok = b.sliceTop > 0 && Math.abs(h - 65000) < 1;
+        }
+        check(ok, "row-split table leaves both outer margins and 1 pt on a continuation page");
+    }
+
+    private static void testParagraphFollowsPartAfterPageLoop() {
+        // 앞 문단의 표가 칸 안에서 나뉘어 둘째·셋째 쪽에 걸치고, 다음 문단의 저장 위치가 그 표를 품은 문단보다
+        // 위(옛 배치에서 새 쪽)라 쪽을 넘기는 반복으로 셋째 쪽에 오는 경우에도, 첫 표가 조각 바로 아래에
+        // 들어가면 조각 바로 아래로 끌어올린다.
+        // The paragraph after a table split inside its row over three pages, reaching the last page
+        // through the page loop (stored above its owner), still follows the last part directly.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        MakeTableFn2 makeTable = (rows, rowHeight, pageBreak) -> {
+            TableControl t = new TableControl();
+            t.rows = rows;
+            t.cols = 1;
+            t.pageBreak = pageBreak;
+            t.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+            t.placement.width = 10000;
+            t.placement.height = rows * rowHeight;
+            for (int r = 0; r < rows; r++) {
+                TableCell cell = new TableCell();
+                cell.row = r;
+                cell.width = 10000;
+                cell.height = rowHeight;
+                t.cells.add(cell);
+            }
+            return t;
+        };
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        Paragraph lead = new Paragraph(); // 첫 쪽을 거의 채우는 글 (줄 63개)
+        for (int i = 0; i < 63; i++) {
+            LineSeg ls = seg.copy();
+            ls.textStart = i;
+            ls.vertPos = i * 1000;
+            ls.lineSpacing = 0;
+            lead.text += "x";
+            lead.lineSegs.add(ls);
+        }
+        // 줄 67개짜리 한 행: 첫 쪽 끝 줄 아래라 둘째 쪽에서 시작해 셋째 쪽까지 이어진다
+        TableControl split = makeTable.call(1, 67000, 2);
+        Paragraph cellPara = new Paragraph();
+        for (int i = 0; i < 67; i++) {
+            LineSeg ls = seg.copy();
+            ls.textStart = i;
+            ls.vertPos = i * 1000;
+            ls.lineSpacing = 0;
+            cellPara.text += "a";
+            cellPara.lineSegs.add(ls);
+        }
+        split.lists.add(new ArrayList<>(Arrays.asList(cellPara)));
+        split.cells.get(0).listIndex = 0;
+        split.placement.vertOffset = 1307; // 표는 자기 줄 아래에서 시작
+        for (int k = 0; k < 4; k++) {
+            split.placement.outerMargin[k] = 283;
+        }
+        Paragraph owner = new Paragraph();
+        owner.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        owner.controls.add(split);
+        seg.vertPos = 63525;
+        owner.lineSegs.add(seg.copy());
+        Paragraph next = new Paragraph();
+        next.text = Str.repeat(Document.OBJECT_CHAR, 2) + "x";
+        for (int h : new int[] {57527, 63502}) { // 위아래로 쌓이는 표 둘 (합치면 한 쪽보다 크다)
+            TableControl nt = makeTable.call(1, h, 2);
+            nt.placement.vertOffset = 1307;
+            for (int k = 0; k < 4; k++) {
+                nt.placement.outerMargin[k] = 283;
+            }
+            next.controls.add(nt);
+        }
+        seg.vertPos = 33694; // 표를 품은 문단보다 위 (옛 배치에서는 다음 쪽)
+        next.lineSegs.add(seg);
+        sec.paragraphs = new ArrayList<>(Arrays.asList(lead, owner, next));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() >= 3 && pages.get(2).lines.size() == 1 && !pages.get(2).blocks.isEmpty()
+                && pages.get(2).blocks.get(0).sliceTop > 0;
+        // 조각(2000) + 바깥 여백(283) 바로 아래. 끌어올리지 않으면 저장 위치 33694에 남는다.
+        if (ok) {
+            ok = pages.get(2).lines.get(0).y - pages.get(2).bodyY < 5000;
+        }
+        check(ok, "paragraph reached through the page loop follows the last part of a table");
+    }
+
+    private static void testGuideTextReflow() {
+        // 누름틀 안내문을 뺀 문단은 저장된 줄 나눔 대신 줄을 새로 나눈다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Paragraph para = new Paragraph();
+        para.text = "AB";
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 10000;
+        para.lineSegs.add(seg);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(!ctx.synthesized(para), "stored lines used");
+        para.reflow = true;
+        RenderContext ctx2 = new RenderContext(doc, fonts);
+        check(ctx2.synthesized(para), "guide text removed: lines broken again");
+    }
+
+    private static void testCellPictureGrowsRow() {
+        // A picture placed above and below text in a cell, taller than the stored cell height, grows
+        // the row as far as the table's stored height allows.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl table = new TableControl();
+        table.placement.width = 10000;
+        table.placement.height = 5000;
+        table.rows = 1;
+        table.cols = 1;
+        TableCell cell = new TableCell();
+        cell.width = 10000;
+        cell.height = 1000;
+        cell.listIndex = 0;
+        table.cells.add(cell);
+        PictureControl pic = new PictureControl();
+        pic.placement.attr = (2 << 3) | (1L << 21); // relative to the paragraph, top and bottom
+        pic.placement.width = 8000;
+        pic.placement.height = 4000;
+        Paragraph p = new Paragraph();
+        p.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        p.controls.add(pic);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 10000;
+        p.lineSegs.add(seg);
+        table.lists.add(new ArrayList<>(Arrays.asList(p)));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        double h = TableRenderer.geometry(ctx, table).rowY.back();
+        check(h >= 4000 - 1 && h <= 5000 + 1, "a cell picture grows its row within the table height");
+        table.placement.height = 1000; // no stored room: the row keeps its height
+        RenderContext ctx2 = new RenderContext(doc, fonts);
+        double h2 = TableRenderer.geometry(ctx2, table).rowY.back();
+        check(h2 <= 1000 + 1, "a cell picture does not grow a row past the table's stored height");
+    }
+
+    private static void testBallotBoxMark() {
+        // A checked ballot box the fonts lack is drawn as a square with a check mark, not an empty square.
+        FontManager fonts = new FontManager();
+        FontSet set = fonts.resolve("Batang", false, false);
+        InkFn ink = (cp) -> {
+            Bitmap b = new Bitmap(60, 60, -1);
+            Canvas c = new Canvas(b);
+            TextPainter.drawCodePoint(c, fonts.glyphCache(), set, cp, 5, 48, 48, 1.0, Bitmap.argb(255, 0, 0, 0));
+            int n = 0;
+            for (int y = 0; y < 60; y++) {
+                for (int x = 0; x < 60; x++) {
+                    n += b.get(x, y) != -1 ? 1 : 0;
+                }
+            }
+            return n;
+        };
+        int empty = ink.call(0x2610);
+        check(empty > 0, "an empty ballot box is drawn");
+        check(ink.call(0x2611) > empty + 40, "a checked ballot box shows its check mark");
+        check(ink.call(0x2612) > empty + 40, "a crossed ballot box shows its cross");
+        // Hancom's boxed part-of-speech marks (private use) are drawn as a square with the syllable inside.
+        int syllable = ink.call(0xBA85);
+        int boxed = ink.call(0xF00C3);
+        check(syllable > 0 && boxed > syllable, "a boxed syllable mark shows a square and its syllable");
+        check(Math.abs(TextPainter.advance(set, 0xF00C3, 48, 1.0) - 48) < 0.01, "a boxed mark is one em wide");
+    }
+
+    private static void testParallelColumns() {
+        // Parallel columns: the left column runs over two pages; after a column break the right
+        // column starts back on the first page, and its page break goes to the second page.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        LineFn line = (vp) -> {
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vp;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 10000;
+            return seg;
+        };
+        ParaFn para = (breakType, vp) -> {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            p.breakType = breakType;
+            p.lineSegs.add(line.call(vp));
+            return p;
+        };
+        Paragraph first = para.call(0, 0);
+        GenericControl cold = new GenericControl(ControlKind.COLUMN_DEF, Document.ctrlId('c', 'o', 'l', 'd'));
+        cold.columnCount = 2;
+        cold.columnGap = 1000;
+        cold.columnType = 2;
+        first.controls.add(cold);
+        sec.paragraphs.add(first); // left, page 1
+        Paragraph second = para.call(4, 0);
+        GenericControl foot = new GenericControl(ControlKind.FOOTER, Document.ctrlId('f', 'o', 'o', 't'));
+        second.controls.add(foot);
+        sec.paragraphs.add(second); // left, page 2, defines a footer
+        sec.paragraphs.add(para.call(8, 0)); // right, page 1
+        sec.paragraphs.add(para.call(4, 0)); // right, page 2
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2, "parallel columns keep two pages");
+        if (pages.size() == 2) {
+            check(pages.get(0).lines.size() == 2 && pages.get(1).lines.size() == 2,
+                    "each page has a left and a right line");
+            if (pages.get(0).lines.size() == 2) {
+                check(pages.get(0).lines.get(1).para == sec.paragraphs.get(2)
+                        && pages.get(0).lines.get(1).x > pages.get(0).lines.get(0).x,
+                        "right column starts back on the first page");
+            }
+            if (pages.get(1).lines.size() == 2) {
+                check(pages.get(1).lines.get(1).para == sec.paragraphs.get(3), "right column page 2");
+            }
+            check(pages.get(0).footer == null && pages.get(1).footer == foot,
+                    "a footer defined on page 2 does not reach page 1 when the right column returns to it");
+        }
+    }
+
+    private static void testImageAdjust() {
+        // Watermark-like settings wash a dark blue out to a light one; grey keeps one channel value.
+        Bitmap img = new Bitmap(1, 1, Bitmap.argb(255, 40, 70, 150));
+        Bitmap w = BorderPainter.adjust(img, 80, -55, 0);
+        int p = w.get(0, 0);
+        check(((p >> 16) & 0xFF) > 180 && (p & 0xFF) > 230 && (p & 0xFF) > ((p >> 16) & 0xFF), "watermark lightens");
+        Bitmap g = BorderPainter.adjust(img, 0, 0, 1);
+        int q = g.get(0, 0);
+        check(((q >> 16) & 0xFF) == (q & 0xFF), "grey effect");
+    }
+
+    private static void testObjectNumbers() {
+        // Table captions number their tables in document order; a new number restarts the count.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        ArrayList<GenericControl> nums = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            Paragraph para = new Paragraph();
+            if (i == 2) {
+                GenericControl nn = new GenericControl(ControlKind.NEW_NUMBER, 0);
+                nn.numberType = 4;
+                nn.newNumber = 10;
+                para.controls.add(nn);
+            }
+            TableControl table = new TableControl();
+            GenericControl an = new GenericControl(ControlKind.AUTO_NUMBER, 0);
+            an.numberType = 4;
+            Paragraph cap = new Paragraph();
+            cap.controls.add(an);
+            table.lists.add(new ArrayList<>(Arrays.asList(cap)));
+            table.caption.list = 0;
+            para.controls.add(table);
+            doc.sections.get(0).paragraphs.add(para);
+            nums.add(an);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(LineLayout.fieldText(ctx, nums.get(0)).equals("1") && LineLayout.fieldText(ctx, nums.get(1)).equals("2")
+                && LineLayout.fieldText(ctx, nums.get(2)).equals("10"), "caption numbers count tables");
+    }
+
+    private static void testParaHeads() {
+        // Outline numbers count per level and restart deeper levels; bullets show their character.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        doc.sections.get(0).outlineNumberingId = 1;
+        Numbering nb = new Numbering();
+        nb.levels[0].format = "^1.";
+        nb.levels[1].format = "^2.";
+        nb.levels[1].numberFormat = 8; // Hangul syllables
+        nb.levels[2].format = "(^N)";
+        nb.levels[2].numberFormat = 1; // circled digits
+        doc.docInfo.numberings.add(nb);
+        Bullet bullet = new Bullet();
+        bullet.bulletChar = (char) 0xF06C; // symbol-font black circle
+        doc.docInfo.bullets.add(bullet);
+        int[] levels = {0, 1, 1, 2, 0, 1};
+        for (int level : levels) {
+            ParaShape ps = new ParaShape();
+            ps.attr1 = (1L << 23) | ((long) level << 25);
+            doc.docInfo.paraShapes.add(ps);
+        }
+        ParaShape bulletShape = new ParaShape();
+        bulletShape.attr1 = 3L << 23;
+        bulletShape.numberingId = 1;
+        doc.docInfo.paraShapes.add(bulletShape);
+        for (int i = 0; i < 7; i++) {
+            Paragraph para = new Paragraph();
+            para.text = "x";
+            para.paraShapeId = i;
+            doc.sections.get(0).paragraphs.add(para);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        String[] want = {"1.", "가.", "나.", "(\u2460)", "2.", "가.", "\u25CF"};
+        boolean ok = true;
+        for (int i = 0; i < 7; i++) {
+            RenderContext.ParaHeadText h = ctx.paraHead(doc.sections.get(0).paragraphs.get(i));
+            if (h == null || !h.text.equals(want[i])) {
+                ok = false;
+            }
+        }
+        check(ok, "outline numbers and bullets");
+        check(RenderContext.formatNumber(3, 12).equals("삼") && RenderContext.formatNumber(12,
+                13).equals("\u5341\u4E8C"), "Hangul and ideograph number words");
+    }
+
+    private static void testMasterPages() {
+        // Odd pages take the odd master page, even pages fall back to the one for every page;
+        // a later section without master pages keeps them.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 2, Section::new);
+        SectionDefControl def = new SectionDefControl();
+        Lists.resize(def.lists, 2, () -> new ArrayList<>());
+        def.masterPageTypes = IntList.values(0, 2);
+        doc.sections.get(0).sectionDef = def;
+        Paragraph first = new Paragraph();
+        first.text = "a";
+        Paragraph second = first.copy();
+        second.breakType = 4; // new page
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(first, second.copy()));
+        doc.sections.get(1).paragraphs = new ArrayList<>(Arrays.asList(second));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 3 && pages.get(0).masterPage == def.lists.get(1)
+                && pages.get(1).masterPage == def.lists.get(0) && pages.get(2).masterPage == def.lists.get(1),
+                "master pages by page parity, kept across sections");
+    }
+
+    private static void testTextBelowGrownTable() {
+        // A table placed above and below text comes out taller than the stored layout had it;
+        // the next paragraph moves below it instead of overlapping it.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        TableControl table = new TableControl();
+        table.placement.attr = (2 << 3) | (1L << 21); // relative to the paragraph, top and bottom
+        table.placement.width = 10000;
+        table.placement.height = 2000;
+        table.rows = 1;
+        table.cols = 1;
+        TableCell cell = new TableCell();
+        cell.width = 10000;
+        cell.height = 20000; // the row is taller than the stored object height
+        table.cells.add(cell);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        Paragraph anchor = new Paragraph();
+        anchor.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        anchor.controls.add(table);
+        anchor.lineSegs.add(seg.copy());
+        Paragraph after = new Paragraph();
+        after.text = "after";
+        seg.vertPos = 3000; // stored just below the stored table height
+        after.lineSegs.add(seg);
+        sec.paragraphs = new ArrayList<>(Arrays.asList(anchor, after));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = !pages.isEmpty() && pages.get(0).lines.size() == 2 && pages.get(0).blocks.size() == 1;
+        if (ok) {
+            double tableBottom = pages.get(0).blocks.get(0).y + 20000;
+            ok = pages.get(0).lines.get(1).y >= tableBottom - 1;
+        }
+        check(ok, "text after a grown table goes below it");
+    }
+
+    private static void testSplitListPositions() {
+        // A cell list whose stored positions start again at 0 where the authoring program split it
+        // across pages runs on after the previous line.
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<Paragraph> list = Lists.filled(3, Paragraph::new);
+        int[] vps = {0, 1300, 0};
+        for (int i = 0; i < 3; i++) {
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vps[i];
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            list.get(i).text = "x";
+            list.get(i).lineSegs.add(seg);
+        }
+        ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, 10000, null);
+        check(tops.size() == 3 && tops.get(2).size() == 1 && Math.abs(tops.get(2).get(0) - 2600) < 0.5,
+                "split list positions run on");
+        check(Math.abs(ParagraphRenderer.listHeight(ctx, list, 10000) - 3600) < 0.5, "split list height");
+    }
+
+    private static void testNestedTableCutAtRows() {
+        // 여러 쪽에 걸친 칸 안의 한 쪽보다 긴 표는 글만 있는 행의 위 경계에서 잘린다 (행 가운데를
+        // 가로지르지 않는다). A table taller than a page inside a page-spanning cell is cut at the top
+        // of the text row crossing the page end.
+        TableControl inner = new TableControl();
+        inner.rows = 40;
+        inner.cols = 1;
+        inner.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        inner.placement.width = 3000;
+        inner.placement.height = 40000;
+        for (int r = 0; r < 40; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 3000;
+            cell.height = 1000;
+            inner.cells.add(cell);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(inner);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 4000;
+        seg.vertPos = 1600;
+        host.lineSegs.add(seg.copy());
+        // 칸 맨 위의 개체는 자르는 위치 계산에서 빠지므로 앞에 글 한 줄을 둔다.
+        Paragraph lead = new Paragraph();
+        lead.text = "x";
+        seg.vertPos = 0;
+        lead.lineSegs.add(seg);
+        TableControl outer = new TableControl();
+        outer.rows = 1;
+        outer.cols = 1;
+        outer.pageBreak = 2;
+        outer.placement.width = 5000;
+        outer.placement.height = 45000;
+        TableCell big = new TableCell();
+        big.width = 5000;
+        big.height = 45000;
+        big.listIndex = 0;
+        outer.cells = new ArrayList<>(Arrays.asList(big));
+        outer.lists.add(new ArrayList<>(Arrays.asList(lead, host)));
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        double a = TableRenderer.cut(ctx, outer, 0, 10500, 20000);
+        double b = TableRenderer.cut(ctx, outer, 0, 10530, 20000);
+        check(Math.abs(a - b) < 0.5 && a < 10500 - 0.5, "table in a page-spanning cell is cut at its row boundary");
+    }
+
+    private static void testSameStoredLineInParagraph() {
+        // A later line of one paragraph stored at the same position as the line before it (a cell
+        // stored with height 0) follows that line instead of printing on top of it.
+        // [한글] 한 문단 안 둘째 줄이 첫 줄과 같은 저장 위치이면 겹치지 않게 앞 줄 다음에 놓는다.
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<Paragraph> list = Lists.filled(1, Paragraph::new);
+        list.get(0).text = Str.repeat('x', 81);
+        int[] vps = {0, 0, 1920};
+        int[] starts = {0, 39, 78};
+        for (int i = 0; i < 3; i++) {
+            LineSeg seg = new LineSeg();
+            seg.textStart = starts[i];
+            seg.vertPos = vps[i];
+            seg.lineHeight = 1200;
+            seg.textHeight = 1200;
+            seg.lineSpacing = 720;
+            seg.segmentWidth = 40712;
+            list.get(0).lineSegs.add(seg);
+        }
+        ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, 40712, null);
+        boolean ok = tops.size() == 1 && tops.get(0).size() == 3 && Math.abs(tops.get(0).get(1) - 1920) < 0.5
+                && tops.get(0).get(2) >= tops.get(0).get(1) + 1920 - 0.5;
+        check(ok, "lines stored at the same position in one paragraph do not overlap");
+    }
+
+    private static ByteList hexBytes(String hex) {
+        ByteList out = new ByteList();
+        for (int i = 0; i + 1 < hex.length(); i += 2) {
+            out.add((int) Str.parseHex(Str.substr(hex, i, 2), 0) & 0xFF);
+        }
+        return out;
+    }
+
+    private static void testLineMetrics() {
+        int hcr = HancomMetrics.find("함초롬바탕", false); // 함초롬바탕
+        check(hcr >= 0, "Hancom metrics know HCR Batang");
+        check(HancomMetrics.width(hcr, 0xAC00) == 970, "HCR Batang Hangul width");
+        check(HancomMetrics.width(hcr, ' ') == 500, "Hancom spaces are half an em");
+        check(HancomMetrics.find("times new roman", false) == HancomMetrics.find("Times New Roman", false),
+                "face lookup ignores case");
+        check(HancomMetrics.width(HancomMetrics.find("Times New Roman", false), 0xAC00) < 0,
+                "Latin font has no Hangul width");
+        check(HancomMetrics.find("Unknown Latin Face", false) < 0, "unknown Latin face");
+        String t = "가나 abc(다)"; // 가나 abc(다)
+        check(LineBreaker.canBreakBefore(t, 3, 0, 0), "break after a space");
+        check(!LineBreaker.canBreakBefore(t, 1, 0, 0), "word unit keeps Hangul words");
+        check(LineBreaker.canBreakBefore(t, 1, 0, 1), "character unit splits Hangul");
+        check(!LineBreaker.canBreakBefore(t, 4, 0, 1), "Latin words stay whole");
+        check(!LineBreaker.canBreakBefore(t, 8, 0, 1), "no line starts with a closing bracket");
+        check(!LineBreaker.canBreakBefore(t, 7, 0, 1), "no line ends with an opening bracket");
+    }
+
+    private static void testCrypto() {
+        // FIPS-197 appendix C vectors.
+        ByteList block = hexBytes("00112233445566778899aabbccddeeff");
+        Aes a128 = new Aes(hexBytes("000102030405060708090a0b0c0d0e0f"));
+        a128.encryptBlock(block.a, 0);
+        check(block.equals(hexBytes("69c4e0d86a7b0430d8cdb78070b4c55a")), "aes-128 encrypt");
+        a128.decryptBlock(block.a, 0);
+        check(block.equals(hexBytes("00112233445566778899aabbccddeeff")), "aes-128 decrypt");
+        Aes a256 = new Aes(hexBytes("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
+        a256.encryptBlock(block.a, 0);
+        check(block.equals(hexBytes("8ea2b7ca516745bfeafc49904b496089")), "aes-256 encrypt");
+        a256.decryptBlock(block.a, 0);
+        check(block.equals(hexBytes("00112233445566778899aabbccddeeff")), "aes-256 decrypt");
+        ByteList abc = ByteList.values('a', 'b', 'c');
+        check(Sha.sha1(abc).equals(hexBytes("a9993e364706816aba3e25717850c26c9cd0d89d")), "sha-1");
+        check(Sha.sha256(abc).equals(hexBytes("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")),
+                "sha-256");
+        ByteList pw = ByteList.values('p', 'a', 's', 's', 'w', 'o', 'r', 'd');
+        ByteList salt = ByteList.values('s', 'a', 'l', 't');
+        check(Sha.pbkdf2(Sha.Algorithm.SHA1, pw, salt, 2,
+                20).equals(hexBytes("ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957")), "pbkdf2-hmac-sha1 (RFC 6070)");
+        check(Sha.pbkdf2(Sha.Algorithm.SHA256, pw, salt, 1,
+                32).equals(hexBytes("120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")),
+                "pbkdf2-hmac-sha256");
+        check(OdfCrypto.base64("SGVsbG8=").equals(ByteList.values('H', 'e', 'l', 'l', 'o')), "base64");
+        // HWP 5.0 password stream (AES-128 CFB-1), vector shared with other HWP readers.
+        ByteList cipher = new ByteList();
+        for (int i = 0; i < 32; i++) {
+            cipher.add(i & 0xFF);
+        }
+        check(HwpCrypto.decryptHwp5Stream(cipher,
+                HwpCrypto.hwp5PasswordKey("helloworld")).equals(hexBytes("00013eec903dbc26faff9c6cfb354800bcaa147b0ed15c32211737fa971de379")), "hwp5 password stream");
+    }
+
+    private static void testHwp3() {
+        // FIPS 46 worked example (key 133457799BBCDFF1).
+        ByteList key = hexBytes("133457799bbcdff1");
+        Des des = new Des(key.a);
+        ByteList block = hexBytes("0123456789abcdef");
+        des.encryptBlock(block.a, 0);
+        check(block.equals(hexBytes("85e813540f0ab405")), "des encrypt");
+        des.decryptBlock(block.a, 0);
+        check(block.equals(hexBytes("0123456789abcdef")), "des decrypt");
+        // Johab: 0x8861 is the syllable "가".
+        StringBuilder out = new StringBuilder();
+        check(Johab.decode(0x8861, out) && out.toString().equals("가"), "johab syllable");
+        String sig = "HWP Document File V3.00 \u001A\u0001\u0002\u0003\u0004\u0005";
+        ByteList head = ByteList.utf8Bytes(sig);
+        head.resize(2048, 0);
+        check(Hwp3Parser.isHwp3(head), "hwp3 signature detected");
+        head.set(0, 'X');
+        check(!Hwp3Parser.isHwp3(head), "non-hwp3 rejected");
+    }
+
+    private static boolean contains(ByteList data, String what) {
+        return Lists.indexOf(data, what, 0) >= 0;
+    }
+
+    private static void testVectorPdf() {
+        FontManager fonts = new FontManager();
+        FontSet set = fonts.resolve("바탕", false, false); // 바탕
+        int[] glyph = {0};
+        int face = set.find(0xAC00, glyph); // 가
+        FontFace ff = set.faces().get(face);
+        check(glyph[0] != 0, "font has a glyph for the vector test");
+        // Subset keeps the glyph's outline at the same index and is much smaller than the font.
+        Set<Integer> used = new TreeSet<>();
+        used.add(glyph[0]);
+        ByteList sub = FontSubsetter.subset(ff.font(), used);
+        ByteList data = sub.copy();
+        TrueTypeFont back = TrueTypeFont.load(data, 0);
+        Path a = new Path();
+        Path b = new Path();
+        ff.font().appendOutline(glyph[0], a);
+        back.appendOutline(glyph[0], b);
+        check(back.numGlyphs() == ff.font().numGlyphs() && a.coords().equals(b.coords()),
+                "subset font keeps the glyph");
+        check(sub.size() * 10 < ff.font().data().size(), "subset font is small");
+        PdfVectorWriter w = new PdfVectorWriter();
+        w.beginPage(59528, 84188);
+        Path rect = new Path();
+        rect.addRect(7200, 7200, 14400, 7200);
+        w.fillPath(rect, Rasterizer.NONZERO, Bitmap.argb(128, 255, 0, 0));
+        w.strokeLine(0, 0, 7200, 7200, 50, Bitmap.argb(255, 0, 0, 0), DoubleList.values(100, 100));
+        w.pushClip(0, 0, 30000, 30000, null);
+        Bitmap img = new Bitmap(2, 2, Bitmap.argb(255, 0, 128, 255));
+        img.set(0, 0, 0);
+        w.drawImage(img, 0, 0, 2, 2, 100, 100, 7200, 7200);
+        w.drawImage(img, 0, 0, 2, 2, 9000, 100, 7200, 7200);
+        w.popClip();
+        w.drawGlyph(ff, glyph[0], 0xAC00, 7200, 14400, 1000, 1.0, 0, Bitmap.argb(255, 0, 0, 0), 0);
+        w.endPage();
+        ByteList out = w.finish();
+        String head = out.utf8(0, 8);
+        check(head.equals("%PDF-1.4"), "vector PDF header");
+        check(contains(out, "/FontFile2") && contains(out, "/ToUnicode") && contains(out, "/Identity-H"),
+                "vector PDF embeds the font with a ToUnicode map");
+        check(contains(out, "/SMask") && contains(out, "/GS128"), "vector PDF keeps transparency");
+        int images = 0;
+        String tag = "/Subtype /Image /Width 2";
+        for (int at = Lists.indexOf(out, tag, 0); at >= 0; at = Lists.indexOf(out, tag, at + 1)) {
+            images++;
+        }
+        check(images == 2, "a picture drawn twice is stored once (plus its mask)");
+    }
+
+    private static void testVectorPdfSample(String dir) {
+        try {
+            Document doc = DocumentLoader.loadFile(dir + "/sample.hwp", "");
+            DocumentRenderer r = new DocumentRenderer(doc, new FontManager());
+            RenderOptions o = new RenderOptions();
+            o.format = ImageFormat.PDF;
+            o.vectorPdf = true;
+            ByteList pdf = r.renderVectorPdf(0, r.pageCount() - 1, o);
+            check(contains(pdf, "/Count 3") && contains(pdf, "/FontFile2"), "sample as vector PDF");
+        } catch (RuntimeException error) {
+            HwpException e = HwpException.of(error);
+            check(false, e.getMessage());
+        }
+    }
+
+    @Test
+    public void runAll() {
+        testInflate();
+        testUnreadFileIsIoError();
+        testXml();
+        testUtf();
+        testDeflateRoundTrip();
+        testEncoders();
+        testCellMargins();
+        testVtChart();
+        testDecoders();
+        testRasterizer();
+        testCanvas();
+        testFonts();
+        testTableGeometry();
+        testShapeCurrentSize();
+        testParallelColumns();
+        testBallotBoxMark();
+        testCellPictureGrowsRow();
+        testShapes();
+        testEquations();
+        testMetafiles();
+        testEndnotes();
+        testParagraphFollowsLastTablePart();
+        testParagraphWithStackedTablesFollowsPart();
+        testRowSplitTableLeavesOuterMargins();
+        testParagraphFollowsPartAfterPageLoop();
+        testGuideTextReflow();
+        testSplitListPositions();
+        testSameStoredLineInParagraph();
+        testNestedTableCutAtRows();
+        testImageAdjust();
+        testObjectNumbers();
+        testParaHeads();
+        testMasterPages();
+        testTextBelowGrownTable();
+        testCrypto();
+        testLineMetrics();
+        testHwp3();
+        testVectorPdf();
+        assertTrue(g_passed > 0);
+        assertEquals("failed checks", 0, g_failed);
+    }
+
+}

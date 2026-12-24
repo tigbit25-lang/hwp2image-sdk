@@ -1,0 +1,1595 @@
+// Copyright (c) 2026 Wonki Moon
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Noncommercial use only; commercial use needs a separate license. See LICENSE.
+
+package hwpimg.hwpx;
+
+import hwpimg.ErrorCode;
+import hwpimg.HwpException;
+import hwpimg.crypto.OdfCrypto;
+import hwpimg.io.ZipReader;
+import hwpimg.model.BinDataItem;
+import hwpimg.model.BinDataType;
+import hwpimg.model.BorderFill;
+import hwpimg.model.BorderLine;
+import hwpimg.model.Bullet;
+import hwpimg.model.CharShape;
+import hwpimg.model.CharShapeRun;
+import hwpimg.model.Control;
+import hwpimg.model.ControlKind;
+import hwpimg.model.DocInfo;
+import hwpimg.model.Document;
+import hwpimg.model.EquationControl;
+import hwpimg.model.FaceName;
+import hwpimg.model.GenericControl;
+import hwpimg.model.Lang;
+import hwpimg.model.LineSeg;
+import hwpimg.model.LineSpacingType;
+import hwpimg.model.NoteShape;
+import hwpimg.model.Numbering;
+import hwpimg.model.ObjectPlacement;
+import hwpimg.model.PageBorder;
+import hwpimg.model.PageDef;
+import hwpimg.model.ParaHead;
+import hwpimg.model.ParaShape;
+import hwpimg.model.Paragraph;
+import hwpimg.model.PictureControl;
+import hwpimg.model.Section;
+import hwpimg.model.SectionDefControl;
+import hwpimg.model.ShapeGeometry;
+import hwpimg.model.ShapeMath;
+import hwpimg.model.SourceFormat;
+import hwpimg.model.Style;
+import hwpimg.model.TabDef;
+import hwpimg.model.TabStop;
+import hwpimg.model.TableCell;
+import hwpimg.model.TableControl;
+import hwpimg.util.ByteList;
+import hwpimg.util.IntList;
+import hwpimg.util.Lists;
+import hwpimg.util.Str;
+import hwpimg.xml.XmlElement;
+import hwpimg.xml.XmlParser;
+
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * [한글] HWPX (ZIP + XML) 문서를 읽어 문서 모델로 만든다.
+ *
+ * Reads an HWPX package (OWPML, KS X 6101) into the same document model as HWP 5.0.
+ */
+public final class HwpxParser {
+    private static final int MAX_NESTING = 32;
+    private static final String[] LANG_NAMES = {"hangul", "latin", "hanja", "japanese", "other", "symbol", "user"};
+    private static final String[] FONTFACE_LANGS = {"HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL",
+            "USER"};
+    private static final double[] BORDER_WIDTHS_MM = {0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0, 1.5,
+            2.0, 3.0, 4.0, 5.0};
+
+    private static final String[] NAMES = {"NONE", "SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH",
+            "CIRCLE", "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE", "THICK_3D",
+            "THICK_3D_REVERS", "3D", "3D_REVERS"};
+    private static final String[] ALIGNS = {"LEFT", "CENTER", "RIGHT"};
+    private static final String[] FORMATS = {"DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL",
+            "LATIN_CAPITAL", "LATIN_SMALL", "CIRCLED_LATIN_CAPITAL", "CIRCLED_LATIN_SMALL", "HANGUL_SYLLABLE",
+            "CIRCLED_HANGUL_SYLLABLE", "HANGUL_JAMO", "CIRCLED_HANGUL_JAMO", "HANGUL_PHONETIC", "IDEOGRAPH",
+            "CIRCLED_IDEOGRAPH", "DECAGON_CIRCLE", "DECAGON_CIRCLE_HANJA"};
+    private static final String[] TAB_TYPES = {"LEFT", "RIGHT", "CENTER", "DECIMAL"};
+    private static final String[] PARSE_HEADER_ALIGNS = {"JUSTIFY", "LEFT", "RIGHT", "CENTER", "DISTRIBUTE",
+            "DISTRIBUTE_SPACE"};
+    private static final String[] SPACING_TYPES = {"PERCENT", "FIXED", "BETWEEN_LINES", "AT_LEAST"};
+    private static final String[] HEADINGS = {"NONE", "OUTLINE", "NUMBER", "BULLET"};
+    private static final String[] PARSE_PARAGRAPH_ALIGNS = {"JUSTIFY", "LEFT", "RIGHT", "CENTER"};
+    private static final String[] FRAMES = {"CHAR", "SHAPE_CIRCLE", "SHAPE_REVERSAL_CIRCLE", "SHAPE_RECTANGLE",
+            "SHAPE_REVERSAL_RECTANGLE"};
+    private static final String[] TYPES = {"BOTH", "EVEN", "ODD", "LAST_PAGE", "OPTIONAL_PAGE"};
+    private static final String[] APPLY = {"BOTH", "EVEN", "ODD"};
+    private static final String[] PARSE_CTRL_TYPES = {"PAGE", "FOOTNOTE", "ENDNOTE", "PICTURE", "TABLE", "EQUATION",
+            "TOTAL_PAGE"};
+    private static final String[] COLUMN_TYPES = {"NEWSPAPER", "BALANCED_NEWSPAPER", "PARALLEL"};
+    private static final String[] FLAGS = {"hideHeader", "hideFooter", "hideMasterPage", "hideBorder", "hideFill",
+            "hidePageNum"};
+    private static final String[] PARSE_CTRL_TYPES_2 = {"PAGE", "FOOTNOTE", "ENDNOTE", "PICTURE", "TABLE", "EQUATION",
+            "TOTAL_PAGE"};
+    private static final String[] POS = {"NONE", "TOP_LEFT", "TOP_CENTER", "TOP_RIGHT", "BOTTOM_LEFT",
+            "BOTTOM_CENTER", "BOTTOM_RIGHT", "OUTSIDE_TOP", "OUTSIDE_BOTTOM", "INSIDE_TOP", "INSIDE_BOTTOM"};
+    private static final String[] HATCHES = {"HORIZONTAL", "VERTICAL", "BACK_SLASH", "SLASH", "CROSS",
+            "CROSS_DIAGONAL"};
+    private static final String[] PARSE_FILL_TYPES = {"LINEAR", "RADIAL", "CONICAL", "SQUARE"};
+    private static final String[] MODES = {"TILE", "TILE_HORZ_TOP", "TILE_HORZ_BOTTOM", "TILE_VERT_LEFT",
+            "TILE_VERT_RIGHT", "TOTAL", "CENTER", "CENTER_TOP", "CENTER_BOTTOM", "LEFT_CENTER", "LEFT_TOP",
+            "LEFT_BOTTOM", "RIGHT_CENTER", "RIGHT_TOP", "RIGHT_BOTTOM", "ZOOM"};
+    private static final String[] EFFECTS = {"REAL_PIC", "GRAY_SCALE", "BLACK_WHITE"};
+    private static final String[] READ_MATRIX_NAMES = {"e1", "e2", "e3", "e4", "e5", "e6"};
+    private static final double[] IDENTITY = {1, 0, 0, 0, 1, 0};
+    private static final String[] ENDS = {"NORMAL", "ARROW", "SPEAR", "CONCAVE_ARROW", "DIAMOND", "CIRCLE", "BOX"};
+    private static final String[] SIZES = {"SMALL_SMALL", "SMALL_MEDIUM", "SMALL_LARGE", "MEDIUM_SMALL",
+            "MEDIUM_MEDIUM", "MEDIUM_LARGE", "LARGE_SMALL", "LARGE_MEDIUM", "LARGE_LARGE"};
+    private static final String[] PARSE_SHAPE_TYPES = {"NONE", "PARELLEL_LEFTTOP", "PARELLEL_RIGHTTOP",
+            "PARELLEL_LEFTBOTTOM", "PARELLEL_RIGHTBOTTOM", "SHEAR_LEFTTOP", "SHEAR_RIGHTTOP", "SHEAR_LEFTBOTTOM",
+            "SHEAR_RIGHTBOTTOM", "PERS_LEFTTOP", "PERS_RIGHTTOP", "PERS_LEFTBOTTOM", "PERS_RIGHTBOTTOM",
+            "SCALE_NARROW", "SCALE_ENLARGE"};
+    private static final String[] ARC_TYPES = {"NORMAL", "PIE", "CHORD"};
+    private static final String[] VERT_REL = {"PAPER", "PAGE", "PARA"};
+    private static final String[] HORZ_REL = {"PAPER", "PAGE", "COLUMN", "PARA"};
+    private static final String[] V_ALIGN = {"TOP", "CENTER", "BOTTOM", "INSIDE", "OUTSIDE"};
+    private static final String[] H_ALIGN = {"LEFT", "CENTER", "RIGHT", "INSIDE", "OUTSIDE"};
+    private static final String[] WRAPS = {"SQUARE", "TOP_AND_BOTTOM", "BEHIND_TEXT", "IN_FRONT_OF_TEXT"};
+    private static final String[] SIDES = {"LEFT", "RIGHT", "TOP", "BOTTOM"};
+    private static final String[] PARSE_OBJECT_EFFECTS = {"REAL_PIC", "GRAY_SCALE", "BLACK_WHITE"};
+    private static final String[] SHAPES = {"rect", "ellipse", "arc", "polygon", "curve", "line", "connectLine",
+            "textart", "equation"};
+    private static final String[] V_ALIGNS = {"TOP", "CENTER", "BOTTOM"};
+    private static final String[] PARSE_OBJECT_ALIGNS = {"LEFT", "CENTER", "RIGHT"};
+    private static final String[] PARSE_TABLE_V_ALIGNS = {"TOP", "CENTER", "BOTTOM"};
+
+    private ZipReader zip;
+    private Document doc;
+    private Map<String, Integer> binDataIds = new TreeMap<>(); // manifest item id -> BinDataItem.id
+    private Map<String, String> manifest = new TreeMap<>(); // item id -> href
+    private int nesting = 0; // depth of paragraph lists inside objects, bounded against stack overflow
+
+    private interface PutFn {
+        void call(char ch, int width);
+    }
+
+    private interface MarkpenFn {
+        void call(XmlElement el);
+    }
+
+    private interface MarkpenEndFn {
+        void call();
+    }
+
+    private interface ToIndexFn {
+        int call(long r);
+    }
+
+    private interface NoteShapeFn {
+        void call(XmlElement pr, NoteShape ns);
+    }
+
+    private interface EndStyleFn {
+        int call(String v, boolean[] fill);
+    }
+
+    private interface EndSizeFn {
+        int call(String v);
+    }
+
+    private HwpxParser(ZipReader zip, Document doc) {
+        this.zip = zip;
+        this.doc = doc;
+    }
+
+    /** "#RRGGBB" / "#AARRGGBB" -&gt; HWP COLORREF 0x00BBGGRR; "none" -&gt; -1. */
+    private static int parseColor(String s, int fallback) {
+        if (s.isEmpty()) return fallback;
+        if (s.equals("none")) return -1;
+        if (s.charAt(0) != '#') return fallback;
+        long v = Str.parseHex(s, 1);
+        int r = 0;
+        int g = 0;
+        int b = 0;
+        if (s.length() == 9) {
+            if (v >> 24 == 0xFF) return -1; // fully transparent
+            r = (int) ((v >> 16) & 0xFF);
+            g = (int) ((v >> 8) & 0xFF);
+            b = (int) (v & 0xFF);
+        } else {
+            r = (int) ((v >> 16) & 0xFF);
+            g = (int) ((v >> 8) & 0xFF);
+            b = (int) (v & 0xFF);
+        }
+        return r | (g << 8) | (b << 16);
+    }
+
+    private static int borderType(String s) {
+        for (int i = 0; i < 18; i++) {
+            if (s.equals(NAMES[i])) return i;
+        }
+        return s.isEmpty() ? 0 : 1;
+    }
+
+    private static int borderWidth(String s) {
+        double mm = Str.parseDouble(s);
+        int best = 0;
+        double bestDiff = 1e9;
+        for (int i = 0; i < 16; i++) {
+            double d = mm > BORDER_WIDTHS_MM[i] ? mm - BORDER_WIDTHS_MM[i] : BORDER_WIDTHS_MM[i] - mm;
+            if (d < bestDiff) {
+                bestDiff = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private static int indexOf(String v, String[] names, int count, int fallback) {
+        for (int i = 0; i < count; i++) {
+            if (v.equals(names[i])) return i;
+        }
+        return fallback;
+    }
+
+    private static String toU16(String s) { return s; }
+
+    private static String dirOf(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash == -1 ? "" : Str.substr(path, 0, slash + 1);
+    }
+
+    private static String extensionOf(String path) {
+        int dot = path.lastIndexOf('.');
+        return dot == -1 ? "" : path.substring(dot + 1);
+    }
+
+    // <hh:paraHead> of a numbering level or bullet.
+    private static void readParaHead(XmlElement h, ParaHead head) {
+        head.align = indexOf(h.attr("align", ""), ALIGNS, 3, 0);
+        head.useInstWidth = !h.attr("useInstWidth", "").equals("0");
+        head.autoIndent = !h.attr("autoIndent", "").equals("0");
+        head.widthAdjust = h.attrInt("widthAdjust", 0);
+        head.textOffsetPercent = !h.attr("textOffsetType", "").equals("HWPUNIT");
+        head.textOffset = h.attrInt("textOffset", 50);
+        long cs = h.attrLong("charPrIDRef", -1);
+        head.charShapeId = cs < 0 || cs >= 0xFFFFFFFFL ? -1 : (int) cs;
+        head.numberFormat = indexOf(h.attr("numFormat", ""), FORMATS, 17, 0);
+        head.start = h.attrInt("start", 1);
+    }
+
+    public static boolean isHwpx(ByteList data) {
+        if (!ZipReader.isZip(data)) return false;
+        try {
+            ZipReader zip = new ZipReader(data.copy());
+            return zip.has("Contents/header.xml") || zip.has("Contents/content.hpf");
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** `password` (UTF-8) opens password-protected packages. */
+    public static Document parse(ByteList data, String password) {
+        ZipReader zip = new ZipReader(data.copy());
+        Document doc = new Document();
+        doc.format = SourceFormat.HWPX;
+        HwpxParser p = new HwpxParser(zip, doc);
+        // Password-protected packages list their encrypted parts in META-INF/manifest.xml.
+        if (zip.has("META-INF/manifest.xml")) {
+            ArrayList<OdfCrypto.Entry> entries = OdfCrypto.readManifest(zip.read("META-INF/manifest.xml"));
+            if (!entries.isEmpty() && password.isEmpty()) {
+                throw new HwpException(ErrorCode.ENCRYPTED, "This HWPX document needs a password");
+            }
+            for (OdfCrypto.Entry e : entries) {
+                if (!zip.has(e.path)) continue;
+                zip.replace(e.path, OdfCrypto.decrypt(e, password, zip.read(e.path)));
+            }
+        }
+        if (zip.has("version.xml")) {
+            try {
+                XmlElement v = p.readXml("version.xml");
+                doc.version = v.attr("major", "") + "." + v.attr("minor", "") + "." + v.attr("micro", "") + "."
+                        + v.attr("buildNumber", "");
+            } catch (RuntimeException e2) {
+                doc.damaged = true;
+            }
+        }
+        ArrayList<String> sections = new ArrayList<>();
+        try {
+            sections = p.readManifest();
+        } catch (RuntimeException e2) {
+            doc.damaged = true;
+        }
+        if (sections.isEmpty()) {
+            // No usable manifest: take the section parts in order.
+            for (int i = 0; zip.has("Contents/section" + String.valueOf(i) + ".xml"); i++) {
+                sections.add("Contents/section" + String.valueOf(i) + ".xml");
+            }
+        }
+        if (!zip.has("Contents/header.xml")) {
+            if (!zip.damaged()) {
+                throw new HwpException(ErrorCode.CORRUPT_FILE, "HWPX header.xml missing");
+            }
+            doc.damaged = true; // render the text with default shapes
+        } else {
+            try {
+                p.parseHeader(p.readXml("Contents/header.xml"));
+            } catch (RuntimeException error) {
+                HwpException e = HwpException.of(error);
+                if (e.code() == ErrorCode.WRONG_PASSWORD) {
+                    throw error;
+                }
+                doc.damaged = true;
+            }
+        }
+        for (String path : sections) {
+            Section section = new Section();
+            try {
+                p.parseSection(p.readXml(path), section);
+            } catch (RuntimeException error) {
+                HwpException e = HwpException.of(error);
+                if (e.code() == ErrorCode.WRONG_PASSWORD) {
+                    throw error;
+                }
+                doc.damaged = true;
+                if (section.paragraphs.isEmpty()) continue;
+            }
+            doc.sections.add(section);
+        }
+        if (zip.damaged()) {
+            doc.damaged = true;
+        }
+        if (doc.sections.isEmpty()) {
+            throw new HwpException(ErrorCode.CORRUPT_FILE, "HWPX has no sections");
+        }
+        return doc;
+    }
+
+    /** Reads and parses an XML part, keeping what can be read of a damaged one. */
+    private XmlElement readXml(String path) {
+        boolean[] complete = {true};
+        ByteList bytes = zip.readSalvage(path, complete);
+        boolean[] damaged = {false};
+        XmlElement root = XmlParser.parseSalvage(bytes, damaged);
+        if (!complete[0] || damaged[0]) {
+            doc.damaged = true;
+        }
+        return root;
+    }
+
+    private ArrayList<String> readManifest() {
+        ArrayList<String> sections = new ArrayList<>();
+        String hpf = "Contents/content.hpf";
+        if (zip.has(hpf)) {
+            XmlElement root = readXml(hpf);
+            XmlElement manifest = root.find("manifest");
+            XmlElement spine = root.find("spine");
+            if (manifest != null) {
+                for (XmlElement item : manifest.childrenNamed("item")) {
+                    String id = item.attr("id", "");
+                    String href = item.attr("href", "");
+                    // Hrefs are relative to the package root in practice; fall back to the hpf folder.
+                    if (!zip.has(href) && zip.has(dirOf(hpf) + href)) {
+                        href = dirOf(hpf) + href;
+                    }
+                    this.manifest.put(id, href);
+                    if (Str.compare(href, 0, 8, "BinData/") == 0) {
+                        BinDataItem b = new BinDataItem();
+                        b.type = BinDataType.EMBEDDING;
+                        b.id = doc.docInfo.binData.size() + 1;
+                        b.extension = toU16(extensionOf(href));
+                        if (zip.has(href)) {
+                            try {
+                                b.data = zip.read(href);
+                            } catch (RuntimeException e) {
+                                doc.damaged = true; // a damaged picture is left out
+                            }
+                        }
+                        binDataIds.put(id, b.id);
+                        doc.docInfo.binData.add(b);
+                    }
+                }
+            }
+            if (spine != null) {
+                for (XmlElement ref : spine.childrenNamed("itemref")) {
+                    String it = this.manifest.get(ref.attr("idref", ""));
+                    if (it == null) continue;
+                    String href = it;
+                    int slash = href.lastIndexOf('/');
+                    String file = slash == -1 ? href : href.substring(slash + 1);
+                    if (Str.compare(file, 0, 7, "section") == 0 && zip.has(href)) {
+                        sections.add(href);
+                    }
+                }
+            }
+        }
+        if (sections.isEmpty()) {
+            for (int i = 0; ; i++) {
+                String path = "Contents/section" + String.valueOf(i) + ".xml";
+                if (!zip.has(path)) break;
+                sections.add(path);
+            }
+        }
+        return sections;
+    }
+
+    // ----------------------------------------------------------------- header
+    private void parseHeader(XmlElement head) {
+        DocInfo info = doc.docInfo;
+        XmlElement refList = head.find("refList");
+        if (refList == null) return;
+        XmlElement faces = refList.child("fontfaces");
+        if (faces != null) {
+            for (XmlElement ff : faces.childrenNamed("fontface")) {
+                int lang = indexOf(ff.attr("lang", ""), FONTFACE_LANGS, Lang.LANG_COUNT, -1);
+                if (lang < 0) continue;
+                for (XmlElement f : ff.childrenNamed("font")) {
+                    FaceName fn = new FaceName();
+                    fn.name = toU16(f.attr("face", ""));
+                    XmlElement sub = f.child("substFont");
+                    if (sub != null) {
+                        fn.substituteName = toU16(sub.attr("face", ""));
+                    }
+                    Lists.putAt(info.faceNames[lang], f.attrInt("id", 0), fn, FaceName::new);
+                }
+            }
+        }
+        XmlElement bfs = refList.child("borderFills");
+        if (bfs != null) {
+            for (XmlElement b : bfs.childrenNamed("borderFill")) {
+                BorderFill bf = new BorderFill();
+                String[] sides = {"leftBorder", "rightBorder", "topBorder", "bottomBorder"};
+                BorderLine[] lines = {bf.left, bf.right, bf.top, bf.bottom};
+                for (int i = 0; i < 4; i++) {
+                    XmlElement s = b.child(sides[i]);
+                    if (s != null) {
+                        lines[i].type = borderType(s.attr("type", ""));
+                        lines[i].width = borderWidth(s.attr("width", ""));
+                        lines[i].color = parseColor(s.attr("color", ""), 0);
+                    }
+                }
+                XmlElement sl = b.child("slash");
+                if (sl != null) {
+                    if (!sl.attr("type", "").isEmpty() && !sl.attr("type", "").equals("NONE")) {
+                        bf.attr |= 2 << 2;
+                    }
+                }
+                XmlElement bs = b.child("backSlash");
+                if (bs != null) {
+                    if (!bs.attr("type", "").isEmpty() && !bs.attr("type", "").equals("NONE")) {
+                        bf.attr |= 2 << 5;
+                    }
+                }
+                XmlElement d = b.child("diagonal");
+                if (d != null) {
+                    bf.diagonal.type = borderType(d.attr("type", ""));
+                    bf.diagonal.width = borderWidth(d.attr("width", ""));
+                    bf.diagonal.color = parseColor(d.attr("color", ""), 0);
+                }
+                int[] alpha = {0};
+                parseFill(b, bf, alpha);
+                // HWPX borderFill ids are 1-based like HWP references; store at id - 1.
+                Lists.putAt(info.borderFills, b.attrInt("id", 1) - 1, bf, BorderFill::new);
+            }
+        }
+        XmlElement tps = refList.child("tabProperties");
+        if (tps != null) {
+            for (XmlElement t : tps.childrenNamed("tabPr")) {
+                TabDef td = new TabDef();
+                td.autoTabLeft = t.attrInt("autoTabLeft", 0) != 0;
+                td.autoTabRight = t.attrInt("autoTabRight", 0) != 0;
+                for (XmlElement c : t.children) {
+                    XmlElement item = null;
+                    boolean doubled = false;
+                    if (c.is("tabItem")) {
+                        item = c;
+                        doubled = !item.attr("unit", "").equals("HWPUNIT");
+                    } else if (c.is("switch")) {
+                        // <hp:case> (HwpUnitChar) holds HWPUNIT, <hp:default> doubled values.
+                        XmlElement cs = c.child("case");
+                        if (cs != null) {
+                            item = cs.child("tabItem");
+                        }
+                        if (item == null) {
+                            XmlElement d = c.child("default");
+                            if (d != null) {
+                                item = d.child("tabItem");
+                            }
+                            doubled = true;
+                        }
+                    }
+                    if (item == null) continue;
+                    TabStop stop = new TabStop();
+                    stop.position = item.attrInt("pos", 0) / (doubled ? 2 : 1);
+                    stop.type = indexOf(item.attr("type", ""), TAB_TYPES, 4, 0);
+                    String leader = item.attr("leader", "");
+                    // Same numbering as HWP line types; other dash patterns are drawn dotted.
+                    if (leader.isEmpty() || leader.equals("NONE")) {
+                        stop.leader = 0;
+                    } else if (leader.equals("SOLID")) {
+                        stop.leader = 1;
+                    } else if (leader.equals("DASH")) {
+                        stop.leader = 2;
+                    } else {
+                        stop.leader = 3;
+                    }
+                    td.stops.add(stop);
+                }
+                Lists.putAt(info.tabDefs, t.attrInt("id", 0), td, TabDef::new);
+            }
+        }
+        XmlElement cps = refList.child("charProperties");
+        if (cps != null) {
+            for (XmlElement c : cps.childrenNamed("charPr")) {
+                CharShape cs = new CharShape();
+                cs.baseSize = c.attrInt("height", 1000);
+                cs.textColor = parseColor(c.attr("textColor", ""), 0);
+                cs.shadeColor = parseColor(c.attr("shadeColor", ""), -1);
+                cs.borderFillId = c.attrInt("borderFillIDRef", 0);
+                String[] tables = {"fontRef", "ratio", "spacing", "relSz", "offset"};
+                int[][] targets = {cs.faceIds, cs.ratios, cs.spacings, cs.relSizes, cs.offsets};
+                int[] defaults = {0, 100, 0, 100, 0};
+                for (int t = 0; t < 5; t++) {
+                    XmlElement e = c.child(tables[t]);
+                    for (int l = 0; l < Lang.LANG_COUNT; l++) {
+                        targets[t][l] = e != null ? e.attrInt(LANG_NAMES[l], defaults[t]) : defaults[t];
+                    }
+                }
+                long attr = 0;
+                if (c.child("italic") != null) {
+                    attr |= 0x1;
+                }
+                if (c.child("bold") != null) {
+                    attr |= 0x2;
+                }
+                XmlElement u = c.child("underline");
+                if (u != null) {
+                    String type = u.attr("type", "");
+                    if (type.equals("BOTTOM")) {
+                        attr |= 1L << 2;
+                    } else if (type.equals("CENTER")) {
+                        attr |= 2L << 2;
+                    } else if (type.equals("TOP")) {
+                        attr |= 3L << 2;
+                    }
+                    cs.underlineColor = parseColor(u.attr("color", ""), 0);
+                }
+                XmlElement s = c.child("strikeout");
+                if (s != null) {
+                    String shape = s.attr("shape", "");
+                    if (!shape.isEmpty() && !shape.equals("NONE") && !shape.equals("3D")) {
+                        attr |= 1L << 18;
+                    }
+                    cs.strikeColor = parseColor(s.attr("color", ""), 0);
+                }
+                if (c.child("supscript") != null) {
+                    attr |= 1L << 15;
+                }
+                if (c.child("subscript") != null) {
+                    attr |= 1L << 16;
+                }
+                cs.attr = attr;
+                Lists.putAt(info.charShapes, c.attrInt("id", 0), cs, CharShape::new);
+            }
+        }
+        XmlElement pps = refList.child("paraProperties");
+        if (pps != null) {
+            for (XmlElement p : pps.childrenNamed("paraPr")) {
+                ParaShape ps = new ParaShape();
+                int align = 0;
+                XmlElement a = p.child("align");
+                if (a != null) {
+                    align = indexOf(a.attr("horizontal", ""), PARSE_HEADER_ALIGNS, 6, 0);
+                }
+                ps.attr1 = (long) align << 2;
+                ps.tabDefId = p.attrInt("tabPrIDRef", 0);
+                // [한글] 줄 나눔 기준과 공백 최소값을 HWP 5.0 의 속성 비트와 같은 자리에 넣는다.
+                // 같은 문서를 HWP 와 HWPX 로 저장한 쌍(공개 표본 1만여 문단)에서 확인한 대응:
+                //  - 라틴 문자(breakLatinWord): KEEP_WORD 0, HYPHENATION 1, BREAK_WORD 2 (비트 5-6)
+                //  - 그 밖의 문자(breakNonLatinWord): KEEP_WORD 1, BREAK_WORD 0 (비트 7)
+                //  - condense(공백 최소값 %): 비트 9-15
+                // Line-break units and the minimum space, at the bits HWP 5.0 uses for them (mapping
+                // checked on documents saved in both formats).
+                XmlElement b = p.child("breakSetting");
+                if (b != null) {
+                    String latin = b.attr("breakLatinWord", "");
+                    long latinUnit = latin.equals("HYPHENATION") ? 1 : latin.equals("BREAK_WORD") ? 2 : 0;
+                    long otherUnit = b.attr("breakNonLatinWord", "").equals("BREAK_WORD") ? 0 : 1;
+                    ps.attr1 |= (latinUnit << 5) | (otherUnit << 7);
+                }
+                ps.attr1 |= (long) Math.max(0, Math.min(127, p.attrInt("condense", 0))) << 9;
+                // The first <margin>/<lineSpacing> found is the <hp:case> branch (HWPUNIT values).
+                XmlElement m = p.find("margin");
+                if (m != null) {
+                    XmlElement e = m.child("intent");
+                    if (e != null) {
+                        ps.indent = e.attrInt("value", 0);
+                    }
+                    XmlElement e2 = m.child("left");
+                    if (e2 != null) {
+                        ps.leftMargin = e2.attrInt("value", 0);
+                    }
+                    XmlElement e3 = m.child("right");
+                    if (e3 != null) {
+                        ps.rightMargin = e3.attrInt("value", 0);
+                    }
+                    XmlElement e4 = m.child("prev");
+                    if (e4 != null) {
+                        ps.spacingBefore = e4.attrInt("value", 0);
+                    }
+                    XmlElement e5 = m.child("next");
+                    if (e5 != null) {
+                        ps.spacingAfter = e5.attrInt("value", 0);
+                    }
+                }
+                XmlElement ls = p.find("lineSpacing");
+                if (ls != null) {
+                    String type = ls.attr("type", "");
+                    if (type.equals("SPACE_ONLY") || type.equals("SPACEONLY")) {
+                        type = "BETWEEN_LINES";
+                    }
+                    ps.lineSpacingType = LineSpacingType.fromValue(indexOf(type, SPACING_TYPES, 4, 0));
+                    ps.lineSpacing = ls.attrInt("value", 160);
+                }
+                XmlElement b2 = p.child("border");
+                if (b2 != null) {
+                    ps.borderFillId = b2.attrInt("borderFillIDRef", 0);
+                    ps.borderSpacing[0] = b2.attrInt("offsetLeft", 0);
+                    ps.borderSpacing[1] = b2.attrInt("offsetRight", 0);
+                    ps.borderSpacing[2] = b2.attrInt("offsetTop", 0);
+                    ps.borderSpacing[3] = b2.attrInt("offsetBottom", 0);
+                }
+                XmlElement h = p.child("heading");
+                if (h != null) {
+                    long type = indexOf(h.attr("type", ""), HEADINGS, 4, 0);
+                    long level = Math.max(0, Math.min(7, h.attrInt("level", 0)));
+                    ps.attr1 |= (type << 23) | (level << 25);
+                    ps.numberingId = h.attrInt("idRef", 0);
+                }
+                Lists.putAt(info.paraShapes, p.attrInt("id", 0), ps, ParaShape::new);
+            }
+        }
+        XmlElement nbs = refList.child("numberings");
+        if (nbs != null) {
+            for (XmlElement n : nbs.childrenNamed("numbering")) {
+                Numbering nb = new Numbering();
+                for (XmlElement h : n.childrenNamed("paraHead")) {
+                    int level = h.attrInt("level", 1) - 1;
+                    if (level < 0 || level >= Numbering.LEVELS) continue;
+                    readParaHead(h, nb.levels[level]);
+                    nb.levels[level].format = toU16(h.allText());
+                }
+                Lists.putAt(info.numberings, n.attrInt("id", 1) - 1, nb, Numbering::new);
+            }
+        }
+        XmlElement bls = refList.child("bullets");
+        if (bls != null) {
+            for (XmlElement b : bls.childrenNamed("bullet")) {
+                Bullet bl = new Bullet();
+                XmlElement h = b.child("paraHead");
+                if (h != null) {
+                    readParaHead(h, bl.head);
+                }
+                String ch = toU16(b.attr("char", ""));
+                if (!ch.isEmpty()) {
+                    bl.bulletChar = ch.charAt(0);
+                }
+                Lists.putAt(info.bullets, b.attrInt("id", 1) - 1, bl, Bullet::new);
+            }
+        }
+        XmlElement styles = refList.child("styles");
+        if (styles != null) {
+            for (XmlElement s : styles.childrenNamed("style")) {
+                Style st = new Style();
+                st.name = toU16(s.attr("name", ""));
+                st.englishName = toU16(s.attr("engName", ""));
+                st.type = s.attr("type", "").equals("CHAR") ? 1 : 0;
+                st.paraShapeId = s.attrInt("paraPrIDRef", 0);
+                st.charShapeId = s.attrInt("charPrIDRef", 0);
+                Lists.putAt(info.styles, s.attrInt("id", 0), st, Style::new);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- section
+    private void parseSection(XmlElement sec, Section section) {
+        section.paragraphs = parseParagraphs(sec);
+        for (Paragraph p : section.paragraphs) {
+            for (Control c : p.controls) {
+                if (c.kind() == ControlKind.SECTION_DEF) {
+                    section.pageDef = ((SectionDefControl) c).pageDef.copy();
+                    section.hideFirstEmptyLine = ((SectionDefControl) c).hideFirstEmptyLine;
+                    section.outlineNumberingId = ((SectionDefControl) c).outlineNumberingId;
+                    section.sectionDef = (SectionDefControl) c;
+                    section.pageBorder = ((SectionDefControl) c).pageBorder.copy();
+                    section.endnoteShape = ((SectionDefControl) c).endnoteShape.copy();
+                    section.footnoteShape = ((SectionDefControl) c).footnoteShape.copy();
+                    return;
+                }
+            }
+        }
+    }
+
+    private ArrayList<Paragraph> parseParagraphs(XmlElement container) {
+        ArrayList<Paragraph> out = new ArrayList<>();
+        if (nesting >= MAX_NESTING) {
+            doc.damaged = true; // objects nested deeper than any real document: bounds the stack
+            return out;
+        }
+        nesting++;
+        for (XmlElement p : container.childrenNamed("p")) {
+            try {
+                out.add(parseParagraph(p));
+            } catch (RuntimeException e) {
+                nesting--;
+                throw e;
+            }
+        }
+        nesting--;
+        return out;
+    }
+
+    private Paragraph parseParagraph(XmlElement p) {
+        Paragraph para = new Paragraph();
+        para.paraShapeId = p.attrInt("paraPrIDRef", 0);
+        para.styleId = p.attrInt("styleIDRef", 0);
+        if (p.attr("pageBreak", "").equals("1")) {
+            para.breakType |= 0x4;
+        }
+        if (p.attr("columnBreak", "").equals("1")) {
+            para.breakType |= 0x8;
+        }
+        IntList rawPos = new IntList(); // same position units as HWP 5.0 (controls take 8)
+        int[] raw = {0};
+        // 안내문뿐인 누름틀(CLICK_HERE, dirty="0")의 id 들: 그 안의 글자는 인쇄되지 않으므로 넣지 않는다.
+        // raw 위치는 계속 세어 줄 정보(textpos)와의 대응은 유지한다.
+        ArrayList<String> guideIds = new ArrayList<>();
+        PutFn put = (ch, width) -> {
+            if (!guideIds.isEmpty()) {
+                para.reflow = true;
+                raw[0] += width;
+                return;
+            }
+            para.text += ch;
+            rawPos.add(raw[0]);
+            raw[0] += width;
+        };
+        // Highlighter pen: <hp:markpenBegin color="#RRGGBB"/> ... <hp:markpenEnd/>.
+        int[] penStart = {-1};
+        int[] penColor = {0};
+        MarkpenFn markpen = (el) -> {
+            penStart[0] = para.text.length();
+            penColor[0] = parseColor(el.attr("color", ""), 0);
+        };
+        MarkpenEndFn markpenEnd = () -> {
+            int end = para.text.length();
+            if (penStart[0] >= 0 && end > penStart[0]) {
+                para.highlights.add(new Paragraph.Highlight(penStart[0], end, penColor[0]));
+            }
+            penStart[0] = -1;
+        };
+        for (XmlElement runPtr : p.children) {
+            XmlElement run = runPtr;
+            if (run.isText() || !run.is("run")) continue;
+            CharShapeRun csr = new CharShapeRun();
+            csr.start = para.text.length();
+            csr.charShapeId = run.attrInt("charPrIDRef", 0);
+            if (para.charShapeRuns.isEmpty() || Lists.back(para.charShapeRuns).charShapeId != csr.charShapeId) {
+                if (!para.charShapeRuns.isEmpty() && Lists.back(para.charShapeRuns).start == csr.start) {
+                    Lists.back(para.charShapeRuns).charShapeId = csr.charShapeId;
+                } else {
+                    para.charShapeRuns.add(csr);
+                }
+            }
+            for (XmlElement itemPtr : run.children) {
+                XmlElement item = itemPtr;
+                if (item.isText()) continue;
+                if (item.is("markpenBegin")) {
+                    markpen.call(item);
+                } else if (item.is("markpenEnd")) {
+                    markpenEnd.call();
+                } else if (item.is("t")) {
+                    for (XmlElement tPtr : item.children) {
+                        XmlElement t = tPtr;
+                        if (t.isText()) {
+                            String chars = toU16(t.text);
+                            for (int k2 = 0; k2 < chars.length(); k2++) {
+                                char ch = chars.charAt(k2);
+                                put.call(ch, 1);
+                            }
+                        } else if (t.is("tab")) {
+                            put.call('\t', 8);
+                        } else if (t.is("lineBreak")) {
+                            put.call('\n', 1);
+                        } else if (t.is("nbSpace")) {
+                            put.call((char) 0x00A0, 1);
+                        } else if (t.is("fwSpace")) {
+                            put.call((char) 0x2007, 1);
+                        } else if (t.is("hyphen")) {
+                            put.call('-', 1);
+                        } else if (t.is("markpenBegin")) {
+                            markpen.call(t);
+                        } else if (t.is("markpenEnd")) {
+                            markpenEnd.call();
+                        } else {
+                            // markpen, insertBegin, titleMark, ... : keep their text, if any
+                            String chars = toU16(t.allText());
+                            for (int k2 = 0; k2 < chars.length(); k2++) {
+                                char ch = chars.charAt(k2);
+                                put.call(ch, 1);
+                            }
+                        }
+                    }
+                } else if (item.is("dutmal")) {
+                    // 덧말: 본문 글자는 문단 글자로 (HWP 처럼 컨트롤 한 개 = 8 위치), 덧말은 범위로.
+                    Paragraph.Ruby ruby = new Paragraph.Ruby();
+                    ruby.start = para.text.length();
+                    XmlElement mainEl = item.child("mainText");
+                    XmlElement subEl = item.child("subText");
+                    if (mainEl != null) {
+                        String chars = toU16(mainEl.allText());
+                        for (int k2 = 0; k2 < chars.length(); k2++) {
+                            char ch = chars.charAt(k2);
+                            if (ch >= 32) {
+                                put.call(ch, 0);
+                            }
+                        }
+                    }
+                    raw[0] += 8;
+                    ruby.end = para.text.length();
+                    if (subEl != null) {
+                        String chars = toU16(subEl.allText());
+                        for (int k2 = 0; k2 < chars.length(); k2++) {
+                            char ch = chars.charAt(k2);
+                            if (ch >= 32) {
+                                ruby.text += ch;
+                            }
+                        }
+                    }
+                    ruby.position = item.attr("posType", "").equals("BOTTOM") ? 1 : 0;
+                    ruby.sizeRatio = item.attrInt("szRatio", 0);
+                    ruby.align = indexOf(item.attr("align", ""), PARSE_PARAGRAPH_ALIGNS, 4, 3);
+                    if (!ruby.text.isEmpty() && ruby.end > ruby.start) {
+                        para.rubies.add(ruby);
+                    }
+                } else if (item.is("compose")) {
+                    // Overlapping characters, drawn in one character cell.
+                    GenericControl c = new GenericControl(ControlKind.COMPOSE, 0);
+                    String chars = toU16(item.attr("composeText", ""));
+                    for (int k2 = 0; k2 < chars.length(); k2++) {
+                        char ch = chars.charAt(k2);
+                        if (ch >= 32) {
+                            c.composeText += ch;
+                        }
+                    }
+                    c.composeFrame = indexOf(item.attr("circleType", ""), FRAMES, 5, 0);
+                    para.controls.add(c);
+                    put.call(Document.FIELD_CHAR, 8);
+                } else if (item.is("secPr") || item.is("ctrl")) {
+                    Control c = parseCtrl(item);
+                    if (c != null) {
+                        para.controls.add(c);
+                        raw[0] += 8;
+                    }
+                    if (item.is("ctrl")) {
+                        for (XmlElement sub : item.children) {
+                            if (sub.isText()) continue;
+                            if (sub.is("fieldBegin")) {
+                                if (!guideIds.isEmpty() || (sub.attr("type", "").equals("CLICK_HERE")
+                                        && sub.attr("dirty", "").equals("0"))) {
+                                    guideIds.add(sub.attr("id", ""));
+                                }
+                            } else if (sub.is("fieldEnd") && !guideIds.isEmpty()) {
+                                String ref = sub.attr("beginIDRef", "");
+                                for (int k = guideIds.size(); k-- > 0; ) {
+                                    if (guideIds.get(k).equals(ref)) {
+                                        Lists.resize(guideIds, k, () -> "");
+                                        break;
+                                    }
+                                }
+                            }
+                            Control c2 = parseCtrl(sub);
+                            if (c2 != null) {
+                                para.controls.add(c2);
+                                if (Document.isFieldControl(c2.kind())) {
+                                    put.call(Document.FIELD_CHAR, 8);
+                                } else {
+                                    raw[0] += 8;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // <hp:switch>: newer objects (hp:chart) in <hp:case> with a fallback in <hp:default>.
+                    // The fallback (an OLE object with its preview) is the one we can draw.
+                    XmlElement target = item;
+                    if (item.is("switch")) {
+                        XmlElement branch = item.child("default");
+                        if (branch == null) {
+                            branch = item.child("case");
+                        }
+                        target = null;
+                        if (branch != null) {
+                            for (XmlElement c : branch.children) {
+                                if (!c.isText()) {
+                                    target = c;
+                                    break;
+                                }
+                            }
+                        }
+                        if (target == null) continue;
+                    }
+                    Control obj = parseObject(target);
+                    if (obj != null && item.is("switch") && obj.kind() == ControlKind.PICTURE) {
+                        // 대체 OLE 에 미리보기가 없을 때를 위해 hp:case 의 OOXML 차트도 붙여 둔다.
+                        PictureControl pic = (PictureControl) obj;
+                        XmlElement cs = item.child("case");
+                        XmlElement ch = cs != null ? cs.child("chart") : null;
+                        if (pic.chartXml == null && ch != null) {
+                            String ref = ch.attr("chartIDRef", "");
+                            if (!ref.isEmpty() && zip.has(ref)) {
+                                boolean[] complete = {true};
+                                ByteList bytes = zip.readSalvage(ref, complete);
+                                if (!bytes.isEmpty()) {
+                                    pic.chartXml = bytes;
+                                }
+                            }
+                        }
+                    }
+                    if (obj != null) {
+                        para.controls.add(obj);
+                        put.call(Document.OBJECT_CHAR, 8);
+                    }
+                }
+            }
+        }
+        ToIndexFn toIndex = (r) -> {
+            int i = 0;
+            while (i < rawPos.size() && rawPos.get(i) < r) {
+                i++;
+            }
+            return i;
+        };
+        XmlElement segs = p.child("linesegarray");
+        if (segs != null) {
+            for (XmlElement s : segs.childrenNamed("lineseg")) {
+                LineSeg ls = new LineSeg();
+                ls.textStart = toIndex.call(s.attrLong("textpos", 0));
+                ls.vertPos = s.attrInt("vertpos", 0);
+                ls.lineHeight = s.attrInt("vertsize", 0);
+                ls.textHeight = s.attrInt("textheight", 0);
+                ls.baselineGap = s.attrInt("baseline", 0);
+                ls.lineSpacing = s.attrInt("spacing", 0);
+                ls.columnStart = s.attrInt("horzpos", 0);
+                ls.segmentWidth = s.attrInt("horzsize", 0);
+                ls.flags = s.attrLong("flags", 0);
+                para.lineSegs.add(ls);
+            }
+        }
+        return para;
+    }
+
+    private Control parseCtrl(XmlElement el) {
+        if (el.is("secPr")) {
+            SectionDefControl sec = new SectionDefControl();
+            sec.columnGap = el.attrInt("spaceColumns", 0);
+            XmlElement vis = el.child("visibility");
+            if (vis != null) {
+                sec.hideFirstEmptyLine = vis.attr("hideFirstEmptyLine", "").equals("1");
+                if (vis.attr("hideFirstHeader", "").equals("1")) {
+                    sec.firstPageHide |= 1;
+                }
+                if (vis.attr("hideFirstFooter", "").equals("1")) {
+                    sec.firstPageHide |= 2;
+                }
+                if (vis.attr("hideFirstMasterPage", "").equals("1")) {
+                    sec.firstPageHide |= 4;
+                }
+                if (vis.attr("border", "").equals("HIDE_FIRST")) {
+                    sec.firstPageHide |= 8;
+                }
+                if (vis.attr("fill", "").equals("HIDE_FIRST")) {
+                    sec.firstPageHide |= 16;
+                }
+                if (vis.attr("hideFirstPageNum", "").equals("1")) {
+                    sec.firstPageHide |= 32;
+                }
+            }
+            sec.outlineNumberingId = el.attrInt("outlineShapeIDRef", 0);
+            // Master pages live in their own parts (Contents/masterpageN.xml).
+            for (XmlElement mp : el.childrenNamed("masterPage")) {
+                String id = mp.attr("idRef", "");
+                String it = manifest.get(id);
+                String path = it != null ? it : "Contents/" + id + ".xml";
+                if (!zip.has(path)) continue;
+                XmlElement root = XmlParser.parse(zip.read(path));
+                XmlElement list = root.is("subList") ? root : root.find("subList");
+                if (list == null) continue;
+                sec.masterPageTypes.add(indexOf(root.attr("type", ""), TYPES, 5, 0));
+                sec.lists.add(parseParagraphs(list));
+            }
+            XmlElement pp = el.child("pagePr");
+            if (pp != null) {
+                PageDef pd = sec.pageDef;
+                pd.width = pp.attrInt("width", pd.width);
+                pd.height = pp.attrInt("height", pd.height);
+                pd.attr = pp.attr("landscape", "").equals("NARROWLY") ? 1 : 0;
+                XmlElement m = pp.child("margin");
+                if (m != null) {
+                    pd.marginLeft = m.attrInt("left", pd.marginLeft);
+                    pd.marginRight = m.attrInt("right", pd.marginRight);
+                    pd.marginTop = m.attrInt("top", pd.marginTop);
+                    pd.marginBottom = m.attrInt("bottom", pd.marginBottom);
+                    pd.marginHeader = m.attrInt("header", pd.marginHeader);
+                    pd.marginFooter = m.attrInt("footer", pd.marginFooter);
+                    pd.marginGutter = m.attrInt("gutter", pd.marginGutter);
+                }
+            }
+            NoteShapeFn noteShape = (pr, ns) -> {
+                if (pr == null) return;
+                XmlElement af = pr.child("autoNumFormat");
+                if (af != null) {
+                    String pre = toU16(af.attr("prefixChar", ""));
+                    String suf = toU16(af.attr("suffixChar", ""));
+                    ns.prefix = (char) (pre.isEmpty() ? 0 : pre.charAt(0));
+                    ns.suffix = (char) (suf.isEmpty() ? 0 : suf.charAt(0));
+                }
+                XmlElement nl = pr.child("noteLine");
+                if (nl != null) {
+                    ns.lineLength = nl.attrInt("length", ns.lineLength);
+                    ns.lineType = borderType(nl.attr("type", ""));
+                    ns.lineWidth = borderWidth(nl.attr("width", ""));
+                    ns.lineColor = parseColor(nl.attr("color", ""), 0);
+                }
+                XmlElement sp = pr.child("noteSpacing");
+                if (sp != null) {
+                    ns.betweenNotes = sp.attrInt("betweenNotes", ns.betweenNotes);
+                    ns.belowLine = sp.attrInt("belowLine", ns.belowLine);
+                    ns.aboveLine = sp.attrInt("aboveLine", ns.aboveLine);
+                }
+                XmlElement pl = pr.child("placement");
+                if (pl != null) {
+                    String place = pl.attr("place", "");
+                    ns.placement = place.equals("END_OF_SECTION") || place.equals("MERGED_COLUMN") ? 1
+                            : place.equals("RIGHT_MOST_COLUMN") ? 2 : 0;
+                }
+            };
+            for (XmlElement pbf : el.children) {
+                if (!pbf.localName().equals("pageBorderFill")) continue;
+                String type = pbf.attr("type", "");
+                if (!type.equals("BOTH") && !type.equals("ODD")) continue;
+                PageBorder pb = sec.pageBorder;
+                pb.borderFillId = pbf.attrInt("borderFillIDRef", 0);
+                // "PAPER" places it from the body, see HwpParser
+                pb.paper = !pbf.attr("textBorder", "").equals("PAPER");
+                pb.headerInside = pbf.attr("headerInside", "").equals("1");
+                pb.footerInside = pbf.attr("footerInside", "").equals("1");
+                XmlElement o = pbf.child("offset");
+                if (o != null) {
+                    pb.offset[0] = o.attrInt("left", 0);
+                    pb.offset[1] = o.attrInt("right", 0);
+                    pb.offset[2] = o.attrInt("top", 0);
+                    pb.offset[3] = o.attrInt("bottom", 0);
+                }
+                if (type.equals("BOTH")) break;
+            }
+            noteShape.call(el.child("footNotePr"), sec.footnoteShape);
+            noteShape.call(el.child("endNotePr"), sec.endnoteShape);
+            return sec;
+        }
+        ControlKind kind = ControlKind.fromValue(0);
+        if (el.is("colPr")) {
+            kind = ControlKind.COLUMN_DEF;
+        } else if (el.is("header")) {
+            kind = ControlKind.HEADER;
+        } else if (el.is("footer")) {
+            kind = ControlKind.FOOTER;
+        } else if (el.is("footNote")) {
+            kind = ControlKind.FOOTNOTE;
+        } else if (el.is("endNote")) {
+            kind = ControlKind.ENDNOTE;
+        } else if (el.is("autoNum")) {
+            kind = ControlKind.AUTO_NUMBER;
+        } else if (el.is("pageNum")) {
+            kind = ControlKind.PAGE_NUMBER_POS;
+        } else if (el.is("pageHiding")) {
+            kind = ControlKind.PAGE_HIDE;
+        } else if (el.is("newNum")) {
+            kind = ControlKind.NEW_NUMBER;
+        } else {
+            return null; // <hp:ctrl> wrapper itself and controls we ignore
+        }
+        GenericControl c = new GenericControl(kind, 0);
+        if (kind == ControlKind.HEADER || kind == ControlKind.FOOTER) {
+            c.applyPage = indexOf(el.attr("applyPageType", ""), APPLY, 3, 0);
+        } else if (kind == ControlKind.AUTO_NUMBER) {
+            c.numberType = indexOf(el.attr("numType", ""), PARSE_CTRL_TYPES, 7, 0);
+        } else if (kind == ControlKind.COLUMN_DEF) {
+            c.columnCount = el.attrInt("colCount", 1);
+            if (c.columnCount < 1) {
+                c.columnCount = 1;
+            }
+            c.columnGap = el.attrInt("sameGap", 0);
+            c.columnType = indexOf(el.attr("type", ""), COLUMN_TYPES, 3, 0);
+            if (el.attrInt("sameSz", 1) == 0) {
+                for (XmlElement ch : el.children) {
+                    if (ch.isText() || !ch.is("colSz")) continue;
+                    c.columnWidths.add(ch.attrInt("width", 0));
+                    c.columnGaps.add(ch.attrInt("gap", 0));
+                }
+                if (c.columnWidths.size() != c.columnCount) {
+                    c.columnWidths.clear();
+                    c.columnGaps.clear();
+                } else {
+                    c.columnGap = c.columnGaps.get(0);
+                }
+            }
+        } else if (kind == ControlKind.PAGE_HIDE) {
+            for (int i = 0; i < 6; i++) {
+                if (el.attrInt(FLAGS[i], 0) != 0) {
+                    c.hideFlags |= 1 << i;
+                }
+            }
+        } else if (kind == ControlKind.NEW_NUMBER) {
+            c.numberType = indexOf(el.attr("numType", ""), PARSE_CTRL_TYPES_2, 7, 0);
+            c.newNumber = el.attrInt("num", 1);
+        } else if (kind == ControlKind.PAGE_NUMBER_POS) {
+            c.pageNumberPosition = indexOf(el.attr("pos", ""), POS, 11, 0);
+            String side = toU16(el.attr("sideChar", ""));
+            if (!side.isEmpty()) {
+                c.sideChar = side.charAt(0);
+            }
+        }
+        collectSubLists(el, c, 0);
+        return c;
+    }
+
+    private void parseFill(XmlElement el, BorderFill bf, int[] alpha) {
+        XmlElement brush = el.find("winBrush");
+        if (brush != null) {
+            bf.backgroundColor = parseColor(brush.attr("faceColor", ""), -1);
+            bf.patternColor = parseColor(brush.attr("hatchColor", ""), 0);
+            String hatch = brush.attr("hatchStyle", "");
+            bf.patternType = hatch.isEmpty() || hatch.equals("NONE") ? -1 : indexOf(hatch, HATCHES, 6, -1);
+            if (bf.backgroundColor != -1 || bf.patternType >= 0) {
+                bf.fillType |= 0x1;
+            }
+            alpha[0] = brush.attrInt("alpha", 0);
+            bf.alpha = alpha[0];
+        }
+        XmlElement grad = el.find("gradation");
+        if (grad != null) {
+            bf.gradientType = indexOf(grad.attr("type", ""), PARSE_FILL_TYPES, 4, 0) + 1;
+            bf.gradientAngle = grad.attrInt("angle", 0);
+            bf.gradientCenterX = grad.attrInt("centerX", 0);
+            bf.gradientCenterY = grad.attrInt("centerY", 0);
+            for (XmlElement c : grad.childrenNamed("color")) {
+                bf.gradientColors.add(parseColor(c.attr("value", ""), 0));
+            }
+            if (bf.gradientColors.size() >= 2) {
+                bf.fillType |= 0x4;
+            }
+        }
+        XmlElement img = el.find("imgBrush");
+        if (img != null) {
+            bf.imageMode = indexOf(img.attr("mode", ""), MODES, 16, 5);
+            XmlElement i = img.find("img");
+            if (i != null) {
+                bf.imageBrightness = i.attrInt("bright", 0);
+                bf.imageContrast = i.attrInt("contrast", 0);
+                bf.imageEffect = indexOf(i.attr("effect", ""), EFFECTS, 3, 0);
+                Integer it = binDataIds.get(i.attr("binaryItemIDRef", ""));
+                if (it != null) {
+                    bf.imageBinDataId = it;
+                    bf.fillType |= 0x2;
+                }
+            }
+        }
+    }
+
+    private static double attrDouble(XmlElement el, String name, double fallback) {
+        String v = el.attr(name, "");
+        if (v.isEmpty()) return fallback;
+        return Str.parseDouble(v);
+    }
+
+    private static void readMatrix(XmlElement el, double[] m) {
+        for (int k = 0; k < 6; k++) {
+            m[k] = attrDouble(el, READ_MATRIX_NAMES[k], IDENTITY[k]);
+        }
+    }
+
+    private static void addPoint(ShapeGeometry g, XmlElement pt) {
+        g.points.add(pt != null ? pt.attrInt("x", 0) : 0);
+        g.points.add(pt != null ? pt.attrInt("y", 0) : 0);
+    }
+
+    private void parseShape(XmlElement el, ShapeGeometry g) {
+        g.inGroup = el.attrInt("groupLevel", 0) > 0;
+        XmlElement sz = el.child("orgSz");
+        if (sz != null) {
+            g.originalWidth = sz.attrInt("width", 0);
+            g.originalHeight = sz.attrInt("height", 0);
+        }
+        XmlElement sz2 = el.child("curSz");
+        if (sz2 != null) {
+            g.currentWidth = sz2.attrInt("width", 0);
+            g.currentHeight = sz2.attrInt("height", 0);
+        }
+        XmlElement ri = el.child("renderingInfo");
+        if (ri != null) {
+            // A translation, then (scale, rotation) pairs, composed in order.
+            double[] m = {1, 0, 0, 0, 1, 0};
+            double[] scale = {1, 0, 0, 0, 1, 0};
+            boolean haveScale = false;
+            for (XmlElement c : ri.children) {
+                if (c.isText()) continue;
+                if (c.is("transMatrix")) {
+                    readMatrix(c, m);
+                } else if (c.is("scaMatrix")) {
+                    readMatrix(c, scale);
+                    haveScale = true;
+                } else if (c.is("rotMatrix")) {
+                    double[] rot = new double[6];
+                    readMatrix(c, rot);
+                    ShapeMath.compose(m, rot);
+                    if (haveScale) {
+                        ShapeMath.compose(m, scale);
+                    }
+                    haveScale = false;
+                }
+            }
+            for (int k = 0; k < 6; k++) {
+                g.matrix[k] = m[k];
+            }
+        }
+        XmlElement ls = el.child("lineShape");
+        if (ls != null) {
+            g.lineColor = parseColor(ls.attr("color", ""), 0);
+            g.lineWidth = ls.attrInt("width", 0);
+            g.lineType = borderType(ls.attr("style", ""));
+            if (g.lineColor == -1) {
+                g.lineType = 0;
+            }
+            EndStyleFn endStyle = (v, fill) -> {
+                String name = v;
+                if (Str.compare(name, 0, 7, "FILLED_") == 0) {
+                    name = name.substring(7);
+                    fill[0] = true;
+                } else if (Str.compare(name, 0, 6, "EMPTY_") == 0) {
+                    name = name.substring(6);
+                }
+                return indexOf(name, ENDS, 7, 0);
+            };
+            EndSizeFn endSize = v -> indexOf(v.replace("BIG", "LARGE"), SIZES, 9, 0);
+            g.headFill = ls.attr("headfill", "").equals("1");
+            g.tailFill = ls.attr("tailfill", "").equals("1");
+            boolean[] ref = {g.headFill};
+            g.headStyle = endStyle.call(ls.attr("headStyle", ""), ref);
+            g.headFill = ref[0];
+            boolean[] ref2 = {g.tailFill};
+            g.tailStyle = endStyle.call(ls.attr("tailStyle", ""), ref2);
+            g.tailFill = ref2[0];
+            g.headSize = endSize.call(ls.attr("headSz", ""));
+            g.tailSize = endSize.call(ls.attr("tailSz", ""));
+        }
+        XmlElement fb = el.child("fillBrush");
+        if (fb != null) {
+            int[] ref = {g.fillAlpha};
+            parseFill(fb, g.fill, ref);
+            g.fillAlpha = ref[0];
+        }
+        XmlElement sh = el.child("shadow");
+        if (sh != null) {
+            g.shadowType = indexOf(sh.attr("type", ""), PARSE_SHAPE_TYPES, 15, 0);
+            g.shadowColor = parseColor(sh.attr("color", ""), 0xB2B2B2);
+            g.shadowOffsetX = sh.attrInt("offsetX", 0);
+            g.shadowOffsetY = sh.attrInt("offsetY", 0);
+            double a = Str.parseDouble(sh.attr("alpha", "0"));
+            g.shadowAlpha = (int) (a <= 1.0 && a > 0 ? a * 255 : Math.max(0.0, Math.min(255.0, a)));
+        }
+        if (el.is("rect")) {
+            g.type = ShapeGeometry.RECT;
+            g.roundRate = el.attrInt("ratio", 0);
+        } else if (el.is("ellipse")) {
+            g.type = ShapeGeometry.ELLIPSE;
+        } else if (el.is("arc")) {
+            g.type = ShapeGeometry.ARC;
+            g.arcType = indexOf(el.attr("type", ""), ARC_TYPES, 3, 0);
+            addPoint(g, el.child("center"));
+            addPoint(g, el.child("ax1"));
+            addPoint(g, el.child("ax2"));
+        } else if (el.is("line") || el.is("connectLine")) {
+            g.type = ShapeGeometry.LINE;
+            addPoint(g, el.child("startPt"));
+            addPoint(g, el.child("endPt"));
+        } else if (el.is("polygon")) {
+            g.type = ShapeGeometry.POLYGON;
+            for (XmlElement pt : el.childrenNamed("pt")) {
+                addPoint(g, pt);
+            }
+        } else if (el.is("curve")) {
+            g.type = ShapeGeometry.CURVE;
+            boolean first = true;
+            for (XmlElement seg : el.childrenNamed("seg")) {
+                if (first) {
+                    g.points.add(seg.attrInt("x1", 0));
+                    g.points.add(seg.attrInt("y1", 0));
+                    first = false;
+                }
+                g.points.add(seg.attrInt("x2", 0));
+                g.points.add(seg.attrInt("y2", 0));
+                g.segmentTypes.add(seg.attr("type", "").equals("CURVE") ? 1 : 0);
+            }
+        }
+    }
+
+    private void parsePlacement(XmlElement el, ObjectPlacement p) {
+        // Same numbering as HWP 5.0 (ObjectPlacement.textWrap).
+        long attr = 0;
+        XmlElement sz = el.child("sz");
+        if (sz != null) {
+            p.width = sz.attrInt("width", 0);
+            p.height = sz.attrInt("height", 0);
+        }
+        XmlElement pos = el.child("pos");
+        if (pos != null) {
+            if (pos.attr("treatAsChar", "").equals("1")) {
+                attr |= 0x1;
+            }
+            if (pos.attr("flowWithText", "").equals("1")) {
+                attr |= 1L << 13;
+            }
+            if (pos.attr("allowOverlap", "").equals("1")) {
+                attr |= 1L << 14;
+            }
+            attr |= (long) indexOf(pos.attr("vertRelTo", ""), VERT_REL, 3, 2) << 3;
+            attr |= (long) indexOf(pos.attr("vertAlign", ""), V_ALIGN, 5, 0) << 5;
+            attr |= (long) indexOf(pos.attr("horzRelTo", ""), HORZ_REL, 4, 2) << 8;
+            attr |= (long) indexOf(pos.attr("horzAlign", ""), H_ALIGN, 5, 0) << 10;
+            p.vertOffset = pos.attrInt("vertOffset", 0);
+            p.horzOffset = pos.attrInt("horzOffset", 0);
+        }
+        attr |= (long) indexOf(el.attr("textWrap", ""), WRAPS, 4, 0) << 21;
+        p.attr = attr;
+        p.zOrder = el.attrInt("zOrder", 0);
+        XmlElement m = el.child("outMargin");
+        if (m != null) {
+            p.outerMargin[0] = m.attrInt("left", 0);
+            p.outerMargin[1] = m.attrInt("right", 0);
+            p.outerMargin[2] = m.attrInt("top", 0);
+            p.outerMargin[3] = m.attrInt("bottom", 0);
+        }
+    }
+
+    /** Caption attributes; the caption list is the next list collected into the control. */
+    private void readCaption(XmlElement cap, Control control) {
+        control.caption.list = control.lists.size();
+        control.caption.side = indexOf(cap.attr("side", ""), SIDES, 4, 3);
+        control.caption.width = cap.attrInt("width", 0);
+        control.caption.gap = cap.attrInt("gap", 850);
+    }
+
+    private void collectSubLists(XmlElement el, Control control, int depth) {
+        if (depth > 8) return;
+        for (XmlElement c : el.children) {
+            if (c.isText()) continue;
+            if (c.is("subList")) {
+                control.lists.add(parseParagraphs(c));
+            } else if (!c.is("p")) {
+                collectSubLists(c, control, depth + 1); // drawText, caption, nested containers
+            }
+        }
+    }
+
+    private Control parseObject(XmlElement el) {
+        if (el.is("tbl")) {
+            TableControl t = new TableControl();
+            parsePlacement(el, t.placement);
+            parseTable(el, t);
+            return t;
+        }
+        if (el.is("pic")) {
+            PictureControl p = new PictureControl();
+            parsePlacement(el, p.placement);
+            XmlElement img = el.find("img");
+            if (img != null) {
+                Integer it = binDataIds.get(img.attr("binaryItemIDRef", ""));
+                if (it != null) {
+                    p.binDataId = it;
+                }
+                p.brightness = img.attrInt("bright", 0);
+                p.contrast = img.attrInt("contrast", 0);
+                p.effect = indexOf(img.attr("effect", ""), PARSE_OBJECT_EFFECTS, 3, 0);
+            }
+            XmlElement clip = el.child("imgClip");
+            if (clip != null) {
+                p.cropLeft = clip.attrInt("left", 0);
+                p.cropTop = clip.attrInt("top", 0);
+                p.cropRight = clip.attrInt("right", 0);
+                p.cropBottom = clip.attrInt("bottom", 0);
+            }
+            XmlElement dim = el.child("imgDim");
+            if (dim != null) {
+                p.originalWidth = dim.attrInt("dimwidth", 0);
+                p.originalHeight = dim.attrInt("dimheight", 0);
+            }
+            parseShape(el, p.geometry);
+            XmlElement cap = el.child("caption");
+            if (cap != null) {
+                readCaption(cap, p);
+            }
+            collectSubLists(el, p, 0); // caption
+            return p;
+        }
+        if (el.is("container")) {
+            GenericControl g = new GenericControl(ControlKind.SHAPE, 0);
+            parsePlacement(el, g.placement);
+            g.hasPlacement = true;
+            parseShape(el, g.geometry);
+            for (XmlElement c : el.children) {
+                if (c.isText()) continue;
+                Control member = parseObject(c);
+                if (member != null) {
+                    g.children.add(member);
+                }
+            }
+            return g;
+        }
+        if (el.is("equation")) {
+            EquationControl eq = new EquationControl();
+            parsePlacement(el, eq.placement);
+            XmlElement sc = el.child("script");
+            if (sc != null) {
+                eq.script = toU16(sc.allText());
+            }
+            eq.fontSize = el.attrInt("baseUnit", 1000);
+            eq.color = parseColor(el.attr("textColor", ""), 0);
+            eq.baseline = el.attrInt("baseLine", 0);
+            eq.fontName = toU16(el.attr("font", ""));
+            collectSubLists(el, eq, 0);
+            return eq;
+        }
+        if (el.is("ole")) {
+            // Embedded object: drawn from the preview kept in its BinData.
+            PictureControl p = new PictureControl();
+            p.ole = true;
+            parsePlacement(el, p.placement);
+            Integer it = binDataIds.get(el.attr("binaryItemIDRef", ""));
+            if (it != null) {
+                p.binDataId = it;
+            }
+            parseShape(el, p.geometry);
+            collectSubLists(el, p, 0);
+            return p;
+        }
+        if (el.is("chart")) {
+            // OOXML 차트 (미리보기 OLE 없이 hp:chart 만 있는 문서): 차트 부분을 읽어 두고 그릴 때 차트로 만든다.
+            PictureControl p = new PictureControl();
+            parsePlacement(el, p.placement);
+            parseShape(el, p.geometry);
+            String ref = el.attr("chartIDRef", "");
+            if (!ref.isEmpty() && zip.has(ref)) {
+                boolean[] complete = {true};
+                ByteList bytes = zip.readSalvage(ref, complete);
+                if (!bytes.isEmpty()) {
+                    p.chartXml = bytes;
+                }
+            }
+            collectSubLists(el, p, 0);
+            return p;
+        }
+        for (String s : SHAPES) {
+            if (el.is(s)) {
+                GenericControl g = new GenericControl(ControlKind.SHAPE, 0);
+                parsePlacement(el, g.placement);
+                g.hasPlacement = true;
+                parseShape(el, g.geometry);
+                XmlElement dt = el.child("drawText");
+                if (dt != null) {
+                    XmlElement sub = dt.child("subList");
+                    if (sub != null) {
+                        g.textVertAlign = indexOf(sub.attr("vertAlign", ""), V_ALIGNS, 3, 0);
+                    }
+                    XmlElement tm = dt.child("textMargin");
+                    if (tm != null) {
+                        g.textMargin[0] = tm.attrInt("left", 283);
+                        g.textMargin[1] = tm.attrInt("right", 283);
+                        g.textMargin[2] = tm.attrInt("top", 283);
+                        g.textMargin[3] = tm.attrInt("bottom", 283);
+                    }
+                }
+                if (el.is("textart")) {
+                    // 글맵시: text 속성의 줄 구분은 ␍␊ (U+240D U+240A) 로 저장된다.
+                    String chars = toU16(el.attr("text", ""));
+                    for (int k = 0; k < chars.length(); k++) {
+                        char ch = chars.charAt(k);
+                        if (ch == 0x240A || ch == '\n') {
+                            g.textArt += '\n';
+                        } else if (ch >= 32 && ch != 0x240D) {
+                            g.textArt += ch;
+                        }
+                    }
+                    XmlElement pr = el.child("textartPr");
+                    if (pr != null) {
+                        g.textArtFont = toU16(pr.attr("fontName", ""));
+                        g.textArtBold = pr.attr("fontStyle", "").indexOf("진하게") != -1; // "진하게"
+                        g.textArtLineSpacing = pr.attrInt("lineSpacing", 120);
+                        g.textArtAlign = indexOf(pr.attr("align", ""), PARSE_OBJECT_ALIGNS, 3, 1);
+                    }
+                }
+                collectSubLists(el, g, 0);
+                Document.adoptCurrentSize(g);
+                return g;
+            }
+        }
+        return null;
+    }
+
+    private void parseTable(XmlElement tbl, TableControl table) {
+        table.rows = tbl.attrInt("rowCnt", 0);
+        table.cols = tbl.attrInt("colCnt", 0);
+        table.cellSpacing = tbl.attrInt("cellSpacing", 0);
+        {
+            String pb = tbl.attr("pageBreak", "");
+            table.pageBreak = pb.equals("CELL") || pb.equals("CELL_BREAK") || pb.equals("ROW")
+                    || pb.equals("ROW_BREAK") ? 2 : pb.equals("NONE") ? 0 : 1;
+        }
+        table.borderFillId = tbl.attrInt("borderFillIDRef", 0);
+        table.repeatHeader = tbl.attr("repeatHeader", "").equals("1") || tbl.attr("repeatHeader", "").equals("true");
+        XmlElement m = tbl.child("inMargin");
+        if (m != null) {
+            table.padding[0] = m.attrInt("left", 0);
+            table.padding[1] = m.attrInt("right", 0);
+            table.padding[2] = m.attrInt("top", 0);
+            table.padding[3] = m.attrInt("bottom", 0);
+        }
+        XmlElement cap = tbl.child("caption");
+        if (cap != null) {
+            readCaption(cap, table);
+            collectSubLists(cap, table, 0);
+        }
+        XmlElement list = tbl.child("cellzoneList");
+        if (list != null) {
+            for (XmlElement zone : list.childrenNamed("cellzone")) {
+                TableControl.Zone z = new TableControl.Zone();
+                z.row0 = zone.attrInt("startRowAddr", 0);
+                z.col0 = zone.attrInt("startColAddr", 0);
+                z.row1 = zone.attrInt("endRowAddr", 0);
+                z.col1 = zone.attrInt("endColAddr", 0);
+                z.borderFillId = zone.attrInt("borderFillIDRef", 0);
+                table.zones.add(z);
+            }
+        }
+        for (XmlElement tr : tbl.childrenNamed("tr")) {
+            for (XmlElement tc : tr.childrenNamed("tc")) {
+                TableCell cell = new TableCell();
+                cell.borderFillId = tc.attrInt("borderFillIDRef", 0);
+                cell.header = tc.attr("header", "").equals("1") || tc.attr("header", "").equals("true");
+                XmlElement a = tc.child("cellAddr");
+                if (a != null) {
+                    cell.col = a.attrInt("colAddr", 0);
+                    cell.row = a.attrInt("rowAddr", 0);
+                }
+                XmlElement s = tc.child("cellSpan");
+                if (s != null) {
+                    cell.colSpan = s.attrInt("colSpan", 1);
+                    cell.rowSpan = s.attrInt("rowSpan", 1);
+                    if (cell.colSpan < 1) {
+                        cell.colSpan = 1;
+                    }
+                    if (cell.rowSpan < 1) {
+                        cell.rowSpan = 1;
+                    }
+                }
+                XmlElement s2 = tc.child("cellSz");
+                if (s2 != null) {
+                    cell.width = s2.attrInt("width", 0);
+                    cell.height = s2.attrInt("height", 0);
+                }
+                XmlElement m2 = tc.child("cellMargin");
+                if (m2 != null) {
+                    cell.padding[0] = m2.attrInt("left", 0);
+                    cell.padding[1] = m2.attrInt("right", 0);
+                    cell.padding[2] = m2.attrInt("top", 0);
+                    cell.padding[3] = m2.attrInt("bottom", 0);
+                }
+                // Without hasMargin="1" the table's inner margins (inMargin) apply.
+                if (tc.attr("hasMargin", "").equals("0")) {
+                    Document.applyTableMargins(cell, table);
+                }
+                cell.listIndex = table.lists.size();
+                XmlElement sub = tc.child("subList");
+                if (sub != null) {
+                    cell.vertAlign = indexOf(sub.attr("vertAlign", ""), PARSE_TABLE_V_ALIGNS, 3, 0);
+                    table.lists.add(parseParagraphs(sub));
+                } else {
+                    table.lists.add(new ArrayList<>());
+                }
+                table.cells.add(cell);
+            }
+        }
+    }
+}
