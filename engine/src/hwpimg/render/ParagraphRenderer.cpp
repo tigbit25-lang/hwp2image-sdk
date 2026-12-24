@@ -714,7 +714,7 @@ void ParagraphRenderer::drawListVertical(RenderContext& ctx, Device& dev, const 
                     w += it.width;
                     if (it.style != nullptr) size = std::max(size, it.style->size);
                 }
-                if (w > 0 && y + std::max(w, size) <= top + length + 1) {
+                if (w > 0) {  // 단 길이를 넘어도 저장된 줄 배치를 따라 그린다
                     one[0].segmentWidth = static_cast<int32_t>(w + 1);
                     drawLine(ctx, dev, para, one, 0, colLeft + (colWidth - w) / 2, y, w + 1);
                 }

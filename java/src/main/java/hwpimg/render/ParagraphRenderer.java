@@ -822,7 +822,7 @@ public final class ParagraphRenderer {
                         w += it.width;
                         if (it.style != null) size = Math.max(size, it.style.size);
                     }
-                    if (w > 0 && y + Math.max(w, size) <= top + length + 1) {
+                    if (w > 0) { // 단 길이를 넘어도 저장된 줄 배치를 따라 그린다
                         one.get(0).segmentWidth = (int) (w + 1);
                         drawLine(ctx, dev, para, one, 0, colLeft + (colWidth - w) / 2, y, w + 1);
                     }
