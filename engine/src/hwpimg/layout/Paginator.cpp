@@ -1038,12 +1038,13 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
         } else {
             vp = seg.vertPos + shift_;
-            // [한글] 개체(위아래 배치 표 등)만 있는 문단은 한컴이 저장한 줄 위치에 '문단 위 여백'이
-            // 더해져 있다. 개체는 문단 맨 위(여백 앞)를 기준으로 놓이므로 그만큼 위로 올린다.
-            // 그러지 않으면 표가 여백만큼 아래로 밀려 쪽 끝에서 줄이 잘리거나 다음 쪽으로 넘어간다.
-            // Objects of a paragraph that holds only objects are placed from the paragraph's top,
-            // above its spacing before; the stored line position includes that spacing.
-            if (j == 0 && ps.spacingBefore > 0 && anchorOnlyPara(para)) paraTop = std::max(regionTop_, vp - ps.spacingBefore);
+            // [한글] 한컴이 저장한 첫 줄 위치에는 '문단 위 여백'이 더해져 있다. 문단 기준 개체(위아래 배치
+            // 표 등)는 문단 맨 위(여백 앞)를 기준으로 놓이므로 그만큼 위로 올린다. 글이 있는 문단도 같다
+            // (한컴 2024 PDF로 확인). 그러지 않으면 표가 여백만큼 아래로 밀려 쪽 끝에서 줄이 잘리거나
+            // 다음 쪽으로 넘어간다.
+            // Objects anchored to a paragraph are placed from the paragraph's top, above its
+            // spacing before; the stored line position includes that spacing.
+            if (j == 0 && ps.spacingBefore > 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore);
             // Empty lines that overflow the bottom of a page are stored stacked at the same
             // position as the previous line; they stay on that page. A repeated position at the
             // very top means the previous line filled the page.
@@ -1171,6 +1172,33 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 vp + seg.lineHeight <= pages_.back().bodyHeight - notesHeight_ &&
                 vp + BACKWARD_TOLERANCE >= pages_.back().lines.front().y - pages_.back().bodyY) {
                 stacked = true;  // (빈 줄보다 위로 올라가는 줄은 제외)
+            }
+            // [한글] 저장 위치가 앞 줄보다 위로 돌아갔지만 겹치는 앞 줄이 모두 빈 문단(아무것도 찍지 않음)이고
+            // 그 빈 줄이 본문 아래로 넘쳤으며, 그 앞 글줄 아래에서 시작해 이 쪽에 들어가면, 한컴은 넘친 빈 줄을
+            // 무시하고 이 쪽의 저장 위치에 둔다.
+            // 새 쪽을 여는 것으로 보면 장 제목 한 줄만 있는 쪽이 생긴다.
+            // A line stored back over blank lines only (they print nothing) that ran past the bottom,
+            // starting below the last text line and fitting on the page, stays at its stored position.
+            if (!stacked && j == 0 && !blankPara && vp > 0 && vp + BACKWARD_TOLERANCE < prevBottom_ &&
+                columnHasContent_ && columnCount_ == 1 && !parallel_ && (para.breakType & 15) == 0 &&
+                vp + seg.lineHeight <= pages_.back().bodyHeight - notesHeight_) {
+                const PageLayout& pg = pages_.back();
+                bool overBlankOnly = pg.blocks.empty();
+                bool any = false;
+                bool pastBottom = false;  // 겹친 빈 줄이 본문 아래로 넘쳤다 (한컴이 그 빈 줄을 무시한 배치)
+                for (auto it = pg.lines.rbegin(); overBlankOnly && it != pg.lines.rend(); ++it) {
+                    if (it->para == nullptr || it->noteNumber > 0) { overBlankOnly = false; break; }
+                    const std::vector<model::LineSeg>& ls = ctx_.lineSegs(*it->para, columnWidth());
+                    double top = it->y - pg.bodyY;
+                    double h = it->seg >= 0 && it->seg < static_cast<int32_t>(ls.size()) ? ls[static_cast<size_t>(it->seg)].lineHeight : 0;
+                    if (top + h <= vp + BACKWARD_TOLERANCE) break;
+                    any = true;
+                    bool blank = it->para->controls.empty();
+                    for (char16_t c : it->para->text) blank = blank && c <= 32;
+                    if (!blank) overBlankOnly = false;
+                    if (top + h > pg.bodyHeight - notesHeight_) pastBottom = true;
+                }
+                if (any && overBlankOnly && pastBottom) stacked = true;
             }
             // 어울림(글 옆으로 흐름) 표의 이어진 조각만 있는 새 쪽에서, 저장된 위치가 그 쪽 맨 위부터
             // 다시 시작하는 빈 줄은 한컴처럼 표 옆(같은 쪽)에 둔다. 빈 줄은 아무것도 찍지 않으므로
@@ -1742,6 +1770,13 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                 b.sliceBottom = render::TableRenderer::cut(ctx_, table, 0, std::max(0.0, bottom - y), page.bodyHeight);
                 // Almost nothing of the table fits: it starts on the next page instead.
                 bool sliver = b.sliceBottom < 1500 && y > page.bodyY + 1;
+                // [한글] 반복되는 제목 행만 들어가도(내용 행은 하나도 안 들어감) 다음 쪽에서 시작한다.
+                // 한컴 2024는 제목 행만 쪽 끝에 남기지 않는다.
+                // Only the repeated title rows fit: the table starts on the next page as well.
+                if (!sliver && y > page.bodyY + 1) {
+                    double title = render::TableRenderer::headerHeight(ctx_, table);
+                    sliver = title > 0 && b.sliceBottom <= title + 1;
+                }
                 if (b.sliceBottom < height - 1 &&
                     (sliver || ((table.pageBreak == 0 || stackedDown) && height <= page.bodyHeight && y > page.bodyY + 1))) {
                     // A table that may not be split, or that was pushed below another, moves whole
