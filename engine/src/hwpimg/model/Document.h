@@ -234,6 +234,10 @@ public:
     /// Master pages (바탕쪽): lists[i] is drawn behind the body of the pages masterPageTypes[i]
     /// names: 0 every page, 1 even pages, 2 odd pages, 3 the last page, 4 optional.
     std::vector<int32_t> masterPageTypes;
+    /// Optional master pages (type 4): the page of the section they apply to (from 1, 0 none).
+    std::vector<int32_t> masterPageNumbers;
+    /// Last-page and optional master pages: 1 when drawn over the usual master page (겹치게 하기).
+    std::vector<int32_t> masterPageDuplicate;
 };
 
 struct TableCell {
@@ -489,6 +493,62 @@ inline void adoptCurrentSize(GenericControl& g) {
     // keeps the object size.
     if (g.lists.empty() || !near(g.placement.width, w) || h <= g.placement.height * 1.02 + 2) return;
     g.placement.height = static_cast<int32_t>(std::lround(h));
+}
+
+/// Form object kinds (양식 개체).
+enum FormKind : int32_t { FORM_CHECK = 1, FORM_RADIO, FORM_BUTTON, FORM_EDIT, FORM_COMBO, FORM_LIST, FORM_SCROLL };
+
+/// [한글] 양식 개체(선택 상자, 라디오 단추, 단추, 입력 상자 등)를 그릴 수 있는 사각형 개체로 만든다.
+/// 선택 상자·라디오 단추는 한컴처럼 테두리 없이 상자 기호(☐/☑, ○/◉)와 이름(caption)을 글 상자 글로
+/// 쓰고, 나머지는 틀(drawFrame)을 그리고 이름을 안에 쓴다. 크기·위치는 placement 에 미리 읽어 둔다.
+/// Makes a form object drawable: a rectangle whose text box holds the box symbol and the
+/// caption (check box, radio button) or the caption inside a frame (others).
+inline void makeFormBox(GenericControl& g, int32_t kind, const std::u16string& caption, bool checked,
+                        int32_t charShapeId, int32_t fontSize, bool frame, int32_t foreColor, int32_t backColor,
+                        bool opaque) {
+    g.hasPlacement = true;
+    ShapeGeometry& sg = g.geometry;
+    sg.type = ShapeGeometry::RECT;
+    sg.originalWidth = sg.currentWidth = g.placement.width;
+    sg.originalHeight = sg.currentHeight = g.placement.height;
+    bool button = kind == FORM_CHECK || kind == FORM_RADIO;
+    if (frame && !button) {
+        sg.lineColor = foreColor;
+        sg.lineWidth = 33;  // 0.12 mm
+        sg.lineType = 1;    // solid
+    }
+    if (opaque && !button) {
+        sg.fill.fillType = 1;
+        sg.fill.backgroundColor = backColor;
+    }
+    std::u16string text;
+    if (kind == FORM_CHECK) text = checked ? u"\u2611 " : u"\u2610 ";
+    else if (kind == FORM_RADIO) text = checked ? u"\u25C9 " : u"\u25CB ";
+    // [한글] 이름의 '&&' 는 '&' 한 글자, 홀로 쓴 '&' 는 단축키 표시라 그리지 않는다 (한컴과 같음).
+    // In a caption "&&" is one '&'; a single '&' marks a shortcut key and is not drawn.
+    for (size_t i = 0; i < caption.size(); i++) {
+        if (caption[i] == u'&') {
+            if (i + 1 < caption.size() && caption[i + 1] == u'&') {
+                text.push_back(u'&');
+                i++;
+            }
+            continue;
+        }
+        text.push_back(caption[i]);
+    }
+    if (text.empty()) return;
+    Paragraph p;
+    p.text = text;
+    p.charShapeRuns.push_back(CharShapeRun{0, charShapeId});
+    // [한글] 한 줄로 저장해 둔다: 양식 개체 이름은 줄을 바꾸지 않는다(한컴 기본 wordWrap 0).
+    // Stored as one line: form captions do not wrap.
+    LineSeg seg;
+    seg.lineHeight = seg.textHeight = fontSize;
+    seg.baselineGap = fontSize * 85 / 100;
+    p.lineSegs.push_back(seg);
+    g.lists.push_back({p});
+    g.textVertAlign = 1;
+    for (int32_t& m : g.textMargin) m = button ? 0 : 141;
 }
 
 } // namespace model

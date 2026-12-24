@@ -829,6 +829,76 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
         return shape;
     }
 
+    if (id == ctrlId('f', 'o', 'r', 'm')) {
+        // [한글] 양식 개체: 위치·크기는 CTRL_HEADER, 속성은 FORM_OBJECT 레코드의 글자열
+        // ("CommonSet:set:..:Name:wstring:9:CheckBox1 ForeColor:int:0 ... Caption:wstring:5:..."). 앞 4바이트가
+        // 종류 ("tbc+" 선택 상자, "tbr+" 라디오 단추, "tde+" 입력 상자, "bmc+" 콤보 상자 등).
+        // A form object: placement in the CTRL_HEADER, properties as text in the FORM_OBJECT record.
+        auto g = std::make_shared<model::GenericControl>(ControlKind::Shape, id);
+        parsePlacement(ctrl, g->placement);
+        std::string type;
+        std::u16string props;
+        for (const auto& c : ctrl.children) {
+            if (c->tag != HwpTag::FORM_OBJECT || c->size < 14) continue;
+            for (int32_t k = 0; k < 4; k++) type.push_back(static_cast<char>(buf_[static_cast<size_t>(c->offset + k)]));
+            ByteReader r(buf_, c->offset + 8, c->size - 8);
+            r.readU32();  // property text length
+            while (r.remaining() >= 2) {
+                char16_t ch = static_cast<char16_t>(r.readU16());
+                if (ch != 0) props.push_back(ch);
+            }
+            break;
+        }
+        // 속성 값: "이름:형식:값" (wstring 은 "이름:wstring:글자수:글자").
+        auto value = [&props](const std::u16string& key) -> std::u16string {
+            size_t at = props.find(key + u":");
+            if (at == std::u16string::npos) return std::u16string();
+            size_t typeEnd = props.find(u':', at + key.size() + 1);
+            if (typeEnd == std::u16string::npos) return std::u16string();
+            std::u16string kind = props.substr(at + key.size() + 1, typeEnd - at - key.size() - 1);
+            size_t from = typeEnd + 1;
+            if (kind == u"wstring") {
+                size_t lenEnd = props.find(u':', from);
+                if (lenEnd == std::u16string::npos) return std::u16string();
+                size_t len = 0;
+                for (size_t i = from; i < lenEnd; i++) {
+                    if (props[i] < u'0' || props[i] > u'9') return std::u16string();
+                    len = len * 10 + static_cast<size_t>(props[i] - u'0');
+                }
+                return props.substr(lenEnd + 1, len);
+            }
+            size_t end = props.find(u' ', from);
+            return props.substr(from, end == std::u16string::npos ? std::u16string::npos : end - from);
+        };
+        auto number = [&value](const std::u16string& key, int64_t fallback) -> int64_t {
+            std::u16string v = value(key);
+            if (v.empty()) return fallback;
+            int64_t n = 0;
+            for (char16_t ch : v) {
+                if (ch < u'0' || ch > u'9') return fallback;
+                n = n * 10 + (ch - u'0');
+            }
+            return n;
+        };
+        int32_t kind = model::FORM_BUTTON;
+        if (type == "tbc+") kind = model::FORM_CHECK;
+        else if (type == "tbr+") kind = model::FORM_RADIO;
+        else if (type == "tde+") kind = model::FORM_EDIT;
+        else if (type == "bmc+") kind = model::FORM_COMBO;
+        else if (type == "tsl+") kind = model::FORM_LIST;
+        else if (type == "rbs+") kind = model::FORM_SCROLL;
+        std::u16string caption = value(kind == model::FORM_EDIT ? u"Text" : u"Caption");
+        int32_t charShape = static_cast<int32_t>(number(u"CharShapeID", 0));
+        const std::vector<model::CharShape>& shapes = doc_.docInfo.charShapes;
+        int32_t size = charShape >= 0 && charShape < static_cast<int32_t>(shapes.size())
+                           ? shapes[static_cast<size_t>(charShape)].baseSize : 1000;
+        // 색은 모델과 같은 COLORREF(0x00BBGGRR) 정수.
+        model::makeFormBox(*g, kind, caption, number(u"Value", 0) == 1, charShape, size,
+                           value(u"DrawFrame") != u"0", static_cast<int32_t>(number(u"ForeColor", 0)),
+                           static_cast<int32_t>(number(u"BackColor", 0xFFFFFF)), number(u"BackStyle", 1) == 1);
+        return g;
+    }
+
     if (id == ctrlId('e', 'q', 'e', 'd')) {
         auto eq = std::make_shared<model::EquationControl>();
         parsePlacement(ctrl, eq->placement);

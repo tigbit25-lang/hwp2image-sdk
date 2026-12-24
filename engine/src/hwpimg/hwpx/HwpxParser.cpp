@@ -772,6 +772,9 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
             const XmlElement* list = root->is("subList") ? root.get() : root->find("subList");
             if (list == nullptr) continue;
             sec->masterPageTypes.push_back(indexOf(root->attr("type"), types, 5, 0));
+            // [한글] 임의 쪽의 쪽 번째(pageNumber)와 '겹치게 하기'(pageDuplicate).
+            sec->masterPageNumbers.push_back(root->attrInt("pageNumber", 0));
+            sec->masterPageDuplicate.push_back(root->attr("pageDuplicate") == "1" ? 1 : 0);
             sec->lists.push_back(parseParagraphs(*list));
         }
         if (const XmlElement* pp = el.child("pagePr")) {
@@ -1216,29 +1219,27 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
     // 글자처럼 취급되면 줄에서 제 폭을 차지한다 (한컴 2024는 빈 네모 등으로 인쇄한다).
     // Form objects are read as sized objects and drawn as a framed box (a circle for radio buttons);
     // set in the line, they take their width there.
+    // [한글] 양식 개체: 크기·위치, 이름(caption), 선택 여부, 글자 모양, 틀·배경 색 (model::makeFormBox).
     static const char* forms[] = {"checkBtn", "radioBtn", "btn", "edit", "comboBox", "listBox", "scrollBar"};
-    for (const char* f : forms) {
-        if (el.is(f)) {
+    for (int32_t f = 0; f < 7; f++) {
+        if (el.is(forms[f])) {
             auto g = std::make_shared<model::GenericControl>(ControlKind::Shape, 0);
             parsePlacement(el, g->placement);
-            g->hasPlacement = true;
-            model::ShapeGeometry& sg = g->geometry;
-            sg.type = el.is("radioBtn") ? model::ShapeGeometry::ELLIPSE : model::ShapeGeometry::RECT;
-            sg.originalWidth = sg.currentWidth = g->placement.width;
-            sg.originalHeight = sg.currentHeight = g->placement.height;
-            if (el.attr("drawFrame", "1") != "0") {
-                sg.lineColor = parseColor(el.attr("foreColor"), 0);
-                if (sg.lineColor == -1) sg.lineColor = 0;
-                sg.lineWidth = 33;  // 0.12 mm
-                sg.lineType = borderType("SOLID");
+            int32_t fore = parseColor(el.attr("foreColor"), 0);
+            if (fore == -1) fore = 0;
+            int32_t back = parseColor(el.attr("backColor"), 0xFFFFFF);
+            int32_t charShape = 0;
+            if (const XmlElement* cp = el.child("formCharPr")) charShape = cp->attrInt("charPrIDRef", 0);
+            std::u16string caption = toU16(el.attr("caption"));
+            if (el.is("edit")) {
+                if (const XmlElement* t = el.child("text")) caption = toU16(t->allText());
             }
-            if (el.attr("backStyle") == "OPAQUE") {
-                int32_t back = parseColor(el.attr("backColor"), 0xFFFFFF);
-                if (back != -1) {
-                    sg.fill.fillType = 1;
-                    sg.fill.backgroundColor = back;
-                }
-            }
+            const std::vector<model::CharShape>& shapes = doc_.docInfo.charShapes;
+            int32_t size = charShape >= 0 && charShape < static_cast<int32_t>(shapes.size())
+                               ? shapes[static_cast<size_t>(charShape)].baseSize : 1000;
+            model::makeFormBox(*g, f + 1, caption, el.attr("value") == "CHECKED", charShape, size,
+                               el.attr("drawFrame", "1") != "0", fore, back == -1 ? 0xFFFFFF : back,
+                               el.attr("backStyle") == "OPAQUE");
             return g;
         }
     }

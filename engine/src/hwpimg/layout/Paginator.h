@@ -57,6 +57,7 @@ private:
                             double paraTop, double y);
     void startColumnRegion(const model::Paragraph& para);
     void finishPage();
+    void applyLastMaster(PageLayout& page);
     static int32_t pageParity(const PageLayout& page);
     void addPage();
     void placeParagraph(const model::Paragraph& para);
@@ -118,6 +119,9 @@ private:
     render::RenderContext& ctx_;
     std::vector<PageLayout> pages_;
     int32_t sectionIndex_ = 0;
+    // [한글] 지금 구역의 정의(마지막 쪽·임의 쪽 바탕쪽)와 그 구역 첫 쪽의 번호(pages_ 안 위치).
+    const model::SectionDefControl* sectionDef_ = nullptr;
+    size_t sectionFirstPage_ = 0;
     model::PageDef pageDef_;
     int32_t columnCount_ = 1;
     double columnGap_ = 0;
