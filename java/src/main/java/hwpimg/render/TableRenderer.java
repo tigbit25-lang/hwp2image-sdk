@@ -212,7 +212,8 @@ public final class TableRenderer {
                 }
                 // [한글] 글 뒤·글 앞 개체는 위로 올린 만큼(음수 세로 위치) 덜 내려온다.
                 double offset = pl.textWrap() >= 2 ? pl.vertOffset : Math.max(0, pl.vertOffset);
-                bottom = Math.max(bottom, anchors.get(k) + offset + h + pl.outerMargin[3]);
+                // (칸 속 개체는 칸 위 끝보다 위로 나가지 않는다)
+                bottom = Math.max(bottom, Math.max(0.0, anchors.get(k) + offset) + h + pl.outerMargin[3]);
             }
         }
         return bottom;
@@ -474,7 +475,7 @@ public final class TableRenderer {
                     ArrayList<Paragraph> list = table.lists.get(c.listIndex);
                     // [한글] 칸 속 문단 기준 개체(글 뒤·글 앞 포함)가 닿는 높이도 필요한 높이로 친다 (한컴 2024).
                     need = Math.max(need, Math.max(Math.max(ParagraphRenderer.listHeight(ctx, list, innerW),
-                            ParagraphRenderer.floatExtent(ctx, list, innerW)), pictureExtent(ctx, list, innerW, true))
+                            ParagraphRenderer.floatExtent(ctx, list, innerW, true)), pictureExtent(ctx, list, innerW, true))
                             + pad[2] + pad[3]);
                 }
                 if (!any || !plain || need < minContent) continue;
@@ -926,7 +927,7 @@ public final class TableRenderer {
                         double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
                         double innerH = bottom - top - pad[2] - pad[3];
                         double contentH = Math.max(ParagraphRenderer.listHeight(ctx, list, innerW),
-                                ParagraphRenderer.floatExtent(ctx, list, innerW));
+                                ParagraphRenderer.floatExtent(ctx, list, innerW, true));
                         double offset = 0;
                         if (contentH < innerH) {
                             if (c.vertAlign == 1) {
@@ -1251,7 +1252,7 @@ public final class TableRenderer {
             // Pictures placed above and below the text count too: a cell holding one taller than
             // the cell starts it at the top.
             double contentH = Math.max(ParagraphRenderer.listHeight(ctx, list, innerW),
-                    ParagraphRenderer.floatExtent(ctx, list, innerW));
+                    ParagraphRenderer.floatExtent(ctx, list, innerW, true));
             double top = cy[0] + pad[2];
             // [한글] 쪽에서 나뉜 칸(조각 경계에 걸친 칸)은 가운데·아래 정렬이어도 위에서부터 채운다.
             // 한컴은 나뉜 행 높이에 앞 쪽의 남는 자리까지 넣어 저장하므로, 정렬을 적용하면 내용이
@@ -1270,7 +1271,7 @@ public final class TableRenderer {
                 // 내린다 (칸보다 크면 위에서부터). 한컴 2024와 같이 개체가 칸 아래로 밀려 잘리지 않는다.
                 // Objects behind or in front of the text are not pushed below the cell by the alignment.
                 if (offset > 0) {
-                    offset = Math.min(offset, Math.max(0.0, innerH - ParagraphRenderer.layeredExtent(ctx, list, innerW)));
+                    offset = Math.min(offset, Math.max(0.0, innerH - ParagraphRenderer.layeredExtent(ctx, list, innerW, true)));
                 }
                 top += offset;
             }
@@ -1396,6 +1397,7 @@ public final class TableRenderer {
             }
             if (clipBottom > clipTop) {
                 dev.pushClip(cx[0], clipTop, cw[0], clipBottom - clipTop);
+                ctx.cellListTop = top;
                 ParagraphRenderer.drawList(ctx, dev, list, cx[0] + pad[0], top, innerW);
                 dev.popClip();
             }

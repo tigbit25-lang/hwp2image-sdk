@@ -2929,6 +2929,49 @@ void testOldHciFaceUsesSubstitute() {
     check(serif->markOver(0xF06D) == (same ? 3 : 0), "a shadowed white circle drawn as a white circle gets a shadow");
 }
 
+void testCellObjectsStayBelowCellTop() {
+    // [한글] 칸 맨 앞 문단의 위로 비켜 놓은 그림: 저장된 첫 줄은 오프셋 0 으로 본 그림 아래(위 간격 없이)에 있고,
+    // 그림은 칸 위 끝보다 위로 나가지 않는다 (한컴 2024 표지).
+    // Objects moved above the first paragraph of a cell stay below the cell's top.
+    model::Document doc;
+    model::ParaShape ps;
+    ps.spacingBefore = 200;
+    doc.docInfo.paraShapes.push_back(ps);
+    auto logo = std::make_shared<model::PictureControl>();
+    logo->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    logo->placement.vertOffset = -1559;
+    logo->placement.width = 12600;
+    logo->placement.height = 3240;
+    auto back = std::make_shared<model::PictureControl>();
+    back->placement.attr = (2LL << 3) | (2LL << 21);  // 문단 기준, 글 뒤로
+    back->placement.vertOffset = -1774;
+    back->placement.width = 40000;
+    back->placement.height = 19794;
+    model::Paragraph first;
+    first.text = std::u16string(2, model::OBJECT_CHAR) + u"x";
+    first.controls.push_back(back);
+    first.controls.push_back(logo);
+    model::LineSeg seg;
+    seg.vertPos = 3240;
+    seg.lineHeight = 1100;
+    seg.textHeight = 1100;
+    seg.segmentWidth = 40000;
+    first.lineSegs.push_back(seg);
+    std::vector<model::Paragraph> list = {first};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx, list, 40000);
+    std::vector<double> anchors = render::ParagraphRenderer::floatTops(ctx, list, 40000, tops);
+    check(anchors.size() == 1 && std::abs(anchors[0]) < 1, "a first paragraph pushed below raised objects starts at the top");
+    std::vector<render::ParagraphRenderer::FloatSpot> spots =
+        render::ParagraphRenderer::floatSpots(ctx, list[0], anchors[0], 0, 40000, 0);
+    bool below = spots.size() == 2;
+    for (const auto& sp : spots) below = below && sp.y >= -0.5 && sp.y < 1;
+    check(below, "objects of a cell do not go above the cell's top");
+    check(std::abs(render::ParagraphRenderer::layeredExtent(ctx, list, 40000, true) - 19794) < 1,
+          "a cell measures objects from its top");
+}
+
 void testCellKeepsHeightForPictureBehindText() {
     // [한글] 쪽 경계에서 나뉘는 표(pageBreak 2)의 긴 행은 내용 높이로 줄이지만, 칸 속 글 뒤 그림이 닿는
     // 높이는 필요한 높이로 친다. 표지처럼 글 뒤 그림으로 만든 칸은 표의 저장 높이를 지킨다 (한컴 2024).
@@ -3542,6 +3585,7 @@ int main(int argc, char** argv) {
     testCellKeepsHeightForPictureBehindText();
     testNestedTableHeaderRepeats();
     testOldHciFaceUsesSubstitute();
+    testCellObjectsStayBelowCellTop();
     testPageBackgroundFirstPageOnPaper();
     testFooterAlignmentKeepsLayeredObjectInside();
     testSplitRowKeepsFittingLinesOfOtherCells();

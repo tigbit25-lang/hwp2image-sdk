@@ -350,6 +350,12 @@ public final class ParagraphRenderer {
      */
     public static ArrayList<FloatSpot> floatSpots(RenderContext ctx, Paragraph para, double paraTop, double areaX,
             double areaWidth) {
+        return floatSpots(ctx, para, paraTop, areaX, areaWidth, -1e18);
+    }
+
+    /** floatSpots() whose objects do not go above `listTop`, the top of the cell list holding `para`. */
+    public static ArrayList<FloatSpot> floatSpots(RenderContext ctx, Paragraph para, double paraTop, double areaX,
+            double areaWidth, double listTop) {
         ArrayList<FloatSpot> spots = new ArrayList<>();
         for (Control c : para.controls) {
             ObjectPlacement pl = LineLayout.placementOf(c);
@@ -368,6 +374,8 @@ public final class ParagraphRenderer {
             if ((pl.textWrap() == 0 || pl.textWrap() == 1) && pl.vertRelTo() == 2 && ctx.depth == 0) {
                 s.y = Math.max(s.y, ctx.floatMinY);
             }
+            // [한글] 칸 속 문단 기준 개체는 위로 비켜 놓아도 칸 위 끝(목록 위)보다 위로 나가지 않는다 (한컴 2024).
+            if (pl.vertRelTo() == 2) s.y = Math.max(s.y, listTop);
             // Only square-wrapped objects: the stored lines already place objects above and below text.
             if (pl.textWrap() == 0 && pl.vertRelTo() == 2 && pl.flowWithText() && !pl.allowOverlap()) {
                 for (int pass = 0; pass < 16; pass++) {
@@ -400,7 +408,12 @@ public final class ParagraphRenderer {
      */
     public static void drawFloats(RenderContext ctx, Device dev, Paragraph para, double paraTop, double areaX,
             double areaWidth, int layer) {
-        ArrayList<FloatSpot> spots = floatSpots(ctx, para, paraTop, areaX, areaWidth);
+        drawFloats(ctx, dev, para, paraTop, areaX, areaWidth, layer, -1e18);
+    }
+
+    public static void drawFloats(RenderContext ctx, Device dev, Paragraph para, double paraTop, double areaX,
+            double areaWidth, int layer, double listTop) {
+        ArrayList<FloatSpot> spots = floatSpots(ctx, para, paraTop, areaX, areaWidth, listTop);
         ArrayList<FloatSpot> chosen = new ArrayList<>();
         for (FloatSpot s : spots) {
             int wrap = LineLayout.placementOf(s.control).textWrap();
@@ -463,7 +476,21 @@ public final class ParagraphRenderer {
         double start = prevEnd + ctx.paraShape(para.paraShapeId).spacingBefore;
         // Only when the gap is the room for these objects (not for an earlier object beside the text).
         double gap = top - start;
-        return gap >= extent - 100 && gap <= extent + 1000 ? start : top;
+        if (gap >= extent - 100 && gap <= extent + 1000) return start;
+        // [한글] 목록 맨 앞 문단은 위로 비켜 놓은 개체를 오프셋 0 으로 보고 그 아래에 첫 줄을 둔다. 문단 위
+        // 간격은 개체 자리 위에 더하지 않는다 (한컴 2024 표지).
+        if (prevEnd <= 0) {
+            double room = 0;
+            for (Control c : para.controls) {
+                if (!Document.isObjectKind(c.kind())) continue;
+                ObjectPlacement pl = LineLayout.placementOf(c);
+                if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() > 1) continue;
+                room = Math.max(room, (double) (Math.max(0, pl.vertOffset) + pl.outerMargin[2] + pl.height
+                        + pl.outerMargin[3]));
+            }
+            if (room > 0 && Math.abs(top - room) <= 100) return 0;
+        }
+        return top;
     }
 
     /**
@@ -745,6 +772,9 @@ public final class ParagraphRenderer {
      */
     public static void drawList(RenderContext ctx, Device dev, ArrayList<Paragraph> paras, double x, double y,
             double width) {
+        // [한글] 칸 목록이면 그 위 끝(TableRenderer 가 넘김). 안쪽 목록에는 넘기지 않는다.
+        final double listTop = ctx.cellListTop;
+        ctx.cellListTop = -1e18;
         IntList lineColumn = new IntList();
         ArrayList<DoubleList> tops = lineTops(ctx, paras, width, lineColumn);
         DoubleList anchors = floatTops(ctx, paras, width, tops);
@@ -763,7 +793,7 @@ public final class ParagraphRenderer {
             ArrayList<LineSeg> segs = ctx.lineSegs(para, width);
             DoubleList t = tops.get(k);
             double paraTop = y + anchors.get(k);
-            drawFloats(ctx, dev, para, paraTop, x, width, 2);
+            drawFloats(ctx, dev, para, paraTop, x, width, 2, listTop);
             for (int i = 0; i < segs.size(); i++, n++) {
                 double cx = x;
                 if (columns[0] > 1 && n < lineColumn.size()) {
@@ -775,8 +805,8 @@ public final class ParagraphRenderer {
                 }
                 drawLine(ctx, dev, para, segs, i, cx, y + t.get(i), columns[0] > 1 ? columnWidth : width);
             }
-            drawFloats(ctx, dev, para, paraTop, x, width, 0);
-            drawFloats(ctx, dev, para, paraTop, x, width, 3);
+            drawFloats(ctx, dev, para, paraTop, x, width, 0, listTop);
+            drawFloats(ctx, dev, para, paraTop, x, width, 3, listTop);
         }
         // [한글] 글상자·칸 안 단의 구분선: 단 사이 간격 가운데에, 목록 위에서 양옆 단 가운데 더 긴 단의
         // 아래 끝까지 (한컴 2024: 선마다 아래 끝이 다르다).
@@ -796,6 +826,10 @@ public final class ParagraphRenderer {
      * paragraph (they can reach below the last line).
      */
     public static double floatExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
+        return floatExtent(ctx, paras, width, false);
+    }
+
+    public static double floatExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width, boolean inCell) {
         // How far objects placed beside or above and below the text of their paragraph reach.
         ArrayList<DoubleList> tops = lineTops(ctx, paras, width, null);
         DoubleList anchors = floatTops(ctx, paras, width, tops);
@@ -807,7 +841,9 @@ public final class ParagraphRenderer {
                 if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2) continue;
                 int wrap = pl.textWrap();
                 if (wrap != 0 && wrap != 1) continue;
-                bottom = Math.max(bottom, anchors.get(k) + pl.vertOffset + pl.height + pl.outerMargin[3]);
+                double top = anchors.get(k) + pl.vertOffset;
+                if (inCell) top = Math.max(0.0, top);
+                bottom = Math.max(bottom, top + pl.height + pl.outerMargin[3]);
             }
         }
         return bottom;
@@ -873,6 +909,10 @@ public final class ParagraphRenderer {
      * 이 개체를 아래 끝 밖으로 밀지 않게 할 때 쓴다.
      */
     public static double layeredExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
+        return layeredExtent(ctx, paras, width, false);
+    }
+
+    public static double layeredExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width, boolean inCell) {
         ArrayList<DoubleList> tops = lineTops(ctx, paras, width, null);
         DoubleList anchors = floatTops(ctx, paras, width, tops);
         double bottom = 0;
@@ -883,7 +923,9 @@ public final class ParagraphRenderer {
                 if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2) continue;
                 int wrap = pl.textWrap();
                 if (wrap != 2 && wrap != 3) continue;
-                bottom = Math.max(bottom, anchors.get(k) + pl.vertOffset + pl.height + pl.outerMargin[3]);
+                double top = anchors.get(k) + pl.vertOffset;
+                if (inCell) top = Math.max(0.0, top);
+                bottom = Math.max(bottom, top + pl.height + pl.outerMargin[3]);
             }
         }
         return bottom;

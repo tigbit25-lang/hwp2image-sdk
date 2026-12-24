@@ -1581,6 +1581,46 @@ public final class EngineTest {
         check(serif.markOver(0xF06D) == (same ? 3 : 0), "a shadowed white circle drawn as a white circle gets a shadow");
     }
 
+    private static void testCellObjectsStayBelowCellTop() {
+        // [한글] 칸 맨 앞 문단의 위로 비켜 놓은 그림은 칸 위 끝보다 위로 나가지 않는다 (한컴 2024 표지).
+        Document doc = new Document();
+        ParaShape ps = new ParaShape();
+        ps.spacingBefore = 200;
+        doc.docInfo.paraShapes.add(ps);
+        PictureControl logo = new PictureControl();
+        logo.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        logo.placement.vertOffset = -1559;
+        logo.placement.width = 12600;
+        logo.placement.height = 3240;
+        PictureControl back = new PictureControl();
+        back.placement.attr = (2L << 3) | (2L << 21); // 문단 기준, 글 뒤로
+        back.placement.vertOffset = -1774;
+        back.placement.width = 40000;
+        back.placement.height = 19794;
+        Paragraph first = new Paragraph();
+        first.text = Str.repeat(Document.OBJECT_CHAR, 2) + "x";
+        first.controls.add(back);
+        first.controls.add(logo);
+        LineSeg seg = new LineSeg();
+        seg.vertPos = 3240;
+        seg.lineHeight = 1100;
+        seg.textHeight = 1100;
+        seg.segmentWidth = 40000;
+        first.lineSegs.add(seg);
+        ArrayList<Paragraph> list = new ArrayList<>(Arrays.asList(first));
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, 40000, null);
+        DoubleList anchors = ParagraphRenderer.floatTops(ctx, list, 40000, tops);
+        check(anchors.size() == 1 && Math.abs(anchors.get(0)) < 1,
+                "a first paragraph pushed below raised objects starts at the top");
+        ArrayList<ParagraphRenderer.FloatSpot> spots = ParagraphRenderer.floatSpots(ctx, first, anchors.get(0), 0, 40000, 0);
+        boolean below = spots.size() == 2;
+        for (ParagraphRenderer.FloatSpot sp : spots) below = below && sp.y >= -0.5 && sp.y < 1;
+        check(below, "objects of a cell do not go above the cell's top");
+        check(Math.abs(ParagraphRenderer.layeredExtent(ctx, list, 40000, true) - 19794) < 1,
+                "a cell measures objects from its top");
+    }
+
     private static void testCellKeepsHeightForPictureBehindText() {
         // [한글] 쪽 경계에서 나뉘는 표(pageBreak 2)의 긴 행은 내용 높이로 줄이지만, 칸 속 글 뒤 그림이 닿는
         // 높이는 필요한 높이로 친다 (한컴 2024).
@@ -2632,6 +2672,7 @@ public final class EngineTest {
         testCellKeepsHeightForPictureBehindText();
         testNestedTableHeaderRepeats();
         testOldHciFaceUsesSubstitute();
+        testCellObjectsStayBelowCellTop();
         testPageBackgroundFirstPageOnPaper();
         testTextBelowGrownTable();
         testCrypto();
