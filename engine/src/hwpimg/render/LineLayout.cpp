@@ -76,6 +76,10 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
 
 // [한글] 글자 폭: 한컴 글자 폭 표가 있으면 그것을, 없으면 내장 글꼴의 폭을 쓴다 (장평 반영).
 double LineLayout::advance(const CharStyle& style, int32_t codePoint, double size) {
+    // [한글] 고정폭 빈칸(U+2007 로 읽음)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024). 내장 글꼴의
+    // U+2007 폭(숫자 폭보다 넓은 글꼴이 있음)을 쓰면 시간표처럼 고정폭 빈칸이 많은 칸에서 글이 넘친다.
+    // A fixed-width space is half the font size wide, whatever the font.
+    if (codePoint == 0x2007) return size * 0.5 * style.scaleX;
     int32_t w = font::HancomMetrics::width(style.metrics, codePoint);
     if (w >= 0) return w * size / 1000.0 * style.scaleX;
     return font::TextPainter::advance(*style.fonts, codePoint, size, style.scaleX);

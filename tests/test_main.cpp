@@ -43,6 +43,8 @@
 #include "hwpimg/codec/TiffWriter.h"
 #include "hwpimg/io/Deflate.h"
 #include "hwpimg/io/FileUtil.h"
+#include "hwpimg/io/ZipReader.h"
+#include "hwpimg/io/Checksum.h"
 #include "hwpimg/io/Inflate.h"
 #include "hwpimg/font/FontManager.h"
 #include "hwpimg/font/TextPainter.h"
@@ -1585,6 +1587,294 @@ void testTableWithOnlyTitleRowsFittingMoves() {
           "a table with only its title rows fitting starts on the next page");
 }
 
+void testTableAvoidsEarlierParagraphTableBelow() {
+    // [한글] 앞 문단의 위아래 배치 표가 뒤 문단 자리보다 아래에 놓여 있으면, 뒤 문단의 표는 그 표와
+    // 겹치지 않게 그 아래로 내려간다 (한컴 2024). 쪽에 안 들어가면 전처럼 둔다.
+    // A table of a later paragraph overlapping an earlier paragraph's table placed below the later
+    // paragraph's top goes below that table.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto makeTable = [](int32_t offset, int32_t height) {
+        auto t = std::make_shared<model::TableControl>();
+        t->rows = 1;
+        t->cols = 1;
+        t->placement.attr = (2LL << 3) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+        t->placement.vertOffset = offset;
+        t->placement.width = 10000;
+        t->placement.height = height;
+        model::TableCell c;
+        c.width = 10000; c.height = height;
+        t->cells.push_back(c);
+        return t;
+    };
+    auto makePara = [](const std::shared_ptr<model::TableControl>& t, int32_t vp) {
+        model::Paragraph p;
+        p.text = std::u16string(1, model::OBJECT_CHAR) + u"x";
+        p.controls.push_back(t);
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 10000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    sec.paragraphs.push_back(makePara(makeTable(10000, 10000), 0));   // 앞 문단: 표는 문단 아래 10000
+    sec.paragraphs.push_back(makePara(makeTable(9000, 3000), 1600));  // 뒤 문단: 표가 앞 표와 겹치는 자리
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() == 1 && pages[0].blocks.size() == 2;
+    if (ok) {
+        const layout::PageLayout::Block& a = pages[0].blocks[0];
+        const layout::PageLayout::Block& b = pages[0].blocks[1];
+        ok = b.y >= a.y + 10000 - 1;
+    }
+    check(ok, "a table goes below an earlier paragraph's table placed below its paragraph");
+}
+
+void testLineAfterOwnSplitTableFollowsIt() {
+    // [한글] 줄 첫 글자에 묶인 위아래 배치 표가 다음 쪽으로 이어지고 그 뒤 글이 표 위치보다 아래에
+    // 저장돼 있으면, 그 글 줄은 표의 마지막 조각 아래에 온다 (첫 조각과 겹치지 않음).
+    // A text line after the paragraph's own table, which continues on the next page, follows
+    // the table's last part.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 30;
+    table->cols = 1;
+    table->pageBreak = 1;
+    table->placement.attr = (2LL << 3) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 10000;
+    table->placement.height = 90000;
+    for (int32_t r = 0; r < 30; r++) {
+        model::TableCell c;
+        c.row = r; c.width = 10000; c.height = 3000;
+        table->cells.push_back(c);
+    }
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR) + u"* note";
+    host.controls.push_back(table);
+    model::LineSeg seg;
+    seg.vertPos = 60000;  // 한컴이 첫 조각 아래에 저장한 자리
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10000;
+    host.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(host);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() >= 2 && pages[0].lines.empty() && !pages.back().lines.empty() &&
+              !pages.back().blocks.empty();
+    if (ok) {
+        const layout::PageLayout::Block& last = pages.back().blocks.back();
+        ok = pages.back().lines.back().y >= last.y + (last.sliceBottom - last.sliceTop) - 1;
+    }
+    check(ok, "a line after the paragraph's own split table follows its last part");
+}
+
+void testShortFootnoteSplitsAtPageEnd() {
+    // [한글] 각주가 쪽 아래에 다 들어가지 않으면 짧은 각주도 들어가는 줄까지 이 쪽에 두고 나머지 줄을
+    // 다음 쪽에 잇는다 (한컴 2024). 통째로 다음 쪽으로 넘기면 그 쪽 본문과 겹친다.
+    // A short footnote that does not fit whole keeps the lines that fit and continues on the next page.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto note = std::make_shared<model::GenericControl>(model::ControlKind::Footnote, model::ctrlId('f', 'n', ' ', ' '));
+    std::vector<model::Paragraph> noteList;
+    for (int32_t i = 0; i < 5; i++) {
+        model::Paragraph p;
+        p.text = u"n";
+        model::LineSeg seg;
+        seg.vertPos = i * 1000;
+        seg.lineHeight = 900;
+        seg.textHeight = 900;
+        seg.lineSpacing = 100;
+        seg.segmentWidth = 10000;
+        p.lineSegs.push_back(seg);
+        noteList.push_back(p);
+    }
+    note->lists.push_back(noteList);
+    const double bodyH = sec.pageDef.paperHeight() - sec.pageDef.marginTop - sec.pageDef.marginBottom -
+                         sec.pageDef.marginHeader - sec.pageDef.marginFooter;
+    model::Paragraph body;
+    body.text = u"x" + std::u16string(1, model::FIELD_CHAR);
+    body.controls.push_back(note);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10000;
+    // 본문 줄 아래에 각주 줄이 3~4개만 들어가는 자리
+    seg.vertPos = static_cast<int32_t>(bodyH) - 1000 - 4500;
+    body.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(body);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() == 2 && pages[0].notes.size() == 1 && pages[1].notes.size() == 1 &&
+              pages[0].notes[0].sliceBottom > 0 && pages[1].notes[0].sliceTop > 0;
+    check(ok, "a short footnote splits at the page end instead of moving whole");
+}
+
+void testObjectParagraphStoredAtSameSpotStartsNextPage() {
+    // [한글] 개체만 품은 두 문단이 같은 자리에 저장돼 있고 앞 문단의 표가 쪽을 거의 채우면, 뒤 문단의
+    // 표는 겹치지 않고 다음 쪽에 놓인다 (한컴 2024: 양식 앞쪽·뒤쪽).
+    // Two paragraphs holding only objects stored at the same spot: when the first table fills the
+    // page, the second goes on the next page instead of on top of it.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    const double bodyH = sec.pageDef.paperHeight() - sec.pageDef.marginTop - sec.pageDef.marginBottom -
+                         sec.pageDef.marginHeader - sec.pageDef.marginFooter;
+    auto makePara = [&](int32_t height) {
+        auto t = std::make_shared<model::TableControl>();
+        t->rows = 1;
+        t->cols = 1;
+        t->pageBreak = 2;
+        t->placement.attr = (2LL << 3) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+        t->placement.width = 10000;
+        t->placement.height = height;
+        model::TableCell c;
+        c.width = 10000; c.height = height;
+        t->cells.push_back(c);
+        model::Paragraph p;
+        p.text = std::u16string(1, model::OBJECT_CHAR);
+        p.controls.push_back(t);
+        model::LineSeg seg;
+        seg.vertPos = 1500;
+        seg.lineHeight = 1300;
+        seg.textHeight = 1300;
+        // 쪽 본문 폭 (저장된 줄을 그대로 쓰는 문서로 보이게)
+        seg.segmentWidth = sec.pageDef.paperWidth() - sec.pageDef.marginLeft - sec.pageDef.marginRight - sec.pageDef.marginGutter;
+        seg.lineSpacing = 1040;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    int32_t h = static_cast<int32_t>(bodyH) - 2000;
+    sec.paragraphs.push_back(makePara(h));
+    sec.paragraphs.push_back(makePara(h));
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() == 2 && pages[0].blocks.size() == 1 && pages[1].blocks.size() == 1 &&
+              pages[1].blocks[0].sliceTop <= 0;
+    check(ok, "an object paragraph stored at the previous one's spot starts the next page");
+}
+
+void testNarrowRowDoesNotShrinkLastColumn() {
+    // [한글] 표보다 좁게 저장된 행이 있어도 표 전체 폭에 걸친 칸이 끝 열 경계를 정한다 (마지막 열이
+    // 좁아져 글이 잘리지 않게).
+    // A row stored narrower than the table does not set the last column boundary.
+    model::TableControl t;
+    t.rows = 3;
+    t.cols = 3;
+    t.placement.width = 30000;
+    t.placement.height = 3000;
+    auto add = [&](int32_t row, int32_t col, int32_t span, int32_t w) {
+        model::TableCell c;
+        c.row = row; c.col = col; c.colSpan = span; c.width = w; c.height = 1000;
+        t.cells.push_back(c);
+    };
+    add(1, 0, 1, 10000);
+    add(1, 1, 2, 15000);  // 좁게 저장된 행 (합 25000)
+    add(2, 0, 2, 20000);
+    add(2, 2, 1, 10000);
+    add(0, 0, 3, 30000);  // 표 전체 폭
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    check(g.colX.size() == 4 && std::fabs(g.colX.back() - 30000) < 0.5 && std::fabs(g.colX[2] - 20000) < 0.5,
+          "a narrower row does not shrink the table's last column");
+}
+
+void testFixedWidthSpaceIsHalfEm() {
+    // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024).
+    // A fixed-width space is half the font size wide.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::CharStyle& st = ctx.style(0, model::LANG_LATIN);
+    double w = render::LineLayout::advance(st, 0x2007, 1000);
+    check(std::fabs(w - 500 * st.scaleX) < 0.5, "a fixed-width space is half the font size wide");
+}
+
+// [한글] 시험용 HWPX 꾸러미를 만든다: 자체 샘플의 항목을 그대로 두고 section0.xml 만 바꿔 압축 없이 담는다.
+// Builds a test HWPX package: the entries of our own sample, with section0.xml replaced, stored uncompressed.
+std::vector<uint8_t> hwpxWithSection(const std::string& dir, const std::string& section) {
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> out;
+    std::vector<uint8_t> central;
+    auto u16 = [](std::vector<uint8_t>& v, uint32_t x) { v.push_back(x & 0xFF); v.push_back((x >> 8) & 0xFF); };
+    auto u32 = [&](std::vector<uint8_t>& v, uint32_t x) { u16(v, x & 0xFFFF); u16(v, x >> 16); };
+    uint32_t count = 0;
+    for (const std::string& name : zip.names()) {
+        std::vector<uint8_t> data = name == "Contents/section0.xml" ? std::vector<uint8_t>(section.begin(), section.end())
+                                                                    : zip.read(name);
+        uint32_t crc = static_cast<uint32_t>(hwpimg::io::Checksum::crc32(data, 0, static_cast<int32_t>(data.size()), 0));
+        uint32_t offset = static_cast<uint32_t>(out.size());
+        u32(out, 0x04034b50); u16(out, 20); u16(out, 0); u16(out, 0); u16(out, 0); u16(out, 0);
+        u32(out, crc); u32(out, static_cast<uint32_t>(data.size())); u32(out, static_cast<uint32_t>(data.size()));
+        u16(out, static_cast<uint32_t>(name.size())); u16(out, 0);
+        out.insert(out.end(), name.begin(), name.end());
+        out.insert(out.end(), data.begin(), data.end());
+        u32(central, 0x02014b50); u16(central, 20); u16(central, 20); u16(central, 0); u16(central, 0); u16(central, 0); u16(central, 0);
+        u32(central, crc); u32(central, static_cast<uint32_t>(data.size())); u32(central, static_cast<uint32_t>(data.size()));
+        u16(central, static_cast<uint32_t>(name.size())); u16(central, 0); u16(central, 0); u16(central, 0); u16(central, 0);
+        u32(central, 0); u32(central, offset);
+        central.insert(central.end(), name.begin(), name.end());
+        count++;
+    }
+    uint32_t cdOffset = static_cast<uint32_t>(out.size());
+    out.insert(out.end(), central.begin(), central.end());
+    u32(out, 0x06054b50); u16(out, 0); u16(out, 0); u16(out, count); u16(out, count);
+    u32(out, static_cast<uint32_t>(central.size())); u32(out, cdOffset); u16(out, 0);
+    return out;
+}
+
+void testHwpxFormCheckBox(const std::string& dir) {
+    // [한글] HWPX 양식 개체(선택 상자)는 버리지 않고 제 크기의 글자처럼 취급한 상자로 읽는다 (줄에서 폭을 차지).
+    // A form check box in HWPX is read as a boxed object set in the line with its own size.
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> raw = zip.read("Contents/section0.xml");
+    std::string xml(raw.begin(), raw.end());
+    const std::string box =
+        "<hp:checkBtn caption=\"\" value=\"UNCHECKED\" triState=\"0\" backStyle=\"OPAQUE\" foreColor=\"#000000\" "
+        "backColor=\"#FFFFFF\" drawFrame=\"1\"><hp:sz width=\"1250\" widthRelTo=\"ABSOLUTE\" height=\"1250\" "
+        "heightRelTo=\"ABSOLUTE\" protect=\"0\"/><hp:pos treatAsChar=\"1\" affectLSpacing=\"0\" flowWithText=\"1\" "
+        "allowOverlap=\"0\" holdAnchorAndSO=\"0\" vertRelTo=\"PARA\" horzRelTo=\"COLUMN\" vertAlign=\"TOP\" "
+        "horzAlign=\"LEFT\" vertOffset=\"0\" horzOffset=\"0\"/><hp:outMargin left=\"0\" right=\"0\" top=\"0\" "
+        "bottom=\"0\"/></hp:checkBtn>";
+    size_t at = xml.find("<hp:t>");
+    bool ok = at != std::string::npos;
+    if (ok) {
+        xml.insert(at, box);
+        std::unique_ptr<model::Document> doc = api::DocumentLoader::load(hwpxWithSection(dir, xml));
+        bool found = false;
+        for (const model::Section& sec : doc->sections) {
+            for (const model::Paragraph& p : sec.paragraphs) {
+                for (const auto& c : p.controls) {
+                    const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+                    if (g != nullptr && g->kind() == model::ControlKind::Shape && g->placement.width == 1250 &&
+                        g->placement.treatAsChar() && g->geometry.type == model::ShapeGeometry::RECT) {
+                        found = p.text.find(model::OBJECT_CHAR) != std::u16string::npos;
+                    }
+                }
+            }
+        }
+        ok = found;
+    }
+    check(ok, "an HWPX form check box is read as a box set in the line");
+}
+
 void testObjectAnchoredOnLaterLineStandsAboveIt() {
     // [한글] 뒤 줄의 첫 글자에 묶인 위아래 배치 표인데 저장된 그 줄이 표 아래에 있으면, 표는 앞 줄
     // 바로 아래에 놓인다 (그 줄 위치에 두면 쪽 끝을 넘어 다음 쪽으로 밀린다).
@@ -2141,6 +2431,61 @@ void testSplitCellDrawsWholeLines() {
     check(cut == 0 && whole == 40, "a split cell draws each line whole exactly once");
 }
 
+void testSplitRowKeepsFittingLinesOfOtherCells() {
+    // [한글] 한 행 안에서 자를 때, 다른 칸의 줄이 쪽에 다 들어가면 그 줄 아래까지 이 쪽에 둔다
+    // (한컴 2024는 칸마다 들어가는 줄까지 그린다). 그 아래에 걸친 다른 칸의 줄은 다음 쪽 맨 위로 가고,
+    // 각 줄은 두 조각 중 한 곳에만 온전히 그려진다.
+    // Cutting inside a row keeps a crossing line of another cell that fits; every line is drawn
+    // whole in one of the two parts.
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 2;
+    t.pageBreak = 2;
+    t.placement.width = 20000;
+    t.placement.height = 5000;
+    for (int32_t col = 0; col < 2; col++) {
+        model::TableCell c;
+        c.col = col; c.width = 10000; c.height = 5000; c.listIndex = col;
+        t.cells.push_back(c);
+        std::vector<model::Paragraph> list;
+        int32_t pitch = col == 0 ? 1300 : 1600;
+        for (int32_t i = 0; i < 3; i++) {
+            model::Paragraph p;
+            p.text = u"x";
+            model::LineSeg seg;
+            seg.vertPos = i * pitch;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.segmentWidth = 9000;
+            p.lineSegs.push_back(seg);
+            list.push_back(p);
+        }
+        t.lists.push_back(list);
+    }
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 왼쪽 칸 셋째 줄 2600~3600 은 쪽(3700)에 들어가고, 오른쪽 칸 셋째 줄 3200~4200 은 걸친다.
+    double at = render::TableRenderer::cut(ctx, t, 0, 3700, 40000);
+    check(std::fabs(at - 3600) < 0.5, "a split row keeps a crossing line of another cell that fits on the page");
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(400, 400, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, at);
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 10000, at, -1);
+    a.enabled = false;
+    int32_t whole = 0, cut = 0;
+    for (const auto& b : a.boxes) {
+        if (b.clipped) continue;
+        if (b.cut) cut++;
+        else whole++;
+    }
+    a.boxes.clear();
+    check(cut == 0 && whole == 6, "each line of the split row is drawn whole once");
+}
+
 void testNestedTableCutInsideSpannedCell() {
     // [한글] 한 쪽보다 긴 칸 속 표를 행 경계에서 자를 때, 여러 행에 걸친 칸이 걸려도 그 칸 맨 위까지
     // 올리지 않고 걸친 행의 위 경계에서 자른다 (한컴 2024는 걸친 칸을 나눈다).
@@ -2461,6 +2806,13 @@ int main(int argc, char** argv) {
     testSplitCellDrawsWholeLines();
     testNestedTableCutInsideSpannedCell();
     testSpannedCellLineCutAtRowEdge();
+    testSplitRowKeepsFittingLinesOfOtherCells();
+    testTableAvoidsEarlierParagraphTableBelow();
+    testLineAfterOwnSplitTableFollowsIt();
+    testShortFootnoteSplitsAtPageEnd();
+    testObjectParagraphStoredAtSameSpotStartsNextPage();
+    testNarrowRowDoesNotShrinkLastColumn();
+    testFixedWidthSpaceIsHalfEm();
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();
@@ -2473,6 +2825,7 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         std::string dir = argv[1];
         testVectorPdfSample(dir);
+        testHwpxFormCheckBox(dir);
         testSample(dir, "sample.hwp", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");   // "가나다라"
         testSample(dir, "sample.hwpx", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");  // "가나다라"
         testRenderSample(dir, "sample.hwp", 3);
