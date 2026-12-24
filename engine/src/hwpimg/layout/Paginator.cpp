@@ -994,43 +994,49 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             // stored further down (where the stored row heights put the table's end), follows the
             // part directly, as Hancom 2024 lays it out. (A small gap is the paragraph's own spacing
             // and stays as stored.)
-            if (afterSlice_ && j == 0 && !stacked && seg.vertPos > 0 && pages_.back().lines.empty() &&
-                !pages_.back().blocks.empty() && sectionParas_ != nullptr) {
-                const PageLayout::Block& last = pages_.back().blocks.back();
-                const std::vector<model::Paragraph>& all = *sectionParas_;
-                bool followsOwner = false;
-                if (!all.empty() && &para > &all.front() && &para <= &all.back()) {
-                    for (const auto& c : (&para - 1)->controls) followsOwner = followsOwner || c.get() == last.control;
+            // [한글] 아래 검사는 쪽을 넘기는 반복(앞 문단의 표가 여러 쪽에 걸쳐 이 문단 저장 위치보다 아래에서
+            // 끝나는 경우) 안에서 마지막 조각이 놓인 새 쪽에서도 다시 한다.
+            // Also checked again on the page the loop below opens for the last part.
+            auto liftAfterSlice = [&]() {
+                if (afterSlice_ && j == 0 && !stacked && seg.vertPos > 0 && pages_.back().lines.empty() &&
+                    !pages_.back().blocks.empty() && sectionParas_ != nullptr) {
+                    const PageLayout::Block& last = pages_.back().blocks.back();
+                    const std::vector<model::Paragraph>& all = *sectionParas_;
+                    bool followsOwner = false;
+                    if (!all.empty() && &para > &all.front() && &para <= &all.back()) {
+                        for (const auto& c : (&para - 1)->controls) followsOwner = followsOwner || c.get() == last.control;
+                    }
+                    double target = prevBottom_;
+                    if (last.control != nullptr) {
+                        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*last.control);
+                        if (pl != nullptr) target += std::max(0, pl->outerMargin[3]);
+                    }
+                    // 저장 위치에 두면 문단(줄과 문단 기준 위아래 배치 표)이 이 쪽에 다 들어가지 않지만 끌어올리면
+                    // 들어갈 때만 한다. 저장 위치에서도 들어가면 저장된 대로 둔다 (그 자리가 맞는 문서가 있다).
+                    // 문단에 그런 표가 여럿이면 차례로 아래에 쌓이므로 (둘째 표부터는 다음 쪽으로 넘어가도 된다)
+                    // 첫 표만 이 쪽에 들어가는지 본다.
+                    // Only when the paragraph (its line and its first table placed above and below
+                    // text; later tables stack below it and may move on) does not fit below the stored
+                    // position but fits once moved up.
+                    double need = seg.lineHeight;
+                    for (const auto& c : para.controls) {
+                        if (c->kind() != model::ControlKind::Table) continue;
+                        const auto& t = static_cast<const model::TableControl&>(*c);
+                        const model::ObjectPlacement& tp = t.placement;
+                        if (tp.treatAsChar() || tp.vertRelTo() != 2 || tp.textWrap() != 1) continue;
+                        need = std::max(need, std::max(0, tp.vertOffset) + tp.outerMargin[2] +
+                                                  render::TableRenderer::geometry(ctx_, t).rowY.back() + tp.outerMargin[3]);
+                        break;  // 첫 표만
+                    }
+                    double room = pages_.back().bodyHeight - notesHeight_;
+                    if (followsOwner && last.sliceTop > 0 && vp > target + 2000 && vp + need > room && target + need <= room) {
+                        shift_ -= vp - target;
+                        vp = target;
+                        if (j == 0) paraTop = std::min(paraTop, std::max(regionTop_, vp - ps.spacingBefore));
+                    }
                 }
-                double target = prevBottom_;
-                if (last.control != nullptr) {
-                    const model::ObjectPlacement* pl = render::LineLayout::placementOf(*last.control);
-                    if (pl != nullptr) target += std::max(0, pl->outerMargin[3]);
-                }
-                // 저장 위치에 두면 문단(줄과 문단 기준 위아래 배치 표)이 이 쪽에 다 들어가지 않지만 끌어올리면
-                // 들어갈 때만 한다. 저장 위치에서도 들어가면 저장된 대로 둔다 (그 자리가 맞는 문서가 있다).
-                // 문단에 그런 표가 여럿이면 차례로 아래에 쌓이므로 (둘째 표부터는 다음 쪽으로 넘어가도 된다)
-                // 첫 표만 이 쪽에 들어가는지 본다.
-                // Only when the paragraph (its line and its first table placed above and below
-                // text; later tables stack below it and may move on) does not fit below the stored
-                // position but fits once moved up.
-                double need = seg.lineHeight;
-                for (const auto& c : para.controls) {
-                    if (c->kind() != model::ControlKind::Table) continue;
-                    const auto& t = static_cast<const model::TableControl&>(*c);
-                    const model::ObjectPlacement& tp = t.placement;
-                    if (tp.treatAsChar() || tp.vertRelTo() != 2 || tp.textWrap() != 1) continue;
-                    need = std::max(need, std::max(0, tp.vertOffset) + tp.outerMargin[2] +
-                                              render::TableRenderer::geometry(ctx_, t).rowY.back() + tp.outerMargin[3]);
-                    break;  // 첫 표만
-                }
-                double room = pages_.back().bodyHeight - notesHeight_;
-                if (followsOwner && last.sliceTop > 0 && vp > target + 2000 && vp + need > room && target + need <= room) {
-                    shift_ -= vp - target;
-                    vp = target;
-                    if (j == 0) paraTop = std::min(paraTop, std::max(regionTop_, vp - ps.spacingBefore));
-                }
-            }
+            };
+            liftAfterSlice();
             afterSlice_ = false;
             // A page that so far holds only tables carried over from the previous page: a line of
             // the paragraph that owns one of them, stored below the others, starts there as stored
@@ -1146,6 +1152,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     shift_ += prevBottom_ - vp;
                     vp = prevBottom_;
                 }
+                liftAfterSlice();
                 afterSlice_ = false;
             }
             // A line stored where an earlier object placed above and below text ended up (its rows
