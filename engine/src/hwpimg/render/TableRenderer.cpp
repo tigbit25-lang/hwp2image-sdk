@@ -179,6 +179,10 @@ double textRowTop(RenderContext& ctx, const model::TableControl& table, double y
                 if (LineLayout::placementOf(*k) != nullptr) return -1;
             }
         }
+        // [한글] 여러 행에 걸친 칸(소기능 이름 등)은 그 칸 맨 위까지 올리지 않는다. 한컴 2024는 걸친 칸을
+        // 나누고 자르는 위치에 걸친 행의 위 경계에서 자른다.
+        // A cell spanning several rows does not move the cut to its own top: Hancom splits it.
+        if (r1 - r0 > 1) continue;
         top = std::min(top, g.rowY[static_cast<size_t>(r0)]);
     }
     return top;
@@ -486,6 +490,16 @@ double TableRenderer::headerHeight(RenderContext& ctx, const model::TableControl
     return g.rowY[static_cast<size_t>(rows)];
 }
 
+namespace {
+/// 표·그림 등 개체를 품은 문단인지 (그런 줄은 개체가 줄 밖으로 나올 수 있어 따로 다룬다).
+bool holdsObjectPara(const model::Paragraph& para) {
+    for (const auto& ctl : para.controls) {
+        if (ctl && model::isObjectKind(ctl->kind())) return true;
+    }
+    return false;
+}
+} // namespace
+
 double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, double from, double space,
                           double pageHeight) {
     const TableGeometry& g = geometry(ctx, table);
@@ -548,7 +562,21 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 // 이미 위로 옮겨진 자르는 위치를 기준으로 하면 그 위 줄들이 연달아 다음 쪽으로 밀려
                 // 쪽마다 한두 줄씩 덜 들어간다. 옮겨진 위치에 걸치는 줄은 그 위치를 따라 함께 넘어간다.
                 if (pageHeight > 0 && b - a > pageHeight) continue;
-                if (a < cutAt && (b > cutAt || b > limit - pad[3]) && a > from + 1) cutAt = a;
+                if (a < cutAt && (b > cutAt || b > limit - pad[3]) && a > from + 1) {
+                    // [한글] 여러 행에 걸친 칸의 줄이 걸리고 그 줄 위와 자르는 위치 사이에 행 경계가 있으면 그
+                    // 경계에서 자른다. 다른 칸의 행은 이 조각에 두고, 걸린 줄만 다음 조각 맨 위로 넘어간다
+                    // (drawSlice 가 나뉜 칸의 걸친 줄을 다음 조각에서 그린다). 한컴 2024와 같다.
+                    // A line of a cell spanning rows that crosses the cut: cut at the last row
+                    // boundary below the line's top; only that line moves on to the next part.
+                    double edge = -1;
+                    if (r1 - r0 > 1 && !holdsObjectPara(list[k])) {
+                        for (int32_t r = r0 + 1; r < r1; r++) {
+                            double y = g.rowY[static_cast<size_t>(r)];
+                            if (y > a && y <= cutAt && y > from + 1) edge = y;
+                        }
+                    }
+                    cutAt = edge > 0 ? edge : a;
+                }
             }
             // Floating objects that would cross the cut start the next part, unless taller than a page.
             double paraTop = contentTop + anchors[k];

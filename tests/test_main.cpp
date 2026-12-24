@@ -2141,6 +2141,101 @@ void testSplitCellDrawsWholeLines() {
     check(cut == 0 && whole == 40, "a split cell draws each line whole exactly once");
 }
 
+void testNestedTableCutInsideSpannedCell() {
+    // [한글] 한 쪽보다 긴 칸 속 표를 행 경계에서 자를 때, 여러 행에 걸친 칸이 걸려도 그 칸 맨 위까지
+    // 올리지 않고 걸친 행의 위 경계에서 자른다 (한컴 2024는 걸친 칸을 나눈다).
+    // A nested table cut at its rows is not cut at the top of a cell spanning several rows.
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 40;
+    inner->cols = 2;
+    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.width = 4000;
+    inner->placement.height = 40000;
+    model::TableCell span;
+    span.row = 5; span.col = 0; span.rowSpan = 10; span.width = 1000; span.height = 10000; span.listIndex = 0;
+    inner->cells.push_back(span);
+    model::Paragraph name;
+    name.text = u"a";
+    inner->lists.push_back({name});
+    for (int32_t r = 0; r < 40; r++) {
+        if (r < 5 || r >= 15) {
+            model::TableCell left;
+            left.row = r; left.col = 0; left.width = 1000; left.height = 1000;
+            inner->cells.push_back(left);
+        }
+        model::TableCell cell;
+        cell.row = r; cell.col = 1; cell.width = 3000; cell.height = 1000;
+        inner->cells.push_back(cell);
+    }
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(inner);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 4000;
+    seg.vertPos = 1600;
+    host.lineSegs.push_back(seg);
+    model::Paragraph lead;
+    lead.text = u"x";
+    seg.vertPos = 0;
+    lead.lineSegs.push_back(seg);
+    model::TableControl outer;
+    outer.rows = 1;
+    outer.cols = 1;
+    outer.pageBreak = 2;
+    outer.placement.width = 5000;
+    outer.placement.height = 45000;
+    model::TableCell big;
+    big.width = 5000; big.height = 45000; big.listIndex = 0;
+    outer.cells = {big};
+    outer.lists.push_back({lead, host});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double at = render::TableRenderer::cut(ctx, outer, 0, 10500, 20000);
+    double innerTop = at - std::fmod(at, 1.0);
+    check(innerTop > 1600 + 5000 + 500 && at < 10500, "a nested table is cut at the crossing row, not at the top of a spanning cell");
+}
+
+void testSpannedCellLineCutAtRowEdge() {
+    // [한글] 여러 행에 걸친 칸의 줄이 쪽 끝에 걸리면 그 줄 위와 쪽 끝 사이의 행 경계에서 자른다
+    // (다른 칸의 행은 이 쪽에 두고 걸린 줄만 다음 쪽으로 넘긴다).
+    // A spanning cell's line crossing the cut moves the cut to the row edge below the line's top.
+    model::TableControl t;
+    t.rows = 3;
+    t.cols = 2;
+    t.pageBreak = 2;
+    t.placement.width = 6000;
+    t.placement.height = 3000;
+    auto line = [](int32_t vp) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 2000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    model::TableCell span;
+    span.row = 0; span.col = 0; span.rowSpan = 3; span.width = 3000; span.height = 3000; span.listIndex = 0;
+    t.lists.push_back({line(0), line(1500)});
+    for (int32_t r = 0; r < 3; r++) {
+        model::TableCell c;
+        c.row = r; c.col = 1; c.width = 3000; c.height = 1000; c.listIndex = r + 1;
+        t.cells.push_back(c);
+        t.lists.push_back({line(0)});
+    }
+    t.cells.push_back(span);  // 걸친 칸을 나중에 본다
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double at = render::TableRenderer::cut(ctx, t, 0, 2100, 40000);
+    check(std::fabs(at - 2000) < 0.5, "a spanning cell's crossing line moves the cut to the row edge");
+}
+
 void testSameStoredLineInParagraph() {
     // A later line of one paragraph stored at the same position as the line before it (a cell
     // stored with height 0) follows that line instead of printing on top of it.
@@ -2364,6 +2459,8 @@ int main(int argc, char** argv) {
     testCutInTopPaddingMovesRowWhole();
     testEmptyRowRestIsSkipped();
     testSplitCellDrawsWholeLines();
+    testNestedTableCutInsideSpannedCell();
+    testSpannedCellLineCutAtRowEdge();
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();
