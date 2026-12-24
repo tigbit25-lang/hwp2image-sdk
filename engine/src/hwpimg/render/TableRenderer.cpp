@@ -10,6 +10,7 @@
 #include "hwpimg/render/ParagraphRenderer.h"
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 
 namespace hwpimg {
@@ -191,6 +192,20 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         rs.push_back(c.row);
         rsp.push_back(c.rowSpan);
         rh.push_back(c.height);
+    }
+    // A row is as tall as the tallest one-row cell in it: cells of one row may store different
+    // heights (one 100 shorter than the others), and taking the first would shrink the row.
+    // [한글] 한 행의 한 행짜리 칸들이 서로 다른 높이를 저장한 경우(한 칸만 100 작게 저장 등)
+    // 한컴 2024처럼 가장 큰 높이를 행 높이로 쓴다. 처음 만난 칸의 높이를 쓰면 행이 줄어 쪽마다
+    // 행이 더 들어간다.
+    {
+        std::map<int32_t, int32_t> tallest;
+        for (size_t i = 0; i < rs.size(); i++) {
+            if (rsp[i] == 1 && rh[i] > 0) tallest[rs[i]] = std::max(tallest[rs[i]], rh[i]);
+        }
+        for (size_t i = 0; i < rs.size(); i++) {
+            if (rsp[i] == 1 && rh[i] > 0) rh[i] = tallest[rs[i]];
+        }
     }
     TableGeometry g;
     g.colX = solve(std::max(1, cols), cs, csp, cw, table.placement.width);
