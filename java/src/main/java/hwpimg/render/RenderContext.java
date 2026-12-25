@@ -307,6 +307,7 @@ public final class RenderContext {
         if (s.strikeColor >> 24 == 0) {
             s.strikeColor = s.color;
         }
+        s.emphasis = cs.emphasisMark();
         s.shadeColor = colorRef(cs.shadeColor);
         if (cs.shadeColor == -1 || cs.shadeColor == 0xFFFFFF) {
             s.shadeColor = 0;

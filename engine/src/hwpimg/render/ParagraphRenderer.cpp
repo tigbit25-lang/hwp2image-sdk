@@ -112,6 +112,66 @@ void drawCompose(RenderContext& ctx, Device& dev, const model::Paragraph& para, 
 
 // [한글] 문단의 줄 하나를 그린다: LineLayout 으로 배치한 항목마다 글자(음영·밑줄·취소선 포함), 탭 채움선,
 // 문단 머리, 필드 글자, 글자처럼 취급한 개체를 기준선에 맞춰 그린다.
+
+// [한글] 강조점을 글자 위(아래 점은 글자 아래)에 그린다. 점과 고리는 원, 나머지는 짧은 선으로 그린다.
+// Draws an emphasis mark centred over the character (below it for the dot below).
+// [한글] 강조점 가로 자리: 한컴 2024는 글자 칸 가운데가 아니라 왼쪽에서 0.36 쯤에 찍는다 (PDF에서 잰 값).
+// Horizontal anchor of an emphasis mark, as a fraction of the character advance.
+static const double EMPHASIS_ANCHOR = 0.36;
+
+static void drawEmphasis(Device& dev, int32_t kind, double cx, double base, double size, int32_t color) {
+    double cy = base - size * 1.03;  // 글자 위 끝 바로 위 / just above the top of the character
+    double lw = std::max(8.0, size * 0.04);
+    auto circle = [&](double x, double y, double r, bool ring) {
+        raster::Path path;
+        const double k = 0.5523;
+        auto add = [&](double rr, bool reverse) {
+            double s = reverse ? -1 : 1;
+            path.moveTo(x + rr, y);
+            path.cubicTo(x + rr, y + s * k * rr, x + k * rr, y + s * rr, x, y + s * rr);
+            path.cubicTo(x - k * rr, y + s * rr, x - rr, y + s * k * rr, x - rr, y);
+            path.cubicTo(x - rr, y - s * k * rr, x - k * rr, y - s * rr, x, y - s * rr);
+            path.cubicTo(x + k * rr, y - s * rr, x + rr, y - s * k * rr, x + rr, y);
+            path.close();
+        };
+        add(r, false);
+        if (ring) add(r * 0.55, true);
+        dev.fillPath(path, color);
+    };
+    double u = size * 0.09;
+    switch (kind) {
+        case 1: circle(cx, cy, size * 0.05, false); break;                        // 위 점
+        case 2: circle(cx, cy, size * 0.08, true); break;                         // 위 고리
+        case 3:                                                                   // 물결
+            dev.drawLine(cx - 1.5 * u, cy + 0.3 * u, cx - 0.5 * u, cy - 0.3 * u, lw, color, Device::LINE_SOLID);
+            dev.drawLine(cx - 0.5 * u, cy - 0.3 * u, cx + 0.5 * u, cy + 0.3 * u, lw, color, Device::LINE_SOLID);
+            dev.drawLine(cx + 0.5 * u, cy + 0.3 * u, cx + 1.5 * u, cy - 0.3 * u, lw, color, Device::LINE_SOLID);
+            break;
+        case 4:                                                                   // ˇ
+            dev.drawLine(cx - u, cy - 0.6 * u, cx, cy + 0.4 * u, lw, color, Device::LINE_SOLID);
+            dev.drawLine(cx, cy + 0.4 * u, cx + u, cy - 0.6 * u, lw, color, Device::LINE_SOLID);
+            break;
+        case 5: circle(cx + size * 0.5, base - size * 0.75, size * 0.05, false); break;  // 옆 점
+        case 6:                                                                   // 쌍점
+            circle(cx - size * 0.1, cy, size * 0.05, false);
+            circle(cx + size * 0.1, cy, size * 0.05, false);
+            break;
+        case 7: dev.drawLine(cx - 0.6 * u, cy - 0.6 * u, cx + 0.4 * u, cy + 0.5 * u, lw, color, Device::LINE_SOLID); break;  // `
+        case 8: dev.drawLine(cx + 0.6 * u, cy - 0.6 * u, cx - 0.4 * u, cy + 0.5 * u, lw, color, Device::LINE_SOLID); break;  // ´
+        case 9:                                                                   // ^
+            dev.drawLine(cx - u, cy + 0.5 * u, cx, cy - 0.5 * u, lw, color, Device::LINE_SOLID);
+            dev.drawLine(cx, cy - 0.5 * u, cx + u, cy + 0.5 * u, lw, color, Device::LINE_SOLID);
+            break;
+        case 10: dev.drawLine(cx - u, cy, cx + u, cy, lw, color, Device::LINE_SOLID); break;   // ¯
+        case 11:                                                                  // 갈고리
+            dev.drawLine(cx - 0.5 * u, cy - 0.5 * u, cx + 0.5 * u, cy - 0.5 * u, lw, color, Device::LINE_SOLID);
+            dev.drawLine(cx + 0.5 * u, cy - 0.5 * u, cx, cy + 0.5 * u, lw, color, Device::LINE_SOLID);
+            break;
+        case 12: circle(cx, base + size * 0.22, size * 0.065, false); break;      // 아래 점
+        default: break;
+    }
+}
+
 void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::Paragraph& para,
                                  const std::vector<model::LineSeg>& segs, int32_t segIndex, double areaX,
                                  double lineTop, double areaWidth) {
@@ -164,6 +224,7 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                     dev.drawLine(x, uy, x + it.width, uy, std::max(10.0, st->size * 0.05), st->underlineColor,
                                  Device::LINE_SOLID);
                 }
+                if (st->emphasis != 0 && it.codePoint > 32) drawEmphasis(dev, st->emphasis, x + it.width * EMPHASIS_ANCHOR, base, st->size, st->color);
                 if (st->strike) {
                     double sy = base - st->size * 0.3;
                     dev.drawLine(x, sy, x + it.width, sy, std::max(10.0, st->size * 0.05), st->strikeColor,

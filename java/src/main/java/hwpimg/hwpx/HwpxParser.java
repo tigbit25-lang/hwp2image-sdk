@@ -545,6 +545,13 @@ public final class HwpxParser {
                     }
                     cs.strikeColor = parseColor(s.attr("color", ""), 0);
                 }
+                {
+                    // [한글] 강조점: HWP 글자 모양 비트 21-24 와 같은 번호로 넣는다.
+                    String[] marks = {"NONE", "DOT_ABOVE", "RING_ABOVE", "TILDE", "CARON", "SIDE", "COLON",
+                        "GRAVE_ACCENT", "ACUTE_ACCENT", "CIRCUMFLEX", "MACRON", "HOOK_ABOVE", "DOT_BELOW"};
+                    long mark = indexOf(c.attr("symMark"), marks, 13, 0);
+                    attr |= mark << 21;
+                }
                 if (c.child("supscript") != null) {
                     attr |= 1L << 15;
                 }

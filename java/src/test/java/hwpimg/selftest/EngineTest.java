@@ -51,6 +51,7 @@ import hwpimg.metafile.WmfPlayer;
 import hwpimg.model.BorderFill;
 import hwpimg.model.Bullet;
 import hwpimg.model.ControlKind;
+import hwpimg.model.CharShape;
 import hwpimg.model.Document;
 import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
@@ -2076,6 +2077,17 @@ public final class EngineTest {
               "a narrower row does not shrink the table's last column");
     }
 
+    private static void testEmphasisMarkStyle() {
+        // [한글] 글자 모양의 강조점 비트(21-24)는 글자 스타일의 강조점 종류가 된다.
+        Document doc = new Document();
+        CharShape cs = new CharShape();
+        cs.attr = 2L << 21; // 위 고리
+        doc.docInfo.charShapes.add(cs);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(ctx.style(0, Lang.LANG_HANGUL).emphasis == 2, "emphasis mark bits reach the character style");
+    }
+
     private static void testFixedWidthSpaceIsHalfEm() {
         // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024).
         // A fixed-width space is half the font size wide.
@@ -2709,6 +2721,7 @@ public final class EngineTest {
         testSquareObjectAnchorsAtParagraphTop();
         testNarrowRowDoesNotShrinkLastColumn();
         testFixedWidthSpaceIsHalfEm();
+        testEmphasisMarkStyle();
         testStaleRowsShrinkToTableHeight();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();

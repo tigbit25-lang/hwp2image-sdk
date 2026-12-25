@@ -60,6 +60,8 @@ struct CharShape {
     int32_t underlineShape() const { return static_cast<int32_t>((attr >> 4) & 0xF); }
     bool superscript() const { return (attr & (1LL << 15)) != 0; }
     bool subscript() const { return (attr & (1LL << 16)) != 0; }
+    // 강조점 종류 (0 없음, 1 위 점, 2 위 고리, 3 물결, 4 ˇ, 5 옆 점, 6 쌍점, 7~11 악센트, 12 아래 점)
+    int32_t emphasisMark() const { return static_cast<int32_t>((attr >> 21) & 0xF); }
     // Strikeout type; Hancom also sets these bits on plain text and then stores a shape id
     // (bits 26-29) that is not a line type, so such text has no strikeout.
     int32_t strikeout() const {

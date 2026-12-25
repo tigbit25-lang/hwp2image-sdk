@@ -25,5 +25,6 @@ public final class CharStyle {
     public boolean strike = false;
     public int strikeColor = 0;
     public int shadeColor = 0; // ARGB, alpha 0 = none
+    public int emphasis = 0; // 강조점 종류 (HWP 글자 모양 비트 21-24)
     public int metrics = -1; // HancomMetrics font index, -1 = use the font's own advances
 }
