@@ -288,7 +288,9 @@ public final class RenderContext {
         double rel = cs.relSizes[lang] > 0 ? cs.relSizes[lang] / 100.0 : 1.0;
         s.size = (cs.baseSize > 0 ? cs.baseSize : 1000) * rel;
         s.scaleX = cs.ratios[lang] > 0 ? cs.ratios[lang] / 100.0 : 1.0;
-        s.spacing = s.size * cs.spacings[lang] / 100.0;
+        // [한글] 자간은 글자 크기가 아니라 그 글자 폭에 대한 비율이다 (한컴 2024, C++ 와 같음).
+        s.spacing = cs.spacings[lang] / 100.0;
+        s.fontSpace = cs.useFontSpace();
         // Position offset: percent of the size, positive moves down.
         s.baselineShift = s.size * cs.offsets[lang] / 100.0;
         if (cs.superscript() || cs.subscript()) {
@@ -437,6 +439,21 @@ public final class RenderContext {
         }
         ArrayList<LineSeg> it = brokenLines.get(para);
         if (it != null) return it;
+        // [한글] 세로 위치만 낡아 버린 줄 정보라도 줄 너비가 지금과 같으면 줄을 나눈 자리는 그대로 쓰고,
+        // 줄 높이와 세로 위치만 새로 잰다 (C++ 와 같음).
+        if (discarded.contains(para) && !para.lineSegs.isEmpty() && storedLinesUsable(para, doc.docInfo)) {
+            ParaShape ps = paraShape(para.paraShapeId);
+            double segWidth = width - ps.leftMargin - ps.rightMargin;
+            boolean sameWidth = true;
+            for (LineSeg seg : para.lineSegs) {
+                if (seg.segmentWidth > 0 && Math.abs(seg.segmentWidth - segWidth) > 100) sameWidth = false;
+            }
+            if (sameWidth) {
+                int[] starts = new int[para.lineSegs.size()];
+                for (int i = 0; i < starts.length; i++) starts[i] = para.lineSegs.get(i).textStart;
+                return Maps.emplace(brokenLines, para, LineBreaker.breakLines(this, para, width, starts));
+            }
+        }
         return Maps.emplace(brokenLines, para, LineBreaker.breakLines(this, para, width));
     }
 

@@ -52,6 +52,7 @@ import hwpimg.model.BorderFill;
 import hwpimg.model.Bullet;
 import hwpimg.model.ControlKind;
 import hwpimg.model.CharShape;
+import hwpimg.model.FaceName;
 import hwpimg.metafile.SvgPlayer;
 import hwpimg.model.Document;
 import hwpimg.model.GenericControl;
@@ -2640,6 +2641,122 @@ public final class EngineTest {
         check(Math.abs(w - 500 * st.scaleX) < 0.5, "a fixed-width space is half the font size wide");
     }
 
+    private static void testSpaceAndLetterSpacingWidths() {
+        // [한글] '글꼴에 어울리는 빈칸'을 끈 글자의 빈칸은 글자 크기의 절반이고, 켜면 글꼴의 빈칸 폭이다.
+        // 자간은 글자 크기가 아니라 그 글자 폭에 대한 비율이다 (한컴 2024, C++ 시험과 같음).
+        Document doc = new Document();
+        FaceName face = new FaceName();
+        face.name = "\ub9d1\uc740 \uace0\ub515"; // 맑은 고딕 (빈칸 0.351 em)
+        for (int l = 0; l < Lang.LANG_COUNT; l++) {
+            doc.docInfo.faceNames[l].add(face);
+        }
+        CharShape plain = new CharShape();
+        CharShape fontSpace = new CharShape();
+        fontSpace.attr = 1L << 25;
+        CharShape tight = new CharShape();
+        for (int l = 0; l < Lang.LANG_COUNT; l++) {
+            tight.spacings[l] = -10;
+        }
+        doc.docInfo.charShapes.add(plain);
+        doc.docInfo.charShapes.add(fontSpace);
+        doc.docInfo.charShapes.add(tight);
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        int malgun = HancomMetrics.find(face.name, false);
+        check(HancomMetrics.width(malgun, ' ') == 351, "Malgun Gothic's own space is 0.351 em");
+        check(Math.abs(LineLayout.charWidth(ctx.styleFor(0, ' '), ' ') - 500) < 0.5,
+                "a space is half an em without use-font-space");
+        check(Math.abs(LineLayout.charWidth(ctx.styleFor(1, ' '), ' ') - 351) < 0.5,
+                "use-font-space keeps the font's space");
+        double digit = HancomMetrics.width(malgun, '0');
+        check(Math.abs(LineLayout.charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) < 0.5,
+                "letter spacing is a share of the glyph's width");
+        check(Math.abs(LineLayout.charWidth(ctx.styleFor(2, 0xAC00), 0xAC00) - 900) < 0.5,
+                "letter spacing on a full-width glyph");
+    }
+
+    private static void testClosingMarkStaysOnForcedBreak() {
+        // [한글] 나눌 자리가 없는 낱말을 글자 단위로 자를 때 닫는 괄호는 다음 줄 맨 앞으로 넘기지 않는다.
+        Document doc = new Document();
+        doc.docInfo.charShapes.add(new CharShape());
+        doc.docInfo.paraShapes.add(new ParaShape());
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        Paragraph para = new Paragraph();
+        para.text = "(10:00~13:00)";
+        double total = 0;
+        for (int i = 0; i < para.text.length(); i++) {
+            char c = para.text.charAt(i);
+            total += LineLayout.charWidth(ctx.styleFor(0, c), c);
+        }
+        double close = LineLayout.charWidth(ctx.styleFor(0, ')'), ')');
+        ArrayList<LineSeg> segs = LineBreaker.breakLines(ctx, para, total - close / 2);
+        check(segs.size() == 1, "a closing mark stays on the line it would overflow");
+        segs = LineBreaker.breakLines(ctx, para, total / 2);
+        check(segs.size() >= 2 && para.text.charAt(segs.get(1).textStart) != ')',
+                "a narrow line still breaks inside the word");
+    }
+
+    private static TableControl oneRowInlineTable(boolean stored) {
+        TableControl table = new TableControl();
+        table.rows = 1;
+        table.cols = 1;
+        table.placement.attr = 1; // 글자처럼 취급
+        table.placement.width = 10000;
+        table.placement.height = 10000;
+        Paragraph p = new Paragraph();
+        p.text = "x";
+        if (stored) {
+            LineSeg seg = new LineSeg();
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+        }
+        TableCell cell = new TableCell();
+        cell.width = 10000;
+        cell.height = 282;
+        cell.listIndex = 0;
+        table.cells.add(cell);
+        table.lists.add(new ArrayList<>(Arrays.asList(p)));
+        return table;
+    }
+
+    private static void testOneRowTableWithoutStoredLines() {
+        // [한글] 글자처럼 놓인 한 행 표는 칸에 저장된 줄 배치가 있을 때만 표의 저장 높이를 따른다 (C++ 시험과 같음).
+        Document doc = new Document();
+        doc.sections.add(new Section());
+        doc.docInfo.charShapes.add(new CharShape());
+        doc.docInfo.paraShapes.add(new ParaShape());
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        check(Math.abs(TableRenderer.geometry(ctx, oneRowInlineTable(true)).rowY.back() - 10000) < 1,
+                "a one-row inline table with stored lines takes the table's height");
+        check(TableRenderer.geometry(ctx, oneRowInlineTable(false)).rowY.back() < 5000,
+                "without stored lines the row follows its content");
+    }
+
+    private static void testDiscardedLinesKeepBreaks() {
+        // [한글] 세로 위치가 낡아 버린 저장 줄 정보라도 줄 너비가 같으면 줄을 나눈 자리는 그대로 쓴다 (C++ 시험과 같음).
+        Document doc = new Document();
+        doc.docInfo.charShapes.add(new CharShape());
+        doc.docInfo.paraShapes.add(new ParaShape());
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        Paragraph para = new Paragraph();
+        para.text = "abcde fghij";
+        for (int start : new int[] {0, 6}) {
+            LineSeg seg = new LineSeg();
+            seg.textStart = start;
+            seg.vertPos = start == 0 ? 50000 : 51600; // 낡은 세로 위치
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 40000;
+            para.lineSegs.add(seg);
+        }
+        ctx.discardStoredLines(para);
+        ArrayList<LineSeg> segs = ctx.lineSegs(para, 40000);
+        check(segs.size() == 2 && segs.get(1).textStart == 6, "discarded stored lines keep their breaks");
+        check(!segs.isEmpty() && segs.get(0).vertPos < 1000, "discarded stored lines get new positions");
+    }
+
     private static void testStaleRowsShrinkToTableHeight() {
         // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
         // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -3263,11 +3380,15 @@ public final class EngineTest {
         testSquareObjectAnchorsAtParagraphTop();
         testNarrowRowDoesNotShrinkLastColumn();
         testFixedWidthSpaceIsHalfEm();
+        testSpaceAndLetterSpacingWidths();
+        testClosingMarkStaysOnForcedBreak();
         testEmphasisMarkStyle();
         testSvgPicture();
         testTrackChangeRanges();
         testVideoPlayMark();
         testStaleRowsShrinkToTableHeight();
+        testOneRowTableWithoutStoredLines();
+        testDiscardedLinesKeepBreaks();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();
         testNestedBoxSplitsBetweenLines();

@@ -407,6 +407,9 @@ void HwpxParser::parseHeader(const XmlElement& head) {
             }
             if (c->child("supscript") != nullptr) attr |= 1LL << 15;
             if (c->child("subscript") != nullptr) attr |= 1LL << 16;
+            // [한글] 글꼴에 어울리는 빈칸(HWP 글자 모양 비트 25)과 커닝(비트 30)도 같은 비트에 둔다.
+            if (c->attr("useFontSpace") == "1") attr |= 1LL << 25;
+            if (c->attr("useKerning") == "1") attr |= 1LL << 30;
             cs.attr = attr;
             putAt(info.charShapes, c->attrInt("id", 0), cs);
         }

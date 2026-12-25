@@ -25,6 +25,10 @@ class RenderContext;
 class LineBreaker {
 public:
     static std::vector<model::LineSeg> breakLines(RenderContext& ctx, const model::Paragraph& para, double width);
+    /// [한글] 줄을 나누는 자리는 주어진 시작 위치(저장된 줄 정보)를 그대로 쓰고, 줄 높이와 세로 위치만 새로 잰다.
+    /// Keeps the given line starts (from stored lines) and measures heights and positions again.
+    static std::vector<model::LineSeg> breakLines(RenderContext& ctx, const model::Paragraph& para, double width,
+                                                  const std::vector<int32_t>* starts);
 
     /// Line spacing added after a line of height `lineHeight` for a paragraph shape.
     static double lineSpacing(const model::ParaShape& ps, double lineHeight);

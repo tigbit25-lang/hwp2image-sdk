@@ -124,6 +124,8 @@ public final class LineLayout {
         // U+2007 폭(숫자 폭보다 넓은 글꼴이 있음)을 쓰면 시간표처럼 고정폭 빈칸이 많은 칸에서 글이 넘친다.
         // A fixed-width space is half the font size wide, whatever the font.
         if (codePoint == 0x2007) return size * 0.5 * style.scaleX;
+        // [한글] '글꼴에 어울리는 빈칸'을 끈 글자(기본)의 빈칸은 글꼴과 관계없이 글자 크기의 절반 폭이다.
+        if (codePoint == ' ' && !style.fontSpace) return size * 0.5 * style.scaleX;
         // [한글] 숨은 하이픈은 폭이 없다 (줄 끝에서만 '-' 를 그린다).
         if (codePoint == Document.SOFT_HYPHEN) return 0;
         int w = HancomMetrics.width(style.metrics, codePoint);
@@ -202,7 +204,9 @@ public final class LineLayout {
 
     /** Width of a character in HWPUNIT (advance plus letter spacing). */
     public static double charWidth(CharStyle style, int codePoint) {
-        return advance(style, codePoint, style.size) + style.spacing;
+        double w = advance(style, codePoint, style.size);
+        // [한글] 자간은 글자 폭에 대한 비율이다 (한컴 2024).
+        return w + w * style.spacing;
     }
 
     /**

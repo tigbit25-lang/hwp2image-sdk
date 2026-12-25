@@ -287,6 +287,17 @@ public final class TableRenderer {
      * Boundaries from the stored cell sizes; rows grow where a cell's text needs more height.
      * Cached per table in the context.
      */
+    /** [한글] 칸 문단 가운데 저장된 줄 배치(LineSeg)가 있는 것이 하나라도 있는지. */
+    public static boolean hasStoredLines(TableControl table) {
+        for (TableCell c : table.cells) {
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            for (Paragraph para : table.lists.get(c.listIndex)) {
+                if (!para.lineSegs.isEmpty()) return true;
+            }
+        }
+        return false;
+    }
+
     public static TableGeometry geometry(RenderContext ctx, TableControl table) {
         TableGeometry cached = ctx.tableGeometries.get(table);
         if (cached != null) return cached;
@@ -607,7 +618,9 @@ public final class TableRenderer {
         // A table of one row placed as a character whose own height is larger than the row stores
         // (the row grew with its text after the cell height was saved): the row takes the table's
         // height.
-        if (nRows == 1 && emptyRows.isEmpty() && table.placement.treatAsChar()
+        // [한글] 칸 문단에 저장된 줄 배치가 하나도 없으면(다른 프로그램이 고쳐 쓴 문서) 표의 저장 높이는
+        // 믿을 수 없다: 한컴도 칸 내용으로 행 높이를 다시 잰다. 그때는 표 높이로 늘리지 않는다.
+        if (nRows == 1 && emptyRows.isEmpty() && table.placement.treatAsChar() && hasStoredLines(table)
                 && table.placement.height > g.rowY.back() + 1) {
             g.rowY.set(g.rowY.size() - 1, table.placement.height);
         }

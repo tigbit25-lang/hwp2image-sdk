@@ -4,6 +4,8 @@
 
 #include "hwpimg/render/RenderContext.h"
 
+#include <cmath>
+
 #include "hwpimg/font/FontSet.h"
 #include "hwpimg/font/HancomMetrics.h"
 
@@ -144,7 +146,10 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
     double rel = cs.relSizes[lang] > 0 ? cs.relSizes[lang] / 100.0 : 1.0;
     s.size = (cs.baseSize > 0 ? cs.baseSize : 1000) * rel;
     s.scaleX = cs.ratios[lang] > 0 ? cs.ratios[lang] / 100.0 : 1.0;
-    s.spacing = s.size * cs.spacings[lang] / 100.0;
+    // [한글] 자간은 글자 크기가 아니라 그 글자 폭에 대한 비율이다 (한컴 2024: 빈칸·영문·숫자처럼 좁은
+    // 글자는 같은 자간에서도 덜 줄고 덜 늘어난다).
+    s.spacing = cs.spacings[lang] / 100.0;
+    s.fontSpace = cs.useFontSpace();
     // Position offset: percent of the size, positive moves down.
     s.baselineShift = s.size * cs.offsets[lang] / 100.0;
     if (cs.superscript() || cs.subscript()) {
@@ -269,6 +274,23 @@ const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragrap
     }
     auto it = brokenLines_.find(&para);
     if (it != brokenLines_.end()) return it->second;
+    // [한글] 세로 위치만 낡아 버린 줄 정보(앞 표와 겹침)라도 줄 너비가 지금과 같으면 줄을 나눈 자리는 그대로
+    // 맞다. 한컴처럼 그 자리를 지키고 줄 높이와 세로 위치만 새로 잰다 (우리 글자 폭으로 다시 나누면 줄 수가
+    // 달라질 수 있다).
+    // Stored lines dropped only for stale positions keep their breaks when the width still fits.
+    if (discarded_.count(&para) != 0 && !para.lineSegs.empty() && storedLinesUsable(para, doc_.docInfo)) {
+        const model::ParaShape& ps = paraShape(para.paraShapeId);
+        double segWidth = width - ps.leftMargin - ps.rightMargin;
+        bool sameWidth = true;
+        for (const model::LineSeg& seg : para.lineSegs) {
+            if (seg.segmentWidth > 0 && std::abs(seg.segmentWidth - segWidth) > 100) sameWidth = false;
+        }
+        if (sameWidth) {
+            std::vector<int32_t> starts;
+            for (const model::LineSeg& seg : para.lineSegs) starts.push_back(seg.textStart);
+            return brokenLines_.emplace(&para, LineBreaker::breakLines(*this, para, width, &starts)).first->second;
+        }
+    }
     return brokenLines_.emplace(&para, LineBreaker::breakLines(*this, para, width)).first->second;
 }
 

@@ -558,6 +558,13 @@ public final class HwpxParser {
                 if (c.child("subscript") != null) {
                     attr |= 1L << 16;
                 }
+                // [한글] 글꼴에 어울리는 빈칸(HWP 글자 모양 비트 25)과 커닝(비트 30)도 같은 비트에 둔다.
+                if (c.attr("useFontSpace", "").equals("1")) {
+                    attr |= 1L << 25;
+                }
+                if (c.attr("useKerning", "").equals("1")) {
+                    attr |= 1L << 30;
+                }
                 cs.attr = attr;
                 Lists.putAt(info.charShapes, c.attrInt("id", 0), cs, CharShape::new);
             }
