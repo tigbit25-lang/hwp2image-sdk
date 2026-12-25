@@ -404,6 +404,17 @@ public final class Paginator {
             }
             sectionDef = def;
         }
+        // [한글] 구역의 첫 쪽은 구역 정의를 읽기 전에 열리므로, 글자 방향을 여기서 맞춘다.
+        {
+            boolean vertical = sectionDef != null && sectionDef.textDirection != 0;
+            PageLayout first = Lists.back(pages);
+            if (first.vertical != vertical) {
+                double t = first.bodyWidth;
+                first.bodyWidth = first.bodyHeight;
+                first.bodyHeight = t;
+                first.vertical = vertical;
+            }
+        }
         sectionFirstPage = pages.size() - 1;
         if (section.sectionDef != null) {
             Lists.back(pages).hideFlags |= section.sectionDef.firstPageHide;
@@ -484,6 +495,13 @@ public final class Paginator {
         page.bodyWidth = Math.max(1, pd.paperWidth() - pd.marginLeft - pd.marginRight - pd.marginGutter);
         page.bodyHeight = Math.max(1, pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom
                 - pd.marginFooter);
+        // [한글] 세로쓰기 구역: 줄(세로 단)의 길이는 본문 높이, 단은 본문 폭을 따라 오른쪽에서 왼쪽으로 쌓인다.
+        if (sectionDef != null && sectionDef.textDirection != 0) {
+            double t = page.bodyWidth;
+            page.bodyWidth = page.bodyHeight;
+            page.bodyHeight = t;
+            page.vertical = true;
+        }
         pages.add(page);
         column = 0;
         columnHasContent = false;

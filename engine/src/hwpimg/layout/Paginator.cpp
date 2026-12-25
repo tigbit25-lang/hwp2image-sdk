@@ -230,6 +230,16 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
         }
         sectionDef_ = &def;
     }
+    // [한글] 구역의 첫 쪽은 구역 정의를 읽기 전에 열리므로, 글자 방향을 여기서 맞춘다.
+    // The section's first page opened before its definition was read: match its writing direction.
+    {
+        bool vertical = sectionDef_ != nullptr && sectionDef_->textDirection != 0;
+        PageLayout& first = pages_.back();
+        if (first.vertical != vertical) {
+            std::swap(first.bodyWidth, first.bodyHeight);
+            first.vertical = vertical;
+        }
+    }
     sectionFirstPage_ = pages_.size() - 1;
     if (section.sectionDef != nullptr) {
         pages_.back().hideFlags |= section.sectionDef->firstPageHide;
@@ -308,6 +318,12 @@ void Paginator::addPage() {
     page.bodyWidth = std::max(1, pd.paperWidth() - pd.marginLeft - pd.marginRight - pd.marginGutter);
     page.bodyHeight = std::max(1, pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom -
                                       pd.marginFooter);
+    // [한글] 세로쓰기 구역: 줄(세로 단)의 길이는 본문 높이, 단은 본문 폭을 따라 오른쪽에서 왼쪽으로 쌓인다.
+    // A vertically written section lays its columns out across the body width.
+    if (sectionDef_ != nullptr && sectionDef_->textDirection != 0) {
+        std::swap(page.bodyWidth, page.bodyHeight);
+        page.vertical = true;
+    }
     pages_.push_back(page);
     column_ = 0;
     columnHasContent_ = false;
