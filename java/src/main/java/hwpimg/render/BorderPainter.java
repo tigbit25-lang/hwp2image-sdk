@@ -174,6 +174,34 @@ public final class BorderPainter {
         dev.drawLine(x1, y1, x2, y2, Device.borderWidth(line.width), color, line.type);
     }
 
+    // [한글] 테두리 선 하나가 같은지 (선이 없으면 굵기·색은 보지 않는다).
+    private static boolean sameLine(BorderLine a, BorderLine b) {
+        if (a.type == 0 || b.type == 0) return a.type == b.type;
+        return a.type == b.type && a.width == b.width && a.color == b.color;
+    }
+
+    // [한글] 실제로 칠해지는 단색 배경 (색이 없음(0xFFFFFFFF)이거나 단색 비트가 없으면 -1).
+    private static long effectiveSolid(BorderFill f) {
+        if ((f.fillType & 1) == 0 || f.backgroundColor == -1) return -1;
+        return f.backgroundColor & 0xFFFFFFFFL;
+    }
+
+    /**
+     * [한글] 두 테두리/배경이 보기에 같은지 (네 선과 실제로 칠해지는 단색 배경·무늬가 같음).
+     * 그림·그러데이션 배경이 있으면 같은 것으로 보지 않는다.
+     */
+    public static boolean sameLook(BorderFill a, BorderFill b) {
+        if ((a.fillType & ~1L) != 0 || (b.fillType & ~1L) != 0) return false;
+        if (!sameLine(a.left, b.left) || !sameLine(a.right, b.right) || !sameLine(a.top, b.top)
+                || !sameLine(a.bottom, b.bottom)) {
+            return false;
+        }
+        if (effectiveSolid(a) != effectiveSolid(b)) return false;
+        int pa = (a.fillType & 1) != 0 ? a.patternType : -1;
+        int pb = (b.fillType & 1) != 0 ? b.patternType : -1;
+        return pa == pb && (pa < 0 || a.patternColor == b.patternColor);
+    }
+
     /** Draws all four borders of a box. */
     public static void borders(Device dev, BorderFill bf, double x, double y, double w, double h) {
         line(dev, bf.top, x, y, x + w, y);

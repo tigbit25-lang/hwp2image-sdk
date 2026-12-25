@@ -1736,6 +1736,41 @@ public final class EngineTest {
         check(lowest >= 794 && lowest <= 800, "a bottom page number rests on the bottom of the footer area");
     }
 
+    private static void testSameLookBordersJoin() {
+        // [한글] 선이 같고 실제로 칠해지는 배경이 같은 두 테두리는 보기에 같다 (C++ 시험과 같음).
+        BorderFill a = new BorderFill();
+        a.left.type = 3;
+        a.right.type = 3;
+        a.top.type = 3;
+        a.bottom.type = 3;
+        a.left.width = 1;
+        a.right.width = 1;
+        a.top.width = 1;
+        a.bottom.width = 1;
+        BorderFill b = new BorderFill();
+        b.left.type = 3;
+        b.right.type = 3;
+        b.top.type = 3;
+        b.bottom.type = 3;
+        b.left.width = 1;
+        b.right.width = 1;
+        b.top.width = 1;
+        b.bottom.width = 1;
+        b.fillType = 1;
+        b.backgroundColor = -1;
+        BorderFill c = new BorderFill();
+        c.left.type = 3;
+        c.right.type = 3;
+        c.top.type = 3;
+        c.bottom.type = 1;
+        c.left.width = 1;
+        c.right.width = 1;
+        c.top.width = 1;
+        c.bottom.width = 1;
+        check(BorderPainter.sameLook(a, b) && !BorderPainter.sameLook(a, c),
+                "border fills with the same lines and no visible fill look the same");
+    }
+
     private static void testFooterParagraphBorderLine() {
         // [한글] 꼬리말 문단의 테두리 선(위 선)은 그린다 (한컴 2024). 칸·글상자 속 문단은 배경만 그린다.
         // A footer paragraph's border line is drawn, as Hancom 2024 does.
@@ -3055,6 +3090,7 @@ public final class EngineTest {
         testPageBackgroundFirstPageOnPaper();
         testFooterParagraphBorderLine();
         testBottomPageNumberOnFooterBottom();
+        testSameLookBordersJoin();
         testFloatAnchorBeforeSpacing();
         testHeaderInEmptyCellParagraphIgnored();
         testStoredFirstPartHeight();

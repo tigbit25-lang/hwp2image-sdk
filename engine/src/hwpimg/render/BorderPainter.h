@@ -33,6 +33,10 @@ public:
     static void line(Device& dev, const model::BorderLine& line, double x1, double y1, double x2, double y2);
     /// Draws all four borders of a box.
     static void borders(Device& dev, const model::BorderFill& bf, double x, double y, double w, double h);
+    /// [한글] 두 테두리/배경이 보기에 같은지 (네 선의 종류·굵기·색과, 실제로 칠해지는 단색 배경·무늬가 같음).
+    /// 그림·그러데이션 배경이 있으면 같은 것으로 보지 않는다.
+    /// True when two border fills look the same: equal lines and the same effective solid fill.
+    static bool sameLook(const model::BorderFill& a, const model::BorderFill& b);
 };
 
 } // namespace render
