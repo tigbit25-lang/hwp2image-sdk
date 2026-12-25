@@ -19,6 +19,8 @@ namespace layout {
 namespace {
 // A segment counts as moving back up the page when it starts this much above the previous bottom.
 const double BACKWARD_TOLERANCE = 1.0;
+// [한글] 저장된 첫 조각 높이를 따르는 한도 (HU, 행 한두 개).
+const double STORED_PART_SLACK = 5000.0;
 const int32_t MAX_PAGES = 100000;
 // 행 경계에서만 나누는 표가 이어지는 쪽에서 바깥 여백 외에 더 남기는 자리 (1pt, 한컴 2024 실측).
 // Extra room a row-split table leaves free on a continuation page besides its outer margins.
@@ -2064,6 +2066,21 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
             if (splits && pl->vertRelTo() == 2 && y + fitHeight > bottom + std::max(1, pl->outerMargin[3])) {
                 b.sliceTop = 0;
                 b.sliceBottom = render::TableRenderer::cut(ctx_, table, 0, std::max(0.0, bottom - y), page.bodyHeight);
+                // [한글] 저장된 개체 높이가 표 전체보다 작고 행 경계와 꼭 맞으면, 한컴이 첫 쪽에 넣은 조각의
+                // 높이다. 우리가 그보다 조금(STORED_PART_SLACK 이내, 행 한두 개) 더 넣게 되면 한컴 2024처럼
+                // 그 행 경계에서 자른다. 훨씬 더 들어가면 저장 값이 다른 배치(다른 프로그램, 옛 행 높이)의
+                // 것이므로 따르지 않는다.
+                // A stored object height below the full table that falls on a row boundary is the
+                // height of the part Hancom put on the first page: a part going a little past it
+                // (a row or two) ends there. Far past it, the stored value belongs to another layout.
+                {
+                    const std::vector<double>& rowY = render::TableRenderer::geometry(ctx_, table).rowY;
+                    double stored = pl->height;
+                    if (stored > 1 && stored < height - 1 && b.sliceBottom > stored + 1 && b.sliceBottom - stored <= STORED_PART_SLACK &&
+                        std::any_of(rowY.begin() + 1, rowY.end() - 1, [&](double r) { return std::fabs(r - stored) <= 1; })) {
+                        b.sliceBottom = stored;
+                    }
+                }
                 // Almost nothing of the table fits: it starts on the next page instead.
                 bool sliver = b.sliceBottom < 1500 && y > page.bodyY + 1;
                 // [한글] 반복되는 제목 행만 들어가도(내용 행은 하나도 안 들어감) 다음 쪽에서 시작한다.

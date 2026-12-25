@@ -1586,6 +1586,41 @@ public final class EngineTest {
         check(!headerApplied(true) && headerApplied(false), "a header of an empty paragraph in a cell is not applied");
     }
 
+    private static void testStoredFirstPartHeight() {
+        // [한글] 나뉘는 표의 저장된 개체 높이가 표 전체보다 작고 행 경계와 맞으면, 첫 쪽 조각은 그 높이에서 끝난다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl table = new TableControl();
+        table.rows = 80;
+        table.cols = 1;
+        table.pageBreak = 1;
+        table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 40000;
+        table.placement.height = 62000; // 62번째 행 경계 (쪽에는 65행쯤 들어감)
+        for (int r = 0; r < 80; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 40000;
+            cell.height = 1000;
+            table.cells.add(cell);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(table);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 42520;
+        host.lineSegs.add(seg);
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(host));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        boolean ok = pages.size() >= 2 && !pages.get(0).blocks.isEmpty()
+                && Math.abs(pages.get(0).blocks.get(0).sliceBottom - 62000) < 1;
+        check(ok, "a split table's first part ends at its stored height on a row boundary");
+    }
+
     private static void testFloatAnchorBeforeSpacing() {
         // [한글] 글 앞 개체(문단 기준)만 있는 문단은 개체 위치를 문단 위 간격 앞(문단 위 끝)에서 잰다 (한컴 2024).
         Document doc = new Document();
@@ -2932,6 +2967,7 @@ public final class EngineTest {
         testFooterParagraphBorderLine();
         testFloatAnchorBeforeSpacing();
         testHeaderInEmptyCellParagraphIgnored();
+        testStoredFirstPartHeight();
         testTextBelowGrownTable();
         testCrypto();
         testLineMetrics();
