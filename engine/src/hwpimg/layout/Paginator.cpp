@@ -442,12 +442,24 @@ double Paginator::placePending(bool columnOnly) {
         // 오프셋·문단 글자 크기와는 무관.
         // Tables that split only at row boundaries leave both outer margins plus 1 pt free on a
         // continuation page (measured from Hancom 2024 output of purpose-made probe documents).
+        // [한글] 칸 단위로 나누는 표(pageBreak 2)도 행 경계에서 자를 때는 위 바깥 여백까지 남긴다 (한컴 2024는
+        // 이어지는 쪽의 표를 본문 위에서 위 바깥 여백만큼 내려 놓는다).
+        // Tables that may split inside cells also leave the top outer margin when cut at a row edge.
         double margin = std::max(0, p.table->placement.outerMargin[3]);
         if (p.table->pageBreak == 1) margin += std::max(0, p.table->placement.outerMargin[2]) + ROW_SPLIT_RESERVE;
+        else margin += std::max(0, p.table->placement.outerMargin[2]);
         if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
             double reduced = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space - margin, pg.bodyHeight);
+            // [한글] 자른 위치가 행 안이라도 그 행의 남은 부분이 빈 여백뿐이면(다음 조각이 행 아래 경계에서
+            // 시작) 행 경계에서 자른 것과 같다: 그 행은 아래 바깥 여백을 남길 자리가 없으므로 다음 쪽으로 간다.
+            // A cut inside a row whose rest is only empty padding counts as a cut at the row's bottom.
+            double endRow = end;
+            if (!std::binary_search(g.rowY.begin(), g.rowY.end(), end)) {
+                double next = render::TableRenderer::nextPartTop(ctx_, *p.table, end);
+                if (next > end && std::binary_search(g.rowY.begin(), g.rowY.end(), next)) endRow = next;
+            }
             bool rowEdge = std::binary_search(g.rowY.begin(), g.rowY.end(), reduced) &&
-                           std::binary_search(g.rowY.begin(), g.rowY.end(), end);
+                           std::binary_search(g.rowY.begin(), g.rowY.end(), endRow);
             if (rowEdge && reduced > p.sliceTop + 1) end = reduced;
         }
         if (!fresh && end <= p.sliceTop + 1) break;
