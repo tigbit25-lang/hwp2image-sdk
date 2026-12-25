@@ -592,6 +592,23 @@ void testShapes() {
     check((bmp.get(10, 30) & 0xFF) < 60, "rectangle outline drawn on its left edge");
     check(bmp.get(60, 60) == raster::Bitmap::argb(255, 255, 255, 255), "nothing drawn outside the box");
 
+    // [한글] 파선은 한컴 2024처럼 짧은 토막(굵기의 1.5배)과 그보다 긴 간격(2.5배)으로 그린다.
+    // Dashed lines use short strokes with longer gaps, as Hancom 2024 draws them.
+    {
+        raster::Bitmap db(100, 10, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device ddev(db, fonts.glyphCache(), 72);
+        ddev.drawLine(0, 500, 10000, 500, 200, raster::Bitmap::argb(255, 0, 0, 0), render::Device::LINE_DASH);
+        int32_t runs = 0, inked = 0;
+        bool prev = false;
+        for (int32_t x = 0; x < 100; x++) {
+            bool ink = (db.get(x, 5) & 0xFF) < 128;
+            if (ink) inked++;
+            if (ink && !prev) runs++;
+            prev = ink;
+        }
+        check(runs >= 11 && runs <= 14 && inked < 50, "dashed line drawn as short strokes with longer gaps");
+    }
+
     // Line with an arrowhead at its end: the head is wider than the line.
     {
         raster::Bitmap ab(100, 100, raster::Bitmap::argb(255, 255, 255, 255));

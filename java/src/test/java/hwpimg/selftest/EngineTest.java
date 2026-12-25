@@ -678,6 +678,26 @@ public final class EngineTest {
         check(((inside >> 16) & 0xFF) > 200 && (inside & 0xFF) < 50, "rectangle filled with its colour");
         check((bmp.get(10, 30) & 0xFF) < 60, "rectangle outline drawn on its left edge");
         check(bmp.get(60, 60) == Bitmap.argb(255, 255, 255, 255), "nothing drawn outside the box");
+        // [한글] 파선은 한컴 2024처럼 짧은 토막(굵기의 1.5배)과 그보다 긴 간격(2.5배)으로 그린다.
+        {
+            Bitmap db = new Bitmap(100, 10, Bitmap.argb(255, 255, 255, 255));
+            Device ddev = new Device(db, fonts.glyphCache(), 72);
+            ddev.drawLine(0, 500, 10000, 500, 200, Bitmap.argb(255, 0, 0, 0), Device.LINE_DASH);
+            int runs = 0;
+            int inked = 0;
+            boolean prev = false;
+            for (int x = 0; x < 100; x++) {
+                boolean ink = (db.get(x, 5) & 0xFF) < 128;
+                if (ink) {
+                    inked++;
+                }
+                if (ink && !prev) {
+                    runs++;
+                }
+                prev = ink;
+            }
+            check(runs >= 11 && runs <= 14 && inked < 50, "dashed line drawn as short strokes with longer gaps");
+        }
         // Line with an arrowhead at its end: the head is wider than the line.
         {
             Bitmap ab = new Bitmap(100, 100, Bitmap.argb(255, 255, 255, 255));

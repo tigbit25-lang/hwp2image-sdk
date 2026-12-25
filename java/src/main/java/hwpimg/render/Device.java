@@ -285,13 +285,16 @@ public final class Device {
         double by = y2 * scale;
         double w = width * scale;
         switch (type) {
+            // [한글] 한컴 2024 PDF는 파선과 점선을 모두 짧은 토막으로 그린다 (토막 약 1.3~1.5배 굵기, 간격 약 2~2.5배).
             case LINE_DASH:
-                patternLine(ax, ay, bx, by, w, argb, DoubleList.values(4, 2));
+                patternLine(ax, ay, bx, by, w, argb, DoubleList.values(1.5, 2.5));
                 return;
             case LINE_LONG_DASH:
                 patternLine(ax, ay, bx, by, w, argb, DoubleList.values(8, 3));
                 return;
             case LINE_DOT:
+                patternLine(ax, ay, bx, by, w, argb, DoubleList.values(1.3, 2));
+                return;
             case LINE_CIRCLE:
                 patternLine(ax, ay, bx, by, w, argb, DoubleList.values(1, 1));
                 return;
@@ -465,12 +468,14 @@ public final class Device {
         };
         switch (type) {
             case LINE_DASH:
-                pattern.call(DoubleList.values(4, 2));
+                pattern.call(DoubleList.values(1.5, 2.5));
                 break;
             case LINE_LONG_DASH:
                 pattern.call(DoubleList.values(8, 3));
                 break;
             case LINE_DOT:
+                pattern.call(DoubleList.values(1.3, 2));
+                break;
             case LINE_CIRCLE:
                 pattern.call(DoubleList.values(1, 1));
                 break;

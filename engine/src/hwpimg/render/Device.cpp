@@ -213,13 +213,18 @@ void Device::drawLine(double x1, double y1, double x2, double y2, double width, 
     double ax = x1 * scale_, ay = y1 * scale_, bx = x2 * scale_, by = y2 * scale_;
     double w = width * scale_;
     switch (type) {
+        // [한글] 한컴 2024 PDF는 파선과 점선을 모두 짧은 토막으로 그린다: 토막 약 1.3~1.5배 굵기,
+        // 간격 약 2~2.5배 굵기 (여러 문서의 PDF에서 잼).
+        // Hancom 2024 draws dashed and dotted lines as short strokes (measured in its PDFs).
         case LINE_DASH:
-            patternLine(ax, ay, bx, by, w, argb, {4, 2});
+            patternLine(ax, ay, bx, by, w, argb, {1.5, 2.5});
             return;
         case LINE_LONG_DASH:
             patternLine(ax, ay, bx, by, w, argb, {8, 3});
             return;
         case LINE_DOT:
+            patternLine(ax, ay, bx, by, w, argb, {1.3, 2});
+            return;
         case LINE_CIRCLE:
             patternLine(ax, ay, bx, by, w, argb, {1, 1});
             return;
@@ -393,9 +398,9 @@ void Device::vectorLine(double x1, double y1, double x2, double y2, double width
         for (double u : units) dash.push_back(u * unit);
     };
     switch (type) {
-        case LINE_DASH: pattern({4, 2}); break;
+        case LINE_DASH: pattern({1.5, 2.5}); break;
         case LINE_LONG_DASH: pattern({8, 3}); break;
-        case LINE_DOT:
+        case LINE_DOT: pattern({1.3, 2}); break;
         case LINE_CIRCLE: pattern({1, 1}); break;
         case LINE_DASH_DOT: pattern({5, 2, 1, 2}); break;
         case LINE_DASH_DOT_DOT: pattern({5, 2, 1, 2, 1, 2}); break;
