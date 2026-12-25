@@ -3314,6 +3314,51 @@ void testFooterBottomAlignment() {
     check(atTop > 0 && std::fabs(atBottom - atTop - shift) < 1.5, "a footer aligned to the bottom sits on the bottom of its area");
 }
 
+void testFooterParagraphBorderLine() {
+    // [한글] 꼬리말 문단의 테두리 선(위 선)은 그린다 (한컴 2024). 칸·글상자 속 문단은 배경만 그린다.
+    // A footer paragraph's border line is drawn, as Hancom 2024 does.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::BorderFill bf;
+    bf.top.type = 1;
+    bf.top.width = 3;
+    doc.docInfo.borderFills.push_back(bf);
+    model::ParaShape plain;
+    doc.docInfo.paraShapes.push_back(plain);
+    model::ParaShape boxed;
+    boxed.borderFillId = 1;
+    doc.docInfo.paraShapes.push_back(boxed);
+    auto footer = std::make_shared<model::GenericControl>(model::ControlKind::Footer, 0);
+    model::Paragraph line;
+    line.text = u"x";
+    line.paraShapeId = 1;
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 42520;
+    line.lineSegs.push_back(seg);
+    footer->lists.push_back({line});
+    model::Paragraph body;
+    body.text = std::u16string(1, model::OBJECT_CHAR) + u"y";
+    body.controls.push_back(footer);
+    body.lineSegs.push_back(seg);
+    doc.sections[0].paragraphs = {body};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    raster::Bitmap bmp = render::PageRenderer::render(ctx, pages[0], 72, raster::Bitmap::argb(255, 255, 255, 255));
+    int best = 0;
+    for (int y = bmp.height() / 2; y < bmp.height(); y++) {
+        int dark = 0;
+        for (int x = 0; x < bmp.width(); x++) {
+            if ((bmp.get(x, y) & 0xFF) < 128) dark++;
+        }
+        best = std::max(best, dark);
+    }
+    check(best > 300, "a footer paragraph draws its top border line");
+}
+
 void testFooterAlignmentKeepsLayeredObjectInside() {
     // [한글] 꼬리말 문단에 글 앞 개체(문단 기준)가 있으면, 아래 정렬은 그 개체가 영역 아래를 넘지 않을 만큼만
     // 내린다 (칸·글상자와 같은 규칙). 글줄(900)이 아니라 개체 아래 끝(100 + 1784)에 맞춘다.
@@ -3655,6 +3700,7 @@ int main(int argc, char** argv) {
     testCellObjectsStayBelowCellTop();
     testPageBackgroundFirstPageOnPaper();
     testFooterAlignmentKeepsLayeredObjectInside();
+    testFooterParagraphBorderLine();
     testSplitRowKeepsFittingLinesOfOtherCells();
     testTableAvoidsEarlierParagraphTableBelow();
     testLineAfterOwnSplitTableFollowsIt();

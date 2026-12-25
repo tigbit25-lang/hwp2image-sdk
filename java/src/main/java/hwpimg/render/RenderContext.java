@@ -96,6 +96,8 @@ public final class RenderContext {
     public double floatMinY = -1e18;
     /** Top of the cell list the next drawList call draws (set by TableRenderer; drawList resets it). */
     public double cellListTop = -1e18;
+    /** [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만). */
+    public boolean listParagraphBorders = false;
     private Document doc;
     private FontManager fonts;
     private Map<Long, CharStyle> styles = new TreeMap<>();

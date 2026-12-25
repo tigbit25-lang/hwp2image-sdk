@@ -244,15 +244,19 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
     drawBlocks(ctx, dev, page, 2);
     if (page.header != nullptr && !page.header->lists.empty() && (page.hideFlags & 1) == 0) {
         ctx.floatMinY = pd.marginTop;
+        ctx.listParagraphBorders = true;
         ParagraphRenderer::drawList(ctx, dev, page.header->lists[0], page.bodyX,
                                     pd.marginTop + areaOffset(ctx, *page.header, pd.marginHeader, page.bodyWidth), page.bodyWidth);
+        ctx.listParagraphBorders = false;
         ctx.floatMinY = -1e18;
     }
     if (page.footer != nullptr && !page.footer->lists.empty() && (page.hideFlags & 2) == 0) {
         double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
         ctx.floatMinY = footerTop;
+        ctx.listParagraphBorders = true;
         ParagraphRenderer::drawList(ctx, dev, page.footer->lists[0], page.bodyX,
                                     footerTop + areaOffset(ctx, *page.footer, pd.marginFooter, page.bodyWidth), page.bodyWidth);
+        ctx.listParagraphBorders = false;
         ctx.floatMinY = -1e18;
     }
     drawBlocks(ctx, dev, page, 0);

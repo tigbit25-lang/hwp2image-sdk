@@ -698,7 +698,9 @@ void drawListBackgrounds(RenderContext& ctx, Device& dev, const std::vector<mode
         bool solid = (bf->fillType & 1) != 0 && bf->backgroundColor != -1 &&
                      (bf->backgroundColor & 0xFFFFFF) != 0xFFFFFF && bf->alpha < 255;
         bool other = (bf->fillType & 6) != 0;
-        return solid || other ? bf : nullptr;
+        bool lines = ctx.listParagraphBorders && (bf->left.type != 0 || bf->right.type != 0 || bf->top.type != 0 ||
+                                                  bf->bottom.type != 0);
+        return solid || other || lines ? bf : nullptr;
     };
     size_t k = 0;
     while (k < paras.size()) {
@@ -722,7 +724,10 @@ void drawListBackgrounds(RenderContext& ctx, Device& dev, const std::vector<mode
         double bw = width - ps.leftMargin - ps.rightMargin + ps.borderSpacing[0] + ps.borderSpacing[1];
         double by = y + top - ps.borderSpacing[2];
         double bh = bottom - top + ps.borderSpacing[2] + ps.borderSpacing[3];
-        if (bw > 0 && bh > 0) BorderPainter::fill(ctx, dev, *bf, bx, by, bw, bh);
+        if (bw > 0 && bh > 0) {
+            BorderPainter::fill(ctx, dev, *bf, bx, by, bw, bh);
+            if (ctx.listParagraphBorders) BorderPainter::borders(dev, *bf, bx, by, bw, bh);
+        }
         k = std::max(j, k + 1);
     }
 }

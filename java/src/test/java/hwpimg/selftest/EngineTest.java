@@ -1521,6 +1521,49 @@ public final class EngineTest {
                 "master pages by page parity, kept across sections");
     }
 
+    private static void testFooterParagraphBorderLine() {
+        // [한글] 꼬리말 문단의 테두리 선(위 선)은 그린다 (한컴 2024). 칸·글상자 속 문단은 배경만 그린다.
+        // A footer paragraph's border line is drawn, as Hancom 2024 does.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        BorderFill bf = new BorderFill();
+        bf.top.type = 1;
+        bf.top.width = 3;
+        doc.docInfo.borderFills.add(bf);
+        doc.docInfo.paraShapes.add(new ParaShape());
+        ParaShape boxed = new ParaShape();
+        boxed.borderFillId = 1;
+        doc.docInfo.paraShapes.add(boxed);
+        GenericControl footer = new GenericControl(ControlKind.FOOTER, 0);
+        Paragraph line = new Paragraph();
+        line.text = "x";
+        line.paraShapeId = 1;
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 42520;
+        line.lineSegs.add(seg);
+        footer.lists.add(new ArrayList<>(Arrays.asList(line)));
+        Paragraph body = new Paragraph();
+        body.text = Str.repeat(Document.OBJECT_CHAR, 1) + "y";
+        body.controls.add(footer);
+        body.lineSegs.add(seg.copy());
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(body));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        Bitmap bmp = PageRenderer.render(ctx, pages.get(0), 72, Bitmap.argb(255, 255, 255, 255));
+        int best = 0;
+        for (int y = bmp.height() / 2; y < bmp.height(); y++) {
+            int dark = 0;
+            for (int x = 0; x < bmp.width(); x++) {
+                if ((bmp.get(x, y) & 0xFF) < 128) dark++;
+            }
+            best = Math.max(best, dark);
+        }
+        check(best > 300, "a footer paragraph draws its top border line");
+    }
+
     private static void testPageBackgroundFirstPageOnPaper() {
         // [한글] 쪽 배경: '채울 영역'이 종이면 종이 전체에, '첫 쪽에만'이면 구역 첫 쪽에만 그린다 (한컴 2024).
         // The page background fills the whole paper and only the section's first page.
@@ -2742,6 +2785,7 @@ public final class EngineTest {
         testCellObjectsStayBelowCellTop();
         testLineMovedByNextLineRestartGoesToNextPage();
         testPageBackgroundFirstPageOnPaper();
+        testFooterParagraphBorderLine();
         testTextBelowGrownTable();
         testCrypto();
         testLineMetrics();
