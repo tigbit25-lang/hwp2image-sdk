@@ -485,7 +485,8 @@ public final class ParagraphRenderer {
             s.x = ref[0];
             s.y = ref2[0];
             if ((pl.textWrap() == 0 || pl.textWrap() == 1) && pl.vertRelTo() == 2 && ctx.depth == 0) {
-                s.y = Math.max(s.y, ctx.floatMinY);
+                // [한글] 머리말·꼬리말 영역 위로 올라가는 개체는 영역 위 끝에서 위 바깥 여백만큼 내려 놓는다 (C++ 와 같음).
+                s.y = Math.max(s.y, ctx.floatMinY + pl.outerMargin[2]);
             }
             // [한글] 칸 속 문단 기준 개체는 위로 비켜 놓아도 칸 위 끝(목록 위)보다 위로 나가지 않는다 (한컴 2024).
             if (pl.vertRelTo() == 2) s.y = Math.max(s.y, listTop);

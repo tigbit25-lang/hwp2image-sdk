@@ -1694,6 +1694,34 @@ void testOwnZeroCellMarginsKept() {
     check(render::TableRenderer::padding(t, cell)[2] == 0, "a cell with its own zero margins keeps them");
 }
 
+// [한글] 머리말·꼬리말 영역 위로 올라가는 떠 있는 표는 영역 위 끝에서 위 바깥 여백만큼 내려 놓는다.
+// A floating table kept inside the header/footer area keeps its top outer margin from the area top.
+void testAreaFloatKeepsTopMargin() {
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 1;
+    table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 10000;
+    table->placement.height = 2000;
+    table->placement.vertOffset = -5000;  // 영역 위로 올라감
+    table->placement.outerMargin[2] = 1000;
+    model::TableCell cell;
+    cell.width = 10000;
+    cell.height = 2000;
+    table->cells.push_back(cell);
+    model::Paragraph para;
+    para.text = std::u16string(1, model::OBJECT_CHAR);
+    para.controls.push_back(table);
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    ctx.floatMinY = 10000;  // 꼬리말 영역 위 끝
+    std::vector<render::ParagraphRenderer::FloatSpot> spots =
+        render::ParagraphRenderer::floatSpots(ctx, para, 10000, 0, 40000);
+    check(spots.size() == 1 && std::fabs(spots[0].y - 11000) < 1,
+          "a floating table in the footer area keeps its top outer margin from the area top");
+}
+
 void testNestedTableKeepsStoredRows() {
     auto inner = std::make_shared<model::TableControl>();
     inner->rows = 1;
@@ -4874,6 +4902,7 @@ int main(int argc, char** argv) {
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
     testNestedTableKeepsStoredRows();
+    testAreaFloatKeepsTopMargin();
     testOwnZeroCellMarginsKept();
     testInconsistentCellHeightsFollowTableHeight();
     testInconsistentCellWidthsFollowTableWidth();
