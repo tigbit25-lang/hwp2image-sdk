@@ -558,7 +558,12 @@ public final class ParagraphRenderer {
             if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() > 1) continue;
             extent = Math.max(extent, (double) (pl.vertOffset + pl.outerMargin[2] + pl.height + pl.outerMargin[3]));
         }
-        if (extent <= 0) return top;
+        if (extent <= 0) {
+            // [한글] 글 앞·뒤 개체만 있는 문단: 문단 기준 개체는 문단 위 간격 앞(문단 위 끝)에서 잰다 (한컴 2024).
+            double sb = ctx.paraShape(para.paraShapeId).spacingBefore;
+            if (sb > 0 && Math.abs(top - prevEnd - sb) <= 1) return prevEnd;
+            return top;
+        }
         double start = prevEnd + ctx.paraShape(para.paraShapeId).spacingBefore;
         // Only when the gap is the room for these objects (not for an earlier object beside the text).
         double gap = top - start;
