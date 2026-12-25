@@ -453,7 +453,10 @@ public final class TableRenderer {
         // empty space left at the bottom of that page added to its height. Hancom 2024 lays such rows
         // out from their content, so a long top-aligned row of single-row cells whose extra height is
         // at most its content height shrinks to what its content needs.
-        if (table.pageBreak == 2) {
+        // 글자처럼 놓인 표의 저장 높이가 본문 한 쪽에 들어가면 행을 쪽에 나눠 저장한 일이 없으므로
+        // 저장된 행 높이를 그대로 쓴다 (한컴 2024: 한 쪽짜리 그림 상자 표의 아래 행이 저장 높이를 지킨다).
+        boolean fitsPage = table.placement.treatAsChar() && table.placement.height > 0 && table.placement.height <= ctx.bodyHeight;
+        if (table.pageBreak == 2 && !fitsPage) {
             double minContent = 10000;
             for (int r = nRows - 1; r >= 0; r--) {
                 double need = 0;

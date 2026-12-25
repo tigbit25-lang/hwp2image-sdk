@@ -1490,6 +1490,42 @@ void testStoredFirstPartHeight() {
     check(ok, "a split table's first part ends at its stored height on a row boundary");
 }
 
+void testInlineTableFittingPageKeepsStoredRows() {
+    // [한글] 글자처럼 놓인 칸 나눔 표가 한 쪽에 들어가면, 위쪽 정렬 칸의 저장 행 높이(20000)가 내용(약 12300)보다
+    // 커도 줄이지 않는다 (한컴 2024). 쪽에 나뉘어 저장된 행만 내용 높이로 줄인다.
+    // An inline cell-split table that fits a page keeps a top-aligned row's stored height.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 2;
+    table->cols = 1;
+    table->pageBreak = 2;
+    table->placement.attr = 0x1;  // 글자처럼 취급
+    table->placement.width = 40000;
+    table->placement.height = 22000;
+    for (int r = 0; r < 2; r++) {
+        model::TableCell cell;
+        cell.row = r;
+        cell.width = 40000;
+        cell.height = r == 0 ? 2000 : 20000;
+        cell.listIndex = r;
+        cell.padding[2] = cell.padding[3] = 141;
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.lineHeight = r == 0 ? 1000 : 12000;
+        seg.textHeight = seg.lineHeight;
+        seg.segmentWidth = 38000;
+        p.lineSegs.push_back(seg);
+        table->lists.push_back({p});
+        table->cells.push_back(cell);
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, *table);
+    check(std::fabs((g.rowY[2] - g.rowY[1]) - 20000) < 1, "an inline cell-split table that fits a page keeps its stored row height");
+}
+
 void testCellSplitTableKeepsTopMargin() {
     // [한글] 칸 단위로 나누는 표(pageBreak 2)도 이어지는 쪽에서 행 경계로 자를 때는 위·아래 바깥 여백을
     // 모두 남긴다 (한컴 2024). 본문 65764에 1490짜리 행 44개(65560)가 들어가지만, 남는 204가 여백 합 282보다
@@ -3986,6 +4022,7 @@ int main(int argc, char** argv) {
     testWideSquareTableAnchorsAboveSpacing();
     testStoredFirstPartHeight();
     testCellSplitTableKeepsTopMargin();
+    testInlineTableFittingPageKeepsStoredRows();
     testLastEmptyParagraphOpensPage();
     testTextParagraphTableAnchorsAboveSpacing();
     testLineStoredBackOverBlankLinesStays();
