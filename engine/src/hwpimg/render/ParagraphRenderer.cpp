@@ -478,7 +478,14 @@ double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragr
         extent = std::max(extent, static_cast<double>(pl->vertOffset + pl->outerMargin[2] + pl->height +
                                                       pl->outerMargin[3]));
     }
-    if (extent <= 0) return top;
+    if (extent <= 0) {
+        // [한글] 글 앞·뒤 개체만 있는 문단: 문단 기준 개체는 문단 위 간격 앞(문단 위 끝)에서 잰다 (한컴 2024,
+        // 머리말 문단 위 간격 400 에 오프셋 56 인 글상자가 머리말 영역 위 끝 + 56 에 놓인다).
+        // Objects relative to a paragraph count from its top edge, before its spacing.
+        double sb = ctx.paraShape(para.paraShapeId).spacingBefore;
+        if (sb > 0 && std::abs(top - prevEnd - sb) <= 1) return prevEnd;
+        return top;
+    }
     double start = prevEnd + ctx.paraShape(para.paraShapeId).spacingBefore;
     // Only when the gap is the room for these objects (not for an earlier object beside the text).
     double gap = top - start;

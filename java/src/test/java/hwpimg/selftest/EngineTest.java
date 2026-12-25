@@ -1552,6 +1552,32 @@ public final class EngineTest {
                 "master pages by page parity, kept across sections");
     }
 
+    private static void testFloatAnchorBeforeSpacing() {
+        // [한글] 글 앞 개체(문단 기준)만 있는 문단은 개체 위치를 문단 위 간격 앞(문단 위 끝)에서 잰다 (한컴 2024).
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        ParaShape spaced = new ParaShape();
+        spaced.spacingBefore = 400;
+        doc.docInfo.paraShapes.add(spaced);
+        TableControl t = new TableControl();
+        t.rows = 1;
+        t.cols = 1;
+        t.placement.attr = (2L << 3) | (3L << 21); // 문단 기준, 글 앞
+        t.placement.vertOffset = 56;
+        t.placement.height = 2000;
+        Paragraph para = new Paragraph();
+        para.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        para.controls.add(t);
+        LineSeg seg = new LineSeg();
+        seg.vertPos = 400;
+        seg.lineHeight = 1000;
+        para.lineSegs.add(seg);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(Math.abs(ParagraphRenderer.floatAnchorTop(ctx, para, 400, 0)) < 1,
+                "an object in front of text counts from the paragraph's top, before its spacing");
+    }
+
     private static void testFooterParagraphBorderLine() {
         // [한글] 꼬리말 문단의 테두리 선(위 선)은 그린다 (한컴 2024). 칸·글상자 속 문단은 배경만 그린다.
         // A footer paragraph's border line is drawn, as Hancom 2024 does.
@@ -2870,6 +2896,7 @@ public final class EngineTest {
         testLineMovedByNextLineRestartGoesToNextPage();
         testPageBackgroundFirstPageOnPaper();
         testFooterParagraphBorderLine();
+        testFloatAnchorBeforeSpacing();
         testTextBelowGrownTable();
         testCrypto();
         testLineMetrics();
