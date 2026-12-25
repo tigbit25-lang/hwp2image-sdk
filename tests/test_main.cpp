@@ -1648,6 +1648,41 @@ void testInconsistentCellHeightsFollowTableHeight() {
     check(std::fabs(g2.rowY.back() - 2000) < 1, "rows stay when pushing does not give the table's height");
 }
 
+// [한글] 칸 폭의 합이 행마다 다를 때, 모든 칸이 자기 폭을 갖도록 민 끝 경계가 표 폭과 같으면 그 경계를 쓴다.
+// Inconsistent stored cell widths: the pushed boundaries are used when they give the table's width.
+void testInconsistentCellWidthsFollowTableWidth() {
+    auto make = [](int32_t tableWidth) {
+        model::TableControl t;
+        t.rows = 2;
+        t.cols = 2;
+        t.placement.width = tableWidth;
+        t.placement.height = 2000;
+        auto add = [&](int32_t r, int32_t c, int32_t cs, int32_t w) {
+            model::TableCell cell;
+            cell.row = r;
+            cell.col = c;
+            cell.colSpan = cs;
+            cell.width = w;
+            cell.height = 1000;
+            t.cells.push_back(cell);
+        };
+        add(0, 0, 1, 1000);  // 위 행: 한 열짜리 두 칸 (합 2000)
+        add(0, 1, 1, 1000);
+        add(1, 0, 2, 2500);  // 아래 행: 두 열에 걸친 칸 (2500)
+        return t;
+    };
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl agree = make(2500);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, agree);
+    check(std::fabs(g.colX.back() - 2500) < 1, "pushed columns are used when they give the table's width");
+    check(std::fabs(g.colX[1] - 1000) < 1, "the first column keeps its stored width");
+    model::TableControl differ = make(3000);
+    const render::TableGeometry& g2 = render::TableRenderer::geometry(ctx, differ);
+    check(std::fabs(g2.colX.back() - 2000) < 1, "columns stay when pushing does not give the table's width");
+}
+
 void testNestedTableKeepsStoredRows() {
     auto inner = std::make_shared<model::TableControl>();
     inner->rows = 1;
@@ -4787,6 +4822,7 @@ int main(int argc, char** argv) {
     testInlineTableFittingPageKeepsStoredRows();
     testNestedTableKeepsStoredRows();
     testInconsistentCellHeightsFollowTableHeight();
+    testInconsistentCellWidthsFollowTableWidth();
     testInlineObjectUnderline();
     testUnderlineStopsAtLineEnd();
     testRowSplitTableKeepsMergedCellWhole();

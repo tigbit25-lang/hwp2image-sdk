@@ -131,9 +131,12 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
     // 먼저 만난 칸이 경계를 정해 다른 열의 칸이 저장 높이보다 작아질 수 있다. 행의 경계를 모든 칸이 자기
     // 저장 높이를 갖도록 내려 잡은 결과가 표의 저장 높이와 같으면, 한컴 2024도 그렇게 배치한 것이므로
     // 그 경계를 쓴다 (편람류 문서의 걸친 칸 표에서 확인). 표 높이와 다르면 원래 경계를 둔다.
+    // 열도 같다: 칸 폭의 합이 행마다 다를 때, 모든 칸이 자기 폭을 갖도록 오른쪽으로 민 끝 경계가 표 폭과
+    // 같으면 그 경계를 쓴다 (서식 문서의 아래 행만 좁게 저장된 표에서 확인).
     // Inconsistent stored cell heights: when pushing every boundary down far enough for each cell
     // to get its stored height gives exactly the table's stored height, use those boundaries.
-    if (emptyRows != nullptr && total > 0 && b[static_cast<size_t>(count)] < total - 1) {
+    // Columns likewise, against the table's width.
+    if (total > 0 && b[static_cast<size_t>(count)] < total - 1) {
         std::vector<double> pushed = b;
         for (int32_t e = 1; e <= count; e++) {
             double need = pushed[static_cast<size_t>(e)];
