@@ -64,7 +64,15 @@ public final class TableRenderer {
                     int e = starts.get(i) + spans.get(i);
                     if (a < 0 || e > count) continue;
                     if (known[0].get(a) && !known[0].get(e)) {
-                        b[0].set(e, b[0].get(a) + sizes.get(i));
+                        double v = b[0].get(a) + sizes.get(i);
+                        // [한글] 옛 높이가 남은 걸친 칸은 아래 경계를 이미 정한 위쪽 경계보다 위로 올리지 않는다
+                        // (한 행짜리 칸의 높이를 지킨다, C++ solve 와 같음)
+                        if (spans.get(i) > 1) {
+                            for (int k = 0; k < e; k++) {
+                                if (known[0].get(k)) v = Math.max(v, b[0].get(k));
+                            }
+                        }
+                        b[0].set(e, v);
                         known[0].set(e, true);
                         changed = true;
                     } else if (!known[0].get(a) && known[0].get(e)) {
