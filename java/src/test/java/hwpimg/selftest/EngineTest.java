@@ -962,6 +962,40 @@ public final class EngineTest {
         check(ok, "paragraph after the last part of a continued table follows it");
     }
 
+    private static void testLineMovedByNextLineRestartGoesToNextPage() {
+        // [한글] 쪽 아래 끝을 넘는 줄 다음 줄이 새 쪽 맨 위에서 한 줄 몫 아래에 저장돼 있으면, 그 줄은
+        // 다음 쪽 맨 위로 간다 (저장한 쪽 나눔이 이미 옮긴 줄).
+        Document doc = new Document();
+        Section sec = new Section();
+        doc.sections.add(sec);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 60000;
+        seg.textHeight = 60000;
+        seg.segmentWidth = 10000;
+        Paragraph first = new Paragraph();
+        first.text = "x";
+        first.lineSegs.add(seg.copy());
+        Paragraph two = new Paragraph();
+        two.text = "ab";
+        seg.lineHeight = 1400;
+        seg.textHeight = 1400;
+        seg.lineSpacing = 1820;
+        seg.vertPos = 64800; // 본문(65764) 아래로 넘침
+        two.lineSegs.add(seg.copy());
+        seg.vertPos = 3220; // 새 쪽 맨 위에서 한 줄 몫 아래
+        seg.textStart = 1;
+        two.lineSegs.add(seg.copy());
+        sec.paragraphs = new ArrayList<>(Arrays.asList(first, two));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() == 2 && pages.get(0).lines.size() == 1 && pages.get(1).lines.size() == 2
+                && Math.abs(pages.get(1).lines.get(0).y - pages.get(1).bodyY) < 1
+                && Math.abs(pages.get(1).lines.get(1).y - pages.get(1).bodyY - 3220) < 1;
+        check(ok, "a line whose next line restarts one pitch below the top goes to the next page");
+    }
+
     private static void testParagraphWithStackedTablesFollowsPart() {
         // 칸 안에서 나뉜 표의 마지막 조각 뒤 문단에 위아래 배치 표가 둘 쌓여 있으면 두 표를 합쳐서는 한 쪽에
         // 들어가지 않아도, 첫 표가 조각 바로 아래에서 들어가면 한컴 2024처럼 조각 바로 아래에 놓는다.
@@ -2673,6 +2707,7 @@ public final class EngineTest {
         testNestedTableHeaderRepeats();
         testOldHciFaceUsesSubstitute();
         testCellObjectsStayBelowCellTop();
+        testLineMovedByNextLineRestartGoesToNextPage();
         testPageBackgroundFirstPageOnPaper();
         testTextBelowGrownTable();
         testCrypto();
