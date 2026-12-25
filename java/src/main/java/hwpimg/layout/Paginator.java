@@ -631,13 +631,22 @@ public final class Paginator {
             // 오프셋·문단 글자 크기와는 무관.
             // Tables that split only at row boundaries leave both outer margins plus 1 pt free on a
             // continuation page (measured from Hancom 2024 output of purpose-made probe documents).
+            // [한글] 칸 단위로 나누는 표(pageBreak 2)도 행 경계에서 자를 때는 위 바깥 여백까지 남긴다.
             double margin = Math.max(0, p.table.placement.outerMargin[3]);
             if (p.table.pageBreak == 1) {
                 margin += Math.max(0, p.table.placement.outerMargin[2]) + ROW_SPLIT_RESERVE;
+            } else {
+                margin += Math.max(0, p.table.placement.outerMargin[2]);
             }
             if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
                 double reduced = TableRenderer.cut(ctx, p.table, p.sliceTop, space - margin, pg.bodyHeight);
-                boolean rowEdge = Lists.binarySearch(g.rowY, reduced) && Lists.binarySearch(g.rowY, end);
+                // [한글] 자른 위치가 행 안이라도 그 행의 남은 부분이 빈 여백뿐이면 행 경계에서 자른 것과 같다.
+                double endRow = end;
+                if (!Lists.binarySearch(g.rowY, end)) {
+                    double next = TableRenderer.nextPartTop(ctx, p.table, end);
+                    if (next > end && Lists.binarySearch(g.rowY, next)) endRow = next;
+                }
+                boolean rowEdge = Lists.binarySearch(g.rowY, reduced) && Lists.binarySearch(g.rowY, endRow);
                 if (rowEdge && reduced > p.sliceTop + 1) {
                     end = reduced;
                 }

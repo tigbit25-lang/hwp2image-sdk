@@ -1490,6 +1490,49 @@ void testStoredFirstPartHeight() {
     check(ok, "a split table's first part ends at its stored height on a row boundary");
 }
 
+void testCellSplitTableKeepsTopMargin() {
+    // [한글] 칸 단위로 나누는 표(pageBreak 2)도 이어지는 쪽에서 행 경계로 자를 때는 위·아래 바깥 여백을
+    // 모두 남긴다 (한컴 2024). 본문 65764에 1490짜리 행 44개(65560)가 들어가지만, 남는 204가 여백 합 282보다
+    // 작으므로 43행만 담는다.
+    // A table that may split inside cells keeps both outer margins free on a continuation page.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 200;
+    table->cols = 1;
+    table->pageBreak = 2;
+    table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 40000;
+    table->placement.height = 200 * 1490;
+    table->placement.outerMargin[2] = 141;
+    table->placement.outerMargin[3] = 141;
+    for (int r = 0; r < 200; r++) {
+        model::TableCell cell;
+        cell.row = r;
+        cell.width = 40000;
+        cell.height = 1490;
+        table->cells.push_back(cell);
+    }
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(table);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 42520;
+    host.lineSegs.push_back(seg);
+    doc.sections[0].paragraphs = {host};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    double rows = -1;
+    if (pages.size() >= 3 && !pages[1].blocks.empty()) {
+        rows = (pages[1].blocks[0].sliceBottom - pages[1].blocks[0].sliceTop) / 1490.0;
+    }
+    check(std::fabs(rows - 43) < 0.01, "a cell-split table keeps both outer margins free on a continuation page");
+}
+
 void testWideSquareTableAnchorsAboveSpacing() {
     // [한글] 단 폭을 거의 다 차지하는 어울림 표만 있는 문단은 위아래 배치 표처럼 문단 위 여백 앞에 놓인다.
     // 저장된 줄 위치(여백 포함)에 놓으면 쪽 끝을 조금 넘어 표가 다음 쪽으로 나뉜다.
@@ -3905,6 +3948,7 @@ int main(int argc, char** argv) {
     testSpacingPushedEmptyParagraphStays();
     testWideSquareTableAnchorsAboveSpacing();
     testStoredFirstPartHeight();
+    testCellSplitTableKeepsTopMargin();
     testLastEmptyParagraphOpensPage();
     testTextParagraphTableAnchorsAboveSpacing();
     testLineStoredBackOverBlankLinesStays();

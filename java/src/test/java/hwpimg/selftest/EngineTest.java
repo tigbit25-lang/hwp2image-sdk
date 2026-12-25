@@ -1641,6 +1641,46 @@ public final class EngineTest {
         check(ok, "a split table's first part ends at its stored height on a row boundary");
     }
 
+    private static void testCellSplitTableKeepsTopMargin() {
+        // [한글] 칸 단위로 나누는 표(pageBreak 2)도 이어지는 쪽에서 행 경계로 자를 때 위·아래 바깥 여백을 모두
+        // 남긴다 (C++ 시험과 같음: 1490짜리 행 44개 대신 43개).
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl table = new TableControl();
+        table.rows = 200;
+        table.cols = 1;
+        table.pageBreak = 2;
+        table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 40000;
+        table.placement.height = 200 * 1490;
+        table.placement.outerMargin[2] = 141;
+        table.placement.outerMargin[3] = 141;
+        for (int r = 0; r < 200; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 40000;
+            cell.height = 1490;
+            table.cells.add(cell);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(table);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 42520;
+        host.lineSegs.add(seg);
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(host));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        double rows = -1;
+        if (pages.size() >= 3 && !pages.get(1).blocks.isEmpty()) {
+            rows = (pages.get(1).blocks.get(0).sliceBottom - pages.get(1).blocks.get(0).sliceTop) / 1490.0;
+        }
+        check(Math.abs(rows - 43) < 0.01, "a cell-split table keeps both outer margins free on a continuation page");
+    }
+
     private static void testFloatAnchorBeforeSpacing() {
         // [한글] 글 앞 개체(문단 기준)만 있는 문단은 개체 위치를 문단 위 간격 앞(문단 위 끝)에서 잰다 (한컴 2024).
         Document doc = new Document();
@@ -3018,6 +3058,7 @@ public final class EngineTest {
         testFloatAnchorBeforeSpacing();
         testHeaderInEmptyCellParagraphIgnored();
         testStoredFirstPartHeight();
+        testCellSplitTableKeepsTopMargin();
         testTextBelowGrownTable();
         testCrypto();
         testLineMetrics();
