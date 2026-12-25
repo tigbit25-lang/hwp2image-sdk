@@ -78,6 +78,15 @@ public:
     /// 개체가 없으면 그 행 아래 경계, 아니면 `end`.
     static double nextPartTop(RenderContext& ctx, const model::TableControl& table, double end);
 
+    /// How far a part of a table that splits inside rows (pageBreak 2) is drawn down below its
+    /// bottom `partBottom` (absolute) when it continues on the next page: to 1 pt plus the
+    /// table's bottom outer margin above `limit` (the body bottom, absolute; 0 for none). Only a
+    /// part ending inside a row, or on a row edge that a cell spanning rows crosses, is filled.
+    /// [한글] 행 안에서 끊긴 조각(pageBreak 2)을 쪽 끝까지 늘려 그릴 양. 끝은 본문 아래(limit)보다 1pt에 표 아래
+    /// 바깥 여백을 더한 만큼 위. 행 경계에서 끊긴 조각은 여러 행을 합친 칸이 그 경계를 가로지를 때만 늘린다.
+    static double partFill(RenderContext& ctx, const model::TableControl& table, double sliceBottom,
+                           double partBottom, double limit);
+
 private:
     static std::vector<double> solve(int32_t count, const std::vector<int32_t>& starts,
                                      const std::vector<int32_t>& spans, const std::vector<int32_t>& sizes,

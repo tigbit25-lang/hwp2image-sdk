@@ -63,18 +63,8 @@ public final class PageRenderer {
             // [한글] 셀 단위로 나뉘는 표(pageBreak 2)가 행 안에서 끊겨 다음 쪽으로 이어지면, 한컴 2024는 이 조각의
             // 나뉜 행을 쪽 끝(본문 아래)까지 늘려 그린다 (글은 넘어가는 줄 앞까지만). 늘릴 만큼(fill)을 구한다.
             // A part of a table split inside a row is drawn down to the bottom of the body, as Hancom does.
-            double fill = 0;
-            if (table.pageBreak == 2 && b.sliceBottom >= 0 && limit > 0) {
-                TableGeometry g = TableRenderer.geometry(ctx, table);
-                boolean insideRow = b.sliceBottom < g.rowY.back() - 1;
-                for (int i = 0; i < g.rowY.size() && insideRow; i++) {
-                    if (Math.abs(g.rowY.get(i) - b.sliceBottom) <= 1) insideRow = false;
-                }
-                double end = b.y + b.headerHeight + b.sliceBottom - Math.max(0.0, b.sliceTop);
-                // 한컴 2024 PDF 에서 늘린 조각의 아래 끝은 본문 아래보다 1pt(100) 위에 놓인다 (여러 문서에서 같은 값).
-                final double gap = 100;
-                if (insideRow && limit - gap > end) fill = limit - gap - end;
-            }
+            double end = b.y + b.headerHeight + b.sliceBottom - Math.max(0.0, b.sliceTop);
+            double fill = TableRenderer.partFill(ctx, table, b.sliceBottom, end, limit);
             // [한글] 칸 속 표의 반복 제목 행(nestedHeader)은 drawSlice 가 조각 맨 위에 그린다.
             double own = b.headerHeight - b.nestedHeader;
             if (own > 0) {
