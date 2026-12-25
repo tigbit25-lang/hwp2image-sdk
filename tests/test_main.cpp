@@ -1540,6 +1540,76 @@ void testStoredFirstPartHeight() {
     check(ok, "a split table's first part ends at its stored height on a row boundary");
 }
 
+// [한글] 칸 안에서 나누는 표의 첫 조각은 쪽 끝에서 아래 바깥 여백만큼 덜 쓰고, 그 자리가 행 안이면
+// 1pt(100) 더 위에서 끝난다 (한컴 2024 가 저장한 첫 조각 높이로 확인한 규칙).
+// The first part of a cell-splitting table leaves the bottom outer margin and, cut inside a row, 1 pt more.
+void testCellSplitFirstPartLeavesMargin() {
+    auto build = [](model::Document& doc, int32_t om3) {
+        doc.sections.clear();
+        doc.sections.resize(1);
+        auto table = std::make_shared<model::TableControl>();
+        table->rows = 60;
+        table->cols = 1;
+        table->pageBreak = 2;
+        table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        table->placement.width = 40000;
+        table->placement.height = 60 * 2000;
+        table->placement.outerMargin[3] = om3;
+        for (int r = 0; r < 60; r++) {
+            model::TableCell cell;
+            cell.row = r;
+            cell.width = 40000;
+            cell.height = 2000;
+            cell.vertAlign = 1;
+            cell.padding[2] = cell.padding[3] = 138;
+            cell.listIndex = r;
+            model::Paragraph p;
+            p.text = u"x";
+            model::LineSeg seg;
+            seg.lineHeight = 1100;
+            seg.textHeight = 1100;
+            seg.segmentWidth = 38000;
+            p.lineSegs.push_back(seg);
+            table->lists.push_back({p});
+            table->cells.push_back(cell);
+        }
+        model::Paragraph host;
+        host.text = std::u16string(1, model::OBJECT_CHAR);
+        host.controls.push_back(table);
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 42520;
+        host.lineSegs.push_back(seg);
+        doc.sections[0].paragraphs = {host};
+    };
+    font::FontManager fonts;
+    model::Document probe;
+    build(probe, 0);
+    double space = 0;
+    {
+        render::RenderContext ctx(probe, fonts);
+        layout::Paginator pager(ctx);
+        std::vector<layout::PageLayout> pages = pager.paginate();
+        if (pages.empty() || pages[0].blocks.empty()) {
+            check(false, "cell-split probe table placed");
+            return;
+        }
+        space = pages[0].bodyY + pages[0].bodyHeight - pages[0].blocks[0].y;
+    }
+    // 아래 바깥 여백을 뺀 자리가 어느 행의 1900 지점(줄은 그 행의 약 1550 에서 끝남)에 오게 한다.
+    int32_t om3 = static_cast<int32_t>(std::fmod(space - 1900, 2000.0));
+    if (om3 < 50) om3 += 2000;
+    model::Document doc;
+    build(doc, om3);
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() >= 2 && !pages[0].blocks.empty() &&
+              std::fabs(pages[0].blocks[0].sliceBottom - (space - om3 - 100)) < 1;
+    check(ok, "a cell-split table's first part ends 1 pt above the bottom outer margin inside a row");
+}
+
 void testInlineTableFittingPageKeepsStoredRows() {
     // [한글] 글자처럼 놓인 칸 나눔 표가 한 쪽에 들어가면, 위쪽 정렬 칸의 저장 행 높이(20000)가 내용(약 12300)보다
     // 커도 줄이지 않는다 (한컴 2024). 쪽에 나뉘어 저장된 행만 내용 높이로 줄인다.
@@ -4549,6 +4619,7 @@ int main(int argc, char** argv) {
     testSpacingPushedEmptyParagraphStays();
     testWideSquareTableAnchorsAboveSpacing();
     testStoredFirstPartHeight();
+    testCellSplitFirstPartLeavesMargin();
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
     testRowSplitTableKeepsMergedCellWhole();
