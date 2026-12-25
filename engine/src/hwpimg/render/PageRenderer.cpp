@@ -152,7 +152,10 @@ void drawParagraphBorders(RenderContext& ctx, Device& dev, const layout::PageLay
     }
 }
 
-// [한글] 구역의 쪽 번호 위치 설정(위/아래, 왼쪽/가운데/오른쪽, 안쪽/바깥쪽)에 따라 쪽 번호를 머리말·꼬리말 영역 가운데 높이에 그린다.
+// [한글] 아래쪽 번호의 기준선을 꼬리말 영역 아래 끝에서 글자 크기의 이 비율만큼 올린다 (한컴 PDF에서 잼).
+const double PAGE_NUMBER_DESCENT = 0.16;
+
+// [한글] 구역의 쪽 번호 위치 설정(위/아래, 왼쪽/가운데/오른쪽, 안쪽/바깥쪽)에 따라 쪽 번호를 그린다.
 void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& page) {
     const model::GenericControl* pn = page.pageNumberPos;
     if (pn == nullptr || pn->pageNumberPosition == 0 || (page.hideFlags & 32) != 0) return;
@@ -177,9 +180,14 @@ void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& p
     double x = page.bodyX;
     if (h == 1) x = page.bodyX + (page.bodyWidth - width) / 2;
     else if (h == 2) x = page.bodyX + page.bodyWidth - width;
-    // Vertically in the middle of the header or footer area.
+    // [한글] 위쪽 번호는 머리말 영역 가운데 높이. 아래쪽 번호는 꼬리말 영역이 있으면 한컴 2024처럼
+    // 그 맨 아래(종이 아래 끝에서 아래 여백만큼 위)에 글자 아래를 맞춘다: 기준선 = 그 선 - 0.16 x 글자 크기.
+    // 꼬리말 영역이 0이면 예전처럼 그 자리 가운데 높이에 둔다.
+    // Top numbers sit in the middle of the header area; bottom numbers rest on the bottom of the
+    // footer area as in Hancom 2024's PDFs (when the footer area has a height).
     double baseline = top ? pd.marginTop + pd.marginHeader / 2.0 + size * 0.35
-                          : pd.paperHeight() - pd.marginBottom - pd.marginFooter / 2.0 + size * 0.35;
+                      : pd.marginFooter > 0 ? pd.paperHeight() - pd.marginBottom - size * PAGE_NUMBER_DESCENT
+                                            : pd.paperHeight() - pd.marginBottom + size * 0.35;
     for (char16_t c : text) {
         x += dev.drawChar(*st.fonts, c, x, baseline, size, 1.0, raster::Bitmap::argb(255, 0, 0, 0));
     }
