@@ -433,6 +433,12 @@ void HwpxParser::parseHeader(const XmlElement& head) {
                 int64_t latinUnit = latin == "HYPHENATION" ? 1 : latin == "BREAK_WORD" ? 2 : 0;
                 int64_t otherUnit = b->attr("breakNonLatinWord") == "BREAK_WORD" ? 0 : 1;
                 ps.attr1 |= (latinUnit << 5) | (otherUnit << 7);
+                // [한글] 쪽 나눔 설정은 HWP 5.0 과 같은 비트에 둔다: 외톨이줄 보호 16, 다음 문단과 함께 17,
+                // 문단 보호 18, 문단 앞에서 항상 쪽 나눔 19. Page-break settings at their HWP 5.0 bits.
+                if (b->attr("widowOrphan") == "1") ps.attr1 |= 1LL << 16;
+                if (b->attr("keepWithNext") == "1") ps.attr1 |= 1LL << 17;
+                if (b->attr("keepLines") == "1") ps.attr1 |= 1LL << 18;
+                if (b->attr("pageBreakBefore") == "1") ps.attr1 |= 1LL << 19;
             }
             ps.attr1 |= static_cast<int64_t>(std::max(0, std::min(127, p->attrInt("condense", 0)))) << 9;
             // The first <margin>/<lineSpacing> found is the <hp:case> branch (HWPUNIT values).

@@ -92,6 +92,7 @@ public final class Paginator {
     private Set<LineSeg> overflowing = Collections.newSetFromMap(new IdentityHashMap<>());
     private boolean afterSlice = false; // the last rows of a split table were just placed on this page
     private Paragraph lastPara = null; // last paragraph of the document
+    private Paragraph nextPara = null; // paragraph after the one being placed (same section)
     private Paragraph splitAnchor = null; // anchor of a table continuing on the next page
     private double splitTop = 0; // its top on this page
     private boolean hideFirstEmptyLine = false; // the section hides an empty line at the top of a page
@@ -114,6 +115,8 @@ public final class Paginator {
     private double regionFirstTop = 0;
     private ArrayList<PageLayout> parked = new ArrayList<>();
     private double shift = 0; // added to stored positions on this page (they ran past the previous page)
+    private boolean restoreShift = false; // shift to use from the next paragraph on (after a keep-with-next move)
+    private double nextShift = 0;
     private Control[] headers = {null, null, null}; // both, even, odd
     private Control[] footers = {null, null, null};
     private GenericControl pageNumberPos = null;
@@ -180,6 +183,7 @@ public final class Paginator {
             for (int pi = 0; pi < sectionList.size(); pi++) {
                 Paragraph para = sectionList.get(pi);
                 paraIndex = pi;
+                nextPara = pi + 1 < sectionList.size() ? sectionList.get(pi + 1) : null;
                 placeParagraph(para);
                 if (pages.size() > MAX_PAGES) break;
             }
@@ -1286,6 +1290,10 @@ public final class Paginator {
     }
 
     private void placeParagraph(Paragraph para) {
+        if (restoreShift) {
+            shift = nextShift;
+            restoreShift = false;
+        }
         boolean newColumnDef = false;
         GenericControl columnDef = null;
         for (Control c : para.controls) {
@@ -1383,6 +1391,36 @@ public final class Paginator {
             regionStartPage = pages.size() - 1;
             regionFirstTop = regionTop;
         }
+        // [한글] '다음 문단과 함께'(문단 모양 속성1 비트 17) 문단은 다음 문단의 첫 줄과 같은 쪽에 둔다 (C++ 와 같음).
+        if (nextPara != null && ((ctx.paraShape(para.paraShapeId).attr1 >> 17) & 1) != 0 && columnHasContent
+                && (para.breakType & 5) == 0 && (nextPara.breakType & 5) == 0 && !parallel && pending.isEmpty()
+                && !ctx.synthesized(para)) {
+            ParaShape own = ctx.paraShape(para.paraShapeId);
+            ParaShape next = ctx.paraShape(nextPara.paraShapeId);
+            ArrayList<LineSeg> ownSegs = ctx.lineSegs(para, columnWidth());
+            ArrayList<LineSeg> nextSegs = ctx.lineSegs(nextPara, columnWidth());
+            if (!ownSegs.isEmpty() && !nextSegs.isEmpty()) {
+                LineSeg ownFirst = ownSegs.get(0);
+                LineSeg ownLast = ownSegs.get(ownSegs.size() - 1);
+                double ownHeight = own.spacingBefore + (ownLast.vertPos - ownFirst.vertPos) + ownLast.lineHeight
+                        + ownLast.lineSpacing + own.spacingAfter;
+                double together = ownHeight + next.spacingBefore + nextSegs.get(0).lineHeight;
+                double body = Lists.back(pages).bodyHeight - notesHeight;
+                if (flow + together > body && together <= body) {
+                    nextColumn();
+                    // [한글] 저장된 배치가 다음 문단을 이미 새 쪽 위에 두었으면 이 문단을 그 바로 위에 놓는다.
+                    double nextTop = nextSegs.get(0).vertPos;
+                    if (nextTop + BACKWARD_TOLERANCE < ownFirst.vertPos) {
+                        double span = ownHeight - own.spacingBefore;
+                        double top = Math.max(0.0, nextTop - next.spacingBefore - span);
+                        nextShift = shift;
+                        shift = top - ownFirst.vertPos + shift;
+                        restoreShift = true;
+                    }
+                }
+            }
+        }
+
         ParaShape ps = ctx.paraShape(para.paraShapeId);
         double width = columnWidth();
         ArrayList<LineSeg> segs = ctx.lineSegs(para, width);

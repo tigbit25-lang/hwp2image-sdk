@@ -146,6 +146,7 @@ private:
     std::set<const model::LineSeg*> overflowing_;  // stored lines to move below the page
     bool afterSlice_ = false;  // the last rows of a split table were just placed on this page
     const model::Paragraph* lastPara_ = nullptr;     // last paragraph of the document
+    const model::Paragraph* nextPara_ = nullptr;     // paragraph after the one being placed (same section)
     const model::Paragraph* splitAnchor_ = nullptr;  // anchor of a table continuing on the next page
     double splitTop_ = 0;  // its top on this page
     bool hideFirstEmptyLine_ = false;  // the section hides an empty line at the top of a page
@@ -167,6 +168,8 @@ private:
     void parallelColumnBreak();
     void flushParked();   // top of the columns of the column definition in force on this page
     double shift_ = 0;       // added to stored positions on this page (they ran past the previous page)
+    bool restoreShift_ = false;  // shift_ to use from the next paragraph on (after a keep-with-next move)
+    double nextShift_ = 0;
     const model::Control* headers_[3] = {nullptr, nullptr, nullptr};  // both, even, odd
     const model::Control* footers_[3] = {nullptr, nullptr, nullptr};
     const model::GenericControl* pageNumberPos_ = nullptr;

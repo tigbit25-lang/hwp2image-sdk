@@ -586,6 +586,11 @@ public final class HwpxParser {
                     long latinUnit = latin.equals("HYPHENATION") ? 1 : latin.equals("BREAK_WORD") ? 2 : 0;
                     long otherUnit = b.attr("breakNonLatinWord", "").equals("BREAK_WORD") ? 0 : 1;
                     ps.attr1 |= (latinUnit << 5) | (otherUnit << 7);
+                    // [한글] 쪽 나눔 설정은 HWP 5.0 과 같은 비트에 둔다 (C++ 와 같음).
+                    if (b.attr("widowOrphan", "").equals("1")) ps.attr1 |= 1L << 16;
+                    if (b.attr("keepWithNext", "").equals("1")) ps.attr1 |= 1L << 17;
+                    if (b.attr("keepLines", "").equals("1")) ps.attr1 |= 1L << 18;
+                    if (b.attr("pageBreakBefore", "").equals("1")) ps.attr1 |= 1L << 19;
                 }
                 ps.attr1 |= (long) Math.max(0, Math.min(127, p.attrInt("condense", 0))) << 9;
                 // The first <margin>/<lineSpacing> found is the <hp:case> branch (HWPUNIT values).
