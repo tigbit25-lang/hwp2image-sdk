@@ -2343,6 +2343,36 @@ void testParaHeads() {
           "Hangul and ideograph number words");
 }
 
+void testVerticalSectionSwapsBody() {
+    // [한글] 세로쓰기 구역의 쪽은 본문 폭과 높이를 바꿔 배치한다 (줄 길이 = 본문 높이). 여백은 한컴 2024처럼
+    // 돌아간다: 위·아래 여백이 오른쪽·왼쪽 끝, 왼쪽·오른쪽 여백과 머리말·꼬리말이 위·아래 끝. 다음 가로쓰기
+    // 구역의 쪽은 원래대로다.
+    // Pages of a vertically written section are laid out with the body's width and height swapped.
+    model::Document doc;
+    doc.sections.resize(2);
+    auto def = std::make_shared<model::SectionDefControl>();
+    def->textDirection = 1;
+    doc.sections[0].sectionDef = def;
+    doc.sections[1].sectionDef = std::make_shared<model::SectionDefControl>();
+    model::Paragraph para;
+    para.text = u"a";
+    doc.sections[0].paragraphs = {para};
+    doc.sections[1].paragraphs = {para};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    const model::PageDef& pd = doc.sections[0].pageDef;
+    bool ok = pages.size() == 2 && pages[0].vertical && !pages[1].vertical &&
+              std::fabs(pages[0].bodyWidth - (pd.paperHeight() - pd.marginLeft - pd.marginGutter - pd.marginRight -
+                                              pd.marginHeader - pd.marginFooter)) < 1 &&
+              std::fabs(pages[0].bodyHeight - (pd.paperWidth() - pd.marginTop - pd.marginBottom)) < 1 &&
+              std::fabs(pages[0].bodyX - pd.marginBottom) < 1 &&
+              std::fabs(pages[0].bodyY - (pd.marginLeft + pd.marginGutter + pd.marginHeader)) < 1 &&
+              std::fabs(pages[1].bodyX - (pd.marginLeft + pd.marginGutter)) < 1;
+    check(ok, "a vertically written section swaps the body for layout");
+}
+
 void testMasterPages() {
     // Odd pages take the odd master page, even pages fall back to the one for every page;
     // a later section without master pages keeps them.
@@ -3766,6 +3796,7 @@ int main(int argc, char** argv) {
     testObjectNumbers();
     testParaHeads();
     testMasterPages();
+    testVerticalSectionSwapsBody();
     testLastAndOptionalMasterPages();
     testTextBelowGrownTable();
     testCrypto();

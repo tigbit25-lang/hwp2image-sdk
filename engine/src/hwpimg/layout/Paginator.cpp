@@ -33,6 +33,9 @@ std::vector<PageLayout> Paginator::paginate() {
     for (size_t s = 0; s < doc.sections.size(); s++) {
         startSection(static_cast<int32_t>(s), doc.sections[s]);
         if (s + 1 == doc.sections.size() && !doc.sections[s].paragraphs.empty()) lastPara_ = &doc.sections[s].paragraphs.back();
+        // [한글] 세로쓰기 구역의 문단은 한중일 글자를 정사각 칸으로 재어 줄을 나눈다 (그릴 때와 같은 폭).
+        // Paragraphs of a vertical section measure CJK characters as square cells when broken.
+        ctx_.verticalText = sectionDef_ != nullptr && sectionDef_->textDirection != 0;
         for (const model::Paragraph& para : doc.sections[s].paragraphs) {
             placeParagraph(para);
             if (pages_.size() > static_cast<size_t>(MAX_PAGES)) break;
@@ -51,6 +54,7 @@ std::vector<PageLayout> Paginator::paginate() {
                 addPage();
             }
         }
+        ctx_.verticalText = false;
     }
     if (pages_.empty()) {
         if (!doc.sections.empty()) pageDef_ = doc.sections[0].pageDef;
@@ -230,6 +234,13 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
         }
         sectionDef_ = &def;
     }
+    // [한글] 구역의 첫 쪽은 구역 정의를 읽기 전에 열리므로, 글자 방향을 여기서 맞춘다.
+    // The section's first page opened before its definition was read: match its writing direction.
+    {
+        bool vertical = sectionDef_ != nullptr && sectionDef_->textDirection != 0;
+        PageLayout& first = pages_.back();
+        if (first.vertical != vertical) setBody(first, pageDef_, vertical);
+    }
     sectionFirstPage_ = pages_.size() - 1;
     if (section.sectionDef != nullptr) {
         pages_.back().hideFlags |= section.sectionDef->firstPageHide;
@@ -293,6 +304,28 @@ void Paginator::closeColumnRegion() {
     column_ = saved;
 }
 
+// [한글] 쪽의 본문 영역. 세로쓰기 구역은 한컴 2024처럼 여백이 돌아간다: 위·아래 여백이 오른쪽·왼쪽 끝을,
+// 왼쪽(+제본)·오른쪽 여백에 머리말·꼬리말을 더한 값이 위·아래 끝을 정한다 (공개 표본 PDF에서 잰 값).
+// 줄(세로 단)의 길이는 본문 높이이므로 폭과 높이를 바꿔 둔다 (그릴 때 되돌린다).
+// The page's body area. A vertical section rotates the margins as Hancom 2024 does, and keeps the
+// line length (the body height) in bodyWidth.
+void Paginator::setBody(PageLayout& page, const model::PageDef& pd, bool vertical) {
+    page.vertical = vertical;
+    if (!vertical) {
+        page.bodyX = pd.marginLeft + pd.marginGutter;
+        page.bodyY = pd.marginTop + pd.marginHeader;
+        page.bodyWidth = std::max(1, pd.paperWidth() - pd.marginLeft - pd.marginRight - pd.marginGutter);
+        page.bodyHeight = std::max(1, pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom -
+                                          pd.marginFooter);
+        return;
+    }
+    page.bodyX = pd.marginBottom;
+    page.bodyY = pd.marginLeft + pd.marginGutter + pd.marginHeader;
+    page.bodyHeight = std::max(1, pd.paperWidth() - pd.marginTop - pd.marginBottom);
+    page.bodyWidth = std::max(1, pd.paperHeight() - pd.marginLeft - pd.marginGutter - pd.marginRight -
+                                     pd.marginHeader - pd.marginFooter);
+}
+
 void Paginator::addPage() {
     columnRegionDone_ = false;
     PageLayout page;
@@ -302,12 +335,7 @@ void Paginator::addPage() {
     // [한글] 구역의 첫 쪽에만 그리는 테두리·배경은 다음 쪽부터 감춘다 (구역 첫 쪽은 startSection 이 되돌린다).
     // Border or background shown on the section's first page only.
     if (sectionDef_ != nullptr) page.hideFlags |= sectionDef_->firstPageOnly;
-    const model::PageDef& pd = pageDef_;
-    page.bodyX = pd.marginLeft + pd.marginGutter;
-    page.bodyY = pd.marginTop + pd.marginHeader;
-    page.bodyWidth = std::max(1, pd.paperWidth() - pd.marginLeft - pd.marginRight - pd.marginGutter);
-    page.bodyHeight = std::max(1, pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom -
-                                      pd.marginFooter);
+    setBody(page, pageDef_, sectionDef_ != nullptr && sectionDef_->textDirection != 0);
     pages_.push_back(page);
     column_ = 0;
     columnHasContent_ = false;

@@ -837,44 +837,52 @@ double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<mode
 
 // [한글] 세로쓰기: 저장된 줄의 세로 위치(vertPos)가 오른쪽 끝에서 왼쪽으로 잰 단 위치, 줄 높이가 단 폭이다.
 // 단 안에서는 글자를 하나씩 위에서 아래로 쌓는다 (글자 높이 = 글자 크기와 폭 중 큰 값).
+void ParagraphRenderer::drawLineVertical(RenderContext& ctx, Device& dev, const model::Paragraph& para,
+                                         const std::vector<model::LineSeg>& segs, size_t i, double right, double top,
+                                         bool ownWidth) {
+    if (i >= segs.size()) return;
+    const int32_t textLen = static_cast<int32_t>(para.text.size());
+    const model::LineSeg& seg = segs[i];
+    double colWidth = seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight;
+    double colLeft = right - colWidth;
+    int32_t start = std::max(0, std::min(seg.textStart, textLen));
+    int32_t end = i + 1 < segs.size() ? segs[i + 1].textStart : textLen;
+    end = std::max(start, std::min(end, textLen));
+    double y = top + seg.columnStart;
+    for (int32_t c = start; c < end;) {
+        char16_t ch = para.text[static_cast<size_t>(c)];
+        int32_t n = (ch >= 0xD800 && ch < 0xDC00 && c + 1 < end) ? 2 : 1;
+        // 글자 하나만 담은 줄을 만들어 가로 줄처럼 그린다.
+        std::vector<model::LineSeg> one(2, seg);
+        one[0].textStart = c;
+        one[0].columnStart = 0;
+        one[0].segmentWidth = static_cast<int32_t>(colWidth * 4);
+        one[1].textStart = c + n;
+        std::vector<LineLayout::Item> items = LineLayout::layout(ctx, para, one, 0, colWidth * 4);
+        double w = 0, size = 0;
+        for (const LineLayout::Item& it : items) {
+            if (it.kind != LineLayout::CHAR) continue;
+            w += it.width;
+            if (it.style != nullptr) size = std::max(size, it.style->size);
+        }
+        if (w > 0) {  // 단 길이를 넘어도 저장된 줄 배치를 따라 그린다
+            one[0].segmentWidth = static_cast<int32_t>(w + 1);
+            drawLine(ctx, dev, para, one, 0, colLeft + (colWidth - w) / 2, y, w + 1);
+        }
+        // 본문 세로쓰기(ownWidth): 한중일 글자는 정사각 칸(글자 크기)만큼, 빈칸과 그 밖의 글자는 제 폭만큼
+        // 내려간다 (가로로 잡은 줄 나눔과 단 길이가 맞도록). 글상자는 모든 글자가 글자 크기 이상.
+        y += (ownWidth && ch < 0x2E80) ? w : std::max(w, size);
+        c += n;
+    }
+}
+
 void ParagraphRenderer::drawListVertical(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                                          double right, double top, double length) {
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, length);
     for (size_t k = 0; k < paras.size() && k < tops.size(); k++) {
-        const model::Paragraph& para = paras[k];
-        const std::vector<model::LineSeg>& segs = ctx.lineSegs(para, length);
-        const int32_t textLen = static_cast<int32_t>(para.text.size());
+        const std::vector<model::LineSeg>& segs = ctx.lineSegs(paras[k], length);
         for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
-            const model::LineSeg& seg = segs[i];
-            double colWidth = seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight;
-            double colLeft = right - tops[k][i] - colWidth;
-            int32_t start = std::max(0, std::min(seg.textStart, textLen));
-            int32_t end = i + 1 < segs.size() ? segs[i + 1].textStart : textLen;
-            end = std::max(start, std::min(end, textLen));
-            double y = top + seg.columnStart;
-            for (int32_t c = start; c < end;) {
-                char16_t ch = para.text[static_cast<size_t>(c)];
-                int32_t n = (ch >= 0xD800 && ch < 0xDC00 && c + 1 < end) ? 2 : 1;
-                // 글자 하나만 담은 줄을 만들어 가로 줄처럼 그린다.
-                std::vector<model::LineSeg> one(2, seg);
-                one[0].textStart = c;
-                one[0].columnStart = 0;
-                one[0].segmentWidth = static_cast<int32_t>(colWidth * 4);
-                one[1].textStart = c + n;
-                std::vector<LineLayout::Item> items = LineLayout::layout(ctx, para, one, 0, colWidth * 4);
-                double w = 0, size = 0;
-                for (const LineLayout::Item& it : items) {
-                    if (it.kind != LineLayout::CHAR) continue;
-                    w += it.width;
-                    if (it.style != nullptr) size = std::max(size, it.style->size);
-                }
-                if (w > 0) {  // 단 길이를 넘어도 저장된 줄 배치를 따라 그린다
-                    one[0].segmentWidth = static_cast<int32_t>(w + 1);
-                    drawLine(ctx, dev, para, one, 0, colLeft + (colWidth - w) / 2, y, w + 1);
-                }
-                y += std::max(w, size);
-                c += n;
-            }
+            drawLineVertical(ctx, dev, paras[k], segs, i, right - tops[k][i], top);
         }
     }
 }

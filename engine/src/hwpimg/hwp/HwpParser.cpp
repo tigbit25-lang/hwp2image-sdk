@@ -756,6 +756,8 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
             if (r.remaining() >= 6) {
                 int64_t attr = r.readU32();
                 sec->hideFirstEmptyLine = (attr & (1LL << 19)) != 0;
+                // [한글] 16-18번 비트: 본문 글자 방향 (0 가로, 1·2 세로).
+                sec->textDirection = static_cast<int32_t>((attr >> 16) & 0x7);
                 sec->firstPageHide = static_cast<int32_t>(attr & 0x3F);
                 // [한글] 8번 비트: 첫 쪽에만 테두리, 9번 비트: 첫 쪽에만 배경.
                 if ((attr & (1LL << 8)) != 0) sec->firstPageOnly |= 8;

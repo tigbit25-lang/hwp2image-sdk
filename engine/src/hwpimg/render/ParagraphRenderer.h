@@ -39,6 +39,13 @@ public:
     /// Characters stay upright. `length` is the column length (the box's inner height).
     /// [한글] 세로쓰기 목록을 그린다. 저장된 줄 하나가 세로 단 하나이고(위에서 아래로), 첫 단이 오른쪽 끝,
     /// 다음 단은 그 왼쪽에 놓인다. 글자는 세워서 그린다.
+    /// Draws stored line `line` of a paragraph as one vertical column whose right edge is at
+    /// `right`, characters from `top` downwards. `ownWidth`: characters other than CJK advance by
+    /// their own width (the body of a vertically written section).
+    /// [한글] 줄 하나를 세로 단 하나로 그린다 (오른쪽 끝 right, 위 끝 top 부터 아래로).
+    static void drawLineVertical(RenderContext& ctx, Device& dev, const model::Paragraph& para,
+                                 const std::vector<model::LineSeg>& segs, size_t line, double right, double top,
+                                 bool ownWidth = false);
     static void drawListVertical(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                                  double right, double top, double length);
 

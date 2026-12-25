@@ -27,6 +27,8 @@ public final class PageLayout {
     public double bodyY = 0;
     public double bodyWidth = 0;
     public double bodyHeight = 0;
+    /** [한글] 세로쓰기 구역의 쪽: 배치는 본문 폭과 높이를 바꿔 한다. 그릴 때 되돌린다. */
+    public boolean vertical = false;
     public ArrayList<Line> lines = new ArrayList<>();
     public ArrayList<Block> blocks = new ArrayList<>();
     public ArrayList<Note> notes = new ArrayList<>();

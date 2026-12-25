@@ -222,7 +222,17 @@ void PageRenderer::renderVector(RenderContext& ctx, const layout::PageLayout& pa
 // [한글] 그리는 순서: 쪽 테두리 → 바탕쪽 → 글 뒤 개체 → 머리말 → 꼬리말 → 본문 층 개체 → 구분선 →
 // 문단 테두리 → 본문 줄 → 글 앞 개체 → 각주(아래에서 위로 쌓고, 쪽을 넘는 각주는 이 쪽 부분만) → 쪽 번호.
 // hideFlags 로 이 쪽에서 감춘 머리말(1)/꼬리말(2)/바탕쪽(4)/테두리(8)/쪽 번호(32)는 건너뛴다.
-void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayout& page) {
+void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayout& laid) {
+    // [한글] 세로쓰기 쪽은 배치할 때 바꾼 본문 폭·높이를 되돌려 그린다.
+    // A vertically written page swaps the body size back for drawing.
+    layout::PageLayout swapped;
+    const layout::PageLayout* source = &laid;
+    if (laid.vertical) {
+        swapped = laid;
+        std::swap(swapped.bodyWidth, swapped.bodyHeight);
+        source = &swapped;
+    }
+    const layout::PageLayout& page = *source;
     const model::PageDef& pd = page.pageDef;
     ctx.pageNumber = page.pageNumber;
     ctx.paperWidth = pd.paperWidth();
@@ -274,6 +284,13 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
         if (line.noteNumber > 0) ctx.currentNote = line.noteNumber;
         ctx.inEndnote = line.noteNumber > 0;
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(*line.para, line.width);
+        if (page.vertical) {
+            // 배치의 y(줄 쌓임)는 오른쪽 끝에서 왼쪽으로, x(줄 안)는 위에서 아래로.
+            ParagraphRenderer::drawLineVertical(ctx, dev, *line.para, segs, line.seg,
+                                                page.bodyX + page.bodyWidth - (line.y - page.bodyY),
+                                                page.bodyY + (line.x - page.bodyX), true);
+            continue;
+        }
         ParagraphRenderer::drawLine(ctx, dev, *line.para, segs, line.seg, line.x, line.y, line.width);
     }
     ctx.inEndnote = false;

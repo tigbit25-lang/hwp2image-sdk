@@ -18,6 +18,8 @@ public final class SectionDefControl extends Control {
     /** What is drawn on the section's first page only, as PageHide flags: 8 border, 16 background. */
     // [한글] 구역의 첫 쪽에만 그리는 것 (8 테두리, 16 배경).
     public int firstPageOnly = 0;
+    /** 본문 글자 방향: 0 가로쓰기, 1 세로쓰기(영문 눕힘), 2 세로쓰기(영문 세움). */
+    public int textDirection = 0;
     public int outlineNumberingId = 0; // numbering of outline paragraphs (1-based, 0 none)
     public NoteShape footnoteShape = new NoteShape();
     public NoteShape endnoteShape = new NoteShape();

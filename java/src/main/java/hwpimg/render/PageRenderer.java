@@ -250,7 +250,23 @@ public final class PageRenderer {
         paint(ctx, dev, page);
     }
 
+    // [한글] 세로쓰기 쪽은 배치할 때 바꾼 본문 폭·높이를 되돌려 그린다.
+    private static void swapBody(PageLayout page) {
+        double t = page.bodyWidth;
+        page.bodyWidth = page.bodyHeight;
+        page.bodyHeight = t;
+    }
+
     private static void paint(RenderContext ctx, Device dev, PageLayout page) {
+        if (page.vertical) swapBody(page);
+        try {
+            paintPage(ctx, dev, page);
+        } finally {
+            if (page.vertical) swapBody(page);
+        }
+    }
+
+    private static void paintPage(RenderContext ctx, Device dev, PageLayout page) {
         PageDef pd = page.pageDef;
         ctx.pageNumber = page.pageNumber;
         ctx.paperWidth = pd.paperWidth();
@@ -303,6 +319,12 @@ public final class PageRenderer {
             }
             ctx.inEndnote = line.noteNumber > 0;
             ArrayList<LineSeg> segs = ctx.lineSegs(line.para, line.width);
+            if (page.vertical) {
+                // 배치의 y(줄 쌓임)는 오른쪽 끝에서 왼쪽으로, x(줄 안)는 위에서 아래로.
+                ParagraphRenderer.drawLineVertical(ctx, dev, line.para, segs, line.seg,
+                        page.bodyX + page.bodyWidth - (line.y - page.bodyY), page.bodyY + (line.x - page.bodyX), true);
+                continue;
+            }
             ParagraphRenderer.drawLine(ctx, dev, line.para, segs, line.seg, line.x, line.y, line.width);
         }
         ctx.inEndnote = false;

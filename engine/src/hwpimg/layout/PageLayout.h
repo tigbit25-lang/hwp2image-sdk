@@ -82,6 +82,10 @@ public:
     double bodyY = 0;
     double bodyWidth = 0;
     double bodyHeight = 0;
+    /// [한글] 세로쓰기 구역의 쪽: 배치는 본문 폭과 높이를 바꿔 한다 (줄 길이 = 본문 높이, 줄은 오른쪽에서
+    /// 왼쪽으로 쌓임). bodyWidth/bodyHeight 는 바꾼 값이고 그릴 때 되돌린다.
+    /// A page of a vertically written section: laid out with the body's width and height swapped.
+    bool vertical = false;
 
     std::vector<Line> lines;
     std::vector<Block> blocks;

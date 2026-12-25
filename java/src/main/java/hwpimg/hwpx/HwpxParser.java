@@ -1002,6 +1002,10 @@ public final class HwpxParser {
         if (el.is("secPr")) {
             SectionDefControl sec = new SectionDefControl();
             sec.columnGap = el.attrInt("spaceColumns", 0);
+            {
+                String dir = el.attr("textDirection");
+                sec.textDirection = dir.equals("VERTICAL") ? 1 : dir.equals("VERTICALALL") ? 2 : 0;
+            }
             XmlElement vis = el.child("visibility");
             if (vis != null) {
                 sec.hideFirstEmptyLine = vis.attr("hideFirstEmptyLine", "").equals("1");

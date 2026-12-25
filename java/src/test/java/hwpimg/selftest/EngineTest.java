@@ -58,6 +58,7 @@ import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
 import hwpimg.model.LineSeg;
 import hwpimg.model.Numbering;
+import hwpimg.model.PageDef;
 import hwpimg.model.ParaShape;
 import hwpimg.model.Paragraph;
 import hwpimg.model.PictureControl;
@@ -1498,6 +1499,34 @@ public final class EngineTest {
                 13).equals("\u5341\u4E8C"), "Hangul and ideograph number words");
     }
 
+    private static void testVerticalSectionSwapsBody() {
+        // [한글] 세로쓰기 구역의 쪽은 본문 폭과 높이를 바꿔 배치하고, 여백은 한컴 2024처럼 돌아간다.
+        // 다음 가로쓰기 구역의 쪽은 원래대로다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 2, Section::new);
+        SectionDefControl def = new SectionDefControl();
+        def.textDirection = 1;
+        doc.sections.get(0).sectionDef = def;
+        doc.sections.get(1).sectionDef = new SectionDefControl();
+        Paragraph para = new Paragraph();
+        para.text = "a";
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(para));
+        doc.sections.get(1).paragraphs = new ArrayList<>(Arrays.asList(para));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        PageDef pd = doc.sections.get(0).pageDef;
+        boolean ok = pages.size() == 2 && pages.get(0).vertical && !pages.get(1).vertical
+                && Math.abs(pages.get(0).bodyWidth - (pd.paperHeight() - pd.marginLeft - pd.marginGutter
+                        - pd.marginRight - pd.marginHeader - pd.marginFooter)) < 1
+                && Math.abs(pages.get(0).bodyHeight - (pd.paperWidth() - pd.marginTop - pd.marginBottom)) < 1
+                && Math.abs(pages.get(0).bodyX - pd.marginBottom) < 1
+                && Math.abs(pages.get(0).bodyY - (pd.marginLeft + pd.marginGutter + pd.marginHeader)) < 1
+                && Math.abs(pages.get(1).bodyX - (pd.marginLeft + pd.marginGutter)) < 1;
+        check(ok, "a vertically written section swaps the body for layout");
+    }
+
     private static void testMasterPages() {
         // Odd pages take the odd master page, even pages fall back to the one for every page;
         // a later section without master pages keeps them.
@@ -2820,6 +2849,7 @@ public final class EngineTest {
         testObjectNumbers();
         testParaHeads();
         testMasterPages();
+        testVerticalSectionSwapsBody();
         testCellKeepsHeightForPictureBehindText();
         testNestedTableHeaderRepeats();
         testOldHciFaceUsesSubstitute();

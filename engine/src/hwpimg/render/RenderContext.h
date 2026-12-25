@@ -147,6 +147,9 @@ public:
     /// [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만).
     /// Drawing a header or footer list: paragraph border lines are drawn too.
     bool listParagraphBorders = false;
+    /// [한글] 세로쓰기 구역의 문단을 나누는 중: 한중일 글자 폭을 글자 크기(정사각 칸)로 잰다.
+    /// Breaking paragraphs of a vertical section: CJK characters take a square cell.
+    bool verticalText = false;
 
 private:
     const model::Document& doc_;

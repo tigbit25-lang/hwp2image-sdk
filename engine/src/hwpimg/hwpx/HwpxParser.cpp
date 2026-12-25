@@ -793,6 +793,10 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
     if (el.is("secPr")) {
         auto sec = std::make_shared<model::SectionDefControl>();
         sec->columnGap = el.attrInt("spaceColumns", 0);
+        {
+            const std::string dir = el.attr("textDirection");
+            sec->textDirection = dir == "VERTICAL" ? 1 : dir == "VERTICALALL" ? 2 : 0;
+        }
         if (const XmlElement* vis = el.child("visibility")) {
             sec->hideFirstEmptyLine = vis->attr("hideFirstEmptyLine") == "1";
             if (vis->attr("hideFirstHeader") == "1") sec->firstPageHide |= 1;

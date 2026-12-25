@@ -59,6 +59,7 @@ private:
     void finishPage();
     void applyLastMaster(PageLayout& page);
     static int32_t pageParity(const PageLayout& page);
+    static void setBody(PageLayout& page, const model::PageDef& pd, bool vertical);
     void addPage();
     void placeParagraph(const model::Paragraph& para);
     void applyPageControls(const model::Paragraph& para, int32_t depth);
