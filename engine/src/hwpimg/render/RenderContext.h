@@ -144,6 +144,9 @@ public:
     /// it; drawList takes it and resets it). Objects of a cell do not go above the cell's top.
     /// [한글] 다음 drawList 가 그릴 칸 목록의 위 끝. 칸 속 문단 기준 개체는 칸 위로 나가지 않는다.
     double cellListTop = -1e18;
+    /// [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만).
+    /// Drawing a header or footer list: paragraph border lines are drawn too.
+    bool listParagraphBorders = false;
 
 private:
     const model::Document& doc_;
