@@ -27,6 +27,8 @@ public final class CharShape {
     public boolean subscript() { return (attr & (1L << 16)) != 0; }
     // 강조점 종류 (0 없음, 1 위 점, 2 위 고리, 3 물결, 4 ˇ, 5 옆 점, 6 쌍점, 7~11 악센트, 12 아래 점)
     public int emphasisMark() { return (int) ((attr >> 21) & 0xF); }
+    // [한글] 글꼴에 어울리는 빈칸: 켜면 빈칸이 글꼴의 빈칸 폭, 끄면(기본) 글자 크기의 절반 폭이다.
+    public boolean useFontSpace() { return (attr & (1L << 25)) != 0; }
 
     // Strikeout type; Hancom also sets these bits on plain text and then stores a shape id
     // (bits 26-29) that is not a line type, so such text has no strikeout.

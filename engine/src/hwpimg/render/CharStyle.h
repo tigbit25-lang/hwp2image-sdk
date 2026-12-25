@@ -23,7 +23,8 @@ public:
     std::shared_ptr<font::FontSet> fonts;
     double size = 1000;          // HWPUNIT (= 1/100 pt)
     double scaleX = 1.0;         // 장평
-    double spacing = 0;          // 자간, HWPUNIT added after each character
+    double spacing = 0;          // 자간 비율 (글자 폭에 곱해 더함, -0.5..0.5)
+    bool fontSpace = false;      // 글꼴에 어울리는 빈칸 (false 면 빈칸은 글자 크기의 절반 폭)
     double baselineShift = 0;    // HWPUNIT, positive moves the glyph down
     int32_t color = 0;           // ARGB
     bool underline = false;

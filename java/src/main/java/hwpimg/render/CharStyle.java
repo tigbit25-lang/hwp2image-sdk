@@ -16,7 +16,8 @@ public final class CharStyle {
     public FontSet fonts;
     public double size = 1000; // HWPUNIT (= 1/100 pt)
     public double scaleX = 1.0; // 장평
-    public double spacing = 0; // 자간, HWPUNIT added after each character
+    public double spacing = 0; // 자간 비율 (글자 폭에 곱해 더함, -0.5..0.5)
+    public boolean fontSpace = false; // 글꼴에 어울리는 빈칸 (false 면 빈칸은 글자 크기의 절반 폭)
     public double baselineShift = 0; // HWPUNIT, positive moves the glyph down
     public int color = 0; // ARGB
     public boolean underline = false;

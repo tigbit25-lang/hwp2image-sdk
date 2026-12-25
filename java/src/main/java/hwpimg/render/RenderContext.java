@@ -288,7 +288,9 @@ public final class RenderContext {
         double rel = cs.relSizes[lang] > 0 ? cs.relSizes[lang] / 100.0 : 1.0;
         s.size = (cs.baseSize > 0 ? cs.baseSize : 1000) * rel;
         s.scaleX = cs.ratios[lang] > 0 ? cs.ratios[lang] / 100.0 : 1.0;
-        s.spacing = s.size * cs.spacings[lang] / 100.0;
+        // [한글] 자간은 글자 크기가 아니라 그 글자 폭에 대한 비율이다 (한컴 2024, C++ 와 같음).
+        s.spacing = cs.spacings[lang] / 100.0;
+        s.fontSpace = cs.useFontSpace();
         // Position offset: percent of the size, positive moves down.
         s.baselineShift = s.size * cs.offsets[lang] / 100.0;
         if (cs.superscript() || cs.subscript()) {

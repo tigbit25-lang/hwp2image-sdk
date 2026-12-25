@@ -2176,6 +2176,56 @@ void testFixedWidthSpaceIsHalfEm() {
     check(std::fabs(w - 500 * st.scaleX) < 0.5, "a fixed-width space is half the font size wide");
 }
 
+void testSpaceAndLetterSpacingWidths() {
+    // [한글] '글꼴에 어울리는 빈칸'을 끈 글자의 빈칸은 글꼴 빈칸 폭(맑은 고딕 0.351 em)이 아니라 글자 크기의
+    // 절반이고, 켜면 글꼴의 빈칸 폭이다. 자간은 글자 크기가 아니라 그 글자 폭에 대한 비율이다 (한컴 2024).
+    // Spaces are half an em unless "use font space" is on; letter spacing scales with each glyph.
+    model::Document doc;
+    model::FaceName face;
+    face.name = u"\ub9d1\uc740 \uace0\ub515";  // 맑은 고딕 (빈칸 0.351 em)
+    for (int32_t l = 0; l < model::LANG_COUNT; l++) doc.docInfo.faceNames[l].push_back(face);
+    model::CharShape plain;
+    model::CharShape fontSpace;
+    fontSpace.attr = 1LL << 25;
+    model::CharShape tight;
+    for (int32_t l = 0; l < model::LANG_COUNT; l++) tight.spacings[l] = -10;
+    doc.docInfo.charShapes = {plain, fontSpace, tight};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    int32_t malgun = font::HancomMetrics::find(face.name, false);
+    check(font::HancomMetrics::width(malgun, ' ') == 351, "Malgun Gothic's own space is 0.351 em");
+    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(0, ' '), ' ') - 500) < 0.5,
+          "a space is half an em without use-font-space");
+    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(1, ' '), ' ') - 351) < 0.5,
+          "use-font-space keeps the font's space");
+    double digit = font::HancomMetrics::width(malgun, '0');
+    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) < 0.5,
+          "letter spacing is a share of the glyph's width");
+    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(2, 0xAC00), 0xAC00) - 900) < 0.5,
+          "letter spacing on a full-width glyph");
+}
+
+void testClosingMarkStaysOnForcedBreak() {
+    // [한글] 나눌 자리가 없는 낱말이 줄보다 조금 넓어 글자 단위로 자를 때, 닫는 괄호는 다음 줄 맨 앞으로
+    // 넘기지 않고 이 줄에 남긴다 (한컴 2024: 한 줄에 좁혀 넣는다).
+    // A forced in-word break never starts a line with a closing mark.
+    model::Document doc;
+    doc.docInfo.charShapes.push_back(model::CharShape());
+    doc.docInfo.paraShapes.push_back(model::ParaShape());
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::Paragraph para;
+    para.text = u"(10:00~13:00)";
+    double total = 0;
+    for (char16_t c : para.text) total += render::LineLayout::charWidth(ctx.styleFor(0, c), c);
+    double close = render::LineLayout::charWidth(ctx.styleFor(0, ')'), ')');
+    std::vector<model::LineSeg> segs = render::LineBreaker::breakLines(ctx, para, total - close / 2);
+    check(segs.size() == 1, "a closing mark stays on the line it would overflow");
+    segs = render::LineBreaker::breakLines(ctx, para, total / 2);
+    check(segs.size() >= 2 && para.text[static_cast<size_t>(segs[1].textStart)] != u')',
+          "a narrow line still breaks inside the word");
+}
+
 // [한글] 시험용 HWPX 꾸러미를 만든다: 자체 샘플의 항목을 그대로 두고 section0.xml 만 바꿔 압축 없이 담는다.
 // Builds a test HWPX package: the entries of our own sample, with section0.xml replaced, stored uncompressed.
 std::vector<uint8_t> hwpxWithSection(const std::string& dir, const std::string& section) {
@@ -4243,6 +4293,8 @@ int main(int argc, char** argv) {
     testObjectParagraphStoredAtSameSpotStartsNextPage();
     testNarrowRowDoesNotShrinkLastColumn();
     testFixedWidthSpaceIsHalfEm();
+    testSpaceAndLetterSpacingWidths();
+    testClosingMarkStaysOnForcedBreak();
     testEmphasisMarkStyle();
     testSvgPicture();
     testVideoPlayMark();
