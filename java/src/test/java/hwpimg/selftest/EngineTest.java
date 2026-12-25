@@ -702,6 +702,26 @@ public final class EngineTest {
             }
             check(runs >= 11 && runs <= 14 && inked < 50, "dashed line drawn as short strokes with longer gaps");
         }
+        // [한글] 가는 파선은 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소 간격으로 촘촘하게 그린다.
+        {
+            Bitmap db = new Bitmap(100, 10, Bitmap.argb(255, 255, 255, 255));
+            Device ddev = new Device(db, fonts.glyphCache(), 72);
+            ddev.drawLine(0, 500, 10000, 500, 36, Bitmap.argb(255, 0, 0, 0), Device.LINE_DASH);
+            int runs = 0;
+            int inked = 0;
+            boolean prev = false;
+            for (int x = 0; x < 100; x++) {
+                boolean ink = (db.get(x, 5) & 0xFF) < 128;
+                if (ink) {
+                    inked++;
+                }
+                if (ink && !prev) {
+                    runs++;
+                }
+                prev = ink;
+            }
+            check(runs >= 45 && inked <= 55, "thin dashed line drawn as dense one-pixel dots");
+        }
         // Line with an arrowhead at its end: the head is wider than the line.
         {
             Bitmap ab = new Bitmap(100, 100, Bitmap.argb(255, 255, 255, 255));

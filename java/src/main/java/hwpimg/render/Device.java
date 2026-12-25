@@ -40,6 +40,8 @@ public final class Device {
     public static final int LINE_THIN_THICK = 9;
     public static final int LINE_THICK_THIN = 10;
     public static final int LINE_THIN_THICK_THIN = 11;
+    /** [한글] 점선·파선 한 주기가 이 화소 수보다 짧으면 1화소 점으로 촘촘하게 그린다. */
+    public static final double PATTERN_MIN_PERIOD = 4.0;
     private static final double HWPUNIT_PER_INCH = 7200.0;
     private static final double[] BORDER_WIDTHS_MM = {0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0, 1.5,
             2.0, 3.0, 4.0, 5.0};
@@ -256,12 +258,21 @@ public final class Device {
         if (!(len > 0)) return;
         double ux = dx / len;
         double uy = dy / len;
-        double unit = Math.max(1.0, w);
+        // [한글] 토막 길이는 실제 선 굵기의 배수로 잰다. 한 주기가 PATTERN_MIN_PERIOD 화소보다 짧으면
+        // 1화소 점과 (주기 - 1)화소(최소 1화소) 간격으로 그린다 (C++ Device::patternLine 과 같음).
+        double unit = Math.max(1e-6, w);
+        double period = 0;
+        for (int i = 0; i < pattern.size(); i++) period += pattern.get(i) * unit;
+        DoubleList use = pattern;
+        if (period < PATTERN_MIN_PERIOD) {
+            use = DoubleList.values(1.0, Math.max(1.0, Math.round(period - 1.0)));
+            unit = 1.0;
+        }
         double pos = 0;
         int k = 0;
         int guard = 0;
         while (pos < len && guard++ < 100000) {
-            double seg = pattern.get(k % pattern.size()) * unit;
+            double seg = use.get(k % use.size()) * unit;
             boolean on = k % 2 == 0;
             double end = Math.min(len, pos + seg);
             if (on && end > pos) {
@@ -458,8 +469,9 @@ public final class Device {
         // Hairlines stay visible: at least one pixel at the device's nominal resolution.
         double w = Math.max(width, 1.0 / scale * 0.5);
         DoubleList dash = new DoubleList();
-        // Dash lengths in line widths, at least a pixel at the nominal resolution as on bitmaps.
-        double unit = Math.max(w, 1.0 / scale);
+        // [한글] 토막 길이는 선 굵기의 배수 (한컴 PDF와 같음).
+        // Dash lengths in line widths, as in Hancom's PDFs.
+        double unit = w;
         PatternFn pattern = (units) -> {
             for (int k = 0; k < units.size(); k++) {
                 double u = units.get(k);
