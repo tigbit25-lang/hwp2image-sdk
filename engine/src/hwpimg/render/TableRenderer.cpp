@@ -637,6 +637,34 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
         auto next = std::upper_bound(g.rowY.begin(), g.rowY.end(), best);
         hugeNext = next != g.rowY.end() && *next - best > pageHeight;
     }
+    // [한글] 행 단위로 나누는 표(셀 단위 나눔이 아닌 표)는 여러 행을 합친 칸 안에서 자르지 않는다.
+    // 자르는 행 경계를 합친 칸이 가로지르면, 그보다 위에서 어떤 합친 칸도 가로지르지 않는 마지막 행
+    // 경계로 올린다 (합친 칸은 통째로 다음 쪽으로 간다). 그런 경계가 조각 시작보다 위에 없으면
+    // (합친 칸이 쪽보다 길면) 원래 경계에서 자른다. 한컴 2024와 같다.
+    // Tables split at row boundaries never cut through a cell that spans rows: move the cut up to
+    // the last boundary no spanning cell crosses (unless there is none below the part's top).
+    if (best > from && table.pageBreak == 1 && !hugeNext) {
+        int32_t rows = static_cast<int32_t>(g.rowY.size()) - 1;
+        auto crossed = [&](double y) {
+            for (const model::TableCell& c : table.cells) {
+                if (c.rowSpan <= 1) continue;
+                int32_t r0 = std::min(c.row, rows);
+                int32_t r1 = std::min(c.row + c.rowSpan, rows);
+                if (g.rowY[static_cast<size_t>(r0)] < y - 1 && g.rowY[static_cast<size_t>(r1)] > y + 1) return true;
+            }
+            return false;
+        };
+        if (crossed(best)) {
+            for (size_t r = g.rowY.size(); r-- > 0;) {
+                double y = g.rowY[r];
+                if (y >= best || y <= from + 1) continue;
+                if (!crossed(y)) {
+                    best = y;
+                    break;
+                }
+            }
+        }
+    }
     if (best > from && table.pageBreak != 2 && !hugeNext) return best;
     // One row taller than the space: cut between text lines of the cells crossing the limit.
     int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;

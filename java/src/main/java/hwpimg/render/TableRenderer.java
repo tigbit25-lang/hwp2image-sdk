@@ -660,6 +660,18 @@ public final class TableRenderer {
      * Where to end a slice that starts at `from` and may be `space` tall: the last row
      * boundary that fits, or inside a row too tall for a page, between two text lines.
      */
+    /** 행 경계 y 를 여러 행을 합친 칸이 가로지르는지. Whether a cell spanning rows crosses boundary y. */
+    private static boolean crossedBySpan(TableControl table, TableGeometry g, double y) {
+        int rows = g.rowY.size() - 1;
+        for (TableCell c : table.cells) {
+            if (c.rowSpan <= 1) continue;
+            int r0 = Math.min(c.row, rows);
+            int r1 = Math.min(c.row + c.rowSpan, rows);
+            if (g.rowY.get(r0) < y - 1 && g.rowY.get(r1) > y + 1) return true;
+        }
+        return false;
+    }
+
     public static double cut(RenderContext ctx, TableControl table, double from, double space, double pageHeight) {
         TableGeometry g = geometry(ctx, table);
         double limit = from + space;
@@ -678,6 +690,21 @@ public final class TableRenderer {
         if (pageHeight > 0) {
             int next = Lists.upperBound(g.rowY, best);
             hugeNext = next < g.rowY.size() && g.rowY.get(next) - best > pageHeight;
+        }
+        // [한글] 행 단위로 나누는 표(셀 단위 나눔이 아닌 표)는 여러 행을 합친 칸 안에서 자르지 않는다.
+        // 자르는 행 경계를 합친 칸이 가로지르면, 그보다 위에서 어떤 합친 칸도 가로지르지 않는 마지막 행
+        // 경계로 올린다 (합친 칸은 통째로 다음 쪽으로 간다). 그런 경계가 조각 시작보다 위에 없으면
+        // (합친 칸이 쪽보다 길면) 원래 경계에서 자른다. 한컴 2024와 같다.
+        // Tables split at row boundaries never cut through a cell that spans rows.
+        if (best > from && table.pageBreak == 1 && !hugeNext && crossedBySpan(table, g, best)) {
+            for (int r = g.rowY.size() - 1; r >= 0; r--) {
+                double y = g.rowY.get(r);
+                if (y >= best || y <= from + 1) continue;
+                if (!crossedBySpan(table, g, y)) {
+                    best = y;
+                    break;
+                }
+            }
         }
         if (best > from && table.pageBreak != 2 && !hugeNext) return best;
         // One row taller than the space: cut between text lines of the cells crossing the limit.
