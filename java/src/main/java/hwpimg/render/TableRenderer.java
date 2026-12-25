@@ -1093,6 +1093,42 @@ public final class TableRenderer {
     }
 
     /**
+     * How far a part of a table that splits inside rows (pageBreak 2) is drawn down below its
+     * bottom `partBottom` (absolute) when it continues on the next page: to 1 pt plus the
+     * table's bottom outer margin above `limit` (the body bottom, absolute; 0 for none). Only a
+     * part ending inside a row, or on a row edge that a cell spanning rows crosses, is filled.
+     * [한글] 행 안에서 끊긴 조각(pageBreak 2)을 쪽 끝까지 늘려 그릴 양. 끝은 본문 아래(limit)보다 1pt에 표 아래
+     * 바깥 여백을 더한 만큼 위. 행 경계에서 끊긴 조각은 여러 행을 합친 칸이 그 경계를 가로지를 때만 늘린다.
+     */
+    public static double partFill(RenderContext ctx, TableControl table, double sliceBottom, double partBottom, double limit) {
+        // [한글] 셀 단위로 나뉘는 표(pageBreak 2)가 행 안에서 끊겨 다음 쪽으로 이어지면, 한컴 2024는 이 조각의
+        // 나뉜 행을 쪽 끝(본문 아래)까지 늘려 그린다 (글은 넘어가는 줄 앞까지만).
+        if (table.pageBreak != 2 || sliceBottom < 0 || limit <= 0) return 0;
+        TableGeometry g = geometry(ctx, table);
+        if (sliceBottom >= g.rowY.back() - 1) return 0;
+        boolean insideRow = true;
+        for (int i = 0; i < g.rowY.size() && insideRow; i++) {
+            if (Math.abs(g.rowY.get(i) - sliceBottom) <= 1) insideRow = false;
+        }
+        // [한글] 행 경계에서 끊겼어도 여러 행을 합친 칸이 그 경계를 가로지르면 (그 칸이 행 안에서 나뉨)
+        // 한컴 2024는 같은 규칙으로 늘려 그린다: 경계 위 행들의 칸과 합친 칸이 쪽 끝까지 내려온다.
+        // A cut on a row edge that a cell spanning rows crosses is filled the same way.
+        if (!insideRow) {
+            int n = g.rowY.size() - 1;
+            for (TableCell c : table.cells) {
+                int r0 = Math.min(c.row, n);
+                int r1 = Math.min(c.row + c.rowSpan, n);
+                if (g.rowY.get(r0) < sliceBottom - 1 && g.rowY.get(r1) > sliceBottom + 1) insideRow = true;
+            }
+        }
+        // [한글] 한컴 2024 PDF 에서 늘린 조각의 아래 끝은 본문 아래보다 1pt(100)에 표의 아래 바깥 여백을 더한
+        // 만큼 위에 놓인다 (바깥 여백 0·138~141·283 인 여러 문서에서 같은 규칙).
+        // The filled part ends 1 pt plus the table's bottom outer margin above the body bottom.
+        final double gap = 100.0 + Math.max(0, table.placement.outerMargin[3]);
+        return insideRow && limit - gap > partBottom ? limit - gap - partBottom : 0;
+    }
+
+    /**
      * Where the next part starts after a part ending at `end`: the bottom of the row that
      * `end` is inside when nothing of that row (no line, no object) is left below `end`.
      * Hancom stores a row it split as tall as the room left on the earlier page, so the rest
@@ -1274,7 +1310,7 @@ public final class TableRenderer {
                 ch[0] -= shrink;
             }
             // 조각 아래 경계에서 나뉜 칸은 쪽 끝까지 늘린다 (배경과 테두리).
-            if (fill > 0 && g.rowY.get(r0) < sliceBottomF && g.rowY.get(r1) > sliceBottomF + 1) {
+            if (fill > 0 && g.rowY.get(r0) < sliceBottomF && g.rowY.get(r1) > sliceBottomF - 1) {
                 ch[0] = dy + sliceBottomF + fill - cy[0];
             }
         };
@@ -1515,8 +1551,10 @@ public final class TableRenderer {
             // [한글] 조각 아래 경계에서 나뉜 칸은 그 경계에 아래 테두리를 그어 닫는다 (한컴과 같이).
             // A cell split at the bottom of the part is closed with its bottom border there.
             int cr1 = Math.min(c.row + c.rowSpan, rows);
-            if (sliceBottom < total && sliceBottom < g.rowY.get(cr1) - 1) {
+            if (sliceBottom < total && sliceBottom < g.rowY.get(cr1) + 1 && fill > 0) {
                 ch[0] = dy + sliceBottom + fill - cy[0];
+            } else if (sliceBottom < total && sliceBottom < g.rowY.get(cr1) - 1) {
+                ch[0] = dy + sliceBottom - cy[0];
             }
             BorderPainter.borders(dev, bf, cx[0], cy[0], cw[0], ch[0]);
         }

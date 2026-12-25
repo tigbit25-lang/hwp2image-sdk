@@ -2919,6 +2919,43 @@ public final class EngineTest {
                 "a part split inside a row fills down to the end of the page");
     }
 
+    private static void testSpanSplitFillsRowsAbove() {
+        // [한글] 행 경계에서 끊겼어도 여러 행을 합친 칸(왼쪽)이 그 경계를 가로지르면, 경계 위 행의 칸(오른쪽 위)도
+        // 쪽 끝까지 늘려 그린다 (C++ 시험과 같음).
+        // A part cut on a row edge that a spanning cell crosses fills the cells above the edge too.
+        Document doc = new Document();
+        BorderFill bf = new BorderFill();
+        bf.fillType = 1;
+        bf.backgroundColor = 0x0000FF; // COLORREF red
+        doc.docInfo.borderFills.add(bf);
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 2;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 10000;
+        TableCell span = new TableCell();
+        span.col = 0; span.row = 0; span.rowSpan = 2; span.width = 5000; span.height = 10000;
+        t.cells.add(span);
+        for (int r = 0; r < 2; r++) {
+            TableCell c = new TableCell();
+            c.col = 1; c.row = r; c.width = 5000; c.height = 5000; c.borderFillId = 1;
+            t.cells.add(c);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        // 늘릴 양: 끝은 본문 아래(20000)보다 1pt + 아래 바깥 여백(283) 위.
+        t.placement.outerMargin[3] = 283;
+        double fill = TableRenderer.partFill(ctx, t, 5000, 15000, 20000);
+        check(Math.abs(fill - (20000 - 100 - 283 - 15000)) < 0.5, "a part cut on a row edge crossed by a spanning cell is filled");
+        Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        // 조각은 0~5000 (첫 행까지), 2000 (20px) 늘린다: 오른쪽 위 칸이 70px 까지 칠해진다.
+        TableRenderer.drawSlice(ctx, dev, t, 0, 0, 0, 5000, 2000);
+        check((bmp.get(75, 65) & 0xFFFFFF) == 0xFF0000 && (bmp.get(75, 75) & 0xFFFFFF) == 0xFFFFFF,
+                "the cell ending at the cut is drawn down to the end of the page");
+    }
+
     private static void testStaleRowsShrinkToTableHeight() {
         // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
         // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -3557,6 +3594,7 @@ public final class EngineTest {
         testDanglingStoredLineRelaid();
         testSplitCellAlignsInPart();
         testSplitRowFillsToPageEnd();
+        testSpanSplitFillsRowsAbove();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();
         testNestedBoxSplitsBetweenLines();

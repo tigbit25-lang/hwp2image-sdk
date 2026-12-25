@@ -986,6 +986,32 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
     return rowBottom;
 }
 
+double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& table, double sliceBottom,
+                               double partBottom, double limit) {
+    // [한글] 셀 단위로 나뉘는 표(pageBreak 2)가 행 안에서 끊겨 다음 쪽으로 이어지면, 한컴 2024는 이 조각의
+    // 나뉜 행을 쪽 끝(본문 아래)까지 늘려 그린다 (글은 넘어가는 줄 앞까지만).
+    if (table.pageBreak != 2 || sliceBottom < 0 || limit <= 0) return 0;
+    const TableGeometry& g = geometry(ctx, table);
+    if (sliceBottom >= g.rowY.back() - 1) return 0;
+    bool insideRow = std::none_of(g.rowY.begin(), g.rowY.end(), [&](double r) { return std::fabs(r - sliceBottom) <= 1; });
+    // [한글] 행 경계에서 끊겼어도 여러 행을 합친 칸이 그 경계를 가로지르면 (그 칸이 행 안에서 나뉨)
+    // 한컴 2024는 같은 규칙으로 늘려 그린다: 경계 위 행들의 칸과 합친 칸이 쪽 끝까지 내려온다.
+    // A cut on a row edge that a cell spanning rows crosses is filled the same way.
+    if (!insideRow) {
+        const int32_t n = static_cast<int32_t>(g.rowY.size()) - 1;
+        for (const model::TableCell& c : table.cells) {
+            int32_t r0 = std::min(c.row, n);
+            int32_t r1 = std::min(c.row + c.rowSpan, n);
+            if (g.rowY[static_cast<size_t>(r0)] < sliceBottom - 1 && g.rowY[static_cast<size_t>(r1)] > sliceBottom + 1) insideRow = true;
+        }
+    }
+    // [한글] 한컴 2024 PDF 에서 늘린 조각의 아래 끝은 본문 아래보다 1pt(100)에 표의 아래 바깥 여백을 더한
+    // 만큼 위에 놓인다 (바깥 여백 0·138~141·283 인 여러 문서에서 같은 규칙).
+    // The filled part ends 1 pt plus the table's bottom outer margin above the body bottom.
+    const double gap = 100.0 + std::max(0, table.placement.outerMargin[3]);
+    return insideRow && limit - gap > partBottom ? limit - gap - partBottom : 0;
+}
+
 double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& table, double from) {
     // [한글] 여러 쪽으로 나뉜 마지막 행의 남은 부분 높이. 한컴은 나뉜 칸의 행 높이를 앞 쪽의 남는
     // 자리까지 더해 저장하므로, 새 쪽에서는 남은 줄이 필요한 만큼만 차지하게 줄인다.
@@ -1090,7 +1116,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         ch = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
         if (shrink > 0 && r1 == rows) ch -= shrink;
         // 조각 아래 경계에서 나뉜 칸은 쪽 끝까지 늘린다 (배경과 테두리).
-        if (fill > 0 && g.rowY[static_cast<size_t>(r0)] < sliceBottom && g.rowY[static_cast<size_t>(r1)] > sliceBottom + 1) {
+        if (fill > 0 && g.rowY[static_cast<size_t>(r0)] < sliceBottom && g.rowY[static_cast<size_t>(r1)] > sliceBottom - 1) {
             ch = dy + sliceBottom + fill - cy;
         }
     };
@@ -1311,7 +1337,8 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         // [한글] 조각 아래 경계에서 나뉜 칸은 그 경계에 아래 테두리를 그어 닫는다 (한컴과 같이).
         // A cell split at the bottom of the part is closed with its bottom border there.
         int32_t cr1 = std::min(c->row + c->rowSpan, rows);
-        if (sliceBottom < total && sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1) ch = dy + sliceBottom + fill - cy;
+        if (sliceBottom < total && sliceBottom < g.rowY[static_cast<size_t>(cr1)] + 1 && fill > 0) ch = dy + sliceBottom + fill - cy;
+        else if (sliceBottom < total && sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1) ch = dy + sliceBottom - cy;
         BorderPainter::borders(dev, *bf, cx, cy, cw, ch);
     }
     if (partial) dev.popClip();
