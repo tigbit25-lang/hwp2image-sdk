@@ -1788,6 +1788,48 @@ void testInlineObjectUnderline() {
 
 // [한글] 밑줄은 줄의 글 영역(줄 정보 폭) 오른쪽 끝을 넘지 않는다 (한컴 2024: 칸 끝을 넘는 빈칸 밑줄을 끊음).
 // An underline stops at the right end of the line's text area.
+// [한글] 파선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (한컴 2024).
+// Dash tab leaders are drawn as middle dots at mid height, not as a line near the baseline.
+void testDashLeaderDrawsMiddleDots() {
+    model::Document doc;
+    model::CharShape cs;
+    cs.baseSize = 2000;
+    doc.docInfo.charShapes.push_back(cs);
+    model::ParaShape ps;
+    ps.tabDefId = 0;
+    doc.docInfo.paraShapes.push_back(ps);
+    model::TabDef td;
+    model::TabStop stop;
+    stop.position = 18000;
+    stop.leader = 2;  // 파선
+    td.stops.push_back(stop);
+    doc.docInfo.tabDefs.push_back(td);
+    model::Paragraph para;
+    para.text = u"\tB";
+    model::LineSeg seg;
+    seg.lineHeight = 2000;
+    seg.textHeight = 2000;
+    seg.baselineGap = 1700;
+    seg.segmentWidth = 20000;
+    para.lineSegs.push_back(seg);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(220, 25, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);  // 100 HWPUNIT per pixel
+    render::ParagraphRenderer::drawLine(ctx, dev, para, para.lineSegs, 0, 0, 0, 20000);
+    auto inkRows = [&](int y0, int y1) {
+        int n = 0;
+        for (int y = y0; y < y1; y++) {
+            for (int x = 20; x < 160; x++) {
+                if ((bmp.get(x, y) & 0xFF) < 128) n++;
+            }
+        }
+        return n;
+    };
+    check(inkRows(15, 18) == 0, "no dash leader line near the baseline");
+    check(inkRows(6, 15) > 10, "middle dots drawn at mid height");
+}
+
 void testUnderlineStopsAtLineEnd() {
     model::Document doc;
     model::CharShape cs;
@@ -4837,6 +4879,7 @@ int main(int argc, char** argv) {
     testInconsistentCellWidthsFollowTableWidth();
     testInlineObjectUnderline();
     testUnderlineStopsAtLineEnd();
+    testDashLeaderDrawsMiddleDots();
     testRowSplitTableKeepsMergedCellWhole();
     testStaleSpanKeepsOneRowHeights();
     testLastEmptyParagraphOpensPage();

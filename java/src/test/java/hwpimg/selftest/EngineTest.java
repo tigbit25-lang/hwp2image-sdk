@@ -1960,6 +1960,47 @@ public final class EngineTest {
         check(!red.test(25, 20) && !red.test(25, 45), "the underline is only at the box bottom");
     }
 
+    private static void testDashLeaderDrawsMiddleDots() {
+        // [한글] 파선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (C++ 시험과 같음).
+        Document doc = new Document();
+        CharShape cs = new CharShape();
+        cs.baseSize = 2000;
+        doc.docInfo.charShapes.add(cs);
+        hwpimg.model.ParaShape ps = new hwpimg.model.ParaShape();
+        ps.tabDefId = 0;
+        doc.docInfo.paraShapes.add(ps);
+        hwpimg.model.TabDef td = new hwpimg.model.TabDef();
+        hwpimg.model.TabStop stop = new hwpimg.model.TabStop();
+        stop.position = 18000;
+        stop.leader = 2; // 파선
+        td.stops.add(stop);
+        doc.docInfo.tabDefs.add(td);
+        Paragraph para = new Paragraph();
+        para.text = "\tB";
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 2000;
+        seg.textHeight = 2000;
+        seg.baselineGap = 1700;
+        seg.segmentWidth = 20000;
+        para.lineSegs.add(seg);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(220, 25, -1);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72); // 100 HWPUNIT per pixel
+        ParagraphRenderer.drawLine(ctx, dev, para, para.lineSegs, 0, 0, 0, 20000);
+        java.util.function.BiFunction<Integer, Integer, Integer> inkRows = (y0, y1) -> {
+            int n = 0;
+            for (int y = y0; y < y1; y++) {
+                for (int x = 20; x < 160; x++) {
+                    if ((bmp.get(x, y) & 0xFF) < 128) n++;
+                }
+            }
+            return n;
+        };
+        check(inkRows.apply(15, 18) == 0, "no dash leader line near the baseline");
+        check(inkRows.apply(6, 15) > 10, "middle dots drawn at mid height");
+    }
+
     private static void testUnderlineStopsAtLineEnd() {
         // [한글] 밑줄은 줄의 글 영역(줄 정보 폭) 오른쪽 끝을 넘지 않는다 (C++ 시험과 같음).
         Document doc = new Document();
@@ -3936,6 +3977,7 @@ public final class EngineTest {
         testInconsistentCellWidthsFollowTableWidth();
         testInlineObjectUnderline();
         testUnderlineStopsAtLineEnd();
+        testDashLeaderDrawsMiddleDots();
         testCellSplitTableKeepsTopMargin();
         testInlineTableFittingPageKeepsStoredRows();
         testRowSplitTableKeepsMergedCellWhole();
