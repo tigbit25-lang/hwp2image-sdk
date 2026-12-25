@@ -42,6 +42,9 @@ public:
     static constexpr int32_t LINE_THIN_THICK = 9;
     static constexpr int32_t LINE_THICK_THIN = 10;
     static constexpr int32_t LINE_THIN_THICK_THIN = 11;
+    /// [한글] 점선·파선 한 주기가 이 화소 수보다 짧으면 1화소 점으로 촘촘하게 그린다.
+    /// Patterns with a shorter period (pixels) are drawn as one-pixel dots.
+    static constexpr double PATTERN_MIN_PERIOD = 4.0;
 
     Device(raster::Bitmap& target, font::GlyphCache& glyphs, double dpi);
     Device(VectorSink& sink, font::GlyphCache& glyphs, double dpi);

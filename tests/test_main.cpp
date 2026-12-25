@@ -611,6 +611,24 @@ void testShapes() {
         check(runs >= 11 && runs <= 14 && inked < 50, "dashed line drawn as short strokes with longer gaps");
     }
 
+    // [한글] 가는 파선은 토막을 1화소로 늘리지 않고, 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소
+    // 간격으로 촘촘하게 그린다 (한컴 PDF의 0.36pt 파선은 1.2pt 주기).
+    // A thin dashed line becomes dense one-pixel dots instead of widely spaced strokes.
+    {
+        raster::Bitmap db(100, 10, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device ddev(db, fonts.glyphCache(), 72);
+        ddev.drawLine(0, 500, 10000, 500, 36, raster::Bitmap::argb(255, 0, 0, 0), render::Device::LINE_DASH);
+        int32_t runs = 0, inked = 0;
+        bool prev = false;
+        for (int32_t x = 0; x < 100; x++) {
+            bool ink = (db.get(x, 5) & 0xFF) < 128;
+            if (ink) inked++;
+            if (ink && !prev) runs++;
+            prev = ink;
+        }
+        check(runs >= 45 && inked <= 55, "thin dashed line drawn as dense one-pixel dots");
+    }
+
     // Line with an arrowhead at its end: the head is wider than the line.
     {
         raster::Bitmap ab(100, 100, raster::Bitmap::argb(255, 255, 255, 255));

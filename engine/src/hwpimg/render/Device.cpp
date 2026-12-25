@@ -188,12 +188,25 @@ void Device::patternLine(double x1, double y1, double x2, double y2, double w, i
     if (!(len > 0)) return;
     double ux = dx / len;
     double uy = dy / len;
-    double unit = std::max(1.0, w);
+    // [한글] 토막 길이는 실제 선 굵기의 배수로 잰다 (1화소로 올리면 가는 점선의 간격이 한컴보다
+    // 두세 배 넓어진다). 한 주기가 PATTERN_MIN_PERIOD 화소보다 짧으면 토막을 그대로 나눌 수 없으므로,
+    // 1화소 점과 (주기 - 1)화소(최소 1화소) 간격으로 촘촘하게 그린다.
+    // Dash lengths follow the real width. A pattern finer than a few pixels becomes one-pixel
+    // dots with the remaining period as the gap (at least a pixel), as dense as Hancom's.
+    double unit = std::max(1e-6, w);
+    double period = 0;
+    for (double u : pattern) period += u * unit;
+    std::vector<double> fine;
+    if (period < PATTERN_MIN_PERIOD) {
+        fine = {1.0, std::max(1.0, std::round(period - 1.0))};
+        unit = 1.0;
+    }
+    const std::vector<double>& use = fine.empty() ? pattern : fine;
     double pos = 0;
     size_t k = 0;
     int32_t guard = 0;
     while (pos < len && guard++ < 100000) {
-        double seg = pattern[k % pattern.size()] * unit;
+        double seg = use[k % use.size()] * unit;
         bool on = (k % 2) == 0;
         double end = std::min(len, pos + seg);
         if (on && end > pos) solidLine(x1 + ux * pos, y1 + uy * pos, x1 + ux * end, y1 + uy * end, w, argb);
@@ -392,8 +405,9 @@ void Device::vectorLine(double x1, double y1, double x2, double y2, double width
     // Hairlines stay visible: at least one pixel at the device's nominal resolution.
     double w = std::max(width, 1.0 / scale_ * 0.5);
     std::vector<double> dash;
-    // Dash lengths in line widths, at least a pixel at the nominal resolution as on bitmaps.
-    double unit = std::max(w, 1.0 / scale_);
+    // [한글] 토막 길이는 선 굵기의 배수 (한컴 PDF도 굵기 0.36pt 선을 0.47pt 토막, 0.72pt 간격으로 그림).
+    // Dash lengths in line widths, as in Hancom's PDFs.
+    double unit = w;
     auto pattern = [&dash, unit](std::initializer_list<double> units) {
         for (double u : units) dash.push_back(u * unit);
     };
