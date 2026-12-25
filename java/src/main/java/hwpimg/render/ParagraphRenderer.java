@@ -58,6 +58,63 @@ public final class ParagraphRenderer {
         }
     }
 
+    // [한글] 강조점을 글자 위(아래 점은 글자 아래)에 그린다. 점과 고리는 원, 나머지는 짧은 선으로 그린다.
+    private static void addCircle(hwpimg.raster.Path path, double x, double y, double rr, boolean reverse) {
+        final double k = 0.5523;
+        double s = reverse ? -1 : 1;
+        path.moveTo(x + rr, y);
+        path.cubicTo(x + rr, y + s * k * rr, x + k * rr, y + s * rr, x, y + s * rr);
+        path.cubicTo(x - k * rr, y + s * rr, x - rr, y + s * k * rr, x - rr, y);
+        path.cubicTo(x - rr, y - s * k * rr, x - k * rr, y - s * rr, x, y - s * rr);
+        path.cubicTo(x + k * rr, y - s * rr, x + rr, y - s * k * rr, x + rr, y);
+        path.close();
+    }
+
+    private static void circle(Device dev, double x, double y, double r, boolean ring, int color) {
+        hwpimg.raster.Path path = new hwpimg.raster.Path();
+        addCircle(path, x, y, r, false);
+        if (ring) addCircle(path, x, y, r * 0.55, true);
+        dev.fillPath(path, color);
+    }
+
+    private static void drawEmphasis(Device dev, int kind, double cx, double base, double size, int color) {
+        double cy = base - size * 0.98; // 글자 위 끝 바로 위
+        double lw = Math.max(8.0, size * 0.04);
+        double u = size * 0.09;
+        int L = Device.LINE_SOLID;
+        switch (kind) {
+            case 1: circle(dev, cx, cy, size * 0.065, false, color); break;
+            case 2: circle(dev, cx, cy, size * 0.08, true, color); break;
+            case 3:
+                dev.drawLine(cx - 1.5 * u, cy + 0.3 * u, cx - 0.5 * u, cy - 0.3 * u, lw, color, L);
+                dev.drawLine(cx - 0.5 * u, cy - 0.3 * u, cx + 0.5 * u, cy + 0.3 * u, lw, color, L);
+                dev.drawLine(cx + 0.5 * u, cy + 0.3 * u, cx + 1.5 * u, cy - 0.3 * u, lw, color, L);
+                break;
+            case 4:
+                dev.drawLine(cx - u, cy - 0.6 * u, cx, cy + 0.4 * u, lw, color, L);
+                dev.drawLine(cx, cy + 0.4 * u, cx + u, cy - 0.6 * u, lw, color, L);
+                break;
+            case 5: circle(dev, cx + size * 0.5, base - size * 0.75, size * 0.05, false, color); break;
+            case 6:
+                circle(dev, cx - size * 0.1, cy, size * 0.05, false, color);
+                circle(dev, cx + size * 0.1, cy, size * 0.05, false, color);
+                break;
+            case 7: dev.drawLine(cx - 0.6 * u, cy - 0.6 * u, cx + 0.4 * u, cy + 0.5 * u, lw, color, L); break;
+            case 8: dev.drawLine(cx + 0.6 * u, cy - 0.6 * u, cx - 0.4 * u, cy + 0.5 * u, lw, color, L); break;
+            case 9:
+                dev.drawLine(cx - u, cy + 0.5 * u, cx, cy - 0.5 * u, lw, color, L);
+                dev.drawLine(cx, cy - 0.5 * u, cx + u, cy + 0.5 * u, lw, color, L);
+                break;
+            case 10: dev.drawLine(cx - u, cy, cx + u, cy, lw, color, L); break;
+            case 11:
+                dev.drawLine(cx - 0.5 * u, cy - 0.5 * u, cx + 0.5 * u, cy - 0.5 * u, lw, color, L);
+                dev.drawLine(cx + 0.5 * u, cy - 0.5 * u, cx, cy + 0.5 * u, lw, color, L);
+                break;
+            case 12: circle(dev, cx, base + size * 0.22, size * 0.065, false, color); break;
+            default: break;
+        }
+    }
+
     private static boolean isNote(Control c) {
         return c != null && (c.kind() == ControlKind.FOOTNOTE || c.kind() == ControlKind.ENDNOTE);
     }
@@ -215,6 +272,9 @@ public final class ParagraphRenderer {
                             double uy = st.underlineAbove ? base - st.size * 0.9 : base + st.size * 0.12;
                             dev.drawLine(x, uy, x + it.width, uy, Math.max(10.0, st.size * 0.05), st.underlineColor,
                                     Device.LINE_SOLID);
+                        }
+                        if (st.emphasis != 0 && it.codePoint > 32) {
+                            drawEmphasis(dev, st.emphasis, x + it.width / 2, base, st.size, st.color);
                         }
                         if (st.strike) {
                             double sy = base - st.size * 0.3;

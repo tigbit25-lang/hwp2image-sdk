@@ -161,6 +161,7 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
     s.strike = cs.strikeout() != 0;  // underline type 2 is unused (no line)
     s.strikeColor = colorRef(cs.strikeColor);
     if ((s.strikeColor >> 24) == 0) s.strikeColor = s.color;
+    s.emphasis = cs.emphasisMark();
     s.shadeColor = colorRef(cs.shadeColor);
     if (cs.shadeColor == -1 || cs.shadeColor == 0xFFFFFF) s.shadeColor = 0;
     return styles_.emplace(key, s).first->second;

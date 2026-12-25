@@ -32,6 +32,7 @@ public:
     bool strike = false;
     int32_t strikeColor = 0;
     int32_t shadeColor = 0;      // ARGB, alpha 0 = none
+    int32_t emphasis = 0;        // 강조점 종류 (HWP 글자 모양 비트 21-24): 0 없음, 1 점, 2 고리, 3 물결, 4 ˇ, 5 옆점, 6 쌍점, ...
     int32_t metrics = -1;        // HancomMetrics font index, -1 = use the font's own advances
 };
 

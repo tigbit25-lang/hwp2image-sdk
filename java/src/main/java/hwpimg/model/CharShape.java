@@ -25,6 +25,8 @@ public final class CharShape {
     public int underlineShape() { return (int) ((attr >> 4) & 0xF); }
     public boolean superscript() { return (attr & (1L << 15)) != 0; }
     public boolean subscript() { return (attr & (1L << 16)) != 0; }
+    // 강조점 종류 (0 없음, 1 위 점, 2 위 고리, 3 물결, 4 ˇ, 5 옆 점, 6 쌍점, 7~11 악센트, 12 아래 점)
+    public int emphasisMark() { return (int) ((attr >> 21) & 0xF); }
 
     // Strikeout type; Hancom also sets these bits on plain text and then stores a shape id
     // (bits 26-29) that is not a line type, so such text has no strikeout.

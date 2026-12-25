@@ -1800,6 +1800,18 @@ void testNarrowRowDoesNotShrinkLastColumn() {
           "a narrower row does not shrink the table's last column");
 }
 
+void testEmphasisMarkStyle() {
+    // [한글] 글자 모양의 강조점 비트(21-24)는 글자 스타일의 강조점 종류가 된다.
+    // The emphasis mark bits of a character shape reach the character style.
+    model::Document doc;
+    model::CharShape cs;
+    cs.attr = 2LL << 21;  // 위 고리
+    doc.docInfo.charShapes.push_back(cs);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(ctx.style(0, model::LANG_HANGUL).emphasis == 2, "emphasis mark bits reach the character style");
+}
+
 void testFixedWidthSpaceIsHalfEm() {
     // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024).
     // A fixed-width space is half the font size wide.
@@ -3595,6 +3607,7 @@ int main(int argc, char** argv) {
     testObjectParagraphStoredAtSameSpotStartsNextPage();
     testNarrowRowDoesNotShrinkLastColumn();
     testFixedWidthSpaceIsHalfEm();
+    testEmphasisMarkStyle();
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();
