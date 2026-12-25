@@ -204,8 +204,12 @@ public final class BorderPainter {
 
     /** Draws all four borders of a box. */
     public static void borders(Device dev, BorderFill bf, double x, double y, double w, double h) {
-        line(dev, bf.top, x, y, x + w, y);
-        line(dev, bf.bottom, x, y + h, x + w, y + h);
+        // [한글] 한컴 2024는 위·아래 가로선의 양 끝을 왼쪽·오른쪽 세로선 굵기의 절반만큼 늘려 모서리를 채운다
+        // (세로선이 없음이어도 그 굵기 값으로). 세로선은 늘리지 않는다.
+        double el = Device.borderWidth(bf.left.width) / 2;
+        double er = Device.borderWidth(bf.right.width) / 2;
+        line(dev, bf.top, x - el, y, x + w + er, y);
+        line(dev, bf.bottom, x - el, y + h, x + w + er, y + h);
         line(dev, bf.left, x, y, x, y + h);
         line(dev, bf.right, x + w, y, x + w, y + h);
         // Diagonals (attr bits 2-4 slash, 5-7 backslash).

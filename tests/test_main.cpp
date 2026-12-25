@@ -2615,6 +2615,25 @@ void testStaleRowsShrinkToTableHeight() {
     check(std::abs(g.rowY.back() - 10000) < 1 && std::abs(g.rowY[1] - 2000) < 1, "stale rows shrink to the table's stored height");
 }
 
+void testBorderCornerReach() {
+    // [한글] 위·아래 가로선은 왼쪽·오른쪽 세로선 굵기의 절반만큼 모서리 밖으로 늘린다 (한컴 2024).
+    // Top and bottom lines reach half the side lines' width past the corners.
+    model::BorderFill bf;
+    bf.top.type = 1;
+    bf.top.width = 0;   // 0.1mm
+    bf.left.type = 1;
+    bf.left.width = 9;  // 0.7mm = 198 HWPUNIT
+    bf.right = bf.left;
+    raster::Bitmap bmp(600, 300, raster::Bitmap::argb(255, 255, 255, 255));
+    font::FontManager fonts;
+    render::Device dev(bmp, fonts.glyphCache(), 720);  // 1px = 10 HWPUNIT
+    render::BorderPainter::borders(dev, bf, 1000, 1000, 4000, 1000);
+    // 왼쪽 세로선 가운데 x=100px, 굵기 19.8px: 가로선은 x=90px 까지 온다 (늘리지 않으면 100px 에서 끝남)
+    // (세로선은 y=100px 에서 시작하므로 그 바로 위 y=99px 는 가로선만 덮는다)
+    check((bmp.get(92, 99) & 0xFFFFFF) != 0xFFFFFF && (bmp.get(85, 99) & 0xFFFFFF) == 0xFFFFFF,
+          "a top line reaches half the left line's width past the corner");
+}
+
 void testFullNumberFormat() {
     // [한글] 번호 형식 ^N 은 윗단계 번호를 모두 이어 쓴 번호다 (한컴 2024: "7.", "7.1.").
     // The ^N placeholder is the full number with every upper level, each followed by a period.
@@ -4439,6 +4458,7 @@ int main(int argc, char** argv) {
     testBallotBoxMark();
     testSmallTriangleShape();
     testFullNumberFormat();
+    testBorderCornerReach();
     testCellPictureGrowsRow();
     testNestedInlineTableGrowsCell();
     testCellFloatingTableGrowsRow();
