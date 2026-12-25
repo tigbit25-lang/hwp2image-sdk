@@ -77,13 +77,16 @@ public final class ParagraphRenderer {
         dev.fillPath(path, color);
     }
 
+    /** [한글] 강조점 가로 자리: 한컴 2024는 글자 칸 왼쪽에서 0.36 쯤에 찍는다 (PDF에서 잰 값). */
+    private static final double EMPHASIS_ANCHOR = 0.36;
+
     private static void drawEmphasis(Device dev, int kind, double cx, double base, double size, int color) {
-        double cy = base - size * 0.98; // 글자 위 끝 바로 위
+        double cy = base - size * 1.03; // 글자 위 끝 바로 위
         double lw = Math.max(8.0, size * 0.04);
         double u = size * 0.09;
         int L = Device.LINE_SOLID;
         switch (kind) {
-            case 1: circle(dev, cx, cy, size * 0.065, false, color); break;
+            case 1: circle(dev, cx, cy, size * 0.05, false, color); break;
             case 2: circle(dev, cx, cy, size * 0.08, true, color); break;
             case 3:
                 dev.drawLine(cx - 1.5 * u, cy + 0.3 * u, cx - 0.5 * u, cy - 0.3 * u, lw, color, L);
@@ -274,7 +277,7 @@ public final class ParagraphRenderer {
                                     Device.LINE_SOLID);
                         }
                         if (st.emphasis != 0 && it.codePoint > 32) {
-                            drawEmphasis(dev, st.emphasis, x + it.width / 2, base, st.size, st.color);
+                            drawEmphasis(dev, st.emphasis, x + it.width * EMPHASIS_ANCHOR, base, st.size, st.color);
                         }
                         if (st.strike) {
                             double sy = base - st.size * 0.3;

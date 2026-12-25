@@ -115,8 +115,12 @@ void drawCompose(RenderContext& ctx, Device& dev, const model::Paragraph& para, 
 
 // [한글] 강조점을 글자 위(아래 점은 글자 아래)에 그린다. 점과 고리는 원, 나머지는 짧은 선으로 그린다.
 // Draws an emphasis mark centred over the character (below it for the dot below).
+// [한글] 강조점 가로 자리: 한컴 2024는 글자 칸 가운데가 아니라 왼쪽에서 0.36 쯤에 찍는다 (PDF에서 잰 값).
+// Horizontal anchor of an emphasis mark, as a fraction of the character advance.
+static const double EMPHASIS_ANCHOR = 0.36;
+
 static void drawEmphasis(Device& dev, int32_t kind, double cx, double base, double size, int32_t color) {
-    double cy = base - size * 0.98;  // 글자 위 끝 바로 위 / just above the top of the character
+    double cy = base - size * 1.03;  // 글자 위 끝 바로 위 / just above the top of the character
     double lw = std::max(8.0, size * 0.04);
     auto circle = [&](double x, double y, double r, bool ring) {
         raster::Path path;
@@ -136,7 +140,7 @@ static void drawEmphasis(Device& dev, int32_t kind, double cx, double base, doub
     };
     double u = size * 0.09;
     switch (kind) {
-        case 1: circle(cx, cy, size * 0.065, false); break;                       // 위 점
+        case 1: circle(cx, cy, size * 0.05, false); break;                        // 위 점
         case 2: circle(cx, cy, size * 0.08, true); break;                         // 위 고리
         case 3:                                                                   // 물결
             dev.drawLine(cx - 1.5 * u, cy + 0.3 * u, cx - 0.5 * u, cy - 0.3 * u, lw, color, Device::LINE_SOLID);
@@ -220,7 +224,7 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                     dev.drawLine(x, uy, x + it.width, uy, std::max(10.0, st->size * 0.05), st->underlineColor,
                                  Device::LINE_SOLID);
                 }
-                if (st->emphasis != 0 && it.codePoint > 32) drawEmphasis(dev, st->emphasis, x + it.width / 2, base, st->size, st->color);
+                if (st->emphasis != 0 && it.codePoint > 32) drawEmphasis(dev, st->emphasis, x + it.width * EMPHASIS_ANCHOR, base, st->size, st->color);
                 if (st->strike) {
                     double sy = base - st->size * 0.3;
                     dev.drawLine(x, sy, x + it.width, sy, std::max(10.0, st->size * 0.05), st->strikeColor,
