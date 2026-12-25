@@ -1610,7 +1610,6 @@ void testCellSplitFirstPartLeavesMargin() {
     check(ok, "a cell-split table's first part ends 1 pt above the bottom outer margin inside a row");
 }
 
-<<<<<<< Updated upstream
 // [한글] 표 칸 안의 칸 나눔 표는 내용보다 큰 저장 행 높이를 그대로 쓴다 (한컴 2024).
 // A cell-splitting table inside a cell keeps a stored row height taller than its content.
 void testNestedTableKeepsStoredRows() {
@@ -1703,7 +1702,8 @@ void testInlineObjectUnderline() {
     };
     check(red(25, 35) || red(25, 34), "an underlined inline table is underlined at its box bottom");
     check(!red(25, 20) && !red(25, 45), "the underline is only at the box bottom");
-=======
+}
+
 // [한글] 밑줄은 줄의 글 영역(줄 정보 폭) 오른쪽 끝을 넘지 않는다 (한컴 2024: 칸 끝을 넘는 빈칸 밑줄을 끊음).
 // An underline stops at the right end of the line's text area.
 void testUnderlineStopsAtLineEnd() {
@@ -1735,7 +1735,6 @@ void testUnderlineStopsAtLineEnd() {
     };
     check(redRow(10), "underline drawn inside the line's text area");
     check(!redRow(30), "underline does not run past the line's text area");
->>>>>>> Stashed changes
 }
 
 void testInlineTableFittingPageKeepsStoredRows() {
@@ -4750,12 +4749,9 @@ int main(int argc, char** argv) {
     testCellSplitFirstPartLeavesMargin();
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
-<<<<<<< Updated upstream
     testNestedTableKeepsStoredRows();
     testInlineObjectUnderline();
-=======
     testUnderlineStopsAtLineEnd();
->>>>>>> Stashed changes
     testRowSplitTableKeepsMergedCellWhole();
     testStaleSpanKeepsOneRowHeights();
     testLastEmptyParagraphOpensPage();
