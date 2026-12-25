@@ -100,6 +100,11 @@ double LineBreaker::lineSpacing(const model::ParaShape& ps, double lineHeight) {
 // 넣을 수 있는 데까지 채운 뒤 마지막으로 나눌 수 있는 자리에서 자른다. 나눌 자리가 없으면 글자 단위로 자른다.
 // 결과 줄마다 시작 위치, 세로 위치, 줄 높이, 글자 높이, 기준선, 줄 간격을 한글과 같은 방식으로 채운다.
 std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const model::Paragraph& para, double width) {
+    return breakLines(ctx, para, width, nullptr);
+}
+
+std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const model::Paragraph& para, double width,
+                                                    const std::vector<int32_t>* starts) {
     const model::ParaShape& ps = ctx.paraShape(para.paraShapeId);
     double segWidth = std::max(1.0, width - ps.leftMargin - ps.rightMargin);
     std::vector<const model::Control*> objects;
@@ -128,7 +133,9 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                     if (objects[objIdx]->kind() == model::ControlKind::Table) {
                         // Rows grow to fit their text.
                         const auto& table = static_cast<const model::TableControl&>(*objects[objIdx]);
-                        objH = std::max(objH, TableRenderer::geometry(ctx, table).rowY.back());
+                        double rowsH = TableRenderer::geometry(ctx, table).rowY.back();
+                        // [한글] 칸에도 저장된 줄 배치가 없으면 표의 저장 높이는 낡은 값이라 행 높이 합을 쓴다.
+                        objH = TableRenderer::hasStoredLines(table) ? std::max(objH, rowsH) : rowsH;
                     }
                     const model::Caption& cap = objects[objIdx]->caption;
                     if (cap.list >= 0 && cap.list < static_cast<int32_t>(objects[objIdx]->lists.size()) &&
@@ -180,7 +187,22 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         bool hasText = false;  // spaces before the first character never shrink
         size_t k = lineStart;
         size_t lastBreak = 0;  // index the line may end before, 0 = none
-        while (k < n) {
+        // [한글] 정해진 줄 시작 위치가 있으면 다음 시작 위치(또는 강제 줄바꿈)까지가 한 줄이다.
+        size_t forcedEnd = n;
+        if (starts != nullptr) {
+            for (int32_t st : *starts) {
+                if (st > static_cast<int32_t>(lineStart)) {
+                    forcedEnd = std::min(n, static_cast<size_t>(st));
+                    break;
+                }
+            }
+        }
+        while (starts != nullptr && k < forcedEnd) {
+            char16_t c = para.text[k];
+            k++;
+            if (c == '\n' || c == '\r') break;
+        }
+        while (starts == nullptr && k < n) {
             char16_t c = para.text[k];
             if (c == '\n' || c == '\r') {
                 k++;

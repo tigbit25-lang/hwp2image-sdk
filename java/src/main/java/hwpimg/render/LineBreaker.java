@@ -146,6 +146,14 @@ public final class LineBreaker {
     }
 
     public static ArrayList<LineSeg> breakLines(RenderContext ctx, Paragraph para, double width) {
+        return breakLines(ctx, para, width, null);
+    }
+
+    /**
+     * [한글] 줄을 나누는 자리는 주어진 시작 위치(저장된 줄 정보)를 그대로 쓰고, 줄 높이와 세로 위치만 새로 잰다.
+     * Keeps the given line starts (from stored lines) and measures heights and positions again.
+     */
+    public static ArrayList<LineSeg> breakLines(RenderContext ctx, Paragraph para, double width, int[] starts) {
         ParaShape ps = ctx.paraShape(para.paraShapeId);
         double segWidth = Math.max(1.0, width - ps.leftMargin - ps.rightMargin);
         ArrayList<Control> objects = new ArrayList<>();
@@ -173,7 +181,9 @@ public final class LineBreaker {
                         if (objects.get(objIdx).kind() == ControlKind.TABLE) {
                             // Rows grow to fit their text.
                             TableControl table = (TableControl) objects.get(objIdx);
-                            objH = Math.max(objH, TableRenderer.geometry(ctx, table).rowY.back());
+                            double rowsH = TableRenderer.geometry(ctx, table).rowY.back();
+                            // [한글] 칸에도 저장된 줄 배치가 없으면 표의 저장 높이는 낡은 값이라 행 높이 합을 쓴다.
+                            objH = TableRenderer.hasStoredLines(table) ? Math.max(objH, rowsH) : rowsH;
                         }
                         Caption cap = objects.get(objIdx).caption;
                         if (cap.list >= 0 && cap.list < objects.get(objIdx).lists.size()
@@ -223,7 +233,22 @@ public final class LineBreaker {
             boolean hasText = false; // spaces before the first character never shrink
             int k = lineStart;
             int lastBreak = 0; // index the line may end before, 0 = none
-            while (k < n) {
+            // [한글] 정해진 줄 시작 위치가 있으면 다음 시작 위치(또는 강제 줄바꿈)까지가 한 줄이다.
+            int forcedEnd = n;
+            if (starts != null) {
+                for (int st : starts) {
+                    if (st > lineStart) {
+                        forcedEnd = Math.min(n, st);
+                        break;
+                    }
+                }
+            }
+            while (starts != null && k < forcedEnd) {
+                char c = para.text.charAt(k);
+                k++;
+                if (c == '\n' || c == '\r') break;
+            }
+            while (starts == null && k < n) {
                 char c = para.text.charAt(k);
                 if (c == '\n' || c == '\r') {
                     k++;

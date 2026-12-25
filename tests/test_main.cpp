@@ -2414,6 +2414,75 @@ void testObjectAnchoredOnLaterLineStandsAboveIt() {
     check(ok, "an object anchored at a later line stored below it stands below the previous line");
 }
 
+void testOneRowTableWithoutStoredLines() {
+    // [한글] 글자처럼 놓인 한 행 표의 저장 높이가 행보다 크면 행이 표 높이를 따른다. 다만 칸에 저장된 줄
+    // 배치가 하나도 없으면(다른 프로그램이 고쳐 쓴 문서) 표 높이는 낡은 값이라 칸 내용 높이를 쓴다.
+    // A one-row inline table takes its stored height only when its cells keep stored lines.
+    model::Document doc;
+    doc.sections.resize(1);
+    doc.docInfo.charShapes.push_back(model::CharShape());
+    doc.docInfo.paraShapes.push_back(model::ParaShape());
+    auto make = [](bool stored) {
+        auto table = std::make_shared<model::TableControl>();
+        table->rows = 1;
+        table->cols = 1;
+        table->placement.attr = 1;  // 글자처럼 취급
+        table->placement.width = 10000;
+        table->placement.height = 10000;
+        model::Paragraph p;
+        p.text = u"x";
+        if (stored) {
+            model::LineSeg seg;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.segmentWidth = 9000;
+            p.lineSegs.push_back(seg);
+        }
+        model::TableCell cell;
+        cell.width = 10000;
+        cell.height = 282;
+        cell.listIndex = 0;
+        table->cells.push_back(cell);
+        table->lists.push_back({p});
+        return table;
+    };
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    auto withLines = make(true);
+    auto without = make(false);
+    check(std::abs(render::TableRenderer::geometry(ctx, *withLines).rowY.back() - 10000) < 1,
+          "a one-row inline table with stored lines takes the table's height");
+    check(render::TableRenderer::geometry(ctx, *without).rowY.back() < 5000,
+          "without stored lines the row follows its content");
+}
+
+void testDiscardedLinesKeepBreaks() {
+    // [한글] 세로 위치가 낡아 버린 저장 줄 정보라도 줄 너비가 같으면 줄을 나눈 자리는 그대로 쓰고, 세로
+    // 위치만 새로 잰다 (한컴 2024와 같은 줄 수).
+    // Stored lines dropped for stale positions keep their breaks when the width is the same.
+    model::Document doc;
+    doc.docInfo.charShapes.push_back(model::CharShape());
+    doc.docInfo.paraShapes.push_back(model::ParaShape());
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::Paragraph para;
+    para.text = u"abcde fghij";
+    for (int32_t start : {0, 6}) {
+        model::LineSeg seg;
+        seg.textStart = start;
+        seg.vertPos = start == 0 ? 50000 : 51600;  // 낡은 세로 위치
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 40000;
+        para.lineSegs.push_back(seg);
+    }
+    ctx.discardStoredLines(para);
+    const std::vector<model::LineSeg>& segs = ctx.lineSegs(para, 40000);
+    check(segs.size() == 2 && segs[1].textStart == 6, "discarded stored lines keep their breaks");
+    check(!segs.empty() && segs[0].vertPos < 1000, "discarded stored lines get new positions");
+}
+
 void testStaleRowsShrinkToTableHeight() {
     // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
     // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -4246,6 +4315,8 @@ int main(int argc, char** argv) {
     testTableWithOnlyTitleRowsFittingMoves();
     testObjectAnchoredOnLaterLineStandsAboveIt();
     testStaleRowsShrinkToTableHeight();
+    testOneRowTableWithoutStoredLines();
+    testDiscardedLinesKeepBreaks();
     testShapes();
     testEquations();
     testMetafiles();

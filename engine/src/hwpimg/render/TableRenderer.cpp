@@ -535,7 +535,12 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     // A table of one row placed as a character whose own height is larger than the row stores
     // (the row grew with its text after the cell height was saved): the row takes the table's
     // height.
-    if (nRows == 1 && emptyRows.empty() && table.placement.treatAsChar() &&
+    // [한글] 칸 문단에 저장된 줄 배치가 하나도 없으면(다른 프로그램이 고쳐 쓴 문서) 표의 저장 높이는
+    // 믿을 수 없다: 한컴도 칸 내용으로 행 높이를 다시 잰다. 그때는 표 높이로 늘리지 않는다.
+    // Without any stored line layout in the cells the table's own height is stale; Hancom
+    // measures the row from its content.
+    bool storedLines = hasStoredLines(table);
+    if (nRows == 1 && emptyRows.empty() && table.placement.treatAsChar() && storedLines &&
         table.placement.height > g.rowY.back() + 1) {
         g.rowY.back() = table.placement.height;
     }
@@ -550,6 +555,18 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         for (size_t i = 0; i < add.size(); i++) g.rowY[i] += add[i];
     }
     return ctx.tableGeometries.emplace(&table, std::move(g)).first->second;
+}
+
+// [한글] 칸 문단 가운데 저장된 줄 배치(LineSeg)가 있는 것이 하나라도 있는지. 없으면 다른 프로그램이
+// 고쳐 쓴 문서라 표의 저장 높이를 믿을 수 없다.
+bool TableRenderer::hasStoredLines(const model::TableControl& table) {
+    for (const model::TableCell& c : table.cells) {
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        for (const model::Paragraph& para : table.lists[static_cast<size_t>(c.listIndex)]) {
+            if (!para.lineSegs.empty()) return true;
+        }
+    }
+    return false;
 }
 
 void TableRenderer::draw(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y) {

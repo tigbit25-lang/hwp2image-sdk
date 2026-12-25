@@ -2695,6 +2695,68 @@ public final class EngineTest {
                 "a narrow line still breaks inside the word");
     }
 
+    private static TableControl oneRowInlineTable(boolean stored) {
+        TableControl table = new TableControl();
+        table.rows = 1;
+        table.cols = 1;
+        table.placement.attr = 1; // 글자처럼 취급
+        table.placement.width = 10000;
+        table.placement.height = 10000;
+        Paragraph p = new Paragraph();
+        p.text = "x";
+        if (stored) {
+            LineSeg seg = new LineSeg();
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+        }
+        TableCell cell = new TableCell();
+        cell.width = 10000;
+        cell.height = 282;
+        cell.listIndex = 0;
+        table.cells.add(cell);
+        table.lists.add(new ArrayList<>(Arrays.asList(p)));
+        return table;
+    }
+
+    private static void testOneRowTableWithoutStoredLines() {
+        // [한글] 글자처럼 놓인 한 행 표는 칸에 저장된 줄 배치가 있을 때만 표의 저장 높이를 따른다 (C++ 시험과 같음).
+        Document doc = new Document();
+        doc.sections.add(new Section());
+        doc.docInfo.charShapes.add(new CharShape());
+        doc.docInfo.paraShapes.add(new ParaShape());
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        check(Math.abs(TableRenderer.geometry(ctx, oneRowInlineTable(true)).rowY.back() - 10000) < 1,
+                "a one-row inline table with stored lines takes the table's height");
+        check(TableRenderer.geometry(ctx, oneRowInlineTable(false)).rowY.back() < 5000,
+                "without stored lines the row follows its content");
+    }
+
+    private static void testDiscardedLinesKeepBreaks() {
+        // [한글] 세로 위치가 낡아 버린 저장 줄 정보라도 줄 너비가 같으면 줄을 나눈 자리는 그대로 쓴다 (C++ 시험과 같음).
+        Document doc = new Document();
+        doc.docInfo.charShapes.add(new CharShape());
+        doc.docInfo.paraShapes.add(new ParaShape());
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        Paragraph para = new Paragraph();
+        para.text = "abcde fghij";
+        for (int start : new int[] {0, 6}) {
+            LineSeg seg = new LineSeg();
+            seg.textStart = start;
+            seg.vertPos = start == 0 ? 50000 : 51600; // 낡은 세로 위치
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 40000;
+            para.lineSegs.add(seg);
+        }
+        ctx.discardStoredLines(para);
+        ArrayList<LineSeg> segs = ctx.lineSegs(para, 40000);
+        check(segs.size() == 2 && segs.get(1).textStart == 6, "discarded stored lines keep their breaks");
+        check(!segs.isEmpty() && segs.get(0).vertPos < 1000, "discarded stored lines get new positions");
+    }
+
     private static void testStaleRowsShrinkToTableHeight() {
         // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
         // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -3325,6 +3387,8 @@ public final class EngineTest {
         testTrackChangeRanges();
         testVideoPlayMark();
         testStaleRowsShrinkToTableHeight();
+        testOneRowTableWithoutStoredLines();
+        testDiscardedLinesKeepBreaks();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();
         testNestedBoxSplitsBetweenLines();
