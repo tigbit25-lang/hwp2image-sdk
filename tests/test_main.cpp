@@ -1935,6 +1935,33 @@ std::vector<uint8_t> hwpxWithSection(const std::string& dir, const std::string& 
     return out;
 }
 
+void testHwpxTrackChanges(const std::string& dir) {
+    // [한글] HWPX 변경 추적 표시(insertBegin/End, deleteBegin/End)를 글자 범위로 읽는다.
+    // Tracked change marks of HWPX become character ranges.
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> raw = zip.read("Contents/section0.xml");
+    std::string xml(raw.begin(), raw.end());
+    size_t at = xml.find("<hp:t>");
+    bool ok = at != std::string::npos;
+    if (ok) {
+        xml.insert(at + 6, "<hp:deleteBegin Id=\"2\" TcId=\"2\"/>AB<hp:deleteEnd Id=\"2\" TcId=\"2\" paraend=\"0\"/>"
+                           "<hp:insertBegin Id=\"1\" TcId=\"1\"/>C<hp:insertEnd Id=\"1\" TcId=\"1\" paraend=\"0\"/>");
+        std::unique_ptr<model::Document> doc = api::DocumentLoader::load(hwpxWithSection(dir, xml));
+        bool found = false;
+        for (const model::Section& sec : doc->sections) {
+            for (const model::Paragraph& p : sec.paragraphs) {
+                size_t i = p.text.find(u"ABC");
+                if (i == std::u16string::npos) continue;
+                int32_t k = static_cast<int32_t>(i);
+                found = p.trackChangeAt(k) == 2 && p.trackChangeAt(k + 1) == 2 && p.trackChangeAt(k + 2) == 1 &&
+                        p.trackChangeAt(k + 3) == 0;
+            }
+        }
+        ok = found;
+    }
+    check(ok, "HWPX tracked deletions and insertions become character ranges");
+}
+
 void testHwpxPageNumberFormatAndHyphen(const std::string& dir) {
     // [한글] HWPX 쪽 번호 위치의 번호 모양(formatType)을 읽고, 하이픈(hp:hypen)은 숨은 하이픈 글자 하나로 읽는다.
     // The page number shape and the soft hyphen element of HWPX are read.
@@ -3751,6 +3778,7 @@ int main(int argc, char** argv) {
         testVectorPdfSample(dir);
         testHwpxFormCheckBox(dir);
         testHwpxPageNumberFormatAndHyphen(dir);
+        testHwpxTrackChanges(dir);
         testSample(dir, "sample.hwp", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");   // "가나다라"
         testSample(dir, "sample.hwpx", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");  // "가나다라"
         testRenderSample(dir, "sample.hwp", 3);

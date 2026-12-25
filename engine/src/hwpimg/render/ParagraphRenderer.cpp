@@ -20,6 +20,11 @@ namespace hwpimg {
 namespace render {
 
 namespace {
+// [한글] 변경 추적 표시 색 (한컴 2024 기본: 빨강).
+const int32_t TRACK_CHANGE_COLOR = static_cast<int32_t>(0xFFFF0000u);
+} // namespace
+
+namespace {
 // Share of an inline object's height that sits above the baseline (HWP lays
 // treat-as-char objects out like a glyph with an 85 % ascent).
 // [한글] 문단 그리기: 줄(글자·밑줄·인라인 개체), 떠 있는 개체, 문단 목록(칸·글상자 내용) 배치와 높이 계산.
@@ -208,6 +213,17 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
     for (const LineLayout::Item& it : items) {
         if (it.kind != LineLayout::BREAK) lastItem = &it;
     }
+    // [한글] 변경 추적이 있는 줄은 글 왼쪽 6pt 자리에 빨간 세로 막대를 둔다 (한컴 2024 PDF에서 잼).
+    // A line holding tracked changes gets a red bar 6 pt left of its text.
+    if (!para.trackChanges.empty()) {
+        bool changed = false;
+        for (const LineLayout::Item& it : items) changed = changed || para.trackChangeAt(it.index) != 0;
+        if (changed) {
+            double bx = left - 600;
+            dev.drawLine(bx, lineTop, bx, lineTop + lineHeight + std::max(0, seg.lineSpacing) / 2.0, 60, TRACK_CHANGE_COLOR,
+                         Device::LINE_SOLID);
+        }
+    }
     for (const LineLayout::Item& it : items) {
         const CharStyle* st = it.style;
         double x = left + it.x;
@@ -218,7 +234,18 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                     if (&it == lastItem) dev.drawChar(*st->fonts, u'-', x, base, st->size, st->scaleX, st->color);
                     break;
                 }
-                dev.drawChar(*st->fonts, it.codePoint, x, base, st->size, st->scaleX * it.squeeze, st->color, it.width);
+                // [한글] 변경 추적: 넣은 글자는 빨간 글자에 빨간 밑줄, 지운 글자는 빨간 글자에 빨간 가운데 줄.
+                int32_t change = para.trackChanges.empty() ? 0 : para.trackChangeAt(it.index);
+                int32_t color = change != 0 ? TRACK_CHANGE_COLOR : st->color;
+                dev.drawChar(*st->fonts, it.codePoint, x, base, st->size, st->scaleX * it.squeeze, color, it.width);
+                if (change == 1 && !st->underline) {
+                    double uy = base + st->size * 0.12;
+                    dev.drawLine(x, uy, x + it.width, uy, std::max(10.0, st->size * 0.045), color, Device::LINE_SOLID);
+                }
+                if (change == 2 && !st->strike) {
+                    double sy = base - st->size * 0.3;
+                    dev.drawLine(x, sy, x + it.width, sy, std::max(10.0, st->size * 0.045), color, Device::LINE_SOLID);
+                }
                 if (st->underline) {
                     double uy = st->underlineAbove ? base - st->size * 0.9 : base + st->size * 0.12;
                     dev.drawLine(x, uy, x + it.width, uy, std::max(10.0, st->size * 0.05), st->underlineColor,

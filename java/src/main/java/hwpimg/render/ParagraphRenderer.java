@@ -34,6 +34,8 @@ public final class ParagraphRenderer {
     // Share of an inline object's height that sits above the baseline (HWP lays
     // treat-as-char objects out like a glyph with an 85 % ascent).
     private static final double OBJECT_ASCENT = 0.85;
+    // [한글] 변경 추적 표시 색 (한컴 2024 기본: 빨강).
+    private static final int TRACK_CHANGE_COLOR = 0xFFFF0000;
 
     private interface VisibleFillFn {
         BorderFill call(int id);
@@ -258,6 +260,16 @@ public final class ParagraphRenderer {
         for (LineLayout.Item it : items) {
             if (it.kind != LineLayout.BREAK) lastItem = it;
         }
+        // [한글] 변경 추적이 있는 줄은 글 왼쪽 6pt 자리에 빨간 세로 막대를 둔다 (한컴 2024 PDF에서 잼).
+        if (!para.trackChanges.isEmpty()) {
+            boolean changed = false;
+            for (LineLayout.Item it : items) changed = changed || para.trackChangeAt(it.index) != 0;
+            if (changed) {
+                double bx = left - 600;
+                dev.drawLine(bx, lineTop, bx, lineTop + lineHeight + Math.max(0, seg.lineSpacing) / 2.0, 60,
+                        TRACK_CHANGE_COLOR, Device.LINE_SOLID);
+            }
+        }
         for (LineLayout.Item it : items) {
             CharStyle st = it.style;
             double x = left + it.x;
@@ -269,8 +281,19 @@ public final class ParagraphRenderer {
                             if (it == lastItem) dev.drawChar(st.fonts, '-', x, base, st.size, st.scaleX, st.color, 0);
                             break;
                         }
-                        dev.drawChar(st.fonts, it.codePoint, x, base, st.size, st.scaleX * it.squeeze, st.color,
+                        // [한글] 변경 추적: 넣은 글자는 빨간 글자에 빨간 밑줄, 지운 글자는 빨간 글자에 빨간 가운데 줄.
+                        int change = para.trackChanges.isEmpty() ? 0 : para.trackChangeAt(it.index);
+                        int color = change != 0 ? TRACK_CHANGE_COLOR : st.color;
+                        dev.drawChar(st.fonts, it.codePoint, x, base, st.size, st.scaleX * it.squeeze, color,
                                 it.width);
+                        if (change == 1 && !st.underline) {
+                            double uy = base + st.size * 0.12;
+                            dev.drawLine(x, uy, x + it.width, uy, Math.max(10.0, st.size * 0.045), color, Device.LINE_SOLID);
+                        }
+                        if (change == 2 && !st.strike) {
+                            double sy = base - st.size * 0.3;
+                            dev.drawLine(x, sy, x + it.width, sy, Math.max(10.0, st.size * 0.045), color, Device.LINE_SOLID);
+                        }
                         if (st.underline) {
                             double uy = st.underlineAbove ? base - st.size * 0.9 : base + st.size * 0.12;
                             dev.drawLine(x, uy, x + it.width, uy, Math.max(10.0, st.size * 0.05), st.underlineColor,

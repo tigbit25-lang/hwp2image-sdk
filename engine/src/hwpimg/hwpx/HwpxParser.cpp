@@ -581,6 +581,28 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
         penStart = -1;
     };
 
+    // [한글] 변경 추적: <hp:insertBegin/> ... <hp:insertEnd/>, <hp:deleteBegin/> ... <hp:deleteEnd/>.
+    // 끝 표시가 이 문단에 없으면 문단 끝까지, 시작 표시 없이 끝만 있으면 문단 처음부터로 본다.
+    int32_t changeStart[3] = {-1, -1, -1};
+    auto changeMark = [&para, &changeStart](const XmlElement& el) -> bool {
+        int32_t type = 0;
+        bool begin = false;
+        if (el.is("insertBegin")) type = 1, begin = true;
+        else if (el.is("insertEnd")) type = 1;
+        else if (el.is("deleteBegin")) type = 2, begin = true;
+        else if (el.is("deleteEnd")) type = 2;
+        if (type == 0) return false;
+        int32_t at = static_cast<int32_t>(para.text.size());
+        if (begin) {
+            changeStart[type] = at;
+        } else {
+            int32_t start = changeStart[type] >= 0 ? changeStart[type] : 0;
+            if (at > start) para.trackChanges.push_back({start, at, type});
+            changeStart[type] = -1;
+        }
+        return true;
+    };
+
     for (const auto& runPtr : p.children) {
         const XmlElement& run = *runPtr;
         if (run.isText() || !run.is("run")) continue;
@@ -598,7 +620,9 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
         for (const auto& itemPtr : run.children) {
             const XmlElement& item = *itemPtr;
             if (item.isText()) continue;
-            if (item.is("markpenBegin")) {
+            if (changeMark(item)) {
+                // 변경 추적 표시 (위에서 범위로 기록)
+            } else if (item.is("markpenBegin")) {
                 markpen(item);
             } else if (item.is("markpenEnd")) {
                 markpenEnd();
@@ -618,6 +642,8 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                     } else if (t.is("hypen") || t.is("hyphen")) {
                         // [한글] 하이픈 (한컴은 hypen 으로 씀): 글자 자리 하나를 차지하고, 줄 끝에서만 '-' 로 보인다.
                         put(model::SOFT_HYPHEN, 1);
+                    } else if (changeMark(t)) {
+                        // 변경 추적 표시
                     } else if (t.is("markpenBegin")) {
                         markpen(t);
                     } else if (t.is("markpenEnd")) {
@@ -733,6 +759,10 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                 }
             }
         }
+    }
+    for (int32_t type = 1; type <= 2; type++) {
+        int32_t end = static_cast<int32_t>(para.text.size());
+        if (changeStart[type] >= 0 && end > changeStart[type]) para.trackChanges.push_back({changeStart[type], end, type});
     }
 
     auto toIndex = [&rawPos](int64_t r) -> int32_t {

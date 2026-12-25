@@ -28,6 +28,37 @@ public final class Paragraph {
     public ArrayList<Highlight> highlights = new ArrayList<>();
     public ArrayList<Ruby> rubies = new ArrayList<>();
     /**
+     * 변경 추적: 글자 [start, end) 를 넣었거나(type 1) 지웠다(type 2). 한컴 2024 기본 보기는 지운 글자를
+     * 감추지 않고 빨간 가운데 줄로, 넣은 글자는 빨간 밑줄로 보이며 바뀐 줄 왼쪽에 빨간 막대를 둔다.
+     */
+    public ArrayList<TrackChange> trackChanges = new ArrayList<>();
+
+    /** Tracked change range. */
+    public static class TrackChange {
+        public int start = 0;
+        public int end = 0;
+        public int type = 0;
+
+        public TrackChange() {}
+
+        public TrackChange(int start, int end, int type) {
+            this.start = start;
+            this.end = end;
+            this.type = type;
+        }
+
+        /** Deep copy (C++ value semantics). */
+        public TrackChange copy() { return new TrackChange(start, end, type); }
+    }
+
+    /** Tracked change type at a text index (1 inserted, 2 deleted), or 0. */
+    public int trackChangeAt(int index) {
+        for (TrackChange t : trackChanges) {
+            if (index >= t.start && index < t.end) return t.type;
+        }
+        return 0;
+    }
+    /**
      * 저장된 줄 나눔(lineSegs)이 글자와 더 이상 맞지 않음: 인쇄하지 않는 누름틀 안내문을
      * 뺐을 때처럼. 이때는 줄을 새로 나눈다 (한컴도 인쇄할 때 다시 흘린다).
      */
@@ -111,6 +142,7 @@ public final class Paragraph {
         c.controls = new ArrayList<>(controls);
         c.highlights = Lists.copy(highlights, e -> e.copy());
         c.rubies = Lists.copy(rubies, e -> e.copy());
+        c.trackChanges = Lists.copy(trackChanges, e -> e.copy());
         c.reflow = reflow;
         return c;
     }
