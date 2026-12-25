@@ -3600,6 +3600,22 @@ void testBottomPageNumberOnFooterBottom() {
     check(lowest >= 794 && lowest <= 800, "a bottom page number rests on the bottom of the footer area");
 }
 
+void testSameLookBordersJoin() {
+    // [한글] 번호가 다른 두 테두리라도 선이 같고 실제로 칠해지는 배경이 같으면(색 없음의 단색 = 배경 없음)
+    // 보기에 같은 테두리로 보고 문단 상자를 하나로 잇는다. 선 종류가 다르면 잇지 않는다.
+    // Border fills with equal lines and the same effective fill look the same.
+    model::BorderFill a;
+    a.left.type = a.right.type = a.top.type = a.bottom.type = 3;
+    a.left.width = a.right.width = a.top.width = a.bottom.width = 1;
+    model::BorderFill b = a;
+    b.fillType = 1;
+    b.backgroundColor = -1;
+    model::BorderFill c = a;
+    c.bottom.type = 1;
+    check(render::BorderPainter::sameLook(a, b) && !render::BorderPainter::sameLook(a, c),
+          "border fills with the same lines and no visible fill look the same");
+}
+
 void testFooterParagraphBorderLine() {
     // [한글] 꼬리말 문단의 테두리 선(위 선)은 그린다 (한컴 2024). 칸·글상자 속 문단은 배경만 그린다.
     // A footer paragraph's border line is drawn, as Hancom 2024 does.
@@ -3989,6 +4005,7 @@ int main(int argc, char** argv) {
     testPageBackgroundFirstPageOnPaper();
     testFooterAlignmentKeepsLayeredObjectInside();
     testBottomPageNumberOnFooterBottom();
+    testSameLookBordersJoin();
     testFooterParagraphBorderLine();
     testFloatAnchorBeforeSpacing();
     testHeaderInEmptyCellParagraphIgnored();

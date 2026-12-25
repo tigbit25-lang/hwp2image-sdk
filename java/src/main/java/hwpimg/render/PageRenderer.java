@@ -155,7 +155,12 @@ public final class PageRenderer {
             for (int k = i; k < lines.size(); k++) {
                 PageLayout.Line l = lines.get(k);
                 if (l.x != first.x || l.noteNumber != 0) break;
-                if (ctx.paraShape(l.para.paraShapeId).borderFillId != ps.borderFillId) break;
+                // [한글] 테두리 번호가 달라도 보기에 같은 테두리면 한 상자로 잇는다 (C++ 와 같음).
+                int id = ctx.paraShape(l.para.paraShapeId).borderFillId;
+                if (id != ps.borderFillId) {
+                    BorderFill other = ctx.borderFill(id);
+                    if (other == null || !BorderPainter.sameLook(bf, other)) break;
+                }
                 if (k > i && l.y + 1 < lines.get(k - 1).y) break; // next column or a jump back
                 ArrayList<LineSeg> segs = ctx.lineSegs(l.para, l.width);
                 if (l.seg >= 0 && l.seg < segs.size()) {

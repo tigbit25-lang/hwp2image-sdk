@@ -147,6 +147,30 @@ void BorderPainter::line(Device& dev, const model::BorderLine& line, double x1, 
 }
 
 // [한글] 상자의 네 변과 대각선(/, \) 테두리를 그린다.
+// [한글] 테두리 선 하나가 같은지 (선이 없으면 굵기·색은 보지 않는다).
+static bool sameLine(const model::BorderLine& a, const model::BorderLine& b) {
+    if (a.type == 0 || b.type == 0) return a.type == b.type;
+    return a.type == b.type && a.width == b.width && a.color == b.color;
+}
+
+// [한글] 실제로 칠해지는 단색 배경 (색이 없음(0xFFFFFFFF)이거나 단색 비트가 없으면 -1).
+static int64_t effectiveSolid(const model::BorderFill& f) {
+    if ((f.fillType & 1) == 0 || f.backgroundColor == -1) return -1;
+    return static_cast<uint32_t>(f.backgroundColor);
+}
+
+bool BorderPainter::sameLook(const model::BorderFill& a, const model::BorderFill& b) {
+    if ((a.fillType & ~1LL) != 0 || (b.fillType & ~1LL) != 0) return false;
+    if (!sameLine(a.left, b.left) || !sameLine(a.right, b.right) || !sameLine(a.top, b.top) ||
+        !sameLine(a.bottom, b.bottom)) {
+        return false;
+    }
+    if (effectiveSolid(a) != effectiveSolid(b)) return false;
+    int32_t pa = (a.fillType & 1) != 0 ? a.patternType : -1;
+    int32_t pb = (b.fillType & 1) != 0 ? b.patternType : -1;
+    return pa == pb && (pa < 0 || a.patternColor == b.patternColor);
+}
+
 void BorderPainter::borders(Device& dev, const model::BorderFill& bf, double x, double y, double w, double h) {
     line(dev, bf.top, x, y, x + w, y);
     line(dev, bf.bottom, x, y + h, x + w, y + h);

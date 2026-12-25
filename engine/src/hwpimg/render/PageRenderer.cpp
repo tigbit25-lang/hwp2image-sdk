@@ -132,7 +132,13 @@ void drawParagraphBorders(RenderContext& ctx, Device& dev, const layout::PageLay
         for (size_t k = i; k < lines.size(); k++) {
             const layout::PageLayout::Line& l = lines[k];
             if (l.x != first.x || l.noteNumber != 0) break;
-            if (ctx.paraShape(l.para->paraShapeId).borderFillId != ps.borderFillId) break;
+            // [한글] 테두리 번호가 달라도 보기에 같은 테두리(선·배경이 같음)면 한컴 2024처럼 한 상자로 잇는다.
+            // Paragraphs whose border fills look the same share one box, as in Hancom 2024.
+            int32_t id = ctx.paraShape(l.para->paraShapeId).borderFillId;
+            if (id != ps.borderFillId) {
+                const model::BorderFill* other = ctx.borderFill(id);
+                if (other == nullptr || !BorderPainter::sameLook(*bf, *other)) break;
+            }
             if (k > i && l.y + 1 < lines[k - 1].y) break;  // next column or a jump back
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(*l.para, l.width);
             if (l.seg >= 0 && l.seg < static_cast<int32_t>(segs.size())) {
