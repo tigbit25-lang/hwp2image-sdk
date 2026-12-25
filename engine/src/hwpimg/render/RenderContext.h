@@ -71,6 +71,8 @@ public:
     /// Line segments of a paragraph: the stored ones, or lines broken here for
     /// `width` HWPUNIT when the file has none (vertical positions start at 0).
     const std::vector<model::LineSeg>& lineSegs(const model::Paragraph& para, double width);
+    /// [한글] 글 끝에서 시작하는 남은 빈 줄이 있는지 (다시 나눌 문단). A stored line left past the text end.
+    bool storedLinesDangling(const model::Paragraph& para);
     /// True when lineSegs() had to break the paragraph itself.
     bool synthesized(const model::Paragraph& para) const;
     /// Has lineSegs() break the paragraph here from now on (its stored lines are stale).

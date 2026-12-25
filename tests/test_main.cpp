@@ -2483,6 +2483,106 @@ void testDiscardedLinesKeepBreaks() {
     check(!segs.empty() && segs[0].vertPos < 1000, "discarded stored lines get new positions");
 }
 
+void testDanglingStoredLineRelaid() {
+    // [한글] 저장된 줄 가운데 글이 끝난 자리에서 시작하는 빈 줄이 있으면(글을 고친 뒤 줄 정보를 다시 만들지 않음)
+    // 한컴 2024처럼 줄을 다시 나눈다: 넘치는 앞 줄의 마지막 글자가 다음 줄로 내려간다.
+    // A stored line left past the end of the text makes the paragraph break again.
+    model::Document doc;
+    doc.docInfo.charShapes.push_back(model::CharShape());
+    doc.docInfo.paraShapes.push_back(model::ParaShape());
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::Paragraph para;
+    para.text = u"\uAC00\uB098\uB2E4\uB77C\uB9C8\uBC14\uC0AC";  // 한글 7자: 줄 너비 5500 에 다 들지 않는다
+    for (int32_t start : {0, 7}) {
+        model::LineSeg seg;
+        seg.textStart = start;
+        seg.vertPos = start == 0 ? 0 : 1600;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 5500;
+        para.lineSegs.push_back(seg);
+    }
+    const std::vector<model::LineSeg>& segs = ctx.lineSegs(para, 5500);
+    check(segs.size() == 2 && segs[1].textStart > 0 && segs[1].textStart < 7, "a dangling stored line makes the paragraph break again");
+}
+
+void testSplitCellAlignsInPart() {
+    // [한글] 가운데 정렬 칸이 쪽에서 나뉘면 이 조각에 든 줄들을 조각 안에서 가운데로 놓는다 (한컴 2024).
+    // A centred cell split across parts centres its lines inside each part.
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 10000;
+    model::TableCell c;
+    c.width = 10000; c.height = 10000; c.listIndex = 0; c.vertAlign = 1;
+    for (int32_t& v : c.padding) v = 0;
+    t.cells.push_back(c);
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 2; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = i * 1600;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        list.push_back(p);
+    }
+    t.lists.push_back(list);
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    // 앞 조각 0~5000 에 두 줄(0~2600)이 든다: 가운데로 1200 내려간다 (1px = 100).
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, 5000);
+    a.enabled = false;
+    double top = 1e9;
+    int32_t drawn = 0;
+    for (const auto& b : a.boxes) {
+        if (b.clipped) continue;
+        drawn++;
+        top = std::min(top, static_cast<double>(b.y0));
+    }
+    a.boxes.clear();
+    check(drawn == 2 && top > 10, "a centred split cell centres its lines inside the part");
+}
+
+void testSplitRowFillsToPageEnd() {
+    // [한글] 행 안에서 나뉜 조각은 한컴 2024처럼 나뉜 칸을 쪽 끝(fill 만큼 아래)까지 늘려 그린다 (배경·테두리).
+    // A part split inside a row draws the split cells down to the end of the page.
+    model::Document doc;
+    model::BorderFill bf;
+    bf.fillType = 1;
+    bf.backgroundColor = 0x0000FF;  // COLORREF red
+    doc.docInfo.borderFills.push_back(bf);
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 10000;
+    model::TableCell c;
+    c.width = 10000; c.height = 10000; c.borderFillId = 1;
+    t.cells.push_back(c);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    // 조각은 0~5000 (50px), 쪽 끝은 그보다 2000 (20px) 아래.
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, 5000, 2000);
+    check((bmp.get(50, 65) & 0xFFFFFF) == 0xFF0000 && (bmp.get(50, 75) & 0xFFFFFF) == 0xFFFFFF,
+          "a part split inside a row fills down to the end of the page");
+}
+
 void testStaleRowsShrinkToTableHeight() {
     // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
     // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -4317,6 +4417,9 @@ int main(int argc, char** argv) {
     testStaleRowsShrinkToTableHeight();
     testOneRowTableWithoutStoredLines();
     testDiscardedLinesKeepBreaks();
+    testDanglingStoredLineRelaid();
+    testSplitCellAlignsInPart();
+    testSplitRowFillsToPageEnd();
     testShapes();
     testEquations();
     testMetafiles();

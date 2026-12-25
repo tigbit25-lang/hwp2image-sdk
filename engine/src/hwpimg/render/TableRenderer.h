@@ -40,7 +40,7 @@ public:
     /// Draws the part of the table between sliceTop and sliceBottom (table coordinates)
     /// with sliceTop at page position y.
     static void drawSlice(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y,
-                          double sliceTop, double sliceBottom);
+                          double sliceTop, double sliceBottom, double fill = 0);
 
     /// Height of the title rows repeated at the top of each continued part: the leading rows
     /// made only of header cells, when the table repeats them; 0 otherwise.
