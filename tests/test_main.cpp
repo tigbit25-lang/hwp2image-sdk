@@ -3185,6 +3185,11 @@ void testOldHciFaceUsesSubstitute() {
     int32_t g1 = 0, g2 = 0;
     bool same = serif->find(0x274D, g1) == serif->find(0x25CB, g2) && g1 == g2;
     check(serif->markOver(0xF06D) == (same ? 3 : 0), "a shadowed white circle drawn as a white circle gets a shadow");
+    // [한글] 작은 검은 삼각형 ▸ 는 내장 글꼴에 없어도 ▶ 글리프로 그린다 (빈자리로 두지 않음).
+    int32_t gs = 0, gb = 0;
+    serif->find(0x25B8, gs);
+    serif->find(0x25B6, gb);
+    check(gs != 0 && gs == gb, "a small black triangle is drawn with the black triangle glyph");
 }
 
 void testCellObjectsStayBelowCellTop() {
