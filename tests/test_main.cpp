@@ -3616,6 +3616,22 @@ void testSameLookBordersJoin() {
           "border fills with the same lines and no visible fill look the same");
 }
 
+void testRoundRectFollowsCurrentSize() {
+    // [한글] 둥근 사각형의 둥근 정도는 그려지는 크기의 짧은 변 기준이다. 원래 2825x1274를 8427x1133으로
+    // 늘린 50% 알약은 원래 좌표에서 가로 반지름이 566 x 2825/8427 = 190 (짧은 변 1274 기준이면 637).
+    // The corner radius of a stretched rounded rectangle follows its drawn size.
+    model::ShapeGeometry g;
+    g.type = model::ShapeGeometry::RECT;
+    g.roundRate = 50;
+    g.originalWidth = 2825;
+    g.originalHeight = 1274;
+    g.currentWidth = 8427;
+    g.currentHeight = 1133;
+    raster::Path p = render::ShapeRenderer::outline(g);
+    double firstX = p.coords().empty() ? -1 : p.coords()[0];
+    check(std::fabs(firstX - 566.5 * 2825 / 8427) < 2, "a stretched rounded rectangle keeps round ends");
+}
+
 void testFooterParagraphBorderLine() {
     // [한글] 꼬리말 문단의 테두리 선(위 선)은 그린다 (한컴 2024). 칸·글상자 속 문단은 배경만 그린다.
     // A footer paragraph's border line is drawn, as Hancom 2024 does.
@@ -4006,6 +4022,7 @@ int main(int argc, char** argv) {
     testFooterAlignmentKeepsLayeredObjectInside();
     testBottomPageNumberOnFooterBottom();
     testSameLookBordersJoin();
+    testRoundRectFollowsCurrentSize();
     testFooterParagraphBorderLine();
     testFloatAnchorBeforeSpacing();
     testHeaderInEmptyCellParagraphIgnored();
