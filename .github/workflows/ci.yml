@@ -129,9 +129,10 @@ jobs:
       LC_ALL: C.UTF-8
     steps:
       - uses: actions/checkout@v4
+      # [한글] JDK 는 Zulu 에서 받는다 (Temurin 을 내려 주는 Adoptium API 가 멈추면 시험이 돌지 않음).
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: |
             8
             21
