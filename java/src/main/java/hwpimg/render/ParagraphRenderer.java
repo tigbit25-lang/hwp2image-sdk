@@ -81,6 +81,8 @@ public final class ParagraphRenderer {
 
     /** [한글] 강조점 가로 자리: 한컴 2024는 글자 칸 왼쪽에서 0.36 쯤에 찍는다 (PDF에서 잰 값). */
     private static final double EMPHASIS_ANCHOR = 0.36;
+    // [한글] 파선 탭 채움의 가운뎃점 간격 (글자 크기 배수, 한컴 2024 PDF 에서 잼: 14pt 에서 3.48pt).
+    private static final double DASH_LEADER_ADVANCE = 0.2486;
 
     private static void drawEmphasis(Device dev, int kind, double cx, double base, double size, int color) {
         double cy = base - size * 1.03; // 글자 위 끝 바로 위
@@ -327,6 +329,14 @@ public final class ParagraphRenderer {
                             double first = Math.ceil(from / step) * step; // aligned dots line up across lines
                             for (double dx = first; dx + dot <= to; dx += step) {
                                 dev.fillRect(dx, ly - dot, dot, dot, st.color);
+                            }
+                        } else if (it.leader == Device.LINE_DASH) {
+                            // [한글] 파선 채움은 한컴 2024가 가운뎃점(U+00B7) 글자를 이어 찍어 그린다 (C++ 와 같음).
+                            // 점 하나의 폭마다 찍고, 탭 앞뒤로 점 하나만큼 비운다.
+                            double step = st.size * DASH_LEADER_ADVANCE;
+                            double by = baseline + st.baselineShift;
+                            for (double dx = x + step; dx + 2 * step <= x + it.width; dx += step) {
+                                dev.drawChar(st.fonts, 0x00B7, dx, by, st.size, st.scaleX, st.color, step);
                             }
                         } else {
                             dev.drawLine(from, ly, to, ly, 12, st.color, it.leader);

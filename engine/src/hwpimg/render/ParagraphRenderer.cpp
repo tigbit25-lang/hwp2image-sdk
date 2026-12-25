@@ -123,6 +123,9 @@ void drawCompose(RenderContext& ctx, Device& dev, const model::Paragraph& para, 
 // [한글] 강조점 가로 자리: 한컴 2024는 글자 칸 가운데가 아니라 왼쪽에서 0.36 쯤에 찍는다 (PDF에서 잰 값).
 // Horizontal anchor of an emphasis mark, as a fraction of the character advance.
 static const double EMPHASIS_ANCHOR = 0.36;
+// [한글] 파선 탭 채움의 가운뎃점 간격 (글자 크기 배수, 한컴 2024 PDF 에서 잼: 14pt 에서 3.48pt).
+// Middle-dot advance of dash tab leaders, as a fraction of the font size.
+static const double DASH_LEADER_ADVANCE = 0.2486;
 
 static void drawEmphasis(Device& dev, int32_t kind, double cx, double base, double size, int32_t color) {
     double cy = base - size * 1.03;  // 글자 위 끝 바로 위 / just above the top of the character
@@ -277,6 +280,16 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                         double first = std::ceil(from / step) * step;  // aligned dots line up across lines
                         for (double dx = first; dx + dot <= to; dx += step) {
                             dev.fillRect(dx, ly - dot, dot, dot, st->color);
+                        }
+                    } else if (it.leader == Device::LINE_DASH) {
+                        // [한글] 파선 채움은 한컴 2024가 가운뎃점(U+00B7) 글자를 이어 찍어 그린다 (PDF 에 '·' 글자로 남음).
+                        // 점 하나의 폭(글자 크기의 약 0.2486배)마다 찍고, 탭 앞뒤로 점 하나만큼 비운다.
+                        // Dash leaders: Hancom 2024 prints a run of middle dots, one dot advance apart,
+                        // leaving one advance free at both ends of the tab.
+                        double step = st->size * DASH_LEADER_ADVANCE;
+                        double by = baseline + st->baselineShift;
+                        for (double dx = x + step; dx + 2 * step <= x + it.width; dx += step) {
+                            dev.drawChar(*st->fonts, 0x00B7, dx, by, st->size, st->scaleX, st->color, step);
                         }
                     } else {
                         dev.drawLine(from, ly, to, ly, 12, st->color, it.leader);
