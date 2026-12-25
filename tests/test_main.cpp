@@ -2344,7 +2344,8 @@ void testParaHeads() {
 }
 
 void testVerticalSectionSwapsBody() {
-    // [한글] 세로쓰기 구역의 쪽은 본문 폭과 높이를 바꿔 배치한다 (줄 길이 = 본문 높이). 다음 가로쓰기
+    // [한글] 세로쓰기 구역의 쪽은 본문 폭과 높이를 바꿔 배치한다 (줄 길이 = 본문 높이). 여백은 한컴 2024처럼
+    // 돌아간다: 위·아래 여백이 오른쪽·왼쪽 끝, 왼쪽·오른쪽 여백과 머리말·꼬리말이 위·아래 끝. 다음 가로쓰기
     // 구역의 쪽은 원래대로다.
     // Pages of a vertically written section are laid out with the body's width and height swapped.
     model::Document doc;
@@ -2361,8 +2362,14 @@ void testVerticalSectionSwapsBody() {
     render::RenderContext ctx(doc, fonts);
     layout::Paginator pager(ctx);
     std::vector<layout::PageLayout> pages = pager.paginate();
+    const model::PageDef& pd = doc.sections[0].pageDef;
     bool ok = pages.size() == 2 && pages[0].vertical && !pages[1].vertical &&
-              std::fabs(pages[0].bodyWidth - pages[1].bodyHeight) < 1 && std::fabs(pages[0].bodyHeight - pages[1].bodyWidth) < 1;
+              std::fabs(pages[0].bodyWidth - (pd.paperHeight() - pd.marginLeft - pd.marginGutter - pd.marginRight -
+                                              pd.marginHeader - pd.marginFooter)) < 1 &&
+              std::fabs(pages[0].bodyHeight - (pd.paperWidth() - pd.marginTop - pd.marginBottom)) < 1 &&
+              std::fabs(pages[0].bodyX - pd.marginBottom) < 1 &&
+              std::fabs(pages[0].bodyY - (pd.marginLeft + pd.marginGutter + pd.marginHeader)) < 1 &&
+              std::fabs(pages[1].bodyX - (pd.marginLeft + pd.marginGutter)) < 1;
     check(ok, "a vertically written section swaps the body for layout");
 }
 

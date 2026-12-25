@@ -154,6 +154,8 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
             fieldIdx++;
         } else if (cp != '\n' && cp != '\r') {
             widths[k] = LineLayout::charWidth(st, cp);
+            // [한글] 세로쓰기: 한중일 글자는 정사각 칸만큼 내려간다 (drawLineVertical 과 같은 규칙).
+            if (ctx.verticalText && cp >= 0x2E80) widths[k] = std::max(widths[k], st.size);
         }
         k += static_cast<size_t>(units);
     }

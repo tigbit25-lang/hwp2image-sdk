@@ -198,6 +198,8 @@ public final class LineBreaker {
                 fieldIdx++;
             } else if (cp != '\n' && cp != '\r') {
                 widths.set(k, LineLayout.charWidth(st, cp));
+                // [한글] 세로쓰기: 한중일 글자는 정사각 칸만큼 내려간다 (drawLineVertical 과 같은 규칙).
+                if (ctx.verticalText && cp >= 0x2E80) widths.set(k, Math.max(widths.get(k), st.size));
             }
             k += units[0];
         }
