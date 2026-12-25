@@ -692,6 +692,15 @@ void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
         }
         const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
         if (g == nullptr) continue;
+        // [한글] 표 칸·글상자 속의 글이 하나도 없는 문단(조판 부호 자리 글자도 없음)에 딸린 머리말·꼬리말은
+        // 쓰지 않는다. 한컴 2024는 칸 속 빈 문단에 남은 머리말을 적용하지 않는다. 본문 문단은 그대로 둔다
+        // (본문의 빈 문단에 딸린 꼬리말은 한컴도 적용한다).
+        // A header or footer of an empty paragraph inside a cell or text box (no text at all, not
+        // even its control character) is not applied by Hancom 2024; body paragraphs keep theirs.
+        if (depth > 0 && para.text.empty() &&
+            (g->kind() == model::ControlKind::Header || g->kind() == model::ControlKind::Footer)) {
+            continue;
+        }
         int32_t apply = std::max(0, std::min(2, g->applyPage));
         PageLayout& page = pages_.back();
         switch (g->kind()) {

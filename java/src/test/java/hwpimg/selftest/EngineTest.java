@@ -1552,6 +1552,40 @@ public final class EngineTest {
                 "master pages by page parity, kept across sections");
     }
 
+    private static boolean headerApplied(boolean emptyText) {
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        GenericControl header = new GenericControl(ControlKind.HEADER, 0);
+        Paragraph cellPara = new Paragraph();
+        if (!emptyText) cellPara.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        cellPara.controls.add(header);
+        TableControl table = new TableControl();
+        table.rows = 1;
+        table.cols = 1;
+        table.placement.attr = 1; // 글자처럼
+        table.placement.width = 10000;
+        table.placement.height = 1000;
+        TableCell cell = new TableCell();
+        cell.width = 10000;
+        cell.height = 1000;
+        cell.listIndex = 0;
+        table.cells.add(cell);
+        table.lists.add(new ArrayList<>(Arrays.asList(cellPara)));
+        Paragraph body = new Paragraph();
+        body.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        body.controls.add(table);
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(body));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        return !pages.isEmpty() && pages.get(0).header != null;
+    }
+
+    private static void testHeaderInEmptyCellParagraphIgnored() {
+        // [한글] 표 칸 속 빈 문단(글자 없음)에 딸린 머리말은 쓰지 않는다. 글자가 있는 칸 속 문단의 머리말은 쓴다.
+        check(!headerApplied(true) && headerApplied(false), "a header of an empty paragraph in a cell is not applied");
+    }
+
     private static void testFloatAnchorBeforeSpacing() {
         // [한글] 글 앞 개체(문단 기준)만 있는 문단은 개체 위치를 문단 위 간격 앞(문단 위 끝)에서 잰다 (한컴 2024).
         Document doc = new Document();
@@ -2897,6 +2931,7 @@ public final class EngineTest {
         testPageBackgroundFirstPageOnPaper();
         testFooterParagraphBorderLine();
         testFloatAnchorBeforeSpacing();
+        testHeaderInEmptyCellParagraphIgnored();
         testTextBelowGrownTable();
         testCrypto();
         testLineMetrics();

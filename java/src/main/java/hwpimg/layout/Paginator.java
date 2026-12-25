@@ -905,6 +905,12 @@ public final class Paginator {
             }
             GenericControl g = c instanceof GenericControl ? (GenericControl) c : null;
             if (g == null) continue;
+            // [한글] 표 칸·글상자 속의 글이 하나도 없는 문단(조판 부호 자리 글자도 없음)에 딸린 머리말·꼬리말은
+            // 쓰지 않는다 (한컴 2024). 본문 문단은 그대로 둔다.
+            if (depth > 0 && para.text.isEmpty()
+                    && (g.kind() == ControlKind.HEADER || g.kind() == ControlKind.FOOTER)) {
+                continue;
+            }
             int apply = Math.max(0, Math.min(2, g.applyPage));
             PageLayout page = Lists.back(pages);
             switch (g.kind()) {
