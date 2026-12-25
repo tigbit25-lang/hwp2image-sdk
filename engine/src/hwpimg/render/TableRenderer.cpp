@@ -407,7 +407,12 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     // A table placed as a character whose stored height fits one page body never had a row split
     // across pages: its stored row heights stand.
     const bool fitsPage = table.placement.treatAsChar() && table.placement.height > 0 && table.placement.height <= ctx.bodyHeight;
-    if (table.pageBreak == 2 && !fitsPage) {
+    // [한글] 표 칸 안의 표는 저장된 행 높이를 그대로 쓴다 (한컴 2024: 칸 속 1행 표가 내용보다 큰 저장 높이를
+    // 지킨다). 앞 쪽 끝 빈 자리를 더해 저장하는 일은 본문에서 쪽을 넘는 표에만 있다.
+    // A table inside a cell keeps its stored row heights; the page-end padding above is only stored
+    // for tables that cross pages in the body.
+    const bool nestedKeep = ctx.nestedInCell(table);
+    if (table.pageBreak == 2 && !fitsPage && !nestedKeep) {
         const double minContent = 10000;
         for (int32_t r = nRows - 1; r >= 0; r--) {
             double need = 0;

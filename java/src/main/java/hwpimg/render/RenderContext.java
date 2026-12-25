@@ -815,4 +815,38 @@ public final class RenderContext {
         ooxmlCharts.put(xml, entry.copy());
         return entry.wmf;
     }
+
+    private final Set<TableControl> nestedTables = Collections.newSetFromMap(new IdentityHashMap<>());
+    private boolean nestedScanned = false;
+
+    /**
+     * [한글] 표 칸 안에 놓인 표인가: 처음 물을 때 문서의 모든 표(머리말·꼬리말·글상자 속 포함)를 따라가며
+     * 칸 목록 안에서 만난 표를 모아 둔다. Whether the table sits inside a cell of another table.
+     */
+    public boolean nestedInCell(TableControl table) {
+        if (!nestedScanned) {
+            nestedScanned = true;
+            ArrayList<ArrayList<Paragraph>> lists = new ArrayList<>();
+            ArrayList<Boolean> inCells = new ArrayList<>();
+            for (Section sec : doc.sections) {
+                lists.add(sec.paragraphs);
+                inCells.add(false);
+            }
+            while (!lists.isEmpty()) {
+                ArrayList<Paragraph> list = lists.remove(lists.size() - 1);
+                boolean inCell = inCells.remove(inCells.size() - 1);
+                for (Paragraph p : list) {
+                    for (Control c : p.controls) {
+                        boolean isTable = c instanceof TableControl;
+                        if (isTable && inCell) nestedTables.add((TableControl) c);
+                        for (ArrayList<Paragraph> l : c.lists) {
+                            lists.add(l);
+                            inCells.add(isTable || inCell);
+                        }
+                    }
+                }
+            }
+        }
+        return nestedTables.contains(table);
+    }
 }

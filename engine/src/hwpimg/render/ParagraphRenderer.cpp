@@ -310,6 +310,15 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                 // made tall enough for it).
                 double top = std::max(lineTop, baseline - boxH * OBJECT_ASCENT) + pl->outerMargin[2] + capAbove;
                 ObjectRenderer::draw(ctx, dev, *it.control, x + pl->outerMargin[0], top);
+                // [한글] 밑줄 글자 모양을 가진 글자처럼 놓인 개체는 개체 상자(바깥 여백 포함) 아래 끝에 밑줄을 긋는다
+                // (한컴 2024 PDF에서 잼: 표 아래 바깥 여백 끝, 개체 글자 폭만큼).
+                // An object set like a character with an underlined character shape gets the underline at
+                // the bottom of its box (outer margins included), as wide as the object character.
+                if (st != nullptr && st->underline && !st->underlineAbove) {
+                    double uy = top - pl->outerMargin[2] - capAbove + boxH;
+                    dev.drawLine(x, uy, x + it.width, uy, std::max(10.0, st->size * 0.05), st->underlineColor,
+                                 Device::LINE_SOLID);
+                }
                 break;
             }
             default:

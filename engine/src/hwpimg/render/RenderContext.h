@@ -137,6 +137,9 @@ public:
     double bodyHeight = 84188;
     /// Solved table boundaries (see TableRenderer::geometry).
     std::map<const model::TableControl*, TableGeometry> tableGeometries;
+    /// [한글] 표 칸 안에 놓인 표인가 (처음 물을 때 문서 전체를 한 번 훑어 기억한다).
+    /// Whether the table sits inside a cell of another table (the document is scanned once).
+    bool nestedInCell(const model::TableControl& table);
     /// Nesting depth of tables/text boxes being drawn, to stop runaway recursion.
     int32_t depth = 0;
     /// Top of the header or footer area being drawn: objects there that push text aside stay
@@ -181,7 +184,9 @@ private:
     int64_t imagePixels_ = 0;
     model::ParaShape defaultParaShape_;
     std::map<const model::Paragraph*, std::vector<model::LineSeg>> brokenLines_;
-    std::map<const model::Paragraph*, bool> usable_;  // storedLinesUsable() results
+    std::map<const model::Paragraph*, bool> usable_;
+    std::set<const model::TableControl*> nestedTables_;
+    bool nestedScanned_ = false;  // storedLinesUsable() results
     std::set<const model::Paragraph*> discarded_;     // paragraphs given to discardStoredLines()
 };
 
