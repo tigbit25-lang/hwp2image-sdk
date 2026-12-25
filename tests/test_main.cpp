@@ -2615,6 +2615,48 @@ void testStaleRowsShrinkToTableHeight() {
     check(std::abs(g.rowY.back() - 10000) < 1 && std::abs(g.rowY[1] - 2000) < 1, "stale rows shrink to the table's stored height");
 }
 
+void testFullNumberFormat() {
+    // [한글] 번호 형식 ^N 은 윗단계 번호를 모두 이어 쓴 번호다 (한컴 2024: "7.", "7.1.").
+    // The ^N placeholder is the full number with every upper level, each followed by a period.
+    model::ParaHead levels[3];
+    for (model::ParaHead& h : levels) h.format = u"^N";
+    int32_t counters[3] = {7, 1, 0};
+    check(render::RenderContext::formatParaHead(levels, 3, 0, counters) == u"7.", "a first-level ^N number is 7.");
+    check(render::RenderContext::formatParaHead(levels, 3, 1, counters) == u"7.1.", "a second-level ^N number is 7.1.");
+}
+
+void testSmallTriangleShape() {
+    // [한글] 글꼴에 없는 작은 검은 삼각형(▸ ▴)은 큰 삼각형(▶ ▲)으로 바꾸지 않고, 한컴 2024처럼 작게 그린다.
+    // 큰 삼각형의 폭은 그대로 쓴다 (줄 나눔이 바뀌지 않게).
+    // Small black triangles the fonts lack are drawn small, keeping the big triangle's advance.
+    font::FontManager fonts;
+    std::shared_ptr<font::FontSet> set = fonts.resolve(u"Batang", false, false);
+    auto box = [&](int32_t cp, int32_t& w, int32_t& h) {
+        raster::Bitmap b(80, 80, -1);
+        raster::Canvas c(b);
+        font::TextPainter::drawCodePoint(c, fonts.glyphCache(), *set, cp, 5, 60, 60, 1.0,
+                                         raster::Bitmap::argb(255, 0, 0, 0));
+        int32_t x0 = 80, x1 = -1, y0 = 80, y1 = -1;
+        for (int32_t y = 0; y < 80; y++) {
+            for (int32_t x = 0; x < 80; x++) {
+                if ((b.get(x, y) & 0xFF) < 128) {
+                    x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+                }
+            }
+        }
+        w = x1 - x0 + 1;
+        h = y1 - y0 + 1;
+    };
+    int32_t w = 0, h = 0;
+    box(0x25B8, w, h);
+    // 60px 글자: 긴 변 0.39em = 23px, 짧은 변 0.285em = 17px
+    check(std::abs(h - 23) <= 2 && std::abs(w - 17) <= 2, "a small right-pointing triangle is drawn small");
+    box(0x25B4, w, h);
+    check(std::abs(w - 23) <= 2 && std::abs(h - 17) <= 2, "a small up-pointing triangle is drawn small");
+    check(std::abs(font::TextPainter::advance(*set, 0x25B8, 60, 1.0) - font::TextPainter::advance(*set, 0x25B6, 60, 1.0)) < 0.01,
+          "a small triangle keeps the big triangle's advance");
+}
+
 void testBallotBoxMark() {
     // A checked ballot box the fonts lack is drawn as a square with a check mark, not an empty square.
     font::FontManager fonts;
@@ -2801,7 +2843,7 @@ void testParaHeads() {
     nb.levels[0].format = u"^1.";
     nb.levels[1].format = u"^2.";
     nb.levels[1].numberFormat = 8;  // Hangul syllables
-    nb.levels[2].format = u"(^N)";
+    nb.levels[2].format = u"(^3)";  // 이 수준 번호만 (^N 은 윗단계를 이어 쓴 번호: testFullNumberFormat)
     nb.levels[2].numberFormat = 1;  // circled digits
     doc.docInfo.numberings.push_back(nb);
     model::Bullet bullet;
@@ -4395,6 +4437,8 @@ int main(int argc, char** argv) {
     testParallelColumns();
     testColumnSeparatorLine();
     testBallotBoxMark();
+    testSmallTriangleShape();
+    testFullNumberFormat();
     testCellPictureGrowsRow();
     testNestedInlineTableGrowsCell();
     testCellFloatingTableGrowsRow();

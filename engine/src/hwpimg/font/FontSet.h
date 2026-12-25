@@ -48,6 +48,10 @@ public:
     /// True when `codePoint` is drawn as a boxed syllable because no font has its glyph.
     bool drawsBoxed(int32_t codePoint) const;
 
+    /// [한글] 글꼴에 없는 작은 검은 삼각형(▸ ◂ ▴ ▾)을 도형으로 그릴 때의 방향 (0 오른쪽, 1 왼쪽, 2 위, 3 아래).
+    /// 그 밖에는 -1. Direction of a small black triangle drawn as a shape because no font has it.
+    int32_t smallTriangle(int32_t codePoint) const;
+
 private:
     std::vector<FontFace> faces_;
 };

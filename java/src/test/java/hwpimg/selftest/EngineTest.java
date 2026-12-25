@@ -60,6 +60,7 @@ import hwpimg.model.Lang;
 import hwpimg.model.LineSeg;
 import hwpimg.model.Numbering;
 import hwpimg.model.PageDef;
+import hwpimg.model.ParaHead;
 import hwpimg.model.ParaShape;
 import hwpimg.model.Paragraph;
 import hwpimg.model.PictureControl;
@@ -1341,6 +1342,50 @@ public final class EngineTest {
         check(h2 <= 1000 + 1, "a cell picture does not grow a row past the table's stored height");
     }
 
+    private static int[] inkBox(FontManager fonts, FontSet set, int cp) {
+        Bitmap b = new Bitmap(80, 80, -1);
+        Canvas c = new Canvas(b);
+        TextPainter.drawCodePoint(c, fonts.glyphCache(), set, cp, 5, 60, 60, 1.0, Bitmap.argb(255, 0, 0, 0));
+        int x0 = 80, x1 = -1, y0 = 80, y1 = -1;
+        for (int y = 0; y < 80; y++) {
+            for (int x = 0; x < 80; x++) {
+                if ((b.get(x, y) & 0xFF) < 128) {
+                    x0 = Math.min(x0, x);
+                    x1 = Math.max(x1, x);
+                    y0 = Math.min(y0, y);
+                    y1 = Math.max(y1, y);
+                }
+            }
+        }
+        return new int[] {x1 - x0 + 1, y1 - y0 + 1};
+    }
+
+    private static void testFullNumberFormat() {
+        // [한글] 번호 형식 ^N 은 윗단계 번호를 모두 이어 쓴 번호다 (C++ 시험과 같음).
+        ParaHead[] levels = new ParaHead[3];
+        for (int i = 0; i < 3; i++) {
+            levels[i] = new ParaHead();
+            levels[i].format = "^N";
+        }
+        int[] counters = {7, 1, 0};
+        check(RenderContext.formatParaHead(levels, 3, 0, counters).equals("7."), "a first-level ^N number is 7.");
+        check(RenderContext.formatParaHead(levels, 3, 1, counters).equals("7.1."), "a second-level ^N number is 7.1.");
+    }
+
+    private static void testSmallTriangleShape() {
+        // [한글] 글꼴에 없는 작은 검은 삼각형(▸ ▴)은 한컴 2024처럼 작게 그리고 큰 삼각형의 폭을 쓴다 (C++ 시험과 같음).
+        // Small black triangles the fonts lack are drawn small, keeping the big triangle's advance.
+        FontManager fonts = new FontManager();
+        FontSet set = fonts.resolve("Batang", false, false);
+        int[] r = inkBox(fonts, set, 0x25B8);
+        // 60px 글자: 긴 변 0.39em = 23px, 짧은 변 0.285em = 17px
+        check(Math.abs(r[1] - 23) <= 2 && Math.abs(r[0] - 17) <= 2, "a small right-pointing triangle is drawn small");
+        int[] u = inkBox(fonts, set, 0x25B4);
+        check(Math.abs(u[0] - 23) <= 2 && Math.abs(u[1] - 17) <= 2, "a small up-pointing triangle is drawn small");
+        check(Math.abs(TextPainter.advance(set, 0x25B8, 60, 1.0) - TextPainter.advance(set, 0x25B6, 60, 1.0)) < 0.01,
+                "a small triangle keeps the big triangle's advance");
+    }
+
     private static void testBallotBoxMark() {
         // A checked ballot box the fonts lack is drawn as a square with a check mark, not an empty square.
         FontManager fonts = new FontManager();
@@ -1529,7 +1574,7 @@ public final class EngineTest {
         nb.levels[0].format = "^1.";
         nb.levels[1].format = "^2.";
         nb.levels[1].numberFormat = 8; // Hangul syllables
-        nb.levels[2].format = "(^N)";
+        nb.levels[2].format = "(^3)"; // 이 수준 번호만 (^N 은 윗단계를 이어 쓴 번호: testFullNumberFormat)
         nb.levels[2].numberFormat = 1; // circled digits
         doc.docInfo.numberings.add(nb);
         Bullet bullet = new Bullet();
@@ -3459,6 +3504,8 @@ public final class EngineTest {
         testParallelColumns();
         testColumnSeparatorLine();
         testBallotBoxMark();
+        testSmallTriangleShape();
+        testFullNumberFormat();
         testCellPictureGrowsRow();
         testShapes();
         testEquations();

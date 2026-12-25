@@ -104,6 +104,28 @@ public final class TextPainter {
     }
 
     /** Square outline of a boxed syllable whose pen is at (x, baseline); `em` is the font size. */
+    /**
+     * [한글] 작은 검은 삼각형: 한컴 2024 PDF(HCR 돋움)에서 잰 크기. 긴 변 0.39em, 짧은 변 0.285em, 가운데는
+     * 기준선 위 0.365em. 가로는 장평을 곱하고 글자 칸(adv) 가운데에 둔다.
+     */
+    public static Path smallTrianglePath(int dir, double x, double baseline, double em, double scaleX, double adv) {
+        final double longSide = 0.39 * em;
+        final double shortSide = 0.285 * em;
+        double cx = x + adv / 2;
+        double cy = baseline - 0.365 * em;
+        double hw = (dir <= 1 ? shortSide : longSide) * scaleX / 2; // 가로 반폭
+        double hh = (dir <= 1 ? longSide : shortSide) / 2; // 세로 반높이
+        Path p = new Path();
+        switch (dir) {
+            case 0: p.moveTo(cx - hw, cy - hh); p.lineTo(cx + hw, cy); p.lineTo(cx - hw, cy + hh); break;
+            case 1: p.moveTo(cx + hw, cy - hh); p.lineTo(cx - hw, cy); p.lineTo(cx + hw, cy + hh); break;
+            case 2: p.moveTo(cx - hw, cy + hh); p.lineTo(cx, cy - hh); p.lineTo(cx + hw, cy + hh); break;
+            default: p.moveTo(cx - hw, cy - hh); p.lineTo(cx + hw, cy - hh); p.lineTo(cx, cy + hh); break;
+        }
+        p.close();
+        return p;
+    }
+
     public static Path boxPath(double x, double baseline, double em, double scaleX) {
         double w = em * scaleX;
         double x0 = x + w * 0.05;
@@ -192,6 +214,12 @@ public final class TextPainter {
         if (codePoint == 0x20 || codePoint == 0xA0 || codePoint == 0x3000) return adv;
         // No font has the character: leave its place empty rather than draw a font's "missing" box.
         if (glyph[0] == 0) return adv;
+        // [한글] 글꼴에 없는 작은 삼각형은 큰 삼각형의 폭에 작은 도형으로 그린다.
+        int tri = fonts.smallTriangle(codePoint);
+        if (tri >= 0) {
+            canvas.fillPath(smallTrianglePath(tri, x, baselineY, sizePx, scaleX, adv), Rasterizer.NONZERO, argb);
+            return adv;
+        }
         double fx = Math.floor(x);
         int sub = (int) Math.floor((x - fx) * GlyphCache.SUBPIXEL_STEPS);
         if (sub >= GlyphCache.SUBPIXEL_STEPS) {
