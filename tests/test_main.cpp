@@ -4,6 +4,7 @@
 
 // Minimal self-contained test runner (no third-party test framework).
 //   hwpimg_tests <samples-dir>
+#include "hwpimg/metafile/SvgPlayer.h"
 #include "hwpimg/HwpException.h"
 
 #include <cstring>
@@ -1866,6 +1867,30 @@ void testEmphasisMarkStyle() {
     check(ctx.style(0, model::LANG_HANGUL).emphasis == 2, "emphasis mark bits reach the character style");
 }
 
+void testSvgPicture() {
+    // [한글] SVG 그림: viewBox 를 상자에 맞추고 rect, path(원호 포함), 그룹 변환·불투명도를 그린다.
+    // An SVG picture: viewBox fitted to the box, rect, path with arcs, group transform and opacity.
+    std::string text =
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>"
+        "<rect x='0' y='0' width='50' height='100' fill='#FF0000'/>"
+        "<g transform='translate(50,0)' style='fill:#0000ff'>"
+        "<path d='M25 25a25 25 0 1 0 0.01 0z'/></g></svg>";
+    std::vector<uint8_t> data(text.begin(), text.end());
+    check(metafile::SvgPlayer::isSvg(data), "SVG data recognised");
+    std::vector<uint8_t> png = {0x89, 'P', 'N', 'G'};
+    check(!metafile::SvgPlayer::isSvg(png), "PNG data is not SVG");
+    font::FontManager fonts;
+    raster::Bitmap bmp(100, 100, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);  // 100 HWPUNIT per pixel
+    metafile::SvgPlayer::play(dev, data, 0, 0, 10000, 10000);
+    int32_t left = bmp.get(20, 50);
+    int32_t circle = bmp.get(75, 50);
+    int32_t corner = bmp.get(98, 2);
+    check(((left >> 16) & 0xFF) > 200 && (left & 0xFF) < 50, "SVG rect filled");
+    check((circle & 0xFF) > 200 && ((circle >> 16) & 0xFF) < 50, "SVG arc path filled with the group's colour");
+    check(corner == raster::Bitmap::argb(255, 255, 255, 255), "nothing drawn outside the SVG shapes");
+}
+
 void testFixedWidthSpaceIsHalfEm() {
     // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024).
     // A fixed-width space is half the font size wide.
@@ -3709,6 +3734,7 @@ int main(int argc, char** argv) {
     testNarrowRowDoesNotShrinkLastColumn();
     testFixedWidthSpaceIsHalfEm();
     testEmphasisMarkStyle();
+    testSvgPicture();
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();
