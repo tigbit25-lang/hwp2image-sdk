@@ -2159,6 +2159,17 @@ public final class EngineTest {
         check(corner == Bitmap.argb(255, 255, 255, 255), "nothing drawn outside the SVG shapes");
     }
 
+    private static void testTrackChangeRanges() {
+        // [한글] 변경 추적 범위: 글자 위치마다 넣음(1)·지움(2)·없음(0).
+        Paragraph p = new Paragraph();
+        p.text = "ABCD";
+        p.trackChanges.add(new Paragraph.TrackChange(0, 2, 2));
+        p.trackChanges.add(new Paragraph.TrackChange(2, 3, 1));
+        Paragraph c = p.copy();
+        check(c.trackChangeAt(0) == 2 && c.trackChangeAt(1) == 2 && c.trackChangeAt(2) == 1 && c.trackChangeAt(3) == 0,
+                "tracked change ranges by character");
+    }
+
     private static void testFixedWidthSpaceIsHalfEm() {
         // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024).
         // A fixed-width space is half the font size wide.
@@ -2794,6 +2805,7 @@ public final class EngineTest {
         testFixedWidthSpaceIsHalfEm();
         testEmphasisMarkStyle();
         testSvgPicture();
+        testTrackChangeRanges();
         testStaleRowsShrinkToTableHeight();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();

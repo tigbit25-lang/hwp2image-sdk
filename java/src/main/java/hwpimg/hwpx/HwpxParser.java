@@ -758,6 +758,34 @@ public final class HwpxParser {
             }
             penStart[0] = -1;
         };
+        // [한글] 변경 추적: insertBegin/End, deleteBegin/End. 끝 표시가 없으면 문단 끝까지, 시작 없이 끝만
+        // 있으면 문단 처음부터로 본다.
+        int[] changeStart = {-1, -1, -1};
+        java.util.function.Predicate<XmlElement> changeMark = (el) -> {
+            int type = 0;
+            boolean begin = false;
+            if (el.is("insertBegin")) {
+                type = 1;
+                begin = true;
+            } else if (el.is("insertEnd")) {
+                type = 1;
+            } else if (el.is("deleteBegin")) {
+                type = 2;
+                begin = true;
+            } else if (el.is("deleteEnd")) {
+                type = 2;
+            }
+            if (type == 0) return false;
+            int at = para.text.length();
+            if (begin) {
+                changeStart[type] = at;
+            } else {
+                int start = changeStart[type] >= 0 ? changeStart[type] : 0;
+                if (at > start) para.trackChanges.add(new Paragraph.TrackChange(start, at, type));
+                changeStart[type] = -1;
+            }
+            return true;
+        };
         for (XmlElement runPtr : p.children) {
             XmlElement run = runPtr;
             if (run.isText() || !run.is("run")) continue;
@@ -774,7 +802,9 @@ public final class HwpxParser {
             for (XmlElement itemPtr : run.children) {
                 XmlElement item = itemPtr;
                 if (item.isText()) continue;
-                if (item.is("markpenBegin")) {
+                if (changeMark.test(item)) {
+                    // 변경 추적 표시 (위에서 범위로 기록)
+                } else if (item.is("markpenBegin")) {
                     markpen.call(item);
                 } else if (item.is("markpenEnd")) {
                     markpenEnd.call();
@@ -798,6 +828,8 @@ public final class HwpxParser {
                         } else if (t.is("hypen") || t.is("hyphen")) {
                             // [한글] 하이픈 (한컴은 hypen 으로 씀): 글자 자리 하나를 차지하고, 줄 끝에서만 '-' 로 보인다.
                             put.call(Document.SOFT_HYPHEN, 1);
+                        } else if (changeMark.test(t)) {
+                            // 변경 추적 표시
                         } else if (t.is("markpenBegin")) {
                             markpen.call(t);
                         } else if (t.is("markpenEnd")) {
@@ -932,6 +964,12 @@ public final class HwpxParser {
                         put.call(Document.OBJECT_CHAR, 8);
                     }
                 }
+            }
+        }
+        for (int type = 1; type <= 2; type++) {
+            int end = para.text.length();
+            if (changeStart[type] >= 0 && end > changeStart[type]) {
+                para.trackChanges.add(new Paragraph.TrackChange(changeStart[type], end, type));
             }
         }
         ToIndexFn toIndex = (r) -> {

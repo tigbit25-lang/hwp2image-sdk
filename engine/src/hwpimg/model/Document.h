@@ -75,6 +75,22 @@ struct Paragraph {
         int32_t color = 0;
     };
     std::vector<Highlight> highlights;
+    /// 변경 추적: 글자 [start, end) 를 넣었거나(type 1) 지웠다(type 2). 한컴 2024 기본 보기는 지운 글자를
+    /// 감추지 않고 빨간 가운데 줄로, 넣은 글자는 빨간 밑줄로 보이며 바뀐 줄 왼쪽에 빨간 막대를 둔다.
+    /// Tracked changes: characters [start, end) inserted (type 1) or deleted (type 2).
+    struct TrackChange {
+        int32_t start = 0;
+        int32_t end = 0;
+        int32_t type = 0;
+    };
+    std::vector<TrackChange> trackChanges;
+    /// Tracked change type at a text index (1 inserted, 2 deleted), or 0.
+    int32_t trackChangeAt(int32_t index) const {
+        for (const TrackChange& t : trackChanges) {
+            if (index >= t.start && index < t.end) return t.type;
+        }
+        return 0;
+    }
     /// 덧말: 본문 글자 [start, end) 위(또는 아래)에 작게 붙는 글자 (루비).
     struct Ruby {
         int32_t start = 0;
