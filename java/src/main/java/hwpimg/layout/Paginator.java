@@ -2429,7 +2429,9 @@ public final class Paginator {
             ctx.bodyHeight = page.bodyHeight;
             double[] x = {0};
             double[] y = {0};
-            ObjectRenderer.floatPosition(ctx, pl, paraTop, colX, columnWidth(), x, y);
+            ParaShape shape = ctx.paraShape(para.paraShapeId);
+            ObjectRenderer.floatPosition(ctx, pl, paraTop, colX, columnWidth(), x, y, shape.leftMargin,
+                    shape.rightMargin);
             double[] capX = {0};
             double[] capY = {0};
             ObjectRenderer.captionShift(ctx, c, pl.width, capX, capY);

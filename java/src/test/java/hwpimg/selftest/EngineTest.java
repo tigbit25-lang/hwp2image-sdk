@@ -2047,6 +2047,42 @@ public final class EngineTest {
         check(serif.markOver(0xF06D) == (same ? 3 : 0), "a shadowed white circle drawn as a white circle gets a shadow");
     }
 
+    private static void testParaRelativeObjectUsesParaMargins() {
+        // [한글] 문단 기준(가로) 개체는 문단의 왼쪽·오른쪽 여백 안쪽에서 잰다 (C++ 시험과 같음).
+        Document doc = new Document();
+        ParaShape ps = new ParaShape();
+        ps.leftMargin = 2331;
+        ps.rightMargin = 1000;
+        doc.docInfo.paraShapes.add(ps);
+        PictureControl left = new PictureControl();
+        left.placement.attr = (2L << 3) | (3L << 8) | (1L << 21); // 문단 기준, 왼쪽, 위아래 배치
+        left.placement.width = 10000;
+        left.placement.height = 2000;
+        PictureControl right = new PictureControl();
+        right.placement.attr = (2L << 3) | (3L << 8) | (2L << 10) | (1L << 21); // 문단 기준, 오른쪽
+        right.placement.width = 10000;
+        right.placement.height = 2000;
+        Paragraph para = new Paragraph();
+        para.text = Str.repeat(Document.OBJECT_CHAR, 2);
+        para.controls.add(left);
+        para.controls.add(right);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 40000;
+        para.lineSegs.add(seg);
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        ArrayList<ParagraphRenderer.FloatSpot> spots = ParagraphRenderer.floatSpots(ctx, para, 0, 1000, 40000, 0);
+        double lx = -1;
+        double rx = -1;
+        for (ParagraphRenderer.FloatSpot sp : spots) {
+            if (sp.control == left) lx = sp.x;
+            else rx = sp.x;
+        }
+        check(spots.size() == 2 && Math.abs(lx - 3331) < 1, "a paragraph-placed object starts after the paragraph's left margin");
+        check(Math.abs(rx - (1000 + 40000 - 1000 - 10000)) < 1, "a right-aligned paragraph-placed object ends at the paragraph's right margin");
+    }
+
     private static void testCellObjectsStayBelowCellTop() {
         // [한글] 칸 맨 앞 문단의 위로 비켜 놓은 그림은 칸 위 끝보다 위로 나가지 않는다 (한컴 2024 표지).
         Document doc = new Document();
@@ -3204,6 +3240,7 @@ public final class EngineTest {
         testNestedTableHeaderRepeats();
         testOldHciFaceUsesSubstitute();
         testCellObjectsStayBelowCellTop();
+        testParaRelativeObjectUsesParaMargins();
         testLineMovedByNextLineRestartGoesToNextPage();
         testPageBackgroundFirstPageOnPaper();
         testFooterParagraphBorderLine();

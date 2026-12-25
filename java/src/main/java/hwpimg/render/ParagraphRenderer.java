@@ -454,7 +454,9 @@ public final class ParagraphRenderer {
             double shift = pl.textWrap() == 1 && pl.vertRelTo() == 2 ? anchorOffset(ctx, para, c, areaWidth) : 0.0;
             double[] ref = {s.x};
             double[] ref2 = {s.y};
-            ObjectRenderer.floatPosition(ctx, pl, paraTop + shift, areaX, areaWidth, ref, ref2);
+            ParaShape shape = ctx.paraShape(para.paraShapeId);
+            ObjectRenderer.floatPosition(ctx, pl, paraTop + shift, areaX, areaWidth, ref, ref2, shape.leftMargin,
+                    shape.rightMargin);
             s.x = ref[0];
             s.y = ref2[0];
             if ((pl.textWrap() == 0 || pl.textWrap() == 1) && pl.vertRelTo() == 2 && ctx.depth == 0) {

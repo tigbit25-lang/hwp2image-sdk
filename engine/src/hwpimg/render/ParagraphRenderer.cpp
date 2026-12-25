@@ -386,7 +386,9 @@ std::vector<ParagraphRenderer::FloatSpot> ParagraphRenderer::floatSpots(RenderCo
             s.height = TableRenderer::geometry(ctx, static_cast<const model::TableControl&>(*c)).rowY.back();
         }
         double shift = pl->textWrap() == 1 && pl->vertRelTo() == 2 ? anchorOffset(ctx, para, *c, areaWidth) : 0.0;
-        ObjectRenderer::floatPosition(ctx, *pl, paraTop + shift, areaX, areaWidth, s.x, s.y);
+        const model::ParaShape& shape = ctx.paraShape(para.paraShapeId);
+        ObjectRenderer::floatPosition(ctx, *pl, paraTop + shift, areaX, areaWidth, s.x, s.y, shape.leftMargin,
+                                      shape.rightMargin);
         if ((pl->textWrap() == 0 || pl->textWrap() == 1) && pl->vertRelTo() == 2 && ctx.depth == 0) {
             s.y = std::max(s.y, ctx.floatMinY);
         }
