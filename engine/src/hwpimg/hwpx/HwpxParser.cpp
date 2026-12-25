@@ -1228,6 +1228,17 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
         collectSubLists(el, *p, 0); // caption
         return p;
     }
+    // [한글] 동영상: 미리보기 그림(imageIDRef)을 그림처럼 그리고 그 위에 재생 표시를 얹는다 (한컴 2024).
+    // A video: its preview picture with a play mark over it.
+    if (el.is("video")) {
+        auto p = std::make_shared<model::PictureControl>();
+        parsePlacement(el, p->placement);
+        auto it = binDataIds_.find(el.attr("imageIDRef"));
+        if (it != binDataIds_.end()) p->binDataId = it->second;
+        p->video = true;
+        parseShape(el, p->geometry);
+        return p;
+    }
     if (el.is("container")) {
         auto g = std::make_shared<model::GenericControl>(ControlKind::Shape, 0);
         parsePlacement(el, g->placement);

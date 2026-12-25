@@ -1478,6 +1478,16 @@ public final class HwpxParser {
             collectSubLists(el, p, 0); // caption
             return p;
         }
+        // [한글] 동영상: 미리보기 그림(imageIDRef)을 그림처럼 그리고 그 위에 재생 표시를 얹는다 (한컴 2024).
+        if (el.is("video")) {
+            PictureControl p = new PictureControl();
+            parsePlacement(el, p.placement);
+            Integer it = binDataIds.get(el.attr("imageIDRef", ""));
+            if (it != null) p.binDataId = it;
+            p.video = true;
+            parseShape(el, p.geometry);
+            return p;
+        }
         if (el.is("container")) {
             GenericControl g = new GenericControl(ControlKind.SHAPE, 0);
             parsePlacement(el, g.placement);

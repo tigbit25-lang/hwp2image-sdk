@@ -1263,6 +1263,25 @@ public final class HwpParser {
                 }
                 return p;
             }
+            // [한글] 동영상: 종류(u32, 0 로컬·1 웹), 로컬이면 동영상 BinData 번호(u16), 웹이면 태그 글(길이 u16 + 글자),
+            // 그다음 미리보기 그림 BinData 번호(u16). 미리보기 그림에 재생 표시를 얹어 그린다.
+            if (c.tag == HwpTag.VIDEO_DATA) {
+                PictureControl p = new PictureControl();
+                p.video = true;
+                parseShapeHeader(component, p.geometry, depth);
+                ByteReader r = new ByteReader(buf, c.offset, c.size);
+                if (r.remaining() >= 6) {
+                    long type = r.readU32();
+                    if (type == 0) {
+                        r.readU16();
+                    } else {
+                        int len = r.readU16();
+                        if (r.remaining() >= len * 2) r.skip(len * 2);
+                    }
+                    if (r.remaining() >= 2) p.binDataId = r.readU16();
+                }
+                return p;
+            }
             if (c.tag == HwpTag.SHAPE_COMPONENT_OLE) {
                 // Embedded object (chart, spreadsheet ...): drawn from the preview kept in its BinData.
                 PictureControl p = new PictureControl();

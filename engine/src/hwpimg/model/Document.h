@@ -400,6 +400,7 @@ public:
     int32_t effect = 0;
     ShapeGeometry geometry;  // place inside a group
     bool ole = false;        // embedded OLE object: binDataId holds the compound file with its preview
+    bool video = false;      // 동영상: binDataId 는 미리보기 그림, 그 위에 재생 표시를 그린다
     // HWPX 차트(hp:chart)의 OOXML 차트 부분 바이트 (미리보기가 없을 때 이것으로 그린다).
     std::shared_ptr<const std::vector<uint8_t>> chartXml;
 };

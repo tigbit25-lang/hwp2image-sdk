@@ -15,6 +15,7 @@
 #include "hwpimg/render/ParagraphRenderer.h"
 #include "hwpimg/render/PageRenderer.h"
 #include "hwpimg/layout/Paginator.h"
+#include "hwpimg/render/ObjectRenderer.h"
 #include "hwpimg/render/RenderContext.h"
 #include "hwpimg/render/TableRenderer.h"
 #include "hwpimg/render/VectorSink.h"
@@ -1889,6 +1890,18 @@ void testSvgPicture() {
     check(((left >> 16) & 0xFF) > 200 && (left & 0xFF) < 50, "SVG rect filled");
     check((circle & 0xFF) > 200 && ((circle >> 16) & 0xFF) < 50, "SVG arc path filled with the group's colour");
     check(corner == raster::Bitmap::argb(255, 255, 255, 255), "nothing drawn outside the SVG shapes");
+}
+
+void testVideoPlayMark() {
+    // [한글] 동영상 미리보기 위 재생 표시: 가운데 흰 삼각형, 고리 안쪽은 비어 있다.
+    // The play mark over a video's preview: a white triangle in the middle inside a ring.
+    font::FontManager fonts;
+    raster::Bitmap bmp(100, 100, raster::Bitmap::argb(255, 0, 0, 0));
+    render::Device dev(bmp, fonts.glyphCache(), 72);  // 100 HWPUNIT per pixel
+    render::ObjectRenderer::drawPlayMark(dev, 0, 0, 10000, 10000);
+    int32_t middle = bmp.get(50, 50);
+    int32_t inside = bmp.get(50, 32);  // 고리와 삼각형 사이
+    check((middle & 0xFF) > 200 && (inside & 0xFF) < 60, "a video gets a play mark over its preview");
 }
 
 void testFixedWidthSpaceIsHalfEm() {
@@ -3792,6 +3805,7 @@ int main(int argc, char** argv) {
     testFixedWidthSpaceIsHalfEm();
     testEmphasisMarkStyle();
     testSvgPicture();
+    testVideoPlayMark();
     testImageAdjust();
     testObjectNumbers();
     testParaHeads();

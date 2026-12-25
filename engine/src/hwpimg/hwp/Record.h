@@ -52,6 +52,7 @@ struct HwpTag {
     static const int32_t SHAPE_COMPONENT_CONTAINER = 0x56;
     static const int32_t CTRL_DATA = 0x57;
     static const int32_t EQEDIT = 0x58;
+    static const int32_t VIDEO_DATA = 0x62;  // 동영상 개체
 };
 
 /// One record of a DocInfo/BodyText stream. `children` holds the records whose

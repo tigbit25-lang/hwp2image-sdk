@@ -77,6 +77,7 @@ import hwpimg.raster.Rasterizer;
 import hwpimg.render.BorderPainter;
 import hwpimg.render.CharStyle;
 import hwpimg.render.Device;
+import hwpimg.render.ObjectRenderer;
 import hwpimg.render.LineBreaker;
 import hwpimg.render.LineLayout;
 import hwpimg.render.PageRenderer;
@@ -2199,6 +2200,17 @@ public final class EngineTest {
                 "tracked change ranges by character");
     }
 
+    private static void testVideoPlayMark() {
+        // [한글] 동영상 미리보기 위 재생 표시: 가운데 흰 삼각형, 고리 안쪽은 비어 있다.
+        FontManager fonts = new FontManager();
+        Bitmap bmp = new Bitmap(100, 100, Bitmap.argb(255, 0, 0, 0));
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        ObjectRenderer.drawPlayMark(dev, 0, 0, 10000, 10000);
+        int middle = bmp.get(50, 50);
+        int inside = bmp.get(50, 32);
+        check((middle & 0xFF) > 200 && (inside & 0xFF) < 60, "a video gets a play mark over its preview");
+    }
+
     private static void testFixedWidthSpaceIsHalfEm() {
         // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024).
         // A fixed-width space is half the font size wide.
@@ -2835,6 +2847,7 @@ public final class EngineTest {
         testEmphasisMarkStyle();
         testSvgPicture();
         testTrackChangeRanges();
+        testVideoPlayMark();
         testStaleRowsShrinkToTableHeight();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();

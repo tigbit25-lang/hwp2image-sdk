@@ -376,7 +376,36 @@ void ObjectRenderer::drawPicture(RenderContext& ctx, Device& dev, const model::P
         return;
     }
     dev.drawImage(*img, sx, sy, sw, sh, x, y, w, h);
+    if (pic.video) drawPlayMark(dev, x, y, w, h);
     drawPictureBorder(dev, pic, x, y, w, h);
+}
+
+// [한글] 동영상 재생 표시: 가운데에 흰 고리와 흰 삼각형 (한컴 2024 PDF에서 잰 크기, 한 변 50pt).
+void ObjectRenderer::drawPlayMark(Device& dev, double x, double y, double w, double h) {
+    double side = std::min(5020.0, 0.9 * std::min(w, h));
+    if (side <= 0) return;
+    double cx = x + w / 2, cy = y + h / 2;
+    const int32_t white = static_cast<int32_t>(0xFFFFFFFFu);
+    raster::Path ring;
+    const double k = 0.5522847498;
+    auto circle = [&](double r, bool reverse) {
+        double s = reverse ? -1 : 1;
+        ring.moveTo(cx + r, cy);
+        ring.cubicTo(cx + r, cy + s * k * r, cx + k * r, cy + s * r, cx, cy + s * r);
+        ring.cubicTo(cx - k * r, cy + s * r, cx - r, cy + s * k * r, cx - r, cy);
+        ring.cubicTo(cx - r, cy - s * k * r, cx - k * r, cy - s * r, cx, cy - s * r);
+        ring.cubicTo(cx + k * r, cy - s * r, cx + r, cy - s * k * r, cx + r, cy);
+        ring.close();
+    };
+    circle(0.44 * side, false);
+    circle(0.39 * side, true);
+    dev.fillPath(ring, white);
+    raster::Path tri;
+    tri.moveTo(cx - 0.17 * side, cy - 0.24 * side);
+    tri.lineTo(cx + 0.22 * side, cy);
+    tri.lineTo(cx - 0.17 * side, cy + 0.24 * side);
+    tri.close();
+    dev.fillPath(tri, white);
 }
 
 } // namespace render
