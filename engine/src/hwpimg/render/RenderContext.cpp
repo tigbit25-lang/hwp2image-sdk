@@ -412,8 +412,18 @@ std::u16string RenderContext::formatParaHead(const model::ParaHead* levels, int3
         if (c == u'^' && i + 1 < f.size()) {
             char16_t d = f[i + 1];
             int32_t l = -1;
-            if (d == u'N' || d == u'n') l = level;
-            else if (d >= u'1' && d <= u'9') l = d - u'1';
+            if (d == u'N' || d == u'n') {
+                // [한글] ^N 은 윗단계 번호를 모두 이어 쓴 번호다: 1수준 "7.", 2수준 "7.1." (한컴 2024).
+                // ^N is the full number with every upper level, each followed by a period.
+                for (int32_t k = 0; k <= level && k < levelCount; k++) {
+                    int32_t value = counters[k] > 0 ? counters[k] : levels[k].start;
+                    out += formatNumber(value, levels[k].numberFormat);
+                    out += u'.';
+                }
+                i++;
+                continue;
+            }
+            if (d >= u'1' && d <= u'9') l = d - u'1';
             if (l >= 0 && l < levelCount) {
                 int32_t value = counters[l] > 0 ? counters[l] : levels[l].start;
                 out += formatNumber(value, levels[l].numberFormat);

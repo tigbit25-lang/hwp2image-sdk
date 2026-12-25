@@ -384,6 +384,12 @@ public final class Device {
             double bold = face.syntheticBold() ? GlyphCache.syntheticBoldAdvance(sizePx) / scale : 0.0;
             adv += bold;
             if (glyph[0] == 0) return adv; // no font has it: leave its place empty
+            // [한글] 글꼴에 없는 작은 삼각형은 큰 삼각형의 폭에 작은 도형으로 그린다 (TextPainter 와 같음).
+            int tri = fonts.smallTriangle(codePoint);
+            if (tri >= 0) {
+                sink.fillPath(TextPainter.smallTrianglePath(tri, x, baseline, size, scaleX, adv), Rasterizer.NONZERO, argb);
+                return adv;
+            }
             // [한글] 자르기 영역에 전혀 안 걸리는 글자(표 조각 밖 등)는 PDF에 넣지 않는다. 넣으면 보이지
             // 않는 글자가 글자 층에 남아 복사·검색할 때 같은 행이 두 번 나온다.
             // Glyphs entirely outside the clip are left out of the PDF (they would stay in its text layer).

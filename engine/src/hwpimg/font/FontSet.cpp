@@ -164,6 +164,13 @@ int32_t FontSet::markOver(int32_t codePoint) const {
     return base == 0x2611 ? 1 : 2;
 }
 
+// [한글] 작은 검은 삼각형은 내장 글꼴에 없어 큰 삼각형의 폭을 쓰되, 모양은 한컴 2024 처럼 작게 도형으로 그린다.
+int32_t FontSet::smallTriangle(int32_t codePoint) const {
+    int32_t dir = codePoint == 0x25B8 ? 0 : codePoint == 0x25C2 ? 1 : codePoint == 0x25B4 ? 2 : codePoint == 0x25BE ? 3 : -1;
+    if (dir < 0 || hasGlyph(codePoint)) return -1;
+    return dir;
+}
+
 // [한글] 그 글자를 가진 첫 글꼴의 번호와 글리프. 없으면 비슷한 글자로 다시 찾고,
 // 그래도 없으면 글리프 0(그리지 않음)과 글꼴 0.
 int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {

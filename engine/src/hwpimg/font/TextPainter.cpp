@@ -81,6 +81,27 @@ raster::Path TextPainter::markPath(int32_t mark, double x, double y, double w, d
     return p;
 }
 
+// [한글] 작은 검은 삼각형: 한컴 2024 PDF(HCR 돋움)에서 잰 크기. 긴 변 0.39em, 짧은 변 0.285em, 가운데는
+// 기준선 위 0.365em. 가로는 장평을 곱하고 글자 칸 가운데에 둔다.
+raster::Path TextPainter::smallTrianglePath(int32_t dir, double x, double baseline, double em, double scaleX,
+                                            double adv) {
+    const double longSide = 0.39 * em;
+    const double shortSide = 0.285 * em;
+    double cx = x + adv / 2;
+    double cy = baseline - 0.365 * em;
+    double hw = (dir <= 1 ? shortSide : longSide) * scaleX / 2;  // 가로 반폭
+    double hh = (dir <= 1 ? longSide : shortSide) / 2;           // 세로 반높이
+    raster::Path p;
+    switch (dir) {
+        case 0: p.moveTo(cx - hw, cy - hh); p.lineTo(cx + hw, cy); p.lineTo(cx - hw, cy + hh); break;
+        case 1: p.moveTo(cx + hw, cy - hh); p.lineTo(cx - hw, cy); p.lineTo(cx + hw, cy + hh); break;
+        case 2: p.moveTo(cx - hw, cy + hh); p.lineTo(cx, cy - hh); p.lineTo(cx + hw, cy + hh); break;
+        default: p.moveTo(cx - hw, cy - hh); p.lineTo(cx + hw, cy - hh); p.lineTo(cx, cy + hh); break;
+    }
+    p.close();
+    return p;
+}
+
 // [한글] 네모 친 품사 표시의 사각형 테두리 패스.
 raster::Path TextPainter::boxPath(double x, double baseline, double em, double scaleX) {
     double w = em * scaleX;
@@ -172,6 +193,12 @@ double TextPainter::drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, con
     if (codePoint == 0x20 || codePoint == 0xA0 || codePoint == 0x3000) return adv;
     // No font has the character: leave its place empty rather than draw a font's "missing" box.
     if (glyph == 0) return adv;
+    // [한글] 글꼴에 없는 작은 삼각형은 큰 삼각형의 폭에 작은 도형으로 그린다.
+    int32_t tri = fonts.smallTriangle(codePoint);
+    if (tri >= 0) {
+        canvas.fillPath(smallTrianglePath(tri, x, baselineY, sizePx, scaleX, adv), raster::Rasterizer::NONZERO, argb);
+        return adv;
+    }
 
     double fx = std::floor(x);
     int32_t sub = static_cast<int32_t>(std::floor((x - fx) * GlyphCache::SUBPIXEL_STEPS));

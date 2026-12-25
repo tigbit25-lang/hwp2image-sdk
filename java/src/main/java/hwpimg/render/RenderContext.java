@@ -575,7 +575,14 @@ public final class RenderContext {
                 char d = f.charAt(i + 1);
                 int l = -1;
                 if (d == 'N' || d == 'n') {
-                    l = level;
+                    // [한글] ^N 은 윗단계 번호를 모두 이어 쓴 번호다: 1수준 "7.", 2수준 "7.1." (한컴 2024).
+                    for (int k = 0; k <= level && k < levelCount; k++) {
+                        int value = counters[k] > 0 ? counters[k] : levels[k].start;
+                        out.append(formatNumber(value, levels[k].numberFormat));
+                        out.append('.');
+                    }
+                    i++;
+                    continue;
                 } else if (d >= '1' && d <= '9') {
                     l = d - '1';
                 }

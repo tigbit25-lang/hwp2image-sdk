@@ -120,6 +120,16 @@ public final class FontSet {
         }
     }
 
+    /**
+     * [한글] 글꼴에 없는 작은 검은 삼각형(▸ ◂ ▴ ▾)을 도형으로 그릴 때의 방향 (0 오른쪽, 1 왼쪽, 2 위, 3 아래).
+     * 그 밖에는 -1. 큰 삼각형의 폭을 쓰되 모양은 한컴 2024 처럼 작게 그린다.
+     */
+    public int smallTriangle(int codePoint) {
+        int dir = codePoint == 0x25B8 ? 0 : codePoint == 0x25C2 ? 1 : codePoint == 0x25B4 ? 2 : codePoint == 0x25BE ? 3 : -1;
+        if (dir < 0 || hasGlyph(codePoint)) return -1;
+        return dir;
+    }
+
     /** True when `codePoint` is drawn as a boxed syllable because no font has its glyph. */
     public boolean drawsBoxed(int codePoint) {
         return boxedSyllable(codePoint) != 0 && !hasGlyph(codePoint);
