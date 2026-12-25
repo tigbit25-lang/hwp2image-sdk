@@ -21,6 +21,7 @@ import hwpimg.model.PictureControl;
 import hwpimg.model.ShapeGeometry;
 import hwpimg.model.TableControl;
 import hwpimg.raster.Bitmap;
+import hwpimg.raster.Path;
 import hwpimg.util.ByteList;
 import hwpimg.util.DoubleList;
 
@@ -432,7 +433,38 @@ public final class ObjectRenderer {
             return;
         }
         dev.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+        if (pic.video) drawPlayMark(dev, x, y, w, h);
         drawPictureBorder(dev, pic, x, y, w, h);
+    }
+
+    private static void addCircle(Path ring, double cx, double cy, double r, boolean reverse) {
+        final double k = 0.5522847498;
+        double s = reverse ? -1 : 1;
+        ring.moveTo(cx + r, cy);
+        ring.cubicTo(cx + r, cy + s * k * r, cx + k * r, cy + s * r, cx, cy + s * r);
+        ring.cubicTo(cx - k * r, cy + s * r, cx - r, cy + s * k * r, cx - r, cy);
+        ring.cubicTo(cx - r, cy - s * k * r, cx - k * r, cy - s * r, cx, cy - s * r);
+        ring.cubicTo(cx + k * r, cy - s * r, cx + r, cy - s * k * r, cx + r, cy);
+        ring.close();
+    }
+
+    /** [한글] 동영상 재생 표시: 가운데에 흰 고리와 흰 삼각형 (한컴 2024 PDF에서 잰 크기, 한 변 50pt). */
+    public static void drawPlayMark(Device dev, double x, double y, double w, double h) {
+        double side = Math.min(5020.0, 0.9 * Math.min(w, h));
+        if (side <= 0) return;
+        double cx = x + w / 2;
+        double cy = y + h / 2;
+        final int white = 0xFFFFFFFF;
+        Path ring = new Path();
+        addCircle(ring, cx, cy, 0.44 * side, false);
+        addCircle(ring, cx, cy, 0.39 * side, true);
+        dev.fillPath(ring, white);
+        Path tri = new Path();
+        tri.moveTo(cx - 0.17 * side, cy - 0.24 * side);
+        tri.lineTo(cx + 0.22 * side, cy);
+        tri.lineTo(cx - 0.17 * side, cy + 0.24 * side);
+        tri.close();
+        dev.fillPath(tri, white);
     }
 
     private ObjectRenderer() {}

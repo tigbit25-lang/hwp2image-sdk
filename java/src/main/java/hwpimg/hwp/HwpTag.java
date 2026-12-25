@@ -41,6 +41,7 @@ public final class HwpTag {
     public static final int SHAPE_COMPONENT_CONTAINER = 0x56;
     public static final int CTRL_DATA = 0x57;
     public static final int EQEDIT = 0x58;
+    public static final int VIDEO_DATA = 0x62; // 동영상 개체
 
     private HwpTag() {}
 }

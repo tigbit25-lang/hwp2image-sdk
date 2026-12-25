@@ -20,6 +20,8 @@ namespace render {
 
 class ObjectRenderer {
 public:
+    /// Play mark over a video's preview picture.
+    static void drawPlayMark(Device& dev, double x, double y, double w, double h);
     /// Draws an object with the top-left corner of its box at (x, y).
     static void draw(RenderContext& ctx, Device& dev, const model::Control& control, double x, double y);
     /// The control's caption beside its box (x, y, w, h); `top`/`bottom` say whether the box's
