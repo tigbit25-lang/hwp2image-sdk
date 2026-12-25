@@ -39,16 +39,29 @@ double areaOffset(RenderContext& ctx, const model::Control& c, double areaHeight
 }
 
 // [한글] 배치된 개체 블록 하나(표·그림·도형 등)를 그린다. 잘린 부분(쪽 나눔)만 그릴 때는 자르기 영역을 건다.
-void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block& b) {
+void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block& b, double limit) {
     if (b.control->kind() == model::ControlKind::Table) {
         const auto& table = static_cast<const model::TableControl&>(*b.control);
+        // [한글] 셀 단위로 나뉘는 표(pageBreak 2)가 행 안에서 끊겨 다음 쪽으로 이어지면, 한컴 2024는 이 조각의
+        // 나뉜 행을 쪽 끝(본문 아래)까지 늘려 그린다 (글은 넘어가는 줄 앞까지만). 늘릴 만큼(fill)을 구한다.
+        // A part of a table split inside a row is drawn down to the bottom of the body, as Hancom does.
+        double fill = 0;
+        if (table.pageBreak == 2 && b.sliceBottom >= 0 && limit > 0) {
+            const TableGeometry& g = TableRenderer::geometry(ctx, table);
+            bool insideRow = b.sliceBottom < g.rowY.back() - 1 &&
+                             std::none_of(g.rowY.begin(), g.rowY.end(), [&](double r) { return std::fabs(r - b.sliceBottom) <= 1; });
+            double end = b.y + b.headerHeight + b.sliceBottom - std::max(0.0, b.sliceTop);
+            // 한컴 2024 PDF 에서 늘린 조각의 아래 끝은 본문 아래보다 1pt(100) 위에 놓인다 (여러 문서에서 같은 값).
+            const double gap = 100;
+            if (insideRow && limit - gap > end) fill = limit - gap - end;
+        }
         // [한글] 칸 속 표의 반복 제목 행(nestedHeader)은 drawSlice 가 조각 맨 위에 그린다.
         double own = b.headerHeight - b.nestedHeader;
         if (own > 0) {
             TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, 0, own);
-            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom);
+            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom, fill);
         } else {
-            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom);
+            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, fill);
         }
         if (table.caption.list >= 0) {
             double full = TableRenderer::geometry(ctx, table).rowY.back();
@@ -74,7 +87,9 @@ void drawBlocks(RenderContext& ctx, Device& dev, const layout::PageLayout& page,
                      [](const layout::PageLayout::Block* a, const layout::PageLayout::Block* b) {
                          return a->zOrder < b->zOrder;
                      });
-    for (const layout::PageLayout::Block* b : blocks) drawBlock(ctx, dev, *b);
+    // 각주가 있는 쪽은 본문 아래 한계가 각주에 따라 달라지므로 나뉜 표 조각을 늘리지 않는다.
+    double limit = page.notes.empty() ? page.bodyY + page.bodyHeight : 0;
+    for (const layout::PageLayout::Block* b : blocks) drawBlock(ctx, dev, *b, limit);
 }
 
 /// The section's page border and background, around the body or inside the paper edge.

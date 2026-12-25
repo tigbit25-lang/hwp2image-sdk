@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "hwpimg/font/FontSet.h"
+#include "hwpimg/font/TextPainter.h"
 #include "hwpimg/font/HancomMetrics.h"
 
 #include "hwpimg/metafile/EmfPlayer.h"
@@ -269,7 +270,11 @@ bool RenderContext::storedLinesUsable(const model::Paragraph& para, const model:
 const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragraph& para, double width) {
     if (!para.lineSegs.empty()) {
         auto u = usable_.find(&para);
-        if (u == usable_.end()) u = usable_.emplace(&para, storedLinesUsable(para, doc_.docInfo)).first;
+        if (u == usable_.end()) {
+            bool ok = storedLinesUsable(para, doc_.docInfo);
+            if (ok && storedLinesDangling(para)) ok = false;
+            u = usable_.emplace(&para, ok).first;
+        }
         if (u->second) return para.lineSegs;
     }
     auto it = brokenLines_.find(&para);
@@ -292,6 +297,21 @@ const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragrap
         }
     }
     return brokenLines_.emplace(&para, LineBreaker::breakLines(*this, para, width)).first->second;
+}
+
+
+// [한글] 저장된 줄 가운데 글이 끝난 자리에서 시작하는 빈 줄이 있는지 (앞 줄이 강제 줄바꿈으로 끝나지 않았는데).
+// 글을 고친 뒤 줄 정보를 다시 만들지 않고 저장한 문서에서 나온다. 한컴 2024는 이런 문단의 줄을 다시 나눈다
+// (그 앞 줄이 너비를 넘으면 마지막 글자들이 다음 줄로 내려간다). 줄 정보가 맞으면 넘쳐도 줄을 지키고 좁혀 찍는다.
+// True when a stored line starts where the text ends without a line break before it (lines left
+// from before an edit): Hancom 2024 breaks such a paragraph again.
+bool RenderContext::storedLinesDangling(const model::Paragraph& para) {
+    const std::vector<model::LineSeg>& segs = para.lineSegs;
+    int32_t n = static_cast<int32_t>(para.text.size());
+    for (size_t j = 1; j < segs.size(); j++) {
+        if (segs[j].textStart >= n && n > 0 && para.text[static_cast<size_t>(n - 1)] != u'\n') return true;
+    }
+    return false;
 }
 
 // [한글] 이 문단의 줄이 직접 나눈(합성한) 것인지. 쪽 나눔 규칙 일부가 이 구분에 따라 달라진다.

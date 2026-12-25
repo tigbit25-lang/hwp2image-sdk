@@ -2757,6 +2757,105 @@ public final class EngineTest {
         check(!segs.isEmpty() && segs.get(0).vertPos < 1000, "discarded stored lines get new positions");
     }
 
+    private static void testDanglingStoredLineRelaid() {
+        // [한글] 저장된 줄 가운데 글이 끝난 자리에서 시작하는 빈 줄이 있으면 줄을 다시 나눈다 (C++ 시험과 같음).
+        // A stored line left past the end of the text makes the paragraph break again.
+        Document doc = new Document();
+        doc.docInfo.charShapes.add(new CharShape());
+        doc.docInfo.paraShapes.add(new ParaShape());
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        Paragraph para = new Paragraph();
+        para.text = "\uAC00\uB098\uB2E4\uB77C\uB9C8\uBC14\uC0AC"; // 한글 7자: 줄 너비 5500 에 다 들지 않는다
+        for (int start : new int[] {0, 7}) {
+            LineSeg seg = new LineSeg();
+            seg.textStart = start;
+            seg.vertPos = start == 0 ? 0 : 1600;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 5500;
+            para.lineSegs.add(seg);
+        }
+        ArrayList<LineSeg> segs = ctx.lineSegs(para, 5500);
+        check(segs.size() == 2 && segs.get(1).textStart > 0 && segs.get(1).textStart < 7,
+                "a dangling stored line makes the paragraph break again");
+    }
+
+    private static TableControl oneCellSplitTable(int vertAlign, int borderFillId, boolean withText) {
+        TableControl t = new TableControl();
+        t.rows = 1;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 10000;
+        TableCell c = new TableCell();
+        c.width = 10000;
+        c.height = 10000;
+        c.listIndex = withText ? 0 : -1;
+        c.vertAlign = vertAlign;
+        c.borderFillId = borderFillId;
+        for (int i = 0; i < 4; i++) c.padding[i] = 0;
+        t.cells.add(c);
+        if (withText) {
+            ArrayList<Paragraph> list = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                Paragraph p = new Paragraph();
+                p.text = "x";
+                LineSeg seg = new LineSeg();
+                seg.vertPos = i * 1600;
+                seg.lineHeight = 1000;
+                seg.textHeight = 1000;
+                seg.segmentWidth = 9000;
+                p.lineSegs.add(seg);
+                list.add(p);
+            }
+            t.lists.add(list);
+        }
+        return t;
+    }
+
+    private static void testSplitCellAlignsInPart() {
+        // [한글] 가운데 정렬 칸이 쪽에서 나뉘면 이 조각에 든 줄들을 조각 안에서 가운데로 놓는다 (C++ 시험과 같음).
+        // A centred cell split across parts centres its lines inside each part.
+        TableControl t = oneCellSplitTable(1, 0, true);
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        // 앞 조각 0~5000 에 두 줄(0~2600)이 든다: 가운데로 1200 내려간다 (1px = 100).
+        TableRenderer.drawSlice(ctx, dev, t, 0, 0, 0, 5000);
+        int top = -1;
+        for (int y = 0; y < 200 && top < 0; y++) {
+            for (int x = 0; x < 100; x++) {
+                if ((bmp.get(x, y) & 0xFFFFFF) != 0xFFFFFF) {
+                    top = y;
+                    break;
+                }
+            }
+        }
+        check(top > 10, "a centred split cell centres its lines inside the part");
+    }
+
+    private static void testSplitRowFillsToPageEnd() {
+        // [한글] 행 안에서 나뉜 조각은 나뉜 칸을 쪽 끝(fill 만큼 아래)까지 늘려 그린다 (C++ 시험과 같음).
+        // A part split inside a row draws the split cells down to the end of the page.
+        Document doc = new Document();
+        BorderFill bf = new BorderFill();
+        bf.fillType = 1;
+        bf.backgroundColor = 0x0000FF; // COLORREF red
+        doc.docInfo.borderFills.add(bf);
+        TableControl t = oneCellSplitTable(0, 1, false);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        // 조각은 0~5000 (50px), 쪽 끝은 그보다 2000 (20px) 아래.
+        TableRenderer.drawSlice(ctx, dev, t, 0, 0, 0, 5000, 2000);
+        check((bmp.get(50, 65) & 0xFFFFFF) == 0xFF0000 && (bmp.get(50, 75) & 0xFFFFFF) == 0xFFFFFF,
+                "a part split inside a row fills down to the end of the page");
+    }
+
     private static void testStaleRowsShrinkToTableHeight() {
         // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
         // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -3389,6 +3488,9 @@ public final class EngineTest {
         testStaleRowsShrinkToTableHeight();
         testOneRowTableWithoutStoredLines();
         testDiscardedLinesKeepBreaks();
+        testDanglingStoredLineRelaid();
+        testSplitCellAlignsInPart();
+        testSplitRowFillsToPageEnd();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();
         testNestedBoxSplitsBetweenLines();

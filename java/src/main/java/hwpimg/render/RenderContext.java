@@ -394,6 +394,21 @@ public final class RenderContext {
         return false;
     }
 
+    /**
+     * [한글] 저장된 줄 가운데 글이 끝난 자리에서 시작하는 빈 줄이 있는지 (앞 줄이 강제 줄바꿈으로 끝나지 않았는데).
+     * 글을 고친 뒤 줄 정보를 다시 만들지 않고 저장한 문서에서 나온다. 한컴 2024는 이런 문단의 줄을 다시 나눈다
+     * (그 앞 줄이 너비를 넘으면 마지막 글자들이 다음 줄로 내려간다). 줄 정보가 맞으면 넘쳐도 줄을 지키고 좁혀 찍는다.
+     * True when a stored line starts where the text ends without a line break before it.
+     */
+    public boolean storedLinesDangling(Paragraph para) {
+        ArrayList<LineSeg> segs = para.lineSegs;
+        int n = para.text.length();
+        for (int j = 1; j < segs.size(); j++) {
+            if (segs.get(j).textStart >= n && n > 0 && para.text.charAt(n - 1) != '\n') return true;
+        }
+        return false;
+    }
+
     public static boolean storedLinesUsable(Paragraph para, DocInfo info) {
         ArrayList<LineSeg> segs = para.lineSegs;
         if (segs.isEmpty() || para.reflow) return false;
@@ -433,7 +448,9 @@ public final class RenderContext {
     public ArrayList<LineSeg> lineSegs(Paragraph para, double width) {
         if (!para.lineSegs.isEmpty()) {
             if ((usable.containsKey(para) ? 1 : 0) == 0) {
-                usable.put(para, storedLinesUsable(para, doc.docInfo));
+                boolean ok = storedLinesUsable(para, doc.docInfo);
+                if (ok && storedLinesDangling(para)) ok = false;
+                usable.put(para, ok);
             }
             if (usable.getOrDefault(para, false)) return para.lineSegs;
         }

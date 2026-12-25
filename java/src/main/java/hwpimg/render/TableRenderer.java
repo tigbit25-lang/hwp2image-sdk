@@ -1218,6 +1218,15 @@ public final class TableRenderer {
      */
     public static void drawSlice(RenderContext ctx, Device dev, TableControl table, double x, double y,
             double sliceTop, double sliceBottom) {
+        drawSlice(ctx, dev, table, x, y, sliceTop, sliceBottom, 0);
+    }
+
+    /**
+     * [한글] fill: 행 안에서 나뉜 조각을 쪽 끝까지 늘려 그릴 만큼 (글은 sliceBottom 까지만).
+     * Draws the part; a part split inside a row is drawn fill further down.
+     */
+    public static void drawSlice(RenderContext ctx, Device dev, TableControl table, double x, double y,
+            double sliceTop, double sliceBottom, double fillIn) {
         TableGeometry g = geometry(ctx, table);
         int rows = g.rowY.size() - 1;
         double total = g.rowY.back();
@@ -1227,6 +1236,8 @@ public final class TableRenderer {
         }
         if (sliceBottom <= sliceTop) return;
         boolean partial = sliceTop > 0 || sliceBottom < total;
+        // [한글] 행 안에서 나뉜 조각은 쪽 끝(fill 만큼 아래)까지 칸을 늘려 그린다. 글은 sliceBottom 까지만 둔다.
+        final double fill = sliceBottom >= total ? 0 : fillIn;
         // [한글] 칸 속 표의 제목 행을 반복하면 조각 내용은 그 높이만큼 아래에 그린다 (nestedHeader).
         final NestedHeader nested = nestedHeader(ctx, table, sliceTop);
         y += nested.height;
@@ -1239,7 +1250,7 @@ public final class TableRenderer {
         double borderSlack = 60; // keep border lines on the table's outer edges visible
         if (partial) {
             double top = sliceTop > 0 ? y - nested.height : y - borderSlack;
-            double bottom = sliceBottom < total ? y + sliceH : y + sliceH - shrink + borderSlack;
+            double bottom = sliceBottom < total ? y + sliceH + fill : y + sliceH - shrink + borderSlack;
             dev.pushClip(x - borderSlack, top, width + 2 * borderSlack, bottom - top);
         }
         ArrayList<TableCell> visible = new ArrayList<>();
@@ -1249,6 +1260,7 @@ public final class TableRenderer {
             if (g.rowY.get(r1) <= sliceTop || g.rowY.get(r0) >= sliceBottom) continue;
             visible.add(c);
         }
+        final double sliceBottomF = sliceBottom;
         BoxFn box = (c, cx, cy, cw, ch) -> {
             int c0 = Math.min(c.col, g.colX.size() - 1);
             int c1 = Math.min(c.col + c.colSpan, g.colX.size() - 1);
@@ -1260,6 +1272,10 @@ public final class TableRenderer {
             ch[0] = g.rowY.get(r1) - g.rowY.get(r0);
             if (shrink > 0 && r1 == rows) {
                 ch[0] -= shrink;
+            }
+            // 조각 아래 경계에서 나뉜 칸은 쪽 끝까지 늘린다 (배경과 테두리).
+            if (fill > 0 && g.rowY.get(r0) < sliceBottomF && g.rowY.get(r1) > sliceBottomF + 1) {
+                ch[0] = dy + sliceBottomF + fill - cy[0];
             }
         };
         for (TableCell c : visible) {
@@ -1333,6 +1349,7 @@ public final class TableRenderer {
             // left for the next part, which draws it from below its top padding.
             double clipTop = cy[0];
             double clipBottom = cy[0] + ch[0];
+            if (fill > 0) clipBottom = Math.min(clipBottom, dy + sliceBottom); // 늘린 칸 아래에는 글을 그리지 않는다
             // 반복 제목 행 띠(조각 맨 위) 안에는 앞 조각의 내용을 그리지 않는다.
             if (nested.height > 0 && sliceTop > g.rowY.get(cr0) + 1) clipTop = Math.max(clipTop, dy + sliceTop);
             if (crossesCut) {
@@ -1445,6 +1462,38 @@ public final class TableRenderer {
                         }
                     }
                 }
+                // [한글] 가운데·아래 정렬 칸이 쪽에서 나뉘면, 한컴 2024는 줄을 위에서부터 조각마다 나눈 뒤 (위 규칙)
+                // 조각마다 그 조각에 든 줄들을 조각 안에서 다시 정렬한다. 조각 안 칸 영역은 칸 위(앞 조각이 있으면
+                // 조각 위)부터 칸 아래(뒤 조각이 있으면 쪽 끝까지 늘린 조각 아래)까지이고 위아래 여백을 뺀다.
+                // A centred or bottom-aligned cell split across parts aligns the lines of each part inside it.
+                if (c.vertAlign != 0 && !anyObject) {
+                    // 이 조각에서 보이는 범위: 칸 자르기 영역과 조각(앞 조각 아래 ~ 이 조각 아래)의 겹침
+                    clipTop = Math.max(clipTop, dy + sliceTop);
+                    clipBottom = Math.min(clipBottom, dy + sliceBottom);
+                    double minA = 1e18;
+                    double maxB = -1e18;
+                    for (int k = 0; k < list.size(); k++) {
+                        ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                        for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                            double a = top + tops.get(k).get(i);
+                            double b = a + segs.get(i).lineHeight;
+                            if (a < clipTop - 0.5 || b > clipBottom + 0.5) continue;
+                            minA = Math.min(minA, a);
+                            maxB = Math.max(maxB, b);
+                        }
+                    }
+                    double regionTop = Math.max(cy[0], dy + sliceTop) + pad[2];
+                    double regionBottom = Math.min(cy[0] + ch[0], dy + sliceBottom + fill) - pad[3];
+                    if (maxB > minA) {
+                        double offset = c.vertAlign == 1 ? ((regionTop + regionBottom) - (minA + maxB)) / 2
+                                : regionBottom - maxB;
+                        if (offset > 0) {
+                            top += offset;
+                            clipTop += offset;
+                            clipBottom = Math.min(clipBottom + offset, cy[0] + ch[0]);
+                        }
+                    }
+                }
             }
             if (clipBottom > clipTop) {
                 dev.pushClip(cx[0], clipTop, cw[0], clipBottom - clipTop);
@@ -1467,7 +1516,7 @@ public final class TableRenderer {
             // A cell split at the bottom of the part is closed with its bottom border there.
             int cr1 = Math.min(c.row + c.rowSpan, rows);
             if (sliceBottom < total && sliceBottom < g.rowY.get(cr1) - 1) {
-                ch[0] = dy + sliceBottom - cy[0];
+                ch[0] = dy + sliceBottom + fill - cy[0];
             }
             BorderPainter.borders(dev, bf, cx[0], cy[0], cw[0], ch[0]);
         }
