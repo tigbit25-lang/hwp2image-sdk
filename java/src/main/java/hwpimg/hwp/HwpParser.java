@@ -1661,7 +1661,9 @@ public final class HwpParser {
                     for (int k = 0; k < 4; k++) {
                         cell.padding[k] = table.padding[k];
                     }
-                } else if (!ownMargins) {
+                } else if (ownMargins) {
+                    cell.ownMargins = true;
+                } else {
                     Document.applyTableMargins(cell, table);
                 }
             }

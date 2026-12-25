@@ -1458,7 +1458,9 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
             if (cell.height > 0 && cell.padding[2] + cell.padding[3] > cell.height) bad = true;
             if (bad) {
                 for (int32_t k = 0; k < 4; k++) cell.padding[k] = table.padding[k];
-            } else if (!ownMargins) {
+            } else if (ownMargins) {
+                cell.ownMargins = true;
+            } else {
                 model::applyTableMargins(cell, table);
             }
         }

@@ -1432,6 +1432,7 @@ void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
             }
             // Without hasMargin="1" the table's inner margins (inMargin) apply.
             if (tc->attr("hasMargin") == "0") model::applyTableMargins(cell, table);
+            else if (tc->attr("hasMargin") == "1") cell.ownMargins = true;
             cell.listIndex = static_cast<int32_t>(table.lists.size());
             if (const XmlElement* sub = tc->child("subList")) {
                 cell.vertAlign = indexOf(sub->attr("vertAlign"), vAligns, 3, 0);

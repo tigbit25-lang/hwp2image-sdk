@@ -1683,6 +1683,17 @@ void testInconsistentCellWidthsFollowTableWidth() {
     check(std::fabs(g2.colX.back() - 2000) < 1, "columns stay when pushing does not give the table's width");
 }
 
+// [한글] 칸 자체 여백을 쓴다고 표시한 칸은 여백이 모두 0이어도 표 안쪽 여백을 쓰지 않는다.
+// A cell with its own margins keeps them even when they are all zero.
+void testOwnZeroCellMarginsKept() {
+    model::TableControl t;
+    t.padding[0] = t.padding[1] = t.padding[2] = t.padding[3] = 141;
+    model::TableCell cell;
+    check(render::TableRenderer::padding(t, cell)[2] == 141, "a cell without margins uses the table's");
+    cell.ownMargins = true;
+    check(render::TableRenderer::padding(t, cell)[2] == 0, "a cell with its own zero margins keeps them");
+}
+
 void testNestedTableKeepsStoredRows() {
     auto inner = std::make_shared<model::TableControl>();
     inner->rows = 1;
@@ -4821,6 +4832,7 @@ int main(int argc, char** argv) {
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
     testNestedTableKeepsStoredRows();
+    testOwnZeroCellMarginsKept();
     testInconsistentCellHeightsFollowTableHeight();
     testInconsistentCellWidthsFollowTableWidth();
     testInlineObjectUnderline();

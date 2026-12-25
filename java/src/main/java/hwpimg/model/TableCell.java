@@ -16,6 +16,7 @@ public final class TableCell {
     public int vertAlign = 0; // 0 top, 1 center, 2 bottom
     public int listIndex = -1; // index into Control.lists
     public boolean header = false; // title cell, repeated on each page when the table asks
+    public boolean ownMargins = false; // 칸 자체 여백 사용 (HWPX hasMargin="1", HWP 칸 속성 bit 0)
 
     /** Deep copy (C++ value semantics). */
     public TableCell copy() {

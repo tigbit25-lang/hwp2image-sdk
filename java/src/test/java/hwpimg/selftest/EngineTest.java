@@ -1858,6 +1858,16 @@ public final class EngineTest {
         check(Math.abs(g2.colX.back() - 2000) < 1, "columns stay when pushing does not give the table's width");
     }
 
+    private static void testOwnZeroCellMarginsKept() {
+        // [한글] 칸 자체 여백을 쓴다고 표시한 칸은 여백이 모두 0이어도 표 안쪽 여백을 쓰지 않는다 (C++ 시험과 같음).
+        TableControl t = new TableControl();
+        t.padding[0] = t.padding[1] = t.padding[2] = t.padding[3] = 141;
+        TableCell cell = new TableCell();
+        check(TableRenderer.padding(t, cell)[2] == 141, "a cell without margins uses the table's");
+        cell.ownMargins = true;
+        check(TableRenderer.padding(t, cell)[2] == 0, "a cell with its own zero margins keeps them");
+    }
+
     private static void testNestedTableKeepsStoredRows() {
         // [한글] 표 칸 안의 칸 나눔 표는 내용보다 큰 저장 행 높이를 그대로 쓴다 (C++ 시험과 같음).
         TableControl inner = new TableControl();
@@ -3921,6 +3931,7 @@ public final class EngineTest {
         testStoredFirstPartHeight();
         testCellSplitFirstPartLeavesMargin();
         testNestedTableKeepsStoredRows();
+        testOwnZeroCellMarginsKept();
         testInconsistentCellHeightsFollowTableHeight();
         testInconsistentCellWidthsFollowTableWidth();
         testInlineObjectUnderline();

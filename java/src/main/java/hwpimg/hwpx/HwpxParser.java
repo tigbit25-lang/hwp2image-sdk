@@ -1706,6 +1706,8 @@ public final class HwpxParser {
                 // Without hasMargin="1" the table's inner margins (inMargin) apply.
                 if (tc.attr("hasMargin", "").equals("0")) {
                     Document.applyTableMargins(cell, table);
+                } else if (tc.attr("hasMargin", "").equals("1")) {
+                    cell.ownMargins = true;
                 }
                 cell.listIndex = table.lists.size();
                 XmlElement sub = tc.child("subList");
