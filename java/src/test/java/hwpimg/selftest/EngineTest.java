@@ -1676,6 +1676,44 @@ public final class EngineTest {
         check(Math.abs((g.rowY.get(2) - g.rowY.get(1)) - 20000) < 1, "an inline cell-split table that fits a page keeps its stored row height");
     }
 
+    private static void testRowSplitTableKeepsMergedCellWhole() {
+        // [한글] 행 단위로 나누는 표는 여러 행을 합친 칸 안에서 자르지 않는다 (C++ 시험과 같음)
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl table = new TableControl();
+        table.rows = 4;
+        table.cols = 2;
+        table.pageBreak = 1;
+        table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 40000;
+        table.placement.height = 40000;
+        int[][] cells = {{0, 0, 1}, {1, 0, 2}, {3, 0, 1}, {0, 1, 1}, {1, 1, 1}, {2, 1, 1}, {3, 1, 1}};
+        for (int[] rc : cells) {
+            TableCell cell = new TableCell();
+            cell.row = rc[0];
+            cell.col = rc[1];
+            cell.rowSpan = rc[2];
+            cell.width = 20000;
+            cell.height = 10000 * rc[2];
+            cell.listIndex = table.lists.size();
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.segmentWidth = 18000;
+            p.lineSegs.add(seg);
+            table.lists.add(new ArrayList<>(Arrays.asList(p)));
+            table.cells.add(cell);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        double at = TableRenderer.cut(ctx, table, 0, 25000, 60000);
+        check(Math.abs(at - 10000) < 1, "a row-split table is not cut through a merged cell");
+        double at2 = TableRenderer.cut(ctx, table, 0, 35000, 60000);
+        check(Math.abs(at2 - 30000) < 1, "a row-split table is cut below a merged cell");
+    }
+
     private static void testCellSplitTableKeepsTopMargin() {
         // [한글] 칸 단위로 나누는 표(pageBreak 2)도 이어지는 쪽에서 행 경계로 자를 때 위·아래 바깥 여백을 모두
         // 남긴다 (C++ 시험과 같음: 1490짜리 행 44개 대신 43개).
@@ -3151,6 +3189,7 @@ public final class EngineTest {
         testStoredFirstPartHeight();
         testCellSplitTableKeepsTopMargin();
         testInlineTableFittingPageKeepsStoredRows();
+        testRowSplitTableKeepsMergedCellWhole();
         testTextBelowGrownTable();
         testCrypto();
         testLineMetrics();

@@ -1526,6 +1526,51 @@ void testInlineTableFittingPageKeepsStoredRows() {
     check(std::fabs((g.rowY[2] - g.rowY[1]) - 20000) < 1, "an inline cell-split table that fits a page keeps its stored row height");
 }
 
+void testRowSplitTableKeepsMergedCellWhole() {
+    // [한글] 행 단위로 나누는 표(pageBreak 1)는 여러 행을 합친 칸 안에서 자르지 않는다 (한컴 2024).
+    // 행 4개(각 10000) 중 1~2행을 첫 열의 칸이 합쳤다. 25000 자리에는 2행 경계(20000)까지 들어가지만
+    // 그 경계를 합친 칸이 가로지르므로 1행 경계(10000)에서 자른다.
+    // A table split at row boundaries does not cut through a cell spanning rows.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 4;
+    table->cols = 2;
+    table->pageBreak = 1;
+    table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 40000;
+    table->placement.height = 40000;
+    auto addCell = [&](int row, int col, int span) {
+        model::TableCell cell;
+        cell.row = row;
+        cell.col = col;
+        cell.rowSpan = span;
+        cell.width = 20000;
+        cell.height = 10000 * span;
+        cell.listIndex = static_cast<int32_t>(table->lists.size());
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 18000;
+        p.lineSegs.push_back(seg);
+        table->lists.push_back({p});
+        table->cells.push_back(cell);
+    };
+    addCell(0, 0, 1);
+    addCell(1, 0, 2);
+    addCell(3, 0, 1);
+    for (int r = 0; r < 4; r++) addCell(r, 1, 1);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double at = render::TableRenderer::cut(ctx, *table, 0, 25000, 60000);
+    check(std::fabs(at - 10000) < 1, "a row-split table is not cut through a merged cell");
+    // 합친 칸 아래 경계(30000)는 가로지르는 칸이 없으므로 그대로 자른다.
+    double at2 = render::TableRenderer::cut(ctx, *table, 0, 35000, 60000);
+    check(std::fabs(at2 - 30000) < 1, "a row-split table is cut below a merged cell");
+}
+
 void testCellSplitTableKeepsTopMargin() {
     // [한글] 칸 단위로 나누는 표(pageBreak 2)도 이어지는 쪽에서 행 경계로 자를 때는 위·아래 바깥 여백을
     // 모두 남긴다 (한컴 2024). 본문 65764에 1490짜리 행 44개(65560)가 들어가지만, 남는 204가 여백 합 282보다
@@ -4023,6 +4068,7 @@ int main(int argc, char** argv) {
     testStoredFirstPartHeight();
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
+    testRowSplitTableKeepsMergedCellWhole();
     testLastEmptyParagraphOpensPage();
     testTextParagraphTableAnchorsAboveSpacing();
     testLineStoredBackOverBlankLinesStays();
