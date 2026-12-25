@@ -1868,6 +1868,33 @@ public final class EngineTest {
         check(TableRenderer.padding(t, cell)[2] == 0, "a cell with its own zero margins keeps them");
     }
 
+    private static void testAreaFloatKeepsTopMargin() {
+        // [한글] 머리말·꼬리말 영역 위로 올라가는 떠 있는 표는 영역 위 끝에서 위 바깥 여백만큼 내려 놓는다
+        // (C++ 시험과 같음).
+        TableControl table = new TableControl();
+        table.rows = 1;
+        table.cols = 1;
+        table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 10000;
+        table.placement.height = 2000;
+        table.placement.vertOffset = -5000; // 영역 위로 올라감
+        table.placement.outerMargin[2] = 1000;
+        TableCell cell = new TableCell();
+        cell.width = 10000;
+        cell.height = 2000;
+        table.cells = new ArrayList<>(Arrays.asList(cell));
+        Paragraph para = new Paragraph();
+        para.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        para.controls.add(table);
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ctx.floatMinY = 10000; // 꼬리말 영역 위 끝
+        ArrayList<ParagraphRenderer.FloatSpot> spots = ParagraphRenderer.floatSpots(ctx, para, 10000, 0, 40000);
+        check(spots.size() == 1 && Math.abs(spots.get(0).y - 11000) < 1,
+                "a floating table in the footer area keeps its top outer margin from the area top");
+    }
+
     private static void testNestedTableKeepsStoredRows() {
         // [한글] 표 칸 안의 칸 나눔 표는 내용보다 큰 저장 행 높이를 그대로 쓴다 (C++ 시험과 같음).
         TableControl inner = new TableControl();
@@ -3972,6 +3999,7 @@ public final class EngineTest {
         testStoredFirstPartHeight();
         testCellSplitFirstPartLeavesMargin();
         testNestedTableKeepsStoredRows();
+        testAreaFloatKeepsTopMargin();
         testOwnZeroCellMarginsKept();
         testInconsistentCellHeightsFollowTableHeight();
         testInconsistentCellWidthsFollowTableWidth();
