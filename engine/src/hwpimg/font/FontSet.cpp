@@ -80,6 +80,11 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2765, 0x2665},  // ROTATED HEAVY BLACK HEART BULLET
     {0x2763, 0x2665},  // HEAVY HEART EXCLAMATION MARK ORNAMENT
     {0xF003B, 0x2B07},  // Hancom private use: heavy down arrow
+    // [한글] 작은 검은 삼각형(▸ ◂ ▴ ▾)은 내장 글꼴에 없어서 큰 검은 삼각형으로 그린다 (표 속 글머리표).
+    {0x25B8, 0x25B6},  // BLACK RIGHT-POINTING SMALL TRIANGLE -> BLACK RIGHT-POINTING TRIANGLE
+    {0x25C2, 0x25C0},  // BLACK LEFT-POINTING SMALL TRIANGLE
+    {0x25B4, 0x25B2},  // BLACK UP-POINTING SMALL TRIANGLE
+    {0x25BE, 0x25BC},  // BLACK DOWN-POINTING SMALL TRIANGLE
 };
 }
 

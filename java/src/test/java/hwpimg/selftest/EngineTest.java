@@ -1937,6 +1937,11 @@ public final class EngineTest {
                 "the old HFT faces' middle dot is 0.45 em");
         FontSet serif = fonts.resolve("바탕", false, false);
         check(FontSet.symbolLookAlike(0xF06D) == 0x274D, "Wingdings 0x6D is a shadowed white circle");
+        // 작은 검은 삼각형 ▸ 는 내장 글꼴에 없어도 ▶ 글리프로 그린다
+        int[] gs = new int[1], gb = new int[1];
+        serif.find(0x25B8, gs);
+        serif.find(0x25B6, gb);
+        check(gs[0] != 0 && gs[0] == gb[0], "a small black triangle is drawn with the black triangle glyph");
         int[] g1 = new int[1];
         int[] g2 = new int[1];
         boolean same = serif.find(0x274D, g1) == serif.find(0x25CB, g2) && g1[0] == g2[0];
