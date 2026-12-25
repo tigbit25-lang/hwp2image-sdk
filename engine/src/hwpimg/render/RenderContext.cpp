@@ -10,6 +10,7 @@
 #include "hwpimg/metafile/EmfPlayer.h"
 #include "hwpimg/metafile/OlePreview.h"
 #include "hwpimg/metafile/VtChart.h"
+#include "hwpimg/metafile/SvgPlayer.h"
 #include "hwpimg/metafile/WmfPlayer.h"
 
 #include "hwpimg/HwpException.h"
@@ -532,7 +533,9 @@ std::shared_ptr<const std::vector<uint8_t>> RenderContext::metafile(int32_t binD
     std::shared_ptr<const std::vector<uint8_t>> result;
     const model::BinDataItem* item = doc_.findBinData(binDataId);
     if (item != nullptr && !item->data.empty()) {
-        if (metafile::WmfPlayer::isWmf(item->data) || metafile::EmfPlayer::isEmf(item->data)) {
+        // [한글] SVG 그림도 여기서 넘겨 벡터로 그린다.
+        if (metafile::WmfPlayer::isWmf(item->data) || metafile::EmfPlayer::isEmf(item->data) ||
+            metafile::SvgPlayer::isSvg(item->data)) {
             result = std::make_shared<const std::vector<uint8_t>>(item->data);
         } else if (metafile::OlePreview::isOle(item->data)) {
             std::vector<uint8_t> preview = metafile::OlePreview::extract(item->data);

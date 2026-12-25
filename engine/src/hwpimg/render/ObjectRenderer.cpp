@@ -7,6 +7,7 @@
 #include "hwpimg/font/HancomMetrics.h"
 #include "hwpimg/font/TextPainter.h"
 #include "hwpimg/metafile/EmfPlayer.h"
+#include "hwpimg/metafile/SvgPlayer.h"
 #include "hwpimg/metafile/WmfPlayer.h"
 
 #include "hwpimg/render/BorderPainter.h"
@@ -300,6 +301,7 @@ void ObjectRenderer::drawMetafile(RenderContext& ctx, Device& dev, const model::
     }
     dev.pushClip(x, y, w, h);
     if (metafile::EmfPlayer::isEmf(*mf)) metafile::EmfPlayer::play(ctx, dev, *mf, fx, fy, fw, fh);
+    else if (metafile::SvgPlayer::isSvg(*mf)) metafile::SvgPlayer::play(dev, *mf, fx, fy, fw, fh);
     else metafile::WmfPlayer::play(ctx, dev, *mf, fx, fy, fw, fh);
     dev.popClip();
     drawPictureBorder(dev, pic, x, y, w, h);

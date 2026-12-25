@@ -240,7 +240,8 @@ public final class ShapeRenderer {
         return p;
     }
 
-    private static void stroke(Device dev, Path path, double width, int argb, int type) {
+    /** Strokes a path (page coordinates) as line segments with the given line type. */
+    public static void stroke(Device dev, Path path, double width, int argb, int type) {
         IntList verbs = path.verbs();
         DoubleList c = path.coords();
         int i = 0;

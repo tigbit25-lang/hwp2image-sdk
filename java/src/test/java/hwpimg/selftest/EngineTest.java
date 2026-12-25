@@ -52,6 +52,7 @@ import hwpimg.model.BorderFill;
 import hwpimg.model.Bullet;
 import hwpimg.model.ControlKind;
 import hwpimg.model.CharShape;
+import hwpimg.metafile.SvgPlayer;
 import hwpimg.model.Document;
 import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
@@ -2131,6 +2132,33 @@ public final class EngineTest {
         check(ctx.style(0, Lang.LANG_HANGUL).emphasis == 2, "emphasis mark bits reach the character style");
     }
 
+    private static void testSvgPicture() {
+        // [한글] SVG 그림: viewBox 를 상자에 맞추고 rect, path(원호 포함), 그룹 변환·불투명도를 그린다.
+        String text = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>"
+                + "<rect x='0' y='0' width='50' height='100' fill='#FF0000'/>"
+                + "<g transform='translate(50,0)' style='fill:#0000ff'>"
+                + "<path d='M25 25a25 25 0 1 0 0.01 0z'/></g></svg>";
+        ByteList data = new ByteList();
+        for (byte b : text.getBytes(java.nio.charset.StandardCharsets.UTF_8)) data.add(b);
+        check(SvgPlayer.isSvg(data), "SVG data recognised");
+        ByteList png = new ByteList();
+        png.add((byte) 0x89);
+        png.add((byte) 'P');
+        png.add((byte) 'N');
+        png.add((byte) 'G');
+        check(!SvgPlayer.isSvg(png), "PNG data is not SVG");
+        FontManager fonts = new FontManager();
+        Bitmap bmp = new Bitmap(100, 100, Bitmap.argb(255, 255, 255, 255));
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        SvgPlayer.play(dev, data, 0, 0, 10000, 10000);
+        int left = bmp.get(20, 50);
+        int circle = bmp.get(75, 50);
+        int corner = bmp.get(98, 2);
+        check(((left >> 16) & 0xFF) > 200 && (left & 0xFF) < 50, "SVG rect filled");
+        check((circle & 0xFF) > 200 && ((circle >> 16) & 0xFF) < 50, "SVG arc path filled with the group's colour");
+        check(corner == Bitmap.argb(255, 255, 255, 255), "nothing drawn outside the SVG shapes");
+    }
+
     private static void testFixedWidthSpaceIsHalfEm() {
         // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024).
         // A fixed-width space is half the font size wide.
@@ -2765,6 +2793,7 @@ public final class EngineTest {
         testNarrowRowDoesNotShrinkLastColumn();
         testFixedWidthSpaceIsHalfEm();
         testEmphasisMarkStyle();
+        testSvgPicture();
         testStaleRowsShrinkToTableHeight();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();

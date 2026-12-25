@@ -39,9 +39,11 @@ public:
     /// of the body and its shadow together.
     static void shadowOrigin(const model::ShapeGeometry& g, double w, double h, double& dx, double& dy);
 
+    /// Strokes a path (page coordinates) as line segments with the given line type.
+    static void stroke(Device& dev, const raster::Path& path, double width, int32_t argb, int32_t type);
+
 private:
     static raster::Path outline(const model::ShapeGeometry& g);
-    static void stroke(Device& dev, const raster::Path& path, double width, int32_t argb, int32_t type);
     /// Shadow of the shape (`path` is its outline on the page), drawn before the shape.
     static void drawShadow(Device& dev, const model::ShapeGeometry& g, const double* m, const raster::Path& path,
                            bool fillable);

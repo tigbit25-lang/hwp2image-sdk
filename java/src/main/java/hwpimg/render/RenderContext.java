@@ -12,6 +12,7 @@ import hwpimg.font.HancomMetrics;
 import hwpimg.metafile.EmfPlayer;
 import hwpimg.metafile.OlePreview;
 import hwpimg.metafile.VtChart;
+import hwpimg.metafile.SvgPlayer;
 import hwpimg.metafile.WmfPlayer;
 import hwpimg.model.BinDataItem;
 import hwpimg.model.BorderFill;
@@ -716,7 +717,8 @@ public final class RenderContext {
         ByteList result = null;
         BinDataItem item = doc.findBinData(binDataId);
         if (item != null && !item.data.isEmpty()) {
-            if (WmfPlayer.isWmf(item.data) || EmfPlayer.isEmf(item.data)) {
+            // [한글] SVG 그림도 여기서 넘겨 벡터로 그린다.
+            if (WmfPlayer.isWmf(item.data) || EmfPlayer.isEmf(item.data) || SvgPlayer.isSvg(item.data)) {
                 result = item.data.copy();
             } else if (OlePreview.isOle(item.data)) {
                 ByteList preview = OlePreview.extract(item.data);

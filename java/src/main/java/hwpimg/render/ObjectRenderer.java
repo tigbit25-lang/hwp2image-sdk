@@ -7,6 +7,7 @@ package hwpimg.render;
 import hwpimg.font.HancomMetrics;
 import hwpimg.font.TextPainter;
 import hwpimg.metafile.EmfPlayer;
+import hwpimg.metafile.SvgPlayer;
 import hwpimg.metafile.WmfPlayer;
 import hwpimg.model.BorderFill;
 import hwpimg.model.Caption;
@@ -348,6 +349,8 @@ public final class ObjectRenderer {
         dev.pushClip(x, y, w, h);
         if (EmfPlayer.isEmf(mf)) {
             EmfPlayer.play(ctx, dev, mf, fx, fy, fw, fh);
+        } else if (SvgPlayer.isSvg(mf)) {
+            SvgPlayer.play(dev, mf, fx, fy, fw, fh);
         } else {
             WmfPlayer.play(ctx, dev, mf, fx, fy, fw, fh);
         }
