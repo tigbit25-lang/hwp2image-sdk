@@ -600,6 +600,8 @@ public final class HwpxParser {
                     if (b.attr("pageBreakBefore", "").equals("1")) ps.attr1 |= 1L << 19;
                 }
                 ps.attr1 |= (long) Math.max(0, Math.min(127, p.attrInt("condense", 0))) << 9;
+                // [한글] 편집 용지의 줄 격자 사용: HWP 5.0 의 8번 비트. Snap to the line grid (bit 8).
+                if (p.attr("snapToGrid", "").equals("1")) ps.attr1 |= 1L << 8;
                 // The first <margin>/<lineSpacing> found is the <hp:case> branch (HWPUNIT values).
                 XmlElement m = p.find("margin");
                 if (m != null) {
@@ -1014,6 +1016,8 @@ public final class HwpxParser {
         if (el.is("secPr")) {
             SectionDefControl sec = new SectionDefControl();
             sec.columnGap = el.attrInt("spaceColumns", 0);
+            XmlElement grid = el.child("grid");
+            if (grid != null) sec.lineGrid = grid.attrInt("lineGrid", 0);
             {
                 String dir = el.attr("textDirection");
                 sec.textDirection = dir.equals("VERTICAL") ? 1 : dir.equals("VERTICALALL") ? 2 : 0;

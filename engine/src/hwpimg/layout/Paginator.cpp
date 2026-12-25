@@ -73,7 +73,58 @@ std::vector<PageLayout> Paginator::paginate() {
         finishPage();
     }
     if (!pages_.empty()) applyLastMaster(pages_.back());
+    centerGridLines();
     return std::move(pages_);
+}
+
+// [한글] 줄 격자 칸 안에서 줄을 가운데로 내리는 거리 (HWPUNIT).
+// "편집 용지의 줄 격자 사용" 문단의 줄은 (줄 높이 + 줄 간격) 을 격자 간격의 배수로 올린 칸을 차지한다.
+// 저장된 줄 위치(vertPos)는 이미 칸 단위로 늘어서 있고, 한컴 2024 는 줄 내용(글자와 글자처럼 놓인 표)을
+// 칸의 가운데에 그린다. 예) 격자 1600, 줄 높이 1100 + 간격 880 = 1980 -> 칸 3200, (3200-1980)/2 = 610 아래.
+// Distance a line moves down to sit centred in its grid cell: the line pitch is rounded up to a
+// multiple of the grid and the line drawn in the middle (Hangul 2024).
+double Paginator::gridLineOffset(const model::LineSeg& seg, int32_t grid) {
+    if (grid <= 0) return 0;
+    const int32_t pitch = seg.lineHeight + std::max(0, seg.lineSpacing);
+    if (pitch <= 0) return 0;
+    const int32_t cells = (pitch + grid - 1) / grid;
+    return (static_cast<double>(cells) * grid - pitch) / 2.0;
+}
+
+// [한글] 쪽 나누기가 끝난 뒤 줄 격자 문단의 줄과 그 줄에 글자처럼 놓인 개체를 칸 가운데로 옮긴다.
+// 쪽 나누기 판단(줄이 쪽에 들어가는지)은 저장된 칸 위치로 이미 끝났으므로 쪽 수는 바뀌지 않는다.
+// After pagination, lines of grid-snapped paragraphs (and objects set like characters in them)
+// move to the middle of their grid cells; page breaks were decided already, so page counts stay.
+void Paginator::centerGridLines() {
+    const model::Document& doc = ctx_.document();
+    for (PageLayout& page : pages_) {
+        if (page.sectionIndex < 0 || page.sectionIndex >= static_cast<int32_t>(doc.sections.size())) continue;
+        const model::Section& sec = doc.sections[static_cast<size_t>(page.sectionIndex)];
+        const int32_t grid = sec.sectionDef != nullptr ? sec.sectionDef->lineGrid : 0;
+        if (grid <= 0 || page.vertical) continue;
+        for (PageLayout::Line& line : page.lines) {
+            if (line.para == nullptr || line.noteNumber > 0) continue;
+            if (!ctx_.paraShape(line.para->paraShapeId).snapToGrid()) continue;
+            const std::vector<model::LineSeg>& segs = ctx_.lineSegs(*line.para, line.width);
+            if (line.seg < 0 || line.seg >= static_cast<int32_t>(segs.size())) continue;
+            const model::LineSeg& seg = segs[static_cast<size_t>(line.seg)];
+            const double off = gridLineOffset(seg, grid);
+            if (off <= 0) continue;
+            // 이 줄 안에 글자처럼 놓인 개체(줄 상자 안에서 시작하는 개체)도 같이 내린다.
+            // Objects set like characters on this line (starting inside the line box) move with it.
+            for (PageLayout::Block& b : page.blocks) {
+                if (b.control == nullptr || b.sliceTop > 0) continue;
+                bool own = false;
+                for (const auto& c : line.para->controls) {
+                    if (c.get() == b.control) own = true;
+                }
+                const model::ObjectPlacement* pl = render::LineLayout::placementOf(*b.control);
+                if (!own || pl == nullptr || !pl->treatAsChar()) continue;
+                if (b.y >= line.y - 1 && b.y < line.y + seg.lineHeight) b.y += off;
+            }
+            line.y += off;
+        }
+    }
 }
 
 double Paginator::columnWidth() const {

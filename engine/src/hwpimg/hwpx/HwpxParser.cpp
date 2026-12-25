@@ -444,6 +444,8 @@ void HwpxParser::parseHeader(const XmlElement& head) {
                 if (b->attr("pageBreakBefore") == "1") ps.attr1 |= 1LL << 19;
             }
             ps.attr1 |= static_cast<int64_t>(std::max(0, std::min(127, p->attrInt("condense", 0)))) << 9;
+            // [한글] 편집 용지의 줄 격자 사용: HWP 5.0 의 8번 비트. Snap to the line grid (bit 8).
+            if (p->attr("snapToGrid") == "1") ps.attr1 |= 1LL << 8;
             // The first <margin>/<lineSpacing> found is the <hp:case> branch (HWPUNIT values).
             if (const XmlElement* m = p->find("margin")) {
                 if (const XmlElement* e = m->child("intent")) ps.indent = e->attrInt("value", 0);
@@ -802,6 +804,7 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
     if (el.is("secPr")) {
         auto sec = std::make_shared<model::SectionDefControl>();
         sec->columnGap = el.attrInt("spaceColumns", 0);
+        if (const XmlElement* g = el.child("grid")) sec->lineGrid = g->attrInt("lineGrid", 0);
         {
             const std::string dir = el.attr("textDirection");
             sec->textDirection = dir == "VERTICAL" ? 1 : dir == "VERTICALALL" ? 2 : 0;

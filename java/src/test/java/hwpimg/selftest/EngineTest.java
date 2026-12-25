@@ -2919,6 +2919,50 @@ public final class EngineTest {
                 "a part split inside a row fills down to the end of the page");
     }
 
+    private static void testLineGridCentersLines() {
+        // [한글] 줄 격자 구역에서 "줄 격자 사용" 문단의 줄은 격자 칸의 가운데에 놓인다 (C++ 시험과 같음).
+        // 격자 1600, 줄 높이 1100 + 간격 880 = 1980 -> 칸 3200, (3200 - 1980) / 2 = 610 만큼 아래.
+        LineSeg probe = new LineSeg();
+        probe.lineHeight = 1100;
+        probe.lineSpacing = 880;
+        check(Math.abs(Paginator.gridLineOffset(probe, 1600) - 610) < 0.01, "grid offset of a 1980 pitch in a 1600 grid");
+        check(Paginator.gridLineOffset(new LineSeg(), 0) == 0, "no grid, no offset");
+
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        SectionDefControl def = new SectionDefControl();
+        def.lineGrid = 1600;
+        doc.sections.get(0).sectionDef = def;
+        ParaShape plain = new ParaShape();
+        ParaShape snap = new ParaShape();
+        snap.attr1 = 1L << 8;
+        doc.docInfo.paraShapes.add(plain);
+        doc.docInfo.paraShapes.add(snap);
+        int[] shapes = {1, 0};
+        int[] vs = {0, 3200};
+        for (int i = 0; i < 2; i++) {
+            Paragraph p = new Paragraph();
+            p.paraShapeId = shapes[i];
+            p.text = "A";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vs[i];
+            seg.lineHeight = 1100;
+            seg.textHeight = 1100;
+            seg.lineSpacing = 880;
+            seg.segmentWidth = 10000;
+            p.lineSegs.add(seg);
+            doc.sections.get(0).paragraphs.add(p);
+        }
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        check(pages.size() == 1 && pages.get(0).lines.size() == 2, "grid doc: two lines on one page");
+        if (pages.size() == 1 && pages.get(0).lines.size() == 2) {
+            PageLayout pg = pages.get(0);
+            check(Math.abs(pg.lines.get(0).y - pg.bodyY - 610) < 1, "grid line centred in its cell");
+            check(Math.abs(pg.lines.get(1).y - pg.bodyY - 3200) < 1, "non-grid line keeps its position");
+        }
+    }
+
     private static void testSpanSplitFillsRowsAbove() {
         // [한글] 행 경계에서 끊겼어도 여러 행을 합친 칸(왼쪽)이 그 경계를 가로지르면, 경계 위 행의 칸(오른쪽 위)도
         // 쪽 끝까지 늘려 그린다 (C++ 시험과 같음).
@@ -3595,6 +3639,7 @@ public final class EngineTest {
         testSplitCellAlignsInPart();
         testSplitRowFillsToPageEnd();
         testSpanSplitFillsRowsAbove();
+        testLineGridCentersLines();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();
         testNestedBoxSplitsBetweenLines();

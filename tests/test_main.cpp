@@ -2583,6 +2583,50 @@ void testSplitRowFillsToPageEnd() {
           "a part split inside a row fills down to the end of the page");
 }
 
+// [한글] 줄 격자 구역에서 "줄 격자 사용" 문단의 줄은 격자 칸의 가운데에 놓인다 (한컴 2024 실측).
+// 격자 1600, 줄 높이 1100 + 간격 880 = 1980 -> 칸 3200, (3200 - 1980) / 2 = 610 만큼 아래.
+// 격자를 쓰지 않는 문단은 저장된 위치 그대로다.
+void testLineGridCentersLines() {
+    check(std::fabs(layout::Paginator::gridLineOffset([] {
+              model::LineSeg s; s.lineHeight = 1100; s.lineSpacing = 880; return s; }(), 1600) - 610) < 0.01,
+          "grid offset of a 1980 pitch in a 1600 grid");
+    check(layout::Paginator::gridLineOffset(model::LineSeg(), 0) == 0, "no grid, no offset");
+
+    model::Document doc;
+    doc.sections.resize(1);
+    auto def = std::make_shared<model::SectionDefControl>();
+    def->lineGrid = 1600;
+    doc.sections[0].sectionDef = def;
+    model::ParaShape plain;
+    model::ParaShape snap;
+    snap.attr1 = 1LL << 8;
+    doc.docInfo.paraShapes = {plain, snap};
+    auto para = [](int32_t shape, int32_t vp) {
+        model::Paragraph p;
+        p.paraShapeId = shape;
+        p.text = u"A";
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = 1100;
+        seg.textHeight = 1100;
+        seg.lineSpacing = 880;
+        seg.segmentWidth = 10000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    doc.sections[0].paragraphs.push_back(para(1, 0));
+    doc.sections[0].paragraphs.push_back(para(0, 3200));
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 1 && pages[0].lines.size() == 2, "grid doc: two lines on one page");
+    if (pages.size() == 1 && pages[0].lines.size() == 2) {
+        check(std::fabs(pages[0].lines[0].y - pages[0].bodyY - 610) < 1, "grid line centred in its cell");
+        check(std::fabs(pages[0].lines[1].y - pages[0].bodyY - 3200) < 1, "non-grid line keeps its position");
+    }
+}
+
 void testSpanSplitFillsRowsAbove() {
     // [한글] 행 경계에서 끊겼어도 여러 행을 합친 칸(왼쪽)이 그 경계를 가로지르면, 경계 위 행의 칸(오른쪽 위)도
     // 쪽 끝까지 늘려 그린다 (한컴 2024).
@@ -4522,6 +4566,7 @@ int main(int argc, char** argv) {
     testSplitCellAlignsInPart();
     testSplitRowFillsToPageEnd();
     testSpanSplitFillsRowsAbove();
+    testLineGridCentersLines();
     testShapes();
     testEquations();
     testMetafiles();

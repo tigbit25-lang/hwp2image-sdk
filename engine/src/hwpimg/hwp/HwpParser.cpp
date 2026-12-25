@@ -768,7 +768,9 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                 }
                 sec->columnGap = r.readI16();
                 if (r.remaining() >= 10) {
-                    r.skip(8);  // grids, default tab
+                    // [한글] 세로 줄맞춤(줄 격자) 간격, 가로 줄맞춤 간격, 기본 탭 간격.
+                    sec->lineGrid = r.readU16();
+                    r.skip(6);  // character grid, default tab
                     sec->outlineNumberingId = r.readU16();
                 }
             }
