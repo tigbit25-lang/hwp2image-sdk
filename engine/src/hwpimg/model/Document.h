@@ -284,6 +284,7 @@ struct TableCell {
     int32_t vertAlign = 0;             // 0 top, 1 center, 2 bottom
     int32_t listIndex = -1;            // index into Control::lists
     bool header = false;               // title cell, repeated on each page when the table asks
+    bool ownMargins = false;           // 칸 자체 여백 사용 (HWPX hasMargin="1", HWP 칸 속성 bit 0)
 };
 
 class TableControl : public Control {

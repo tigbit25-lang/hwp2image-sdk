@@ -200,7 +200,9 @@ public final class TableRenderer {
     /** Cell padding (the table's when the cell has none). */
     public static int[] padding(TableControl table, TableCell cell) {
         int[] pad = cell.padding;
-        if (pad[0] == 0 && pad[1] == 0 && pad[2] == 0 && pad[3] == 0) {
+        // [한글] 칸 여백이 모두 0이면 표 안쪽 여백을 쓴다. 단, 칸 자체 여백을 쓴다고 표시한 칸(hasMargin="1")은
+        // 0 여백을 그대로 쓴다 (C++ TableRenderer::padding 과 같음).
+        if (pad[0] == 0 && pad[1] == 0 && pad[2] == 0 && pad[3] == 0 && !cell.ownMargins) {
             pad = table.padding;
         }
         return pad;

@@ -156,7 +156,10 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
 
 const int32_t* TableRenderer::padding(const model::TableControl& table, const model::TableCell& cell) {
     const int32_t* pad = cell.padding;
-    if (pad[0] == 0 && pad[1] == 0 && pad[2] == 0 && pad[3] == 0) pad = table.padding;
+    // [한글] 칸 여백이 모두 0이면 표 안쪽 여백을 쓴다. 단, 칸 자체 여백을 쓴다고 표시한 칸(hasMargin="1")은
+    // 0 여백을 그대로 쓴다 (한컴 2024: 여백 0 칸의 행이 저장 높이를 지킴).
+    // A cell marked as having its own margins keeps them even when they are all zero.
+    if (pad[0] == 0 && pad[1] == 0 && pad[2] == 0 && pad[3] == 0 && !cell.ownMargins) pad = table.padding;
     return pad;
 }
 
