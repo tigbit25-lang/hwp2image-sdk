@@ -1792,6 +1792,98 @@ public final class EngineTest {
         return doc;
     }
 
+    private static void testNestedTableKeepsStoredRows() {
+        // [한글] 표 칸 안의 칸 나눔 표는 내용보다 큰 저장 행 높이를 그대로 쓴다 (C++ 시험과 같음).
+        TableControl inner = new TableControl();
+        inner.rows = 1;
+        inner.cols = 1;
+        inner.pageBreak = 2;
+        inner.placement.attr = (2L << 3) | (1L << 21);
+        inner.placement.width = 40000;
+        inner.placement.height = 20000;
+        TableCell cell = new TableCell();
+        cell.width = 40000;
+        cell.height = 20000;
+        cell.listIndex = 0;
+        cell.padding[2] = 141;
+        cell.padding[3] = 141;
+        Paragraph p = new Paragraph();
+        p.text = "x";
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 12000;
+        seg.textHeight = 12000;
+        seg.segmentWidth = 38000;
+        p.lineSegs.add(seg);
+        inner.lists.add(new ArrayList<>(Arrays.asList(p)));
+        inner.cells.add(cell);
+
+        TableControl outer = new TableControl();
+        outer.rows = 1;
+        outer.cols = 1;
+        outer.placement.width = 42000;
+        outer.placement.height = 22000;
+        TableCell oc = new TableCell();
+        oc.width = 42000;
+        oc.height = 22000;
+        oc.listIndex = 0;
+        Paragraph holder = new Paragraph();
+        holder.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        holder.controls.add(inner);
+        outer.lists.add(new ArrayList<>(Arrays.asList(holder)));
+        outer.cells.add(oc);
+
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(outer);
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(host));
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        check(ctx.nestedInCell(inner) && !ctx.nestedInCell(outer), "a table inside a cell is known as nested");
+        TableGeometry g = TableRenderer.geometry(ctx, inner);
+        check(Math.abs(g.rowY.back() - 20000) < 1, "a cell-split table inside a cell keeps its stored row height");
+    }
+
+    private static void testInlineObjectUnderline() {
+        // [한글] 밑줄 글자 모양을 가진 글자처럼 놓인 표는 개체 상자(바깥 여백 포함) 아래 끝에 밑줄 (C++ 시험과 같음).
+        Document doc = new Document();
+        CharShape cs = new CharShape();
+        cs.attr = 1L << 2; // 밑줄 (아래)
+        cs.underlineColor = 0x0000FF; // COLORREF 빨강
+        doc.docInfo.charShapes.add(cs);
+        TableControl table = new TableControl();
+        table.rows = 1;
+        table.cols = 1;
+        table.placement.attr = 0x1; // 글자처럼 취급
+        table.placement.width = 5000;
+        table.placement.height = 3000;
+        table.placement.outerMargin[3] = 500;
+        TableCell cell = new TableCell();
+        cell.width = 5000;
+        cell.height = 3000;
+        table.cells.add(cell);
+        Paragraph para = new Paragraph();
+        para.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        para.controls.add(table);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 3500;
+        seg.textHeight = 3500;
+        seg.baselineGap = 3000;
+        seg.segmentWidth = 20000;
+        para.lineSegs.add(seg);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(100, 60, -1);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72); // 100 HWPUNIT per pixel
+        ParagraphRenderer.drawLine(ctx, dev, para, para.lineSegs, 0, 0, 0, 20000);
+        java.util.function.BiPredicate<Integer, Integer> red = (x, y) -> {
+            int c = bmp.get(x, y);
+            return ((c >> 16) & 0xFF) > 150 && (c & 0xFF) < 100;
+        };
+        check(red.test(25, 35) || red.test(25, 34), "an underlined inline table is underlined at its box bottom");
+        check(!red.test(25, 20) && !red.test(25, 45), "the underline is only at the box bottom");
+    }
+
     private static void testCellSplitFirstPartLeavesMargin() {
         // [한글] 칸 안에서 나누는 표의 첫 조각은 쪽 끝에서 아래 바깥 여백만큼 덜 쓰고, 그 자리가 행 안이면
         // 1pt(100) 더 위에서 끝난다 (C++ 시험과 같음).
@@ -3730,6 +3822,8 @@ public final class EngineTest {
         testHeaderInEmptyCellParagraphIgnored();
         testStoredFirstPartHeight();
         testCellSplitFirstPartLeavesMargin();
+        testNestedTableKeepsStoredRows();
+        testInlineObjectUnderline();
         testCellSplitTableKeepsTopMargin();
         testInlineTableFittingPageKeepsStoredRows();
         testRowSplitTableKeepsMergedCellWhole();

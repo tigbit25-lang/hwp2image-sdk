@@ -475,7 +475,11 @@ public final class TableRenderer {
         // 글자처럼 놓인 표의 저장 높이가 본문 한 쪽에 들어가면 행을 쪽에 나눠 저장한 일이 없으므로
         // 저장된 행 높이를 그대로 쓴다 (한컴 2024: 한 쪽짜리 그림 상자 표의 아래 행이 저장 높이를 지킨다).
         boolean fitsPage = table.placement.treatAsChar() && table.placement.height > 0 && table.placement.height <= ctx.bodyHeight;
-        if (table.pageBreak == 2 && !fitsPage) {
+        // [한글] 표 칸 안의 표는 저장된 행 높이를 그대로 쓴다 (한컴 2024: 칸 속 1행 표가 내용보다 큰 저장 높이를
+        // 지킨다). 앞 쪽 끝 빈 자리를 더해 저장하는 일은 본문에서 쪽을 넘는 표에만 있다.
+        // A table inside a cell keeps its stored row heights.
+        boolean nestedKeep = ctx.nestedInCell(table);
+        if (table.pageBreak == 2 && !fitsPage && !nestedKeep) {
             double minContent = 10000;
             for (int r = nRows - 1; r >= 0; r--) {
                 double need = 0;

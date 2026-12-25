@@ -1610,6 +1610,100 @@ void testCellSplitFirstPartLeavesMargin() {
     check(ok, "a cell-split table's first part ends 1 pt above the bottom outer margin inside a row");
 }
 
+// [한글] 표 칸 안의 칸 나눔 표는 내용보다 큰 저장 행 높이를 그대로 쓴다 (한컴 2024).
+// A cell-splitting table inside a cell keeps a stored row height taller than its content.
+void testNestedTableKeepsStoredRows() {
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 1;
+    inner->cols = 1;
+    inner->pageBreak = 2;
+    inner->placement.attr = (2LL << 3) | (1LL << 21);
+    inner->placement.width = 40000;
+    inner->placement.height = 20000;
+    model::TableCell cell;
+    cell.width = 40000;
+    cell.height = 20000;
+    cell.listIndex = 0;
+    cell.padding[2] = cell.padding[3] = 141;
+    model::Paragraph p;
+    p.text = u"x";
+    model::LineSeg seg;
+    seg.lineHeight = 12000;
+    seg.textHeight = 12000;
+    seg.segmentWidth = 38000;
+    p.lineSegs.push_back(seg);
+    inner->lists.push_back({p});
+    inner->cells.push_back(cell);
+
+    auto outer = std::make_shared<model::TableControl>();
+    outer->rows = 1;
+    outer->cols = 1;
+    outer->placement.width = 42000;
+    outer->placement.height = 22000;
+    model::TableCell oc;
+    oc.width = 42000;
+    oc.height = 22000;
+    oc.listIndex = 0;
+    model::Paragraph holder;
+    holder.text = std::u16string(1, model::OBJECT_CHAR);
+    holder.controls.push_back(inner);
+    outer->lists.push_back({holder});
+    outer->cells.push_back(oc);
+
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(outer);
+    doc.sections[0].paragraphs = {host};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(ctx.nestedInCell(*inner) && !ctx.nestedInCell(*outer), "a table inside a cell is known as nested");
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, *inner);
+    check(std::fabs(g.rowY.back() - 20000) < 1, "a cell-split table inside a cell keeps its stored row height");
+}
+
+// [한글] 밑줄 글자 모양을 가진 글자처럼 놓인 표는 개체 상자(바깥 여백 포함) 아래 끝에 밑줄이 그어진다.
+// An inline table with an underlined character shape is underlined at the bottom of its box.
+void testInlineObjectUnderline() {
+    model::Document doc;
+    model::CharShape cs;
+    cs.attr = 1LL << 2;  // 밑줄 (아래)
+    cs.underlineColor = 0x0000FF;  // COLORREF 빨강
+    doc.docInfo.charShapes.push_back(cs);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 1;
+    table->placement.attr = 0x1;  // 글자처럼 취급
+    table->placement.width = 5000;
+    table->placement.height = 3000;
+    table->placement.outerMargin[3] = 500;
+    model::TableCell cell;
+    cell.width = 5000;
+    cell.height = 3000;
+    table->cells.push_back(cell);
+    model::Paragraph para;
+    para.text = std::u16string(1, model::OBJECT_CHAR);
+    para.controls.push_back(table);
+    model::LineSeg seg;
+    seg.lineHeight = 3500;
+    seg.textHeight = 3500;
+    seg.baselineGap = 3000;
+    seg.segmentWidth = 20000;
+    para.lineSegs.push_back(seg);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(100, 60, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);  // 100 HWPUNIT per pixel
+    render::ParagraphRenderer::drawLine(ctx, dev, para, para.lineSegs, 0, 0, 0, 20000);
+    auto red = [&](int x, int y) {
+        int32_t c = bmp.get(x, y);
+        return ((c >> 16) & 0xFF) > 150 && (c & 0xFF) < 100;
+    };
+    check(red(25, 35) || red(25, 34), "an underlined inline table is underlined at its box bottom");
+    check(!red(25, 20) && !red(25, 45), "the underline is only at the box bottom");
+}
+
 void testInlineTableFittingPageKeepsStoredRows() {
     // [한글] 글자처럼 놓인 칸 나눔 표가 한 쪽에 들어가면, 위쪽 정렬 칸의 저장 행 높이(20000)가 내용(약 12300)보다
     // 커도 줄이지 않는다 (한컴 2024). 쪽에 나뉘어 저장된 행만 내용 높이로 줄인다.
@@ -4622,6 +4716,8 @@ int main(int argc, char** argv) {
     testCellSplitFirstPartLeavesMargin();
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
+    testNestedTableKeepsStoredRows();
+    testInlineObjectUnderline();
     testRowSplitTableKeepsMergedCellWhole();
     testStaleSpanKeepsOneRowHeights();
     testLastEmptyParagraphOpensPage();

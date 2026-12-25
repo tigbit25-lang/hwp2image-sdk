@@ -638,5 +638,28 @@ std::shared_ptr<const std::vector<uint8_t>> RenderContext::ooxmlChart(
     return entry.wmf;
 }
 
+// [한글] 표 칸 안의 표 목록: 문서의 모든 표(머리말·꼬리말·글상자 속 포함)를 따라가며, 칸 목록 안에서
+// 만난 표를 모은다. A table met inside a cell list of another table is nested.
+bool RenderContext::nestedInCell(const model::TableControl& table) {
+    if (!nestedScanned_) {
+        nestedScanned_ = true;
+        std::vector<std::pair<const std::vector<model::Paragraph>*, bool>> todo;
+        for (const model::Section& s : doc_.sections) todo.push_back({&s.paragraphs, false});
+        while (!todo.empty()) {
+            auto [list, inCell] = todo.back();
+            todo.pop_back();
+            for (const model::Paragraph& p : *list) {
+                for (const auto& c : p.controls) {
+                    const auto* t = dynamic_cast<const model::TableControl*>(c.get());
+                    if (t != nullptr && inCell) nestedTables_.insert(t);
+                    for (const auto& l : c->lists) todo.push_back({&l, t != nullptr || inCell});
+                }
+            }
+        }
+    }
+    return nestedTables_.count(&table) != 0;
+}
+
 } // namespace render
 } // namespace hwpimg
+
