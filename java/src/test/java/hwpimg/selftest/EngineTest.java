@@ -1750,6 +1750,67 @@ public final class EngineTest {
         check(ok, "a split table's first part ends at its stored height on a row boundary");
     }
 
+    private static Document cellSplitDoc(int om3) {
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl table = new TableControl();
+        table.rows = 60;
+        table.cols = 1;
+        table.pageBreak = 2;
+        table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 40000;
+        table.placement.height = 60 * 2000;
+        table.placement.outerMargin[3] = om3;
+        for (int r = 0; r < 60; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 40000;
+            cell.height = 2000;
+            cell.vertAlign = 1;
+            cell.padding[2] = 138;
+            cell.padding[3] = 138;
+            cell.listIndex = r;
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.lineHeight = 1100;
+            seg.textHeight = 1100;
+            seg.segmentWidth = 38000;
+            p.lineSegs.add(seg);
+            table.lists.add(new ArrayList<>(Arrays.asList(p)));
+            table.cells.add(cell);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(table);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 42520;
+        host.lineSegs.add(seg);
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(host));
+        return doc;
+    }
+
+    private static void testCellSplitFirstPartLeavesMargin() {
+        // [한글] 칸 안에서 나누는 표의 첫 조각은 쪽 끝에서 아래 바깥 여백만큼 덜 쓰고, 그 자리가 행 안이면
+        // 1pt(100) 더 위에서 끝난다 (C++ 시험과 같음).
+        FontManager fonts = new FontManager();
+        ArrayList<PageLayout> probe = new Paginator(new RenderContext(cellSplitDoc(0), fonts)).paginate();
+        if (probe.isEmpty() || probe.get(0).blocks.isEmpty()) {
+            check(false, "cell-split probe table placed");
+            return;
+        }
+        double space = probe.get(0).bodyY + probe.get(0).bodyHeight - probe.get(0).blocks.get(0).y;
+        // 아래 바깥 여백을 뺀 자리가 어느 행의 1900 지점(줄은 그 행의 약 1550 에서 끝남)에 오게 한다.
+        int om3 = (int) ((space - 1900) % 2000.0);
+        if (om3 < 50) om3 += 2000;
+        ArrayList<PageLayout> pages = new Paginator(new RenderContext(cellSplitDoc(om3), fonts)).paginate();
+        boolean ok = pages.size() >= 2 && !pages.get(0).blocks.isEmpty()
+                && Math.abs(pages.get(0).blocks.get(0).sliceBottom - (space - om3 - 100)) < 1;
+        check(ok, "a cell-split table's first part ends 1 pt above the bottom outer margin inside a row");
+    }
+
     private static void testInlineTableFittingPageKeepsStoredRows() {
         // 글자처럼 놓인 칸 나눔 표가 한 쪽에 들어가면 위쪽 정렬 칸의 저장 행 높이를 줄이지 않는다 (C++ 시험과 같음)
         Document doc = new Document();
@@ -3668,6 +3729,7 @@ public final class EngineTest {
         testFloatAnchorBeforeSpacing();
         testHeaderInEmptyCellParagraphIgnored();
         testStoredFirstPartHeight();
+        testCellSplitFirstPartLeavesMargin();
         testCellSplitTableKeepsTopMargin();
         testInlineTableFittingPageKeepsStoredRows();
         testRowSplitTableKeepsMergedCellWhole();

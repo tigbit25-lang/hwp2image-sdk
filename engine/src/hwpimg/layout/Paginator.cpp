@@ -26,6 +26,10 @@ const int32_t MAX_PAGES = 100000;
 // Extra room a row-split table leaves free on a continuation page besides its outer margins.
 const double ROW_SPLIT_RESERVE = 100.0;
 
+// [한글] 칸 안에서 나누는 표의 첫 조각을 행 안에서 자를 때 더 남기는 자리 (1pt, 한컴 2024 저장 높이로 확인).
+// Extra room the first part of a cell-splitting table leaves when it is cut inside a row.
+const double FIRST_PART_ROW_GAP = 100.0;
+
 } // namespace
 
 Paginator::Paginator(render::RenderContext& ctx) : ctx_(ctx) {}
@@ -2173,7 +2177,24 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
             if (pl->height > 0 && height > pl->height && height - pl->height < 1000) fitHeight = pl->height;
             if (splits && pl->vertRelTo() == 2 && y + fitHeight > bottom + std::max(1, pl->outerMargin[3])) {
                 b.sliceTop = 0;
-                b.sliceBottom = render::TableRenderer::cut(ctx_, table, 0, std::max(0.0, bottom - y), page.bodyHeight);
+                // [한글] 칸 안에서 나누는 표(pageBreak 2)의 첫 조각은 쪽 끝에서 아래 바깥 여백만큼 덜 쓴다.
+                // 그렇게 자른 곳이 행 안이면, 한컴 2024는 1pt(100 HU) 더 위에서 자른다 (그 1pt 안에 걸린 줄이
+                // 없을 때; 줄을 잃게 되면 그대로 둔다). 한컴이 저장한 개체 높이(첫 쪽 조각의 높이)와 맞춰 본 값:
+                // 행 안에서 자른 조각은 (남은 자리 - 아래 바깥 여백 - 100), 행 경계에서 자른 조각은 그 행 경계.
+                // The first part of a table that splits inside cells leaves the bottom outer margin free;
+                // a cut that lands inside a row moves 1 pt (100 HU) up unless that would drop a line
+                // (checked against the part heights Hangul 2024 stores as the object height).
+                double firstSpace = bottom - y;
+                if (table.pageBreak == 2) firstSpace -= std::max(0, pl->outerMargin[3]);
+                b.sliceBottom = render::TableRenderer::cut(ctx_, table, 0, std::max(0.0, firstSpace), page.bodyHeight);
+                if (table.pageBreak == 2) {
+                    const std::vector<double>& ry = render::TableRenderer::geometry(ctx_, table).rowY;
+                    bool inside = std::none_of(ry.begin(), ry.end(), [&](double r) { return std::fabs(r - b.sliceBottom) <= 1; });
+                    if (inside && firstSpace > FIRST_PART_ROW_GAP) {
+                        double lower = render::TableRenderer::cut(ctx_, table, 0, firstSpace - FIRST_PART_ROW_GAP, page.bodyHeight);
+                        if (lower >= firstSpace - FIRST_PART_ROW_GAP - 1) b.sliceBottom = lower;
+                    }
+                }
                 // [한글] 저장된 개체 높이가 표 전체보다 작고 행 경계와 꼭 맞으면, 한컴이 첫 쪽에 넣은 조각의
                 // 높이다. 우리가 그보다 조금(STORED_PART_SLACK 이내, 행 한두 개) 더 넣게 되면 한컴 2024처럼
                 // 그 행 경계에서 자른다. 훨씬 더 들어가면 저장 값이 다른 배치(다른 프로그램, 옛 행 높이)의

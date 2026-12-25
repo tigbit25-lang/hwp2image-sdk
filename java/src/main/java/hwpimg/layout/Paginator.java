@@ -55,6 +55,9 @@ public final class Paginator {
     // 행 경계에서만 나누는 표가 이어지는 쪽에서 바깥 여백 외에 더 남기는 자리 (1pt, 한컴 2024 실측).
     // Extra room a row-split table leaves free on a continuation page besides its outer margins.
     private static final double ROW_SPLIT_RESERVE = 100.0;
+    // [한글] 칸 안에서 나누는 표의 첫 조각을 행 안에서 자를 때 더 남기는 자리 (1pt, 한컴 2024 저장 높이로 확인).
+    // Extra room the first part of a cell-splitting table leaves when it is cut inside a row.
+    private static final double FIRST_PART_ROW_GAP = 100.0;
     private static final double FULL_WIDTH_SLACK = 3000; // narrower room beside an object holds no text
 
     private ArrayList<PageLayout.Note> carriedNotes = new ArrayList<>();
@@ -2635,7 +2638,25 @@ public final class Paginator {
                 }
                 if (splits && pl.vertRelTo() == 2 && y[0] + fitHeight > bottom + Math.max(1, pl.outerMargin[3])) {
                     b.sliceTop = 0;
-                    b.sliceBottom = TableRenderer.cut(ctx, table, 0, Math.max(0.0, bottom - y[0]), page.bodyHeight);
+                    // [한글] 칸 안에서 나누는 표(pageBreak 2)의 첫 조각은 쪽 끝에서 아래 바깥 여백만큼 덜 쓴다.
+                    // 그렇게 자른 곳이 행 안이면, 한컴 2024는 1pt(100 HU) 더 위에서 자른다 (그 1pt 안에 걸린 줄이
+                    // 없을 때; 줄을 잃게 되면 그대로 둔다). 한컴이 저장한 개체 높이(첫 쪽 조각의 높이)와 맞춰 본 값.
+                    // The first part of a table that splits inside cells leaves the bottom outer margin free;
+                    // a cut that lands inside a row moves 1 pt (100 HU) up unless that would drop a line.
+                    double firstSpace = bottom - y[0];
+                    if (table.pageBreak == 2) firstSpace -= Math.max(0, pl.outerMargin[3]);
+                    b.sliceBottom = TableRenderer.cut(ctx, table, 0, Math.max(0.0, firstSpace), page.bodyHeight);
+                    if (table.pageBreak == 2) {
+                        DoubleList ry = TableRenderer.geometry(ctx, table).rowY;
+                        boolean inside = true;
+                        for (int k = 0; k < ry.size(); k++) {
+                            if (Math.abs(ry.get(k) - b.sliceBottom) <= 1) inside = false;
+                        }
+                        if (inside && firstSpace > FIRST_PART_ROW_GAP) {
+                            double lower = TableRenderer.cut(ctx, table, 0, firstSpace - FIRST_PART_ROW_GAP, page.bodyHeight);
+                            if (lower >= firstSpace - FIRST_PART_ROW_GAP - 1) b.sliceBottom = lower;
+                        }
+                    }
                     // [한글] 저장된 개체 높이가 표 전체보다 작고 행 경계와 꼭 맞으면, 한컴이 첫 쪽에 넣은 조각의
                     // 높이다. 우리가 그보다 조금(행 한두 개) 더 넣게 되면 한컴 2024처럼 그 행 경계에서 자른다.
                     // 훨씬 더 들어가면 저장 값이 다른 배치의 것이므로 따르지 않는다.
