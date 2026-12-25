@@ -9,6 +9,12 @@ import hwpimg.util.IntList;
 public final class SectionDefControl extends Control {
     public PageDef pageDef = new PageDef();
     public int columnGap = 0;
+    /**
+     * [한글] 세로 줄 격자 간격(HWPUNIT, 0 은 격자 없음). "편집 용지의 줄 격자 사용" 문단의 줄은 이 간격의
+     * 배수 칸을 차지하고, 한컴 2024 는 줄을 그 칸의 가운데에 놓는다.
+     * Vertical line grid pitch (HWPUNIT, 0 = none).
+     */
+    public int lineGrid = 0;
     public boolean hideFirstEmptyLine = false;
     /**
      * What the section's first page leaves out, as PageHide flags: 1 header, 2 footer,

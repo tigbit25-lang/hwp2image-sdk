@@ -246,6 +246,10 @@ public:
     SectionDefControl() : Control(ControlKind::SectionDef, ctrlId('s', 'e', 'c', 'd')) {}
     PageDef pageDef;
     int32_t columnGap = 0;
+    /// [한글] 세로 줄 격자 간격(HWPUNIT, 0 은 격자 없음). "편집 용지의 줄 격자 사용" 문단의 줄은 이 간격의
+    /// 배수 칸을 차지하고, 한컴 2024 는 줄을 그 칸의 가운데에 놓는다.
+    /// Vertical line grid pitch (HWPUNIT, 0 = none).
+    int32_t lineGrid = 0;
     bool hideFirstEmptyLine = false;
     /// What the section's first page leaves out, as PageHide flags: 1 header, 2 footer,
     /// 4 master page, 8 border, 16 background, 32 page number.

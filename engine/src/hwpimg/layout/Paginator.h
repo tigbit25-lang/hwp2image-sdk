@@ -28,8 +28,12 @@ public:
     explicit Paginator(render::RenderContext& ctx);
 
     std::vector<PageLayout> paginate();
+    /// [한글] 줄 격자 칸 안에서 줄을 가운데로 내리는 거리 (HWPUNIT, 격자 없으면 0).
+    /// Distance a line moves down to sit centred in its line-grid cell.
+    static double gridLineOffset(const model::LineSeg& seg, int32_t grid);
 
 private:
+    void centerGridLines();
     class Pending {
     public:
         const model::TableControl* table = nullptr;

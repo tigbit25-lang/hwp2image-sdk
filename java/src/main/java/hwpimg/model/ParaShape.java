@@ -29,6 +29,9 @@ public final class ParaShape {
     // Line break unit for other text: 0 word, 1 character.
     public int nonLatinBreakUnit() { return (int) ((attr1 >> 7) & 0x1); }
 
+    // [한글] 8번 비트: 편집 용지의 줄 격자 사용. Snap lines to the section's line grid.
+    public boolean snapToGrid() { return ((attr1 >> 8) & 0x1) != 0; }
+
     // Minimum space, percent (0..75) a space may shrink by to keep a line.
     public int minSpace() { return Math.min(75, (int) ((attr1 >> 9) & 0x7F)); }
 

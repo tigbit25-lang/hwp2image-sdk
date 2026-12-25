@@ -98,6 +98,8 @@ struct ParaShape {
     int32_t latinBreakUnit() const { return static_cast<int32_t>((attr1 >> 5) & 0x3); }
     // Line break unit for other text: 0 word, 1 character.
     int32_t nonLatinBreakUnit() const { return static_cast<int32_t>((attr1 >> 7) & 0x1); }
+    /// [한글] 8번 비트: 편집 용지의 줄 격자 사용. Snap lines to the section's line grid.
+    bool snapToGrid() const { return ((attr1 >> 8) & 0x1) != 0; }
     // Minimum space, percent (0..75) a space may shrink by to keep a line.
     int32_t minSpace() const { return std::min(75, static_cast<int32_t>((attr1 >> 9) & 0x7F)); }
     /// Paragraph head: 0 none, 1 outline (the section's numbering), 2 numbering, 3 bullet.
