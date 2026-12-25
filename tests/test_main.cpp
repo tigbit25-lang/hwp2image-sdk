@@ -3507,6 +3507,38 @@ void testFloatAnchorBeforeSpacing() {
           "an object in front of text counts from the paragraph's top, before its spacing");
 }
 
+void testBottomPageNumberOnFooterBottom() {
+    // [한글] 아래쪽 쪽 번호는 한컴 2024처럼 꼬리말 영역 맨 아래(종이 아래 끝 - 아래 여백)에 글자 아래를
+    // 맞춘다. 기본 쪽(높이 84188, 아래 여백 4252)을 72dpi로 그리면 글자 아래 끝이 799화소 근처.
+    // A bottom page number rests on the bottom of the footer area (Hancom 2024).
+    model::Document doc;
+    doc.sections.resize(1);
+    auto pn = std::make_shared<model::GenericControl>(model::ControlKind::PageNumberPos, 0);
+    pn->pageNumberPosition = 5;  // 아래 가운데
+    pn->sideChar = u'-';
+    model::Paragraph body;
+    body.text = std::u16string(1, model::OBJECT_CHAR) + u"y";
+    body.controls.push_back(pn);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 42520;
+    body.lineSegs.push_back(seg);
+    doc.sections[0].paragraphs = {body};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    raster::Bitmap bmp = render::PageRenderer::render(ctx, pages[0], 72, raster::Bitmap::argb(255, 255, 255, 255));
+    int lowest = -1;
+    for (int y = bmp.height() / 2; y < bmp.height(); y++) {
+        for (int x = 0; x < bmp.width(); x++) {
+            if ((bmp.get(x, y) & 0xFF) < 128) lowest = y;
+        }
+    }
+    check(lowest >= 794 && lowest <= 800, "a bottom page number rests on the bottom of the footer area");
+}
+
 void testFooterParagraphBorderLine() {
     // [한글] 꼬리말 문단의 테두리 선(위 선)은 그린다 (한컴 2024). 칸·글상자 속 문단은 배경만 그린다.
     // A footer paragraph's border line is drawn, as Hancom 2024 does.
@@ -3894,6 +3926,7 @@ int main(int argc, char** argv) {
     testCellObjectsStayBelowCellTop();
     testPageBackgroundFirstPageOnPaper();
     testFooterAlignmentKeepsLayeredObjectInside();
+    testBottomPageNumberOnFooterBottom();
     testFooterParagraphBorderLine();
     testFloatAnchorBeforeSpacing();
     testHeaderInEmptyCellParagraphIgnored();

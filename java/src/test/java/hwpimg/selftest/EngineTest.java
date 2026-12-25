@@ -1647,6 +1647,35 @@ public final class EngineTest {
                 "an object in front of text counts from the paragraph's top, before its spacing");
     }
 
+    private static void testBottomPageNumberOnFooterBottom() {
+        // [한글] 아래쪽 쪽 번호는 한컴 2024처럼 꼬리말 영역 맨 아래에 글자 아래를 맞춘다 (C++ 시험과 같음).
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        GenericControl pn = new GenericControl(ControlKind.PAGE_NUMBER_POS, 0);
+        pn.pageNumberPosition = 5;
+        pn.sideChar = '-';
+        Paragraph body = new Paragraph();
+        body.text = Str.repeat(Document.OBJECT_CHAR, 1) + "y";
+        body.controls.add(pn);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 42520;
+        body.lineSegs.add(seg);
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(body));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        Bitmap bmp = PageRenderer.render(ctx, pages.get(0), 72, Bitmap.argb(255, 255, 255, 255));
+        int lowest = -1;
+        for (int y = bmp.height() / 2; y < bmp.height(); y++) {
+            for (int x = 0; x < bmp.width(); x++) {
+                if ((bmp.get(x, y) & 0xFF) < 128) lowest = y;
+            }
+        }
+        check(lowest >= 794 && lowest <= 800, "a bottom page number rests on the bottom of the footer area");
+    }
+
     private static void testFooterParagraphBorderLine() {
         // [한글] 꼬리말 문단의 테두리 선(위 선)은 그린다 (한컴 2024). 칸·글상자 속 문단은 배경만 그린다.
         // A footer paragraph's border line is drawn, as Hancom 2024 does.
@@ -2965,6 +2994,7 @@ public final class EngineTest {
         testLineMovedByNextLineRestartGoesToNextPage();
         testPageBackgroundFirstPageOnPaper();
         testFooterParagraphBorderLine();
+        testBottomPageNumberOnFooterBottom();
         testFloatAnchorBeforeSpacing();
         testHeaderInEmptyCellParagraphIgnored();
         testStoredFirstPartHeight();
