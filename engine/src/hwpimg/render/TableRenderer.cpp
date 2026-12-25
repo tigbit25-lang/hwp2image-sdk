@@ -28,6 +28,19 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
     std::vector<size_t> order(starts.size());
     for (size_t i = 0; i < order.size(); i++) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&spans](size_t a, size_t b) { return spans[a] < spans[b]; });
+    // [한글] 여러 행에 걸친 칸의 저장 높이가 그 안의 한 행짜리 칸들 높이 합보다 작으면(옛 높이가 남은 경우)
+    // 그 칸으로 경계를 정하면 아래 경계가 위 경계보다 위로 올라가 행 높이가 음수가 된다. 한컴 2024는 이런
+    // 칸 높이로 행을 줄이지 않고 한 행짜리 칸의 높이를 지킨다. 그래서 걸친 칸이 정하는 아래 경계는 이미
+    // 정한 위쪽 경계들보다 위로 올라가지 않게 한다 (그 사이의 높이 없는 행은 0 에서 시작해 내용으로 큰다).
+    // A spanning cell whose stale stored height is less than its one-row cells add up to does not
+    // pull its bottom boundary above boundaries already fixed: the one-row cells keep their heights.
+    auto lowestAbove = [&](int32_t at) {
+        double m = 0;
+        for (int32_t k = 0; k < at; k++) {
+            if (known[static_cast<size_t>(k)]) m = std::max(m, b[static_cast<size_t>(k)]);
+        }
+        return m;
+    };
     auto propagate = [&]() {
         bool changed = true;
         for (int32_t pass = 0; changed && pass <= count + 1; pass++) {
@@ -39,6 +52,7 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
                 if (a < 0 || e > count) continue;
                 if (known[static_cast<size_t>(a)] && !known[static_cast<size_t>(e)]) {
                     b[static_cast<size_t>(e)] = b[static_cast<size_t>(a)] + sizes[i];
+                    if (spans[i] > 1) b[static_cast<size_t>(e)] = std::max(b[static_cast<size_t>(e)], lowestAbove(e));
                     known[static_cast<size_t>(e)] = true;
                     changed = true;
                 } else if (!known[static_cast<size_t>(a)] && known[static_cast<size_t>(e)]) {

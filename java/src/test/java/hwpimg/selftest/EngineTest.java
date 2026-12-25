@@ -1714,6 +1714,32 @@ public final class EngineTest {
         check(Math.abs(at2 - 30000) < 1, "a row-split table is cut below a merged cell");
     }
 
+    private static void testStaleSpanKeepsOneRowHeights() {
+        // [한글] 옛 높이가 남은 걸친 칸은 아래 행 높이를 줄이지 않는다 (C++ 시험과 같음)
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl table = new TableControl();
+        table.rows = 4;
+        table.cols = 2;
+        table.placement.width = 20000;
+        table.placement.height = 5265;
+        int[][] cells = {{0, 0, 1, 1000}, {1, 0, 1, 1000}, {2, 0, 1, 0}, {0, 1, 3, 1500}, {3, 0, 1, 1765}, {3, 1, 1, 1765}};
+        for (int[] rc : cells) {
+            TableCell cell = new TableCell();
+            cell.row = rc[0];
+            cell.col = rc[1];
+            cell.rowSpan = rc[2];
+            cell.width = 10000;
+            cell.height = rc[3];
+            cell.listIndex = -1;
+            table.cells.add(cell);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableGeometry g = TableRenderer.geometry(ctx, table);
+        check(g.rowY.size() == 5 && Math.abs((g.rowY.get(4) - g.rowY.get(3)) - 1765) < 1, "a stale spanning cell does not shrink the row below it");
+    }
+
     private static void testCellSplitTableKeepsTopMargin() {
         // [한글] 칸 단위로 나누는 표(pageBreak 2)도 이어지는 쪽에서 행 경계로 자를 때 위·아래 바깥 여백을 모두
         // 남긴다 (C++ 시험과 같음: 1490짜리 행 44개 대신 43개).
@@ -3190,6 +3216,7 @@ public final class EngineTest {
         testCellSplitTableKeepsTopMargin();
         testInlineTableFittingPageKeepsStoredRows();
         testRowSplitTableKeepsMergedCellWhole();
+        testStaleSpanKeepsOneRowHeights();
         testTextBelowGrownTable();
         testCrypto();
         testLineMetrics();

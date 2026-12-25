@@ -1571,6 +1571,39 @@ void testRowSplitTableKeepsMergedCellWhole() {
     check(std::fabs(at2 - 30000) < 1, "a row-split table is cut below a merged cell");
 }
 
+void testStaleSpanKeepsOneRowHeights() {
+    // [한글] 여러 행에 걸친 칸의 저장 높이(1500)가 그 안의 한 행짜리 칸 높이 합(2000)보다 작고 사이에 높이 없는
+    // 행이 있으면, 한컴 2024는 걸친 칸 높이로 아래 행을 끌어올리지 않는다. 아래 행(1765)은 제 높이를 지킨다.
+    // A spanning cell whose stale height is less than its one-row cells add up to does not shrink the row below.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 4;
+    table->cols = 2;
+    table->placement.width = 20000;
+    table->placement.height = 5265;
+    auto addCell = [&](int row, int col, int span, int height) {
+        model::TableCell cell;
+        cell.row = row;
+        cell.col = col;
+        cell.rowSpan = span;
+        cell.width = 10000;
+        cell.height = height;
+        cell.listIndex = -1;
+        table->cells.push_back(cell);
+    };
+    addCell(0, 0, 1, 1000);
+    addCell(1, 0, 1, 1000);
+    addCell(2, 0, 1, 0);       // 높이 없는 행
+    addCell(0, 1, 3, 1500);    // 옛 높이가 남은 걸친 칸
+    addCell(3, 0, 1, 1765);
+    addCell(3, 1, 1, 1765);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, *table);
+    check(g.rowY.size() == 5 && std::fabs((g.rowY[4] - g.rowY[3]) - 1765) < 1, "a stale spanning cell does not shrink the row below it");
+}
+
 void testCellSplitTableKeepsTopMargin() {
     // [한글] 칸 단위로 나누는 표(pageBreak 2)도 이어지는 쪽에서 행 경계로 자를 때는 위·아래 바깥 여백을
     // 모두 남긴다 (한컴 2024). 본문 65764에 1490짜리 행 44개(65560)가 들어가지만, 남는 204가 여백 합 282보다
@@ -4069,6 +4102,7 @@ int main(int argc, char** argv) {
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
     testRowSplitTableKeepsMergedCellWhole();
+    testStaleSpanKeepsOneRowHeights();
     testLastEmptyParagraphOpensPage();
     testTextParagraphTableAnchorsAboveSpacing();
     testLineStoredBackOverBlankLinesStays();
