@@ -242,7 +242,8 @@ void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::Gen
 // [한글] 떠 있는 개체의 실제 위치: 가로 기준(용지/쪽/단/문단)과 세로 기준(용지/쪽/문단)에 정렬(왼쪽/가운데/오른쪽 등)과 오프셋을 더한다.
 // 문단 기준 세로 위치는 문단 위 + 오프셋 + 위쪽 바깥 여백.
 void ObjectRenderer::floatPosition(const RenderContext& ctx, const model::ObjectPlacement& pl, double paraTop,
-                                   double areaX, double areaWidth, double& x, double& y) {
+                                   double areaX, double areaWidth, double& x, double& y, double paraLeft,
+                                   double paraRight) {
     double w = pl.width;
     double h = pl.height;
     // Horizontal reference: 0 paper, 1 page (body), 2 column, 3 paragraph.
@@ -257,6 +258,13 @@ void ObjectRenderer::floatPosition(const RenderContext& ctx, const model::Object
         case 1:
             refX = ctx.bodyX;
             refW = ctx.bodyWidth;
+            break;
+        case 3:
+            // [한글] 문단 기준 가로 위치는 문단의 왼쪽·오른쪽 여백 안쪽에서 잰다 (한컴 2024: 왼쪽 여백 23.3pt 문단의
+            // 표가 단 왼쪽보다 23.3pt 오른쪽에 놓인다). The paragraph's margins narrow the reference.
+            refX = areaX + paraLeft;
+            refW = areaWidth - paraLeft - paraRight;
+            flow = true;
             break;
         default:
             flow = true;

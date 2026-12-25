@@ -279,6 +279,12 @@ public final class ObjectRenderer {
      */
     public static void floatPosition(RenderContext ctx, ObjectPlacement pl, double paraTop, double areaX,
             double areaWidth, double[] x, double[] y) {
+        floatPosition(ctx, pl, paraTop, areaX, areaWidth, x, y, 0, 0);
+    }
+
+    /** Same, with the anchoring paragraph's left and right margins (C++ default arguments). */
+    public static void floatPosition(RenderContext ctx, ObjectPlacement pl, double paraTop, double areaX,
+            double areaWidth, double[] x, double[] y, double paraLeft, double paraRight) {
         double w = pl.width;
         double h = pl.height;
         // Horizontal reference: 0 paper, 1 page (body), 2 column, 3 paragraph.
@@ -293,6 +299,12 @@ public final class ObjectRenderer {
             case 1:
                 refX = ctx.bodyX;
                 refW = ctx.bodyWidth;
+                break;
+            case 3:
+                // [한글] 문단 기준 가로 위치는 문단의 왼쪽·오른쪽 여백 안쪽에서 잰다 (C++ 와 같음)
+                refX = areaX + paraLeft;
+                refW = areaWidth - paraLeft - paraRight;
+                flow = true;
                 break;
             default:
                 flow = true;

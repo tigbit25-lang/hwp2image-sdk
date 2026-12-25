@@ -33,9 +33,11 @@ public:
                             double w, double h, bool top, bool bottom);
 
     /// Top-left corner of a floating object's box. `paraTop` is the top of the anchoring
-    /// paragraph, `areaX`/`areaWidth` the column or cell it is in.
+    /// paragraph, `areaX`/`areaWidth` the column or cell it is in, `paraLeft`/`paraRight` the
+    /// anchoring paragraph's left and right margins (the reference of objects placed by the paragraph).
     static void floatPosition(const RenderContext& ctx, const model::ObjectPlacement& pl, double paraTop,
-                              double areaX, double areaWidth, double& x, double& y);
+                              double areaX, double areaWidth, double& x, double& y, double paraLeft = 0,
+                              double paraRight = 0);
 
     /// Draws a picture (with its crop) into the box.
     static void drawPicture(RenderContext& ctx, Device& dev, const model::PictureControl& pic, double x, double y,

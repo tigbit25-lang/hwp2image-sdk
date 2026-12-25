@@ -1971,7 +1971,9 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         ctx_.bodyHeight = page.bodyHeight;
         double x = 0;
         double y = 0;
-        render::ObjectRenderer::floatPosition(ctx_, *pl, paraTop, colX, columnWidth(), x, y);
+        const model::ParaShape& shape = ctx_.paraShape(para.paraShapeId);
+        render::ObjectRenderer::floatPosition(ctx_, *pl, paraTop, colX, columnWidth(), x, y, shape.leftMargin,
+                                              shape.rightMargin);
         double capX = 0;
         double capY = 0;
         render::ObjectRenderer::captionShift(ctx_, *c, pl->width, capX, capY);

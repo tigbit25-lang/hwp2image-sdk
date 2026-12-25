@@ -3306,6 +3306,42 @@ void testOldHciFaceUsesSubstitute() {
     check(gs != 0 && gs == gb, "a small black triangle is drawn with the black triangle glyph");
 }
 
+void testParaRelativeObjectUsesParaMargins() {
+    // [한글] 문단 기준(가로) 개체는 문단의 왼쪽 여백만큼 오른쪽에서, 오른쪽 정렬이면 오른쪽 여백 안쪽에서 잰다.
+    // 한컴 2024: 왼쪽 여백 2331 인 문단의 표가 단 왼쪽보다 2331 오른쪽에 놓인다.
+    // Objects placed by the paragraph are measured inside the paragraph's margins.
+    model::Document doc;
+    model::ParaShape ps;
+    ps.leftMargin = 2331;
+    ps.rightMargin = 1000;
+    doc.docInfo.paraShapes.push_back(ps);
+    auto left = std::make_shared<model::PictureControl>();
+    left->placement.attr = (2LL << 3) | (3LL << 8) | (1LL << 21);  // 문단 기준, 왼쪽, 위아래 배치
+    left->placement.width = 10000;
+    left->placement.height = 2000;
+    auto right = std::make_shared<model::PictureControl>();
+    right->placement.attr = (2LL << 3) | (3LL << 8) | (2LL << 10) | (1LL << 21);  // 문단 기준, 오른쪽
+    right->placement.width = 10000;
+    right->placement.height = 2000;
+    model::Paragraph para;
+    para.text = std::u16string(2, model::OBJECT_CHAR);
+    para.controls.push_back(left);
+    para.controls.push_back(right);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 40000;
+    para.lineSegs.push_back(seg);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<render::ParagraphRenderer::FloatSpot> spots =
+        render::ParagraphRenderer::floatSpots(ctx, para, 0, 1000, 40000, 0);
+    double lx = -1, rx = -1;
+    for (const auto& sp : spots) (sp.control == left.get() ? lx : rx) = sp.x;
+    check(spots.size() == 2 && std::abs(lx - 3331) < 1, "a paragraph-placed object starts after the paragraph's left margin");
+    check(std::abs(rx - (1000 + 40000 - 1000 - 10000)) < 1, "a right-aligned paragraph-placed object ends at the paragraph's right margin");
+}
+
 void testCellObjectsStayBelowCellTop() {
     // [한글] 칸 맨 앞 문단의 위로 비켜 놓은 그림: 저장된 첫 줄은 오프셋 0 으로 본 그림 아래(위 간격 없이)에 있고,
     // 그림은 칸 위 끝보다 위로 나가지 않는다 (한컴 2024 표지).
@@ -4140,6 +4176,7 @@ int main(int argc, char** argv) {
     testNestedTableHeaderRepeats();
     testOldHciFaceUsesSubstitute();
     testCellObjectsStayBelowCellTop();
+    testParaRelativeObjectUsesParaMargins();
     testPageBackgroundFirstPageOnPaper();
     testFooterAlignmentKeepsLayeredObjectInside();
     testBottomPageNumberOnFooterBottom();
