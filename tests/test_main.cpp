@@ -1612,6 +1612,42 @@ void testCellSplitFirstPartLeavesMargin() {
 
 // [한글] 표 칸 안의 칸 나눔 표는 내용보다 큰 저장 행 높이를 그대로 쓴다 (한컴 2024).
 // A cell-splitting table inside a cell keeps a stored row height taller than its content.
+// [한글] 칸들의 저장 높이가 서로 맞지 않을 때, 모든 칸이 저장 높이를 갖도록 내려 잡은 행 경계가 표의 저장
+// 높이와 같으면 그 경계를 쓴다. 표 높이와 다르면 먼저 정한 경계를 둔다.
+// Inconsistent stored cell heights: the pushed-down boundaries are used when they give the table's height.
+void testInconsistentCellHeightsFollowTableHeight() {
+    auto make = [](int32_t tableHeight) {
+        model::TableControl t;
+        t.rows = 2;
+        t.cols = 2;
+        t.placement.width = 2000;
+        t.placement.height = tableHeight;
+        auto add = [&](int32_t r, int32_t c, int32_t rs, int32_t h) {
+            model::TableCell cell;
+            cell.row = r;
+            cell.col = c;
+            cell.rowSpan = rs;
+            cell.width = 1000;
+            cell.height = h;
+            t.cells.push_back(cell);
+        };
+        add(0, 0, 1, 1000);  // 왼쪽 열: 한 행짜리 두 칸 (합 2000)
+        add(1, 0, 1, 1000);
+        add(0, 1, 2, 2500);  // 오른쪽 열: 두 행에 걸친 칸 (2500)
+        return t;
+    };
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl agree = make(2500);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, agree);
+    check(std::fabs(g.rowY.back() - 2500) < 1, "pushed rows are used when they give the table's height");
+    check(std::fabs(g.rowY[1] - 1000) < 1, "the first row keeps its stored height");
+    model::TableControl differ = make(3000);
+    const render::TableGeometry& g2 = render::TableRenderer::geometry(ctx, differ);
+    check(std::fabs(g2.rowY.back() - 2000) < 1, "rows stay when pushing does not give the table's height");
+}
+
 void testNestedTableKeepsStoredRows() {
     auto inner = std::make_shared<model::TableControl>();
     inner->rows = 1;
@@ -4750,6 +4786,7 @@ int main(int argc, char** argv) {
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
     testNestedTableKeepsStoredRows();
+    testInconsistentCellHeightsFollowTableHeight();
     testInlineObjectUnderline();
     testUnderlineStopsAtLineEnd();
     testRowSplitTableKeepsMergedCellWhole();

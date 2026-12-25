@@ -1792,6 +1792,39 @@ public final class EngineTest {
         return doc;
     }
 
+    private static TableControl inconsistentTable(int tableHeight) {
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 2;
+        t.placement.width = 2000;
+        t.placement.height = tableHeight;
+        int[][] spec = {{0, 0, 1, 1000}, {1, 0, 1, 1000}, {0, 1, 2, 2500}}; // 행, 열, 걸친 행 수, 높이
+        t.cells = new ArrayList<>();
+        for (int[] v : spec) {
+            TableCell cell = new TableCell();
+            cell.row = v[0];
+            cell.col = v[1];
+            cell.rowSpan = v[2];
+            cell.width = 1000;
+            cell.height = v[3];
+            t.cells.add(cell);
+        }
+        return t;
+    }
+
+    private static void testInconsistentCellHeightsFollowTableHeight() {
+        // [한글] 칸들의 저장 높이가 서로 맞지 않을 때, 모든 칸이 저장 높이를 갖도록 내려 잡은 행 경계가 표의
+        // 저장 높이와 같으면 그 경계를 쓴다. 표 높이와 다르면 먼저 정한 경계를 둔다 (C++ 시험과 같음).
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableGeometry g = TableRenderer.geometry(ctx, inconsistentTable(2500));
+        check(Math.abs(g.rowY.back() - 2500) < 1, "pushed rows are used when they give the table's height");
+        check(Math.abs(g.rowY.get(1) - 1000) < 1, "the first row keeps its stored height");
+        TableGeometry g2 = TableRenderer.geometry(ctx, inconsistentTable(3000));
+        check(Math.abs(g2.rowY.back() - 2000) < 1, "rows stay when pushing does not give the table's height");
+    }
+
     private static void testNestedTableKeepsStoredRows() {
         // [한글] 표 칸 안의 칸 나눔 표는 내용보다 큰 저장 행 높이를 그대로 쓴다 (C++ 시험과 같음).
         TableControl inner = new TableControl();
@@ -3855,6 +3888,7 @@ public final class EngineTest {
         testStoredFirstPartHeight();
         testCellSplitFirstPartLeavesMargin();
         testNestedTableKeepsStoredRows();
+        testInconsistentCellHeightsFollowTableHeight();
         testInlineObjectUnderline();
         testUnderlineStopsAtLineEnd();
         testCellSplitTableKeepsTopMargin();

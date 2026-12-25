@@ -127,6 +127,27 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
     for (int32_t i = 1; i <= count; i++) {
         if (b[static_cast<size_t>(i)] < b[static_cast<size_t>(i) - 1]) b[static_cast<size_t>(i)] = b[static_cast<size_t>(i) - 1];
     }
+    // [한글] 칸들이 저장한 높이가 서로 맞지 않으면(같은 행 구간을 지나는 두 열의 칸 높이 합이 다름) 위에서는
+    // 먼저 만난 칸이 경계를 정해 다른 열의 칸이 저장 높이보다 작아질 수 있다. 행의 경계를 모든 칸이 자기
+    // 저장 높이를 갖도록 내려 잡은 결과가 표의 저장 높이와 같으면, 한컴 2024도 그렇게 배치한 것이므로
+    // 그 경계를 쓴다 (편람류 문서의 걸친 칸 표에서 확인). 표 높이와 다르면 원래 경계를 둔다.
+    // Inconsistent stored cell heights: when pushing every boundary down far enough for each cell
+    // to get its stored height gives exactly the table's stored height, use those boundaries.
+    if (emptyRows != nullptr && total > 0 && b[static_cast<size_t>(count)] < total - 1) {
+        std::vector<double> pushed = b;
+        for (int32_t e = 1; e <= count; e++) {
+            double need = pushed[static_cast<size_t>(e)];
+            for (size_t i = 0; i < starts.size(); i++) {
+                if (sizes[i] <= 0 || starts[i] < 0 || starts[i] + spans[i] != e) continue;
+                need = std::max(need, pushed[static_cast<size_t>(starts[i])] + sizes[i]);
+            }
+            double d = need - pushed[static_cast<size_t>(e)];
+            if (d > 1) {
+                for (int32_t k = e; k <= count; k++) pushed[static_cast<size_t>(k)] += d;
+            }
+        }
+        if (std::fabs(pushed[static_cast<size_t>(count)] - total) <= 1) b = pushed;
+    }
     return b;
 }
 

@@ -162,6 +162,36 @@ public final class TableRenderer {
                 b[0].set(i, b[0].get(i - 1));
             }
         }
+        // [한글] 칸들이 저장한 높이가 서로 맞지 않으면(같은 행 구간을 지나는 두 열의 칸 높이 합이 다름) 위에서는
+        // 먼저 만난 칸이 경계를 정해 다른 열의 칸이 저장 높이보다 작아질 수 있다. 행의 경계를 모든 칸이 자기
+        // 저장 높이를 갖도록 내려 잡은 결과가 표의 저장 높이와 같으면, 한컴 2024도 그렇게 배치한 것이므로
+        // 그 경계를 쓴다 (C++ TableRenderer::solve 와 같음). 표 높이와 다르면 원래 경계를 둔다.
+        // Inconsistent stored cell heights: when pushing every boundary down far enough for each cell
+        // to get its stored height gives exactly the table's stored height, use those boundaries.
+        if (emptyRows != null && total > 0 && b[0].get(count) < total - 1) {
+            DoubleList pushed = new DoubleList(count + 1, 0.0);
+            for (int i = 0; i <= count; i++) {
+                pushed.set(i, b[0].get(i));
+            }
+            for (int e = 1; e <= count; e++) {
+                double need = pushed.get(e);
+                for (int i = 0; i < starts.size(); i++) {
+                    if (sizes.get(i) <= 0 || starts.get(i) < 0 || starts.get(i) + spans.get(i) != e) {
+                        continue;
+                    }
+                    need = Math.max(need, pushed.get(starts.get(i)) + sizes.get(i));
+                }
+                double d = need - pushed.get(e);
+                if (d > 1) {
+                    for (int k = e; k <= count; k++) {
+                        pushed.set(k, pushed.get(k) + d);
+                    }
+                }
+            }
+            if (Math.abs(pushed.get(count) - total) <= 1) {
+                b[0] = pushed;
+            }
+        }
         return b[0];
     }
 
