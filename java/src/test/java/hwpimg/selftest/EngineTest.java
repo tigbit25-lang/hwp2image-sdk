@@ -1884,6 +1884,38 @@ public final class EngineTest {
         check(!red.test(25, 20) && !red.test(25, 45), "the underline is only at the box bottom");
     }
 
+    private static void testUnderlineStopsAtLineEnd() {
+        // [한글] 밑줄은 줄의 글 영역(줄 정보 폭) 오른쪽 끝을 넘지 않는다 (C++ 시험과 같음).
+        Document doc = new Document();
+        CharShape cs = new CharShape();
+        cs.attr = 1L << 2; // 밑줄 (아래)
+        cs.underlineColor = 0x0000FF; // COLORREF 빨강
+        cs.baseSize = 1000;
+        doc.docInfo.charShapes.add(cs);
+        Paragraph para = new Paragraph();
+        para.text = "          "; // 빈칸 10개 (약 5000 폭)
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.baselineGap = 850;
+        seg.segmentWidth = 2000; // 글 영역은 2000 까지
+        para.lineSegs.add(seg);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(100, 20, -1);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72); // 100 HWPUNIT per pixel
+        ParagraphRenderer.drawLine(ctx, dev, para, para.lineSegs, 0, 0, 0, 2000);
+        java.util.function.IntPredicate redRow = x -> {
+            for (int y = 5; y < 15; y++) {
+                int c = bmp.get(x, y);
+                if (((c >> 16) & 0xFF) > 150 && (c & 0xFF) < 100) return true;
+            }
+            return false;
+        };
+        check(redRow.test(10), "underline drawn inside the line's text area");
+        check(!redRow.test(30), "underline does not run past the line's text area");
+    }
+
     private static void testCellSplitFirstPartLeavesMargin() {
         // [한글] 칸 안에서 나누는 표의 첫 조각은 쪽 끝에서 아래 바깥 여백만큼 덜 쓰고, 그 자리가 행 안이면
         // 1pt(100) 더 위에서 끝난다 (C++ 시험과 같음).
@@ -3824,6 +3856,7 @@ public final class EngineTest {
         testCellSplitFirstPartLeavesMargin();
         testNestedTableKeepsStoredRows();
         testInlineObjectUnderline();
+        testUnderlineStopsAtLineEnd();
         testCellSplitTableKeepsTopMargin();
         testInlineTableFittingPageKeepsStoredRows();
         testRowSplitTableKeepsMergedCellWhole();

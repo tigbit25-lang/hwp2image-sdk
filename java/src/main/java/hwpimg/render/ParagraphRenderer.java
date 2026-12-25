@@ -296,8 +296,14 @@ public final class ParagraphRenderer {
                         }
                         if (st.underline) {
                             double uy = st.underlineAbove ? base - st.size * 0.9 : base + st.size * 0.12;
-                            dev.drawLine(x, uy, x + it.width, uy, Math.max(10.0, st.size * 0.05), st.underlineColor,
-                                    Device.LINE_SOLID);
+                            double ux1 = x + it.width;
+                            // [한글] 밑줄은 줄의 글 영역(줄 정보의 폭) 오른쪽 끝을 넘지 않는다 (한컴 2024).
+                            // An underline stops at the right end of the line's text area.
+                            if (seg.segmentWidth > 0) ux1 = Math.min(ux1, left + seg.segmentWidth);
+                            if (ux1 > x) {
+                                dev.drawLine(x, uy, ux1, uy, Math.max(10.0, st.size * 0.05), st.underlineColor,
+                                        Device.LINE_SOLID);
+                            }
                         }
                         if (st.emphasis != 0 && it.codePoint > 32) {
                             drawEmphasis(dev, st.emphasis, x + it.width * EMPHASIS_ANCHOR, base, st.size, st.color);

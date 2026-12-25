@@ -1704,6 +1704,39 @@ void testInlineObjectUnderline() {
     check(!red(25, 20) && !red(25, 45), "the underline is only at the box bottom");
 }
 
+// [한글] 밑줄은 줄의 글 영역(줄 정보 폭) 오른쪽 끝을 넘지 않는다 (한컴 2024: 칸 끝을 넘는 빈칸 밑줄을 끊음).
+// An underline stops at the right end of the line's text area.
+void testUnderlineStopsAtLineEnd() {
+    model::Document doc;
+    model::CharShape cs;
+    cs.attr = 1LL << 2;            // 밑줄 (아래)
+    cs.underlineColor = 0x0000FF;  // COLORREF 빨강
+    cs.baseSize = 1000;
+    doc.docInfo.charShapes.push_back(cs);
+    model::Paragraph para;
+    para.text = u"          ";      // 빈칸 10개 (약 5000 폭)
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.baselineGap = 850;
+    seg.segmentWidth = 2000;          // 글 영역은 2000 까지
+    para.lineSegs.push_back(seg);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(100, 20, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);  // 100 HWPUNIT per pixel
+    render::ParagraphRenderer::drawLine(ctx, dev, para, para.lineSegs, 0, 0, 0, 2000);
+    auto redRow = [&](int x) {
+        for (int y = 5; y < 15; y++) {
+            int32_t c = bmp.get(x, y);
+            if (((c >> 16) & 0xFF) > 150 && (c & 0xFF) < 100) return true;
+        }
+        return false;
+    };
+    check(redRow(10), "underline drawn inside the line's text area");
+    check(!redRow(30), "underline does not run past the line's text area");
+}
+
 void testInlineTableFittingPageKeepsStoredRows() {
     // [한글] 글자처럼 놓인 칸 나눔 표가 한 쪽에 들어가면, 위쪽 정렬 칸의 저장 행 높이(20000)가 내용(약 12300)보다
     // 커도 줄이지 않는다 (한컴 2024). 쪽에 나뉘어 저장된 행만 내용 높이로 줄인다.
@@ -4718,6 +4751,7 @@ int main(int argc, char** argv) {
     testInlineTableFittingPageKeepsStoredRows();
     testNestedTableKeepsStoredRows();
     testInlineObjectUnderline();
+    testUnderlineStopsAtLineEnd();
     testRowSplitTableKeepsMergedCellWhole();
     testStaleSpanKeepsOneRowHeights();
     testLastEmptyParagraphOpensPage();
