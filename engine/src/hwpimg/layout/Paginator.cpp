@@ -1456,6 +1456,24 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             bool below = runOn_ ? vp > pages_.back().bodyHeight + BACKWARD_TOLERANCE
                                 : vp >= pages_.back().bodyHeight && overflowing_.count(&seg) != 0 &&
                                       !(blankPara && segs.size() == 1 && &para != lastPara_);
+            // [한글] 쪽 아래 끝을 넘는 글 줄 다음 줄이 새 쪽 맨 위에서 이 줄 한 줄 몫(줄 높이 + 줄 간격)만큼
+            // 아래에 저장돼 있으면, 저장한 쪽 나눔은 이 줄을 이미 다음 쪽 맨 위에 둔 것이다 (이 줄 자리만
+            // 옛 값으로 남음). 한컴 2024도 이 줄을 다음 쪽으로 넘긴다.
+            // A text line running past the bottom whose next line is stored one line pitch below
+            // the top of the page was moved to the top of that page by the stored layout (only its
+            // own position kept the old value); it goes there.
+            if (!below && !stacked && !blankPara && columnHasContent_ && j + 1 < segs.size() && seg.lineHeight > 0 &&
+                vp + seg.lineHeight > pages_.back().bodyHeight - notesHeight_ + BACKWARD_TOLERANCE) {
+                const model::LineSeg& nx = segs[j + 1];
+                int32_t pitch = seg.lineHeight + std::max(0, seg.lineSpacing);
+                if (nx.vertPos < seg.vertPos && std::abs(nx.vertPos - pitch) <= 2) {
+                    nextColumn();
+                    // 다음 줄들은 저장된 (새 쪽 기준) 위치 그대로 / later lines keep their stored positions
+                    shift_ = regionTop_;
+                    vp = regionTop_;
+                    if (j == 0) paraTop = regionTop_;
+                }
+            }
             if (below && columnHasContent_ && !stacked) {
                 nextColumn();
                 shift_ = regionTop_ - seg.vertPos + (j == 0 ? ps.spacingBefore : 0);

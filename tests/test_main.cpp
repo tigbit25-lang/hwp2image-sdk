@@ -1517,6 +1517,43 @@ void testTextParagraphTableAnchorsAboveSpacing() {
     check(ok, "a table anchored to a paragraph with text is placed above the paragraph's spacing");
 }
 
+void testLineMovedByNextLineRestartGoesToNextPage() {
+    // [한글] 쪽 아래 끝을 넘는 줄 다음 줄이 새 쪽 맨 위에서 한 줄 몫 아래에 저장돼 있으면, 그 줄은
+    // 다음 쪽 맨 위로 간다 (저장한 쪽 나눔이 이미 옮긴 줄).
+    // A line running past the bottom whose next line is stored one pitch below the top of the
+    // next page goes to the top of that page.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    model::LineSeg seg;
+    seg.lineHeight = 60000;
+    seg.textHeight = 60000;
+    seg.segmentWidth = 10000;
+    model::Paragraph first;
+    first.text = u"x";
+    first.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(first);
+    model::Paragraph two;
+    two.text = u"ab";
+    seg.lineHeight = 1400;
+    seg.textHeight = 1400;
+    seg.lineSpacing = 1820;
+    seg.vertPos = 64800;  // 본문(65764) 아래로 넘침
+    two.lineSegs.push_back(seg);
+    seg.vertPos = 3220;  // 새 쪽 맨 위에서 한 줄 몫 아래
+    seg.textStart = 1;
+    two.lineSegs.push_back(seg);
+    sec.paragraphs.push_back(two);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() == 2 && pages[0].lines.size() == 1 && pages[1].lines.size() == 2 &&
+              std::fabs(pages[1].lines[0].y - pages[1].bodyY) < 1 &&
+              std::fabs(pages[1].lines[1].y - pages[1].bodyY - 3220) < 1;
+    check(ok, "a line whose next line restarts one pitch below the top goes to the next page");
+}
+
 void testLineStoredBackOverBlankLinesStays() {
     // [한글] 저장 위치가 앞 줄보다 위로 돌아갔어도 겹치는 앞 줄이 본문 아래로 넘친 빈 문단뿐이고 그 앞 글줄 아래에서
     // 시작해 쪽에 들어가면 같은 쪽에 둔다 (장 제목 한 줄만 있는 쪽을 만들지 않는다).
@@ -3553,6 +3590,7 @@ int main(int argc, char** argv) {
     testLastEmptyParagraphOpensPage();
     testTextParagraphTableAnchorsAboveSpacing();
     testLineStoredBackOverBlankLinesStays();
+    testLineMovedByNextLineRestartGoesToNextPage();
     testTableWithOnlyTitleRowsFittingMoves();
     testObjectAnchoredOnLaterLineStandsAboveIt();
     testStaleRowsShrinkToTableHeight();
