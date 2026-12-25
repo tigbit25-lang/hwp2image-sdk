@@ -304,10 +304,13 @@ const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragrap
 // 글을 고친 뒤 줄 정보를 다시 만들지 않고 저장한 문서에서 나온다. 한컴 2024는 이런 문단의 줄을 다시 나눈다
 // (그 앞 줄이 너비를 넘으면 마지막 글자들이 다음 줄로 내려간다). 줄 정보가 맞으면 넘쳐도 줄을 지키고 좁혀 찍는다.
 // True when a stored line starts where the text ends without a line break before it (lines left
-// from before an edit): Hancom 2024 breaks such a paragraph again.
+// from before an edit): Hancom 2024 breaks such a paragraph again. Paragraphs holding objects are
+// not checked.
 bool RenderContext::storedLinesDangling(const model::Paragraph& para) {
     const std::vector<model::LineSeg>& segs = para.lineSegs;
     int32_t n = static_cast<int32_t>(para.text.size());
+    // 개체를 품은 문단은 개체 줄 뒤에 빈 줄을 두는 것이 정상 배치일 수 있어 보지 않는다.
+    if (para.text.find(model::OBJECT_CHAR) != std::u16string::npos) return false;
     for (size_t j = 1; j < segs.size(); j++) {
         if (segs[j].textStart >= n && n > 0 && para.text[static_cast<size_t>(n - 1)] != u'\n') return true;
     }

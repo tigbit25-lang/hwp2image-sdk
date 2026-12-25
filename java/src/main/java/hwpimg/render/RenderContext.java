@@ -403,6 +403,8 @@ public final class RenderContext {
     public boolean storedLinesDangling(Paragraph para) {
         ArrayList<LineSeg> segs = para.lineSegs;
         int n = para.text.length();
+        // 개체를 품은 문단은 개체 줄 뒤에 빈 줄을 두는 것이 정상 배치일 수 있어 보지 않는다.
+        if (para.text.indexOf(Document.OBJECT_CHAR) >= 0) return false;
         for (int j = 1; j < segs.size(); j++) {
             if (segs.get(j).textStart >= n && n > 0 && para.text.charAt(n - 1) != '\n') return true;
         }
