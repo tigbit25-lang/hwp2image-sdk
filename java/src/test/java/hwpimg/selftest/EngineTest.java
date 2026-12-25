@@ -1792,6 +1792,7 @@ public final class EngineTest {
         return doc;
     }
 
+<<<<<<< Updated upstream
     private static void testNestedTableKeepsStoredRows() {
         // [한글] 표 칸 안의 칸 나눔 표는 내용보다 큰 저장 행 높이를 그대로 쓴다 (C++ 시험과 같음).
         TableControl inner = new TableControl();
@@ -1846,10 +1847,15 @@ public final class EngineTest {
 
     private static void testInlineObjectUnderline() {
         // [한글] 밑줄 글자 모양을 가진 글자처럼 놓인 표는 개체 상자(바깥 여백 포함) 아래 끝에 밑줄 (C++ 시험과 같음).
+=======
+    private static void testUnderlineStopsAtLineEnd() {
+        // [한글] 밑줄은 줄의 글 영역(줄 정보 폭) 오른쪽 끝을 넘지 않는다 (C++ 시험과 같음).
+>>>>>>> Stashed changes
         Document doc = new Document();
         CharShape cs = new CharShape();
         cs.attr = 1L << 2; // 밑줄 (아래)
         cs.underlineColor = 0x0000FF; // COLORREF 빨강
+<<<<<<< Updated upstream
         doc.docInfo.charShapes.add(cs);
         TableControl table = new TableControl();
         table.rows = 1;
@@ -1882,6 +1888,32 @@ public final class EngineTest {
         };
         check(red.test(25, 35) || red.test(25, 34), "an underlined inline table is underlined at its box bottom");
         check(!red.test(25, 20) && !red.test(25, 45), "the underline is only at the box bottom");
+=======
+        cs.baseSize = 1000;
+        doc.docInfo.charShapes.add(cs);
+        Paragraph para = new Paragraph();
+        para.text = "          "; // 빈칸 10개 (약 5000 폭)
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.baselineGap = 850;
+        seg.segmentWidth = 2000; // 글 영역은 2000 까지
+        para.lineSegs.add(seg);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(100, 20, -1);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72); // 100 HWPUNIT per pixel
+        ParagraphRenderer.drawLine(ctx, dev, para, para.lineSegs, 0, 0, 0, 2000);
+        java.util.function.IntPredicate redRow = x -> {
+            for (int y = 5; y < 15; y++) {
+                int c = bmp.get(x, y);
+                if (((c >> 16) & 0xFF) > 150 && (c & 0xFF) < 100) return true;
+            }
+            return false;
+        };
+        check(redRow.test(10), "underline drawn inside the line's text area");
+        check(!redRow.test(30), "underline does not run past the line's text area");
+>>>>>>> Stashed changes
     }
 
     private static void testCellSplitFirstPartLeavesMargin() {
@@ -3822,8 +3854,12 @@ public final class EngineTest {
         testHeaderInEmptyCellParagraphIgnored();
         testStoredFirstPartHeight();
         testCellSplitFirstPartLeavesMargin();
+<<<<<<< Updated upstream
         testNestedTableKeepsStoredRows();
         testInlineObjectUnderline();
+=======
+        testUnderlineStopsAtLineEnd();
+>>>>>>> Stashed changes
         testCellSplitTableKeepsTopMargin();
         testInlineTableFittingPageKeepsStoredRows();
         testRowSplitTableKeepsMergedCellWhole();

@@ -248,7 +248,13 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                 }
                 if (st->underline) {
                     double uy = st->underlineAbove ? base - st->size * 0.9 : base + st->size * 0.12;
-                    dev.drawLine(x, uy, x + it.width, uy, std::max(10.0, st->size * 0.05), st->underlineColor,
+                    double ux1 = x + it.width;
+                    // [한글] 밑줄은 줄의 글 영역(줄 정보의 폭) 오른쪽 끝을 넘지 않는다. 칸 끝을 넘는 줄 끝 빈칸의
+                    // 밑줄을 한컴 2024는 칸 안 여백 앞에서 끊는다 (PDF에서 잼).
+                    // An underline stops at the right end of the line's text area (trailing spaces that
+                    // run past a cell's edge are not underlined beyond it).
+                    if (seg.segmentWidth > 0) ux1 = std::min(ux1, left + seg.segmentWidth);
+                    if (ux1 > x) dev.drawLine(x, uy, ux1, uy, std::max(10.0, st->size * 0.05), st->underlineColor,
                                  Device::LINE_SOLID);
                 }
                 if (st->emphasis != 0 && it.codePoint > 32) drawEmphasis(dev, st->emphasis, x + it.width * EMPHASIS_ANCHOR, base, st->size, st->color);
