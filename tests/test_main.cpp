@@ -816,6 +816,56 @@ void testMetafiles() {
     }
 }
 
+void testKeepWithNextMovesWithNextLine() {
+    // [한글] '다음 문단과 함께' 문단(B)과 다음 문단(C) 첫 줄이 이 쪽에 함께 들어가지 않으면 B 도 다음 쪽으로
+    // 넘어가 C 와 같은 쪽에 놓인다 (한컴 2024). A keep-with-next paragraph goes on with the next line.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    sec.pageDef.height = 20000;
+    sec.pageDef.marginTop = 0;
+    sec.pageDef.marginBottom = 0;
+    sec.pageDef.marginHeader = 0;
+    sec.pageDef.marginFooter = 0;
+    model::ParaShape plain;
+    model::ParaShape keep;
+    keep.attr1 = 1LL << 17;
+    doc.docInfo.paraShapes.push_back(plain);
+    doc.docInfo.paraShapes.push_back(keep);
+    auto para = [&](const char16_t* text, int32_t shape, int32_t v, int32_t h) {
+        model::Paragraph p;
+        p.text = text;
+        p.paraShapeId = shape;
+        model::LineSeg seg;
+        seg.vertPos = v;
+        seg.lineHeight = h;
+        seg.textHeight = h;
+        seg.segmentWidth = 10000;
+        p.lineSegs.push_back(seg);
+        sec.paragraphs.push_back(p);
+    };
+    para(u"A", 0, 0, 16000);
+    para(u"B", 1, 16000, 1000);
+    para(u"C", 0, 17000, 3500);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && pages[0].lines.size() == 1 && pages[1].lines.size() == 2,
+          "a keep-with-next paragraph goes to the next page with the next paragraph's first line");
+    // [한글] 저장된 배치가 C 를 이미 새 쪽 위(1000)에 두었으면 B 는 그 바로 위(0)에, C 는 저장 위치에 놓인다.
+    // When the stored layout already starts C on the new page, B goes right above it.
+    sec.paragraphs[2].lineSegs[0].vertPos = 1000;
+    layout::Paginator pager2(ctx);
+    pages = pager2.paginate();
+    bool stacked = pages.size() == 2 && pages[1].lines.size() == 2;
+    if (stacked) {
+        stacked = std::fabs(pages[1].lines[0].y - pages[1].bodyY) < 1 &&
+                  std::fabs(pages[1].lines[1].y - pages[1].bodyY - 1000) < 1;
+    }
+    check(stacked, "a moved keep-with-next paragraph sits right above the next paragraph's stored line");
+}
+
 void testEndnotes() {
     // One body line with an endnote mark; the note flows after the body below a separator.
     model::Document doc;
@@ -4150,6 +4200,7 @@ int main(int argc, char** argv) {
     testEquations();
     testMetafiles();
     testEndnotes();
+    testKeepWithNextMovesWithNextLine();
     testParagraphFollowsLastTablePart();
     testParagraphWithStackedTablesFollowsPart();
     testRowSplitTableLeavesOuterMargins();

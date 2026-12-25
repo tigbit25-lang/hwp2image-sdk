@@ -38,7 +38,10 @@ std::vector<PageLayout> Paginator::paginate() {
         // [한글] 세로쓰기 구역의 문단은 한중일 글자를 정사각 칸으로 재어 줄을 나눈다 (그릴 때와 같은 폭).
         // Paragraphs of a vertical section measure CJK characters as square cells when broken.
         ctx_.verticalText = sectionDef_ != nullptr && sectionDef_->textDirection != 0;
-        for (const model::Paragraph& para : doc.sections[s].paragraphs) {
+        const std::vector<model::Paragraph>& paras = doc.sections[s].paragraphs;
+        for (size_t i = 0; i < paras.size(); i++) {
+            const model::Paragraph& para = paras[i];
+            nextPara_ = i + 1 < paras.size() ? &paras[i + 1] : nullptr;
             placeParagraph(para);
             if (pages_.size() > static_cast<size_t>(MAX_PAGES)) break;
         }
@@ -951,6 +954,10 @@ void Paginator::collectNotes(const model::Paragraph& para, int32_t from, int32_t
 }
 
 void Paginator::placeParagraph(const model::Paragraph& para) {
+    if (restoreShift_) {
+        shift_ = nextShift_;
+        restoreShift_ = false;
+    }
     bool newColumnDef = false;
     const model::GenericControl* columnDef = nullptr;
     for (const auto& c : para.controls) {
@@ -1037,6 +1044,42 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
     if (newColumnDef) {
         regionStartPage_ = pages_.size() - 1;
         regionFirstTop_ = regionTop_;
+    }
+
+    // [한글] '다음 문단과 함께'(문단 모양 속성1 비트 17) 문단은 다음 문단의 첫 줄과 같은 쪽에 둔다. 이 문단과
+    // 다음 문단 첫 줄이 이 쪽(단)에 함께 들어가지 않고 빈 쪽에는 들어가면, 이 문단부터 다음 쪽(단)으로 넘긴다
+    // (한컴 2024: 제목 문단이 다음 쪽으로 넘어간 표와 함께 다음 쪽 맨 위에 놓인다).
+    // A keep-with-next paragraph goes on with the next paragraph's first line when both do not fit here.
+    if (nextPara_ != nullptr && ((ctx_.paraShape(para.paraShapeId).attr1 >> 17) & 1) != 0 && columnHasContent_ &&
+        (para.breakType & 5) == 0 && (nextPara_->breakType & 5) == 0 && !parallel_ && pending_.empty() &&
+        !ctx_.synthesized(para)) {
+        const model::ParaShape& own = ctx_.paraShape(para.paraShapeId);
+        const model::ParaShape& next = ctx_.paraShape(nextPara_->paraShapeId);
+        const std::vector<model::LineSeg>& ownSegs = ctx_.lineSegs(para, columnWidth());
+        const std::vector<model::LineSeg>& nextSegs = ctx_.lineSegs(*nextPara_, columnWidth());
+        if (!ownSegs.empty() && !nextSegs.empty()) {
+            double ownHeight = own.spacingBefore + (ownSegs.back().vertPos - ownSegs.front().vertPos) +
+                               ownSegs.back().lineHeight + ownSegs.back().lineSpacing + own.spacingAfter;
+            double together = ownHeight + next.spacingBefore + nextSegs.front().lineHeight;
+            double body = pages_.back().bodyHeight - notesHeight_;
+            if (flow_ + together > body && together <= body) {
+                nextColumn();
+                // [한글] 저장된 배치가 다음 문단을 이미 새 쪽 위(작은 위치)에 두었으면, 이 문단의 저장 위치는
+                // 옮기기 전 자리(앞 쪽 아래)로 남아 있다. 한컴은 이 문단을 다음 문단 바로 위에 놓으므로, 이
+                // 문단만 다음 문단 저장 위치에 맞춰 올리고 다음 문단부터는 저장 위치를 그대로 쓴다.
+                // When the stored layout already starts the next paragraph on the new page, this
+                // paragraph's stored lines still sit where it was before the move: put it right above
+                // the next paragraph and use the stored positions as they are from the next one on.
+                double nextTop = nextSegs.front().vertPos;
+                if (nextTop + BACKWARD_TOLERANCE < ownSegs.front().vertPos) {
+                    double span = ownHeight - own.spacingBefore;
+                    double top = std::max(0.0, nextTop - next.spacingBefore - span);
+                    nextShift_ = shift_;
+                    shift_ = top - ownSegs.front().vertPos + shift_;
+                    restoreShift_ = true;
+                }
+            }
+        }
     }
 
     const model::ParaShape& ps = ctx_.paraShape(para.paraShapeId);

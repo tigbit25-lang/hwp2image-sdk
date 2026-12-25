@@ -917,6 +917,51 @@ public final class EngineTest {
         }
     }
 
+    private static void testKeepWithNextMovesWithNextLine() {
+        // [한글] '다음 문단과 함께' 문단은 다음 문단 첫 줄과 같은 쪽에 놓인다 (C++ 시험과 같음).
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        sec.pageDef.height = 20000;
+        sec.pageDef.marginTop = 0;
+        sec.pageDef.marginBottom = 0;
+        sec.pageDef.marginHeader = 0;
+        sec.pageDef.marginFooter = 0;
+        ParaShape plain = new ParaShape();
+        ParaShape keep = new ParaShape();
+        keep.attr1 = 1L << 17;
+        doc.docInfo.paraShapes.add(plain);
+        doc.docInfo.paraShapes.add(keep);
+        String[] texts = {"A", "B", "C"};
+        int[] shapes = {0, 1, 0};
+        int[] vs = {0, 16000, 17000};
+        int[] hs = {16000, 1000, 3500};
+        for (int i = 0; i < 3; i++) {
+            Paragraph p = new Paragraph();
+            p.text = texts[i];
+            p.paraShapeId = shapes[i];
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vs[i];
+            seg.lineHeight = hs[i];
+            seg.textHeight = hs[i];
+            seg.segmentWidth = 10000;
+            p.lineSegs.add(seg);
+            sec.paragraphs.add(p);
+        }
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        check(pages.size() == 2 && pages.get(0).lines.size() == 1 && pages.get(1).lines.size() == 2,
+                "a keep-with-next paragraph goes to the next page with the next paragraph's first line");
+        sec.paragraphs.get(2).lineSegs.get(0).vertPos = 1000;
+        pages = new Paginator(ctx).paginate();
+        boolean stacked = pages.size() == 2 && pages.get(1).lines.size() == 2;
+        if (stacked) {
+            stacked = Math.abs(pages.get(1).lines.get(0).y - pages.get(1).bodyY) < 1
+                    && Math.abs(pages.get(1).lines.get(1).y - pages.get(1).bodyY - 1000) < 1;
+        }
+        check(stacked, "a moved keep-with-next paragraph sits right above the next paragraph's stored line");
+    }
+
     private static void testEndnotes() {
         // One body line with an endnote mark; the note flows after the body below a separator.
         Document doc = new Document();
@@ -3203,6 +3248,7 @@ public final class EngineTest {
         testEquations();
         testMetafiles();
         testEndnotes();
+        testKeepWithNextMovesWithNextLine();
         testParagraphFollowsLastTablePart();
         testParagraphWithStackedTablesFollowsPart();
         testRowSplitTableLeavesOuterMargins();
