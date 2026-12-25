@@ -42,8 +42,10 @@ public:
     /// Strokes a path (page coordinates) as line segments with the given line type.
     static void stroke(Device& dev, const raster::Path& path, double width, int32_t argb, int32_t type);
 
-private:
+    /// [한글] 개체 종류별 외곽 패스 (개체 자신의 좌표계). Outline of the shape in its own coordinates.
     static raster::Path outline(const model::ShapeGeometry& g);
+
+private:
     /// Shadow of the shape (`path` is its outline on the page), drawn before the shape.
     static void drawShadow(Device& dev, const model::ShapeGeometry& g, const double* m, const raster::Path& path,
                            bool fillable);

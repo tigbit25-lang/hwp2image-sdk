@@ -39,17 +39,19 @@ void addEllipse(raster::Path& p, double x, double y, double w, double h) {
 }
 
 // [한글] 모서리 반지름 r 인 둥근 사각형 패스.
-void addRoundRect(raster::Path& p, double w, double h, double r) {
-    double k = r * (1 - KAPPA);
-    p.moveTo(r, 0);
-    p.lineTo(w - r, 0);
-    p.cubicTo(w - k, 0, w, k, w, r);
-    p.lineTo(w, h - r);
-    p.cubicTo(w, h - k, w - k, h, w - r, h);
-    p.lineTo(r, h);
-    p.cubicTo(k, h, 0, h - k, 0, h - r);
-    p.lineTo(0, r);
-    p.cubicTo(0, k, k, 0, r, 0);
+// [한글] 모서리를 가로 rx, 세로 ry 반지름의 타원 호로 깎은 사각형 (늘린 뒤 원이 되도록 rx, ry 를 따로 줌).
+void addRoundRect(raster::Path& p, double w, double h, double rx, double ry) {
+    double kx = rx * (1 - KAPPA);
+    double ky = ry * (1 - KAPPA);
+    p.moveTo(rx, 0);
+    p.lineTo(w - rx, 0);
+    p.cubicTo(w - kx, 0, w, ky, w, ry);
+    p.lineTo(w, h - ry);
+    p.cubicTo(w, h - ky, w - kx, h, w - rx, h);
+    p.lineTo(rx, h);
+    p.cubicTo(kx, h, 0, h - ky, 0, h - ry);
+    p.lineTo(0, ry);
+    p.cubicTo(0, ky, kx, 0, rx, 0);
     p.close();
 }
 
@@ -126,8 +128,16 @@ raster::Path ShapeRenderer::outline(const model::ShapeGeometry& g) {
     const std::vector<int32_t>& pts = g.points;
     switch (g.type) {
         case model::ShapeGeometry::RECT: {
-            double r = std::min(w, h) * std::max(0, std::min(50, g.roundRate)) / 100.0;
-            if (r > 0) addRoundRect(p, w, h, r);
+            // [한글] 둥근 정도는 그려지는 크기(현재 크기)의 짧은 변 기준이다 (한컴 2024): 원래 크기를 가로로만
+            // 늘린 알약 모양도 끝이 반원으로 남는다. 원래 크기 좌표계에서는 가로·세로 반지름을 따로 잡는다.
+            // The corner radius follows the shorter side of the drawn (current) size, so a stretched
+            // pill keeps round ends; in the original coordinates the radii differ per axis.
+            double cw = g.currentWidth > 0 ? g.currentWidth : w;
+            double ch = g.currentHeight > 0 ? g.currentHeight : h;
+            double r = std::min(cw, ch) * std::max(0, std::min(50, g.roundRate)) / 100.0;
+            double rx = cw > 0 ? std::min(w / 2, r * w / cw) : 0;
+            double ry = ch > 0 ? std::min(h / 2, r * h / ch) : 0;
+            if (rx > 0 && ry > 0) addRoundRect(p, w, h, rx, ry);
             else p.addRect(0, 0, w, h);
             break;
         }

@@ -1771,6 +1771,20 @@ public final class EngineTest {
                 "border fills with the same lines and no visible fill look the same");
     }
 
+    private static void testRoundRectFollowsCurrentSize() {
+        // [한글] 둥근 사각형의 둥근 정도는 그려지는 크기의 짧은 변 기준이다 (C++ 시험과 같음).
+        ShapeGeometry g = new ShapeGeometry();
+        g.type = ShapeGeometry.RECT;
+        g.roundRate = 50;
+        g.originalWidth = 2825;
+        g.originalHeight = 1274;
+        g.currentWidth = 8427;
+        g.currentHeight = 1133;
+        hwpimg.raster.Path p = ShapeRenderer.outline(g);
+        double firstX = p.coords().size() == 0 ? -1 : p.coords().get(0);
+        check(Math.abs(firstX - 566.5 * 2825 / 8427) < 2, "a stretched rounded rectangle keeps round ends");
+    }
+
     private static void testFooterParagraphBorderLine() {
         // [한글] 꼬리말 문단의 테두리 선(위 선)은 그린다 (한컴 2024). 칸·글상자 속 문단은 배경만 그린다.
         // A footer paragraph's border line is drawn, as Hancom 2024 does.
@@ -3091,6 +3105,7 @@ public final class EngineTest {
         testFooterParagraphBorderLine();
         testBottomPageNumberOnFooterBottom();
         testSameLookBordersJoin();
+        testRoundRectFollowsCurrentSize();
         testFloatAnchorBeforeSpacing();
         testHeaderInEmptyCellParagraphIgnored();
         testStoredFirstPartHeight();
