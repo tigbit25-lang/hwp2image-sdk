@@ -3409,6 +3409,41 @@ void testFooterBottomAlignment() {
     check(atTop > 0 && std::fabs(atBottom - atTop - shift) < 1.5, "a footer aligned to the bottom sits on the bottom of its area");
 }
 
+void testHeaderInEmptyCellParagraphIgnored() {
+    // [한글] 표 칸 속 빈 문단(글자 없음)에 딸린 머리말은 쓰지 않는다. 글자가 있는 칸 속 문단의 머리말은 쓴다.
+    // A header of an empty paragraph inside a cell is not applied; one of a cell paragraph with text is.
+    auto build = [](bool emptyText) {
+        model::Document doc;
+        doc.sections.resize(1);
+        auto header = std::make_shared<model::GenericControl>(model::ControlKind::Header, 0);
+        model::Paragraph cellPara;
+        if (!emptyText) cellPara.text = std::u16string(1, model::OBJECT_CHAR);
+        cellPara.controls.push_back(header);
+        auto table = std::make_shared<model::TableControl>();
+        table->rows = 1;
+        table->cols = 1;
+        table->placement.attr = 1;  // 글자처럼
+        table->placement.width = 10000;
+        table->placement.height = 1000;
+        model::TableCell cell;
+        cell.width = 10000;
+        cell.height = 1000;
+        cell.listIndex = 0;
+        table->cells.push_back(cell);
+        table->lists.push_back({cellPara});
+        model::Paragraph body;
+        body.text = std::u16string(1, model::OBJECT_CHAR);
+        body.controls.push_back(table);
+        doc.sections[0].paragraphs = {body};
+        font::FontManager fonts;
+        render::RenderContext ctx(doc, fonts);
+        layout::Paginator pager(ctx);
+        std::vector<layout::PageLayout> pages = pager.paginate();
+        return !pages.empty() && pages[0].header != nullptr;
+    };
+    check(!build(true) && build(false), "a header of an empty paragraph in a cell is not applied");
+}
+
 void testFloatAnchorBeforeSpacing() {
     // [한글] 글 앞 개체(문단 기준)만 있는 문단은 개체 위치를 문단 위 간격 앞(문단 위 끝)에서 잰다 (한컴 2024).
     // A paragraph-relative object in front of text counts from the paragraph's top, before its spacing.
@@ -3824,6 +3859,7 @@ int main(int argc, char** argv) {
     testFooterAlignmentKeepsLayeredObjectInside();
     testFooterParagraphBorderLine();
     testFloatAnchorBeforeSpacing();
+    testHeaderInEmptyCellParagraphIgnored();
     testSplitRowKeepsFittingLinesOfOtherCells();
     testTableAvoidsEarlierParagraphTableBelow();
     testLineAfterOwnSplitTableFollowsIt();
