@@ -19,15 +19,29 @@
 namespace hwpimg {
 namespace api {
 
+namespace {
+// [한글] 손상된 문서(읽을 수 있는 부분만 남기고 나머지를 건너뛴 문서)는 변환하지 않고 손상 오류를 낸다.
+// Damaged documents are reported, not converted.
+std::unique_ptr<model::Document> rejectDamaged(std::unique_ptr<model::Document> doc) {
+    if (doc && doc->damaged) throw HwpException(ErrorCode::CorruptFile, "The document is damaged");
+    return doc;
+}
+} // namespace
+
 std::unique_ptr<model::Document> DocumentLoader::load(const std::vector<uint8_t>& data, const std::string& password) {
+    // [한글] 암호가 걸린 문서는 암호를 받아도 풀지 않는다: 암호 오류(Encrypted)만 낸다. password 는 API 호환을
+    // 위해 남긴 인수로 쓰지 않는다. 배포용 문서(암호 없이 한글에서 열리는 문서)는 그대로 읽는다.
+    // Password-protected documents are never decrypted: they always report Encrypted.
+    (void)password;
+    const std::string none;
     if (io::CfbReader::isCfb(data)) {
-        return hwp::HwpParser::parse(data, password);
+        return rejectDamaged(hwp::HwpParser::parse(data, none));
     }
     if (hwpx::HwpxParser::isHwpx(data)) {
-        return hwpx::HwpxParser::parse(data, password);
+        return rejectDamaged(hwpx::HwpxParser::parse(data, none));
     }
     if (hwp3::Hwp3Parser::isHwp3(data)) {
-        return hwp3::Hwp3Parser::parse(data, password);
+        return rejectDamaged(hwp3::Hwp3Parser::parse(data, none));
     }
     // [한글] 어떤 형식에도 맞지 않으면, 실제로 읽은 크기와 앞 8바이트를 오류에 함께 적는다.
     // 정상 파일이 가끔 이 오류를 낸다는 보고가 있어, 그때 무엇을 읽었는지 알 수 있게 한다.
