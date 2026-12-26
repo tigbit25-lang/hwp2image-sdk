@@ -9,6 +9,7 @@
 #include "hwpimg/render/ParagraphRenderer.h"
 #include "hwpimg/render/TableRenderer.h"
 
+#include <cstdio>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -2069,6 +2070,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
         if (pl == nullptr || pl->treatAsChar()) continue;
         if (line >= 0 && floatLine(para, *c) != line) continue;
+        if (std::getenv("PFDBG") && pl->height == std::atoi(std::getenv("PFDBG"))) std::fprintf(stderr, "PFDBG page %zu of %zu paraTop %.0f line %d\n", pageIndex, pages_.size(), paraTop, line);
         PageLayout& page = pages_[pageIndex];
         ctx_.paperWidth = page.pageDef.paperWidth();
         ctx_.paperHeight = page.pageDef.paperHeight();
@@ -2305,6 +2307,14 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                         moves = v + BACKWARD_TOLERANCE < para.lineSegs.back().vertPos && v >= extent - 100 && v <= extent + 3000;
                     }
                 }
+            }
+            if (std::getenv("PFDBG")) std::fprintf(stderr, "PFDBG moves %d y %.0f h %.0f bottom %.0f\n", (int)moves, y, h, bottom);
+            bool onlyPara = page.blocks.empty();
+            for (const auto& ln : page.lines) onlyPara = onlyPara && ln.para == &para;
+            if (std::getenv("OFFUP") && onlyPara && moves && y + h > bottom + 1 && pl->vertOffset > 0 && y - pl->vertOffset + h <= bottom + 1) {
+                y -= pl->vertOffset;
+                b.y -= pl->vertOffset;
+                moves = false;
             }
             if (moves && y + h > bottom + 1 && h <= page.bodyHeight && y > page.bodyY + 1) {
                 PendingObject o;
