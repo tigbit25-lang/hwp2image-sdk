@@ -1476,6 +1476,80 @@ void testSpacingPushedEmptyParagraphStays() {
           "an empty paragraph pushed below the body by line spacing stays on its page");
 }
 
+void testOverflowingBlankMovesInColumns() {
+    // [한글] 여러 단 구역에서 저장 위치가 0 인(한컴이 새 쪽 맨 위에 둔) 빈 문단이 본문 아래로 넘치면 다음 쪽으로
+    // 넘긴다. 뒤 문단은 그 아래에서 시작한다. 줄을 이어 배치하는 구역에서 2단 표(행 1000 x 250)가 둘째 쪽 오른쪽
+    // 단 65000 에서 끝나고, 빈 줄(1000)이 본문(65764) 아래로 넘친다.
+    // In a multi-column region an empty paragraph stored at vertPos 0 that runs past the bottom
+    // moves on; the paragraph after it follows below it.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    auto line = [](int32_t vp) {
+        model::LineSeg seg;
+        seg.vertPos = vp;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 20000;
+        return seg;
+    };
+    auto columns = [](int32_t n) {
+        auto cold = std::make_shared<model::GenericControl>(model::ControlKind::ColumnDef, model::ctrlId('c', 'o', 'l', 'd'));
+        cold->columnCount = n;
+        cold->columnGap = 1000;
+        return cold;
+    };
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 250;
+    table->cols = 1;
+    table->pageBreak = 2;
+    table->placement.attr = (2LL << 3) | (3LL << 8) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 20000;
+    table->placement.height = 30000;
+    for (int32_t r = 0; r < 250; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 20000; cell.height = 1000;
+        table->cells.push_back(cell);
+    }
+    // 저장 위치가 모두 0 에서 다시 시작하는 짧은 문단들: 이 구역은 줄을 이어 배치한다.
+    for (int32_t i = 0; i < 3; i++) {
+        model::Paragraph lead;
+        lead.text = u"a";
+        lead.lineSegs.push_back(line(0));
+        sec.paragraphs.push_back(lead);
+    }
+    model::Paragraph tp;
+    tp.text = std::u16string(1, model::OBJECT_CHAR);
+    tp.controls.push_back(columns(2));
+    tp.controls.push_back(table);
+    tp.lineSegs.push_back(line(0));
+    sec.paragraphs.push_back(tp);
+    model::Paragraph blankPara;
+    blankPara.text = u" ";
+    blankPara.lineSegs.push_back(line(0));  // 저장된 배치: 새 쪽 맨 위
+    sec.paragraphs.push_back(blankPara);
+    model::Paragraph next;
+    next.text = u"y";
+    next.controls.push_back(columns(1));
+    next.lineSegs.push_back(line(0));
+    sec.paragraphs.push_back(next);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    int32_t blankPage = -1, nextPage = -2;
+    double blankY = 0, nextY = 0;
+    for (size_t i = 0; i < pages.size(); i++) {
+        for (const layout::PageLayout::Line& l : pages[i].lines) {
+            if (l.para == &sec.paragraphs[4]) { blankPage = static_cast<int32_t>(i); blankY = l.y; }
+            if (l.para == &sec.paragraphs[5]) { nextPage = static_cast<int32_t>(i); nextY = l.y; }
+        }
+    }
+    check(blankPage >= 1 && blankPage == nextPage && nextY > blankY + 500,
+          "an overflowing empty line stored at a new page top moves to the next page");
+}
+
 void testLastEmptyParagraphOpensPage() {
     // [한글] 문서 끝의 빈 문단을 저장된 배치가 새 쪽 맨 위에 두었으면(앞 쪽에 자리가 없어서)
     // 한컴 2024는 그 빈 쪽을 찍는다. The empty paragraph ending the document, stored at the top
@@ -6161,6 +6235,7 @@ int main(int argc, char** argv) {
     testRowSplitTableKeepsMergedCellWhole();
     testStaleSpanKeepsOneRowHeights();
     testLastEmptyParagraphOpensPage();
+    testOverflowingBlankMovesInColumns();
     testTextParagraphTableAnchorsAboveSpacing();
     testLineStoredBackOverBlankLinesStays();
     testLineMovedByNextLineRestartGoesToNextPage();

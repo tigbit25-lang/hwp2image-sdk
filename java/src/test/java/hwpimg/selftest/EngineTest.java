@@ -2716,6 +2716,84 @@ public final class EngineTest {
         return t;
     }
 
+    private static void testOverflowingBlankMovesInColumns() {
+        // [한글] 여러 단 구역에서 저장 위치가 0 인 빈 문단이 본문 아래로 넘치면 다음 쪽으로 넘긴다 (C++ 시험과 같음).
+        // In a multi-column region an empty paragraph stored at vertPos 0 that runs past the bottom moves on.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        sec.paragraphs = new ArrayList<>();
+        java.util.function.IntFunction<LineSeg> line = vp -> {
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vp;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 20000;
+            return seg;
+        };
+        java.util.function.IntFunction<GenericControl> columns = n -> {
+            GenericControl cold = new GenericControl(ControlKind.COLUMN_DEF, Document.ctrlId('c', 'o', 'l', 'd'));
+            cold.columnCount = n;
+            cold.columnGap = 1000;
+            return cold;
+        };
+        for (int i = 0; i < 3; i++) {
+            Paragraph lead = new Paragraph();
+            lead.text = "a";
+            lead.lineSegs.add(line.apply(0));
+            sec.paragraphs.add(lead);
+        }
+        TableControl table = new TableControl();
+        table.rows = 250;
+        table.cols = 1;
+        table.pageBreak = 2;
+        table.placement.attr = (2L << 3) | (3L << 8) | (1L << 13) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 20000;
+        table.placement.height = 30000;
+        for (int r = 0; r < 250; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 20000;
+            cell.height = 1000;
+            table.cells.add(cell);
+        }
+        Paragraph tp = new Paragraph();
+        tp.text = String.valueOf(Document.OBJECT_CHAR);
+        tp.controls.add(columns.apply(2));
+        tp.controls.add(table);
+        tp.lineSegs.add(line.apply(0));
+        sec.paragraphs.add(tp);
+        Paragraph blank = new Paragraph();
+        blank.text = " ";
+        blank.lineSegs.add(line.apply(0));
+        sec.paragraphs.add(blank);
+        Paragraph next = new Paragraph();
+        next.text = "y";
+        next.controls.add(columns.apply(1));
+        next.lineSegs.add(line.apply(0));
+        sec.paragraphs.add(next);
+        ArrayList<PageLayout> pages = new Paginator(new RenderContext(doc, new FontManager())).paginate();
+        int blankPage = -1;
+        int nextPage = -2;
+        double blankY = 0;
+        double nextY = 0;
+        for (int i = 0; i < pages.size(); i++) {
+            for (PageLayout.Line l : pages.get(i).lines) {
+                if (l.para == blank) {
+                    blankPage = i;
+                    blankY = l.y;
+                }
+                if (l.para == next) {
+                    nextPage = i;
+                    nextY = l.y;
+                }
+            }
+        }
+        check(blankPage >= 1 && blankPage == nextPage && nextY > blankY + 500,
+                "an overflowing empty line stored at a new page top moves to the next page");
+    }
+
     private static void testFilledPartTopUsesRowSlack() {
         // [한글] 늘려 그린 조각 다음 조각의 시작 위치 (C++ 시험과 같음).
         Document doc = new Document();
@@ -5042,6 +5120,7 @@ public final class EngineTest {
         testCellSplitTableKeepsTopMargin();
         testContinuedTitledPartLeavesTopMargin();
         testFilledPartTopUsesRowSlack();
+        testOverflowingBlankMovesInColumns();
         testFilledPartCarriesSkippedLine();
         testCenteredRowKeepsEmptyRest();
         testPartCutNearPageEndEndsAtFilledEnd();

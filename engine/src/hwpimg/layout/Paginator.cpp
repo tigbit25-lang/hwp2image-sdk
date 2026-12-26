@@ -589,6 +589,19 @@ double Paginator::placePending(bool columnOnly) {
         // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
         // The next part skips the empty rest of the row this part ends in.
         double nextTop = render::TableRenderer::nextPartTop(ctx_, *p.table, end);
+        // [한글] 밀려서 다음 조각으로 넘어가는 줄이 있는 칸이 이 행 안에서 끝나면, 남은 행이 저장 위치로는 비어 있어도
+        // 건너뛰지 않는다. 건너뛰면 그 칸이 다음 조각에 없어 넘어간 줄이 어느 쪽에도 그려지지 않는다.
+        // The rest of the row is not skipped when a cell ending in it carries a line to the next part.
+        if (nextTop > end + 0.5) {
+            const std::vector<double>& ry = render::TableRenderer::geometry(ctx_, *p.table).rowY;
+            const int32_t nr = static_cast<int32_t>(ry.size()) - 1;
+            for (size_t ci = 0; ci < p.table->cells.size() && ci < carry.size(); ci++) {
+                if (carry[ci] < 0) continue;
+                const model::TableCell& c = p.table->cells[ci];
+                double t1 = ry[static_cast<size_t>(std::min(c.row + c.rowSpan, nr))];
+                if (t1 > end + 0.5 && t1 <= nextTop + 0.5) nextTop = end;
+            }
+        }
         // [한글] 이 조각을 쪽 끝까지 늘려 그렸으면(partFill), 늘린 만큼을 이 쪽에서 쓴 것으로 치고 다음 조각을
         // 시작한다 (TableRenderer::filledPartTop). 각주가 있는 쪽은 늘리는 끝이 달라 전처럼 둔다.
         // A part filled down to the page end has used that height of its row.
@@ -1383,6 +1396,15 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             // An empty paragraph that starts on the page stays there even when it runs past the
             // bottom; it would only open a blank page.
             bool keepBlank = (blank && vp < pages_.back().bodyHeight - notesHeight_) || spacingPushedBlank;
+            // [한글] 여러 단 구역에서, 저장 위치가 0(한컴이 새 쪽·단 맨 위에 둔 줄)인 빈 문단이 본문 아래로 넘치면
+            // 한컴 2024처럼 다음 쪽(단)으로 넘긴다. 뒤 문단도 그 아래에서 시작한다. 문서 끝 빈 문단은 그대로 둔다
+            // (빈 쪽만 열게 된다).
+            // In a multi-column region an empty paragraph stored at the top of a new page (vertPos 0)
+            // that runs past the bottom moves on, as Hancom 2024 does (not the document's last one).
+            if (columnCount_ > 1 && blank && !spacingPushedBlank && j == 0 && seg.vertPos == 0 && vp > 0 &&
+                &para != lastPara_) {
+                keepBlank = false;
+            }
             if (vp + fit > (pages_.back().bodyHeight - notesHeight_) && columnHasContent_ && !keepBlank) {
                 nextColumn();
                 overflowTop_ = true;
