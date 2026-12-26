@@ -314,7 +314,8 @@ public final class ObjectRenderer {
         if (ha == 1) {
             x[0] = refX + (refW - w) / 2 + pl.horzOffset;
         } else if (ha == 2 || ha == 4) {
-            x[0] = refX + refW - w - pl.horzOffset;
+            // [한글] 단·문단 기준으로 오른쪽에 맞춘 개체는 오른쪽 바깥 여백만큼 안쪽에 놓인다 (C++ 쪽 주석 참고).
+            x[0] = refX + refW - w - pl.horzOffset - (flow ? pl.outerMargin[1] : 0);
         } else {
             x[0] = refX + pl.horzOffset + (flow ? pl.outerMargin[0] : 0);
         }

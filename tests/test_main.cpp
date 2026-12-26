@@ -3155,6 +3155,28 @@ void testSplitCellAlignsInPart() {
     check(drawn == 2 && top > 10, "a centred split cell centres its lines inside the part");
 }
 
+void testRightAlignedObjectKeepsOuterMargin() {
+    // [한글] 단 기준으로 오른쪽에 맞춘 개체는 오른쪽 바깥 여백(140)만큼 안쪽에 놓인다 (한컴 2024, 왼쪽 맞춤이
+    // 왼쪽 바깥 여백만큼 들어가는 것과 같다). 단 1000~41000, 너비 5000, 가로 오프셋 283: 41000-5000-283-140.
+    // A right-aligned object relative to the column stays its right outer margin inside.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::ObjectPlacement pl;
+    pl.attr = (2LL << 3) | (2LL << 8) | (2LL << 10);  // 문단 기준 세로, 단 기준 가로, 오른쪽 맞춤
+    pl.width = 5000;
+    pl.height = 3000;
+    pl.horzOffset = 283;
+    for (int32_t& m : pl.outerMargin) m = 140;
+    double x = 0, y = 0;
+    render::ObjectRenderer::floatPosition(ctx, pl, 0, 1000, 40000, x, y);
+    check(std::fabs(x - 35577) < 0.5, "a right-aligned object keeps its right outer margin inside the column");
+    // 용지 기준(흐름 밖)은 전처럼 바깥 여백을 빼지 않는다.
+    pl.attr = (2LL << 3) | (0LL << 8) | (2LL << 10);
+    render::ObjectRenderer::floatPosition(ctx, pl, 0, 1000, 40000, x, y);
+    check(std::fabs(x - (ctx.paperWidth - 5000 - 283)) < 0.5, "a right-aligned object relative to the paper ignores its outer margin");
+}
+
 void testCenteredCellCountsLayeredObject() {
     // [한글] 가운데 정렬 칸은 글 앞에 놓인 문단 기준 개체가 닿는 깊이(세로 오프셋 450 + 높이 10328)까지를 내용으로 보고
     // 가운데에 둔다 (한컴 2024 자체 제작 시험 문서). 칸 안 높이 15020: 내용 위가 (15020 - 10778) / 2 = 2121 내려가
@@ -6371,6 +6393,7 @@ int main(int argc, char** argv) {
     testDanglingStoredLineRelaid();
     testSplitCellAlignsInPart();
     testSplitCellCentresFromContentTop();
+    testRightAlignedObjectKeepsOuterMargin();
     testCenteredCellCountsLayeredObject();
     testSplitCellWithNegativePaddingAligns();
     testPushedLineStartsNextPart();
