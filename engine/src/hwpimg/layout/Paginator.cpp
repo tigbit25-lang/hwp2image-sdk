@@ -596,6 +596,9 @@ double Paginator::placePending(bool columnOnly) {
             double fill = render::TableRenderer::partFill(ctx_, *p.table, end, b.y + header + end - std::max(0.0, p.sliceTop),
                                                           pg.bodyY + pg.bodyHeight);
             nextTop = render::TableRenderer::filledPartTop(ctx_, *p.table, end, fill, &carry);
+            // [한글] 늘린 끝에서 시작해 건너뛴 줄은 다음 조각 맨 위에 내려 그린다.
+            // Lines skipped by the filled start are drawn at the top of the next part.
+            render::TableRenderer::carryCrossing(ctx_, *p.table, end, nextTop, carry);
         }
         // [한글] 다음 조각 맨 위로 내려 그릴 줄들이 남은 행에 들어가지 않으면 다음 조각을 그만큼 위에서 시작한다
         // (TableRenderer::carryFitTop). 그러지 않으면 그 칸의 마지막 줄이 행 아래 경계에서 잘려 어느 쪽에도 없다.

@@ -54,6 +54,11 @@ public:
     /// 끝 end 위)에서 시작해 남은 줄이 행 안에 들어가게 한다. 이 조각에서 이미 다 그린 줄이 다시 그려지면 그대로 둔다.
     /// The start of the next part, moved up from `top` (not above lines `end` already drew whole) so
     /// that the lines moved down to its top still fit inside their row; `top` when not needed.
+    /// [한글] 다음 조각이 이 조각 끝(end)에 걸친 줄의 아래 끝 이후(top)에서 시작하면, 그 줄을 다음 조각 맨 위에
+    /// 내려 그리도록 carry 에 그 줄 위를 적는다 (이미 적힌 칸은 그대로).
+    /// Records in `carry` the lines crossing `end` that end above the next part's start `top`.
+    static void carryCrossing(RenderContext& ctx, const model::TableControl& table, double end, double top,
+                              std::vector<double>& carry);
     static double carryFitTop(RenderContext& ctx, const model::TableControl& table, double top, double end,
                               const std::vector<double>& carry);
     static std::vector<double> carriedLines(RenderContext& ctx, const model::TableControl& table, double sliceTop,

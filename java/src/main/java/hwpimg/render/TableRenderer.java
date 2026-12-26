@@ -1385,6 +1385,7 @@ public final class TableRenderer {
         double rowBottom = g.rowY.get(at);
         double top = Math.min(end + fill, rowBottom);
         double contentBottom = rowTop; // 칸 내용(위에서부터 채운 줄 + 아래 여백)의 가장 아래
+        boolean anyCarried = false; // 다 그리지 못하고 다음 조각으로 넘어가는 줄이 있는 칸이 있는가
         for (TableCell c : table.cells) {
             int r0 = Math.min(c.row, nRows);
             int r1 = Math.min(c.row + c.rowSpan, nRows);
@@ -1408,7 +1409,10 @@ public final class TableRenderer {
                     double a = cellTop + pad[2] + tops.get(k).get(i);
                     double b = a + segs.get(i).lineHeight;
                     if (b > end + 0.5) {
-                        top = Math.min(top, b - 1);
+                        // [한글] 이어지는 조각(carry 를 받음)은 시작을 넘어가는 줄 아래 끝 위로 묶지 않는다: 한컴 2024는
+                        // 늘린 끝에서 시작하고 그 줄을 다음 조각 맨 위에 내려 그린다 (carryCrossing). 첫 조각은 전처럼.
+                        // With a carry list the start is not held above the line; carryCrossing moves the line.
+                        if (carry == null) top = Math.min(top, b - 1);
                         if (firstA < 0 || a < firstA) firstA = a;
                     }
                     cellBottomContent = Math.max(cellBottomContent, b + pad[3]);
@@ -1419,14 +1423,61 @@ public final class TableRenderer {
             // A line this part did not draw (carriedLines) starts the next part as well.
             int ci = cellIndex(table, c);
             if (carry != null && ci < carry.length && carry[ci] >= 0 && (firstA < 0 || carry[ci] < firstA)) firstA = carry[ci];
+            if (firstA >= 0) anyCarried = true;
             if (firstA >= 0) {
                 // 시작이 그 줄 위보다 아래면 그 줄은 내려 그려진다: 남은 행에 그 줄부터 내용 끝 + 위 여백이 들어가야 한다.
                 double fit = rowBottom - (cellBottomContent - firstA) - pad[2];
                 if (top > firstA && fit < top) top = Math.max(fit, Math.min(top, firstA));
             }
         }
-        top = Math.min(top, end + Math.max(0.0, rowBottom - contentBottom));
+        // [한글] 넘어가는 줄을 다음 조각 맨 위에 내려 그리는 경우(carry 를 받는 이어지는 조각)에는 fit 만 따지고,
+        // 행의 남는 자리 한도는 두지 않는다.
+        // The spare-height limit applies only when no line is moved to the next part.
+        if (!(carry != null && anyCarried)) top = Math.min(top, end + Math.max(0.0, rowBottom - contentBottom));
         return Math.max(end, top);
+    }
+
+    /**
+     * Records in {@code carry} the lines crossing {@code end} (or below it) that end above the next
+     * part's start {@code top}, so the next part draws them at its top (cells already carried stay).
+     * [한글] 다음 조각 시작이 이 조각에서 다 그리지 못한 줄의 아래 끝보다 아래면, 그 줄은 다음 조각의 걸친 줄 규칙으로
+     * 찾을 수 없다. 그 줄 위를 carry 에 적어 다음 조각 맨 위에 내려 그리게 한다.
+     */
+    public static void carryCrossing(RenderContext ctx, TableControl table, double end, double top, double[] carry) {
+        if (top <= end + 0.5) return;
+        TableGeometry g = geometry(ctx, table);
+        int nCols = g.colX.size() - 1;
+        int nRows = g.rowY.size() - 1;
+        for (int ci = 0; ci < table.cells.size() && ci < carry.length; ci++) {
+            if (carry[ci] >= 0) continue;
+            TableCell c = table.cells.get(ci);
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            double cellTop = g.rowY.get(r0);
+            double cellBottom = g.rowY.get(r1);
+            if (!(cellTop < end && cellBottom > top)) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            int[] pad = padding(table, c);
+            int c0 = Math.min(c.col, nCols);
+            int c1 = Math.min(c.col + c.colSpan, nCols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            boolean found = false;
+            for (int k = 0; k < list.size() && !found; k++) {
+                if (holdsObjectPara(list.get(k))) break;
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    double a = cellTop + pad[2] + tops.get(k).get(i);
+                    double b = a + segs.get(i).lineHeight;
+                    if (b <= end + 0.5) continue;
+                    // 다음 조각 시작(top) 위에서 끝나는 줄은 다음 조각에서 걸친 줄로 잡히지 않으니 carry 로 넘긴다.
+                    if (b <= top + 0.5) carry[ci] = a;
+                    found = true;
+                    break;
+                }
+            }
+        }
     }
 
     /** Index of a cell in table.cells (by identity), or the list size when absent. */

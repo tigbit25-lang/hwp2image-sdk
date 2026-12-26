@@ -2734,6 +2734,21 @@ public final class EngineTest {
                 "the part after a filled part leaves room for the carried lines down to the content end");
     }
 
+    private static void testFilledPartCarriesSkippedLine() {
+        // [한글] 늘려 그린 이어지는 조각 다음 조각은 늘린 끝에서 시작하고, 다 그리지 못한 줄은 carry 로 넘긴다
+        // (C++ 시험과 같음). carry 를 넘기지 않는 첫 조각은 전처럼 넘어가는 줄 아래 끝(4199) 위에서 시작한다.
+        // A filled continuation part is followed by a part at the filled end; the skipped line is carried.
+        TableControl t = linesTable(5, 20000);
+        RenderContext ctx = new RenderContext(new Document(), new FontManager());
+        double[] carry = {-1.0};
+        double top = TableRenderer.filledPartTop(ctx, t, 3000, 5000, carry);
+        check(Math.abs(top - 8000) < 1, "the part after a filled continuation part starts at the filled end");
+        TableRenderer.carryCrossing(ctx, t, 3000, top, carry);
+        check(Math.abs(carry[0] - 3200) < 0.5, "the line skipped by the filled start is carried");
+        check(Math.abs(TableRenderer.filledPartTop(ctx, t, 3000, 5000) - 4199) < 1,
+                "a first part without a carry list still starts above the line");
+    }
+
     private static void testSplitRowFillsEachCell() {
         // [한글] 한 행 안에서 자를 때 칸마다 쪽 한계까지 줄을 채운다 (C++ 시험과 같음).
         Document doc = new Document();
@@ -5027,6 +5042,7 @@ public final class EngineTest {
         testCellSplitTableKeepsTopMargin();
         testContinuedTitledPartLeavesTopMargin();
         testFilledPartTopUsesRowSlack();
+        testFilledPartCarriesSkippedLine();
         testCenteredRowKeepsEmptyRest();
         testPartCutNearPageEndEndsAtFilledEnd();
         testContinuedRowKeepsFirstLineAtPageEnd();
