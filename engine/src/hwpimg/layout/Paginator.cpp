@@ -474,6 +474,9 @@ double Paginator::placePending(bool columnOnly) {
         if (!fresh) {
             gap = p.table->placement.outerMargin[2];
             if (used + gap + 1000 > pg.bodyHeight) break;
+        } else if (p.table->pageBreak == 2 && p.sliceTop > 0 && std::getenv("TOPGAP") && !std::getenv("NOGAP") &&
+                   (std::string(std::getenv("TOPGAP")) != "h" || render::TableRenderer::headerHeight(ctx_, *p.table) > 0)) {
+            gap = std::max(0, p.table->placement.outerMargin[2]);
         }
         // Title rows repeat above the continued rows when the table asks and they leave room.
         double header = render::TableRenderer::headerHeight(ctx_, *p.table);
@@ -484,6 +487,7 @@ double Paginator::placePending(bool columnOnly) {
         header += nested;
         // Footnotes carried over from the previous page keep their place at the bottom.
         double space = pg.bodyHeight - used - gap - header - notesHeight_;
+        if (std::getenv("RESV") && p.table->pageBreak == 2) space -= std::atof(std::getenv("RESV"));
         double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
         // [한글] 이 쪽에서 자른 위치가 마지막 행의 남은 줄보다 아래이고 남은 것이 얇은 빈 띠뿐이면
         // 표는 여기서 끝난다. 저장된 행 높이의 빈 자리 때문에 빈 조각만 있는 쪽을 하나 더 만들지 않는다.
@@ -505,7 +509,7 @@ double Paginator::placePending(bool columnOnly) {
         // Tables that may split inside cells also leave the top outer margin when cut at a row edge.
         double margin = std::max(0, p.table->placement.outerMargin[3]);
         if (p.table->pageBreak == 1) margin += std::max(0, p.table->placement.outerMargin[2]) + ROW_SPLIT_RESERVE;
-        else margin += std::max(0, p.table->placement.outerMargin[2]);
+        else if (!std::getenv("TOPGAP") || std::getenv("KEEPRES")) margin += std::max(0, p.table->placement.outerMargin[2]);
         if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
             double reduced = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space - margin, pg.bodyHeight);
             // [한글] 자른 위치가 행 안이라도 그 행의 남은 부분이 빈 여백뿐이면(다음 조각이 행 아래 경계에서
@@ -546,7 +550,12 @@ double Paginator::placePending(bool columnOnly) {
         pg.blocks.push_back(b);
         // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
         // The next part skips the empty rest of the row this part ends in.
-        const double nextTop = render::TableRenderer::nextPartTop(ctx_, *p.table, end);
+        double nextTop = render::TableRenderer::nextPartTop(ctx_, *p.table, end);
+        if (std::getenv("CONS") && nextTop <= end + 0.5 && pg.notes.empty()) {
+            double fill = render::TableRenderer::partFill(ctx_, *p.table, end, b.y + header + end - std::max(0.0, p.sliceTop),
+                                                          pg.bodyY + pg.bodyHeight);
+            nextTop = render::TableRenderer::filledPartTop(ctx_, *p.table, end, fill);
+        }
         bool done = nextTop >= g.rowY.back() - 1;
         // Text stored below the last rows may share this page.
         columnHasContent_ = true;
@@ -1259,7 +1268,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 if (vp + fit > (pages_.back().bodyHeight - notesHeight_) && columnHasContent_ && !stays) {
                     nextColumn();
                     overflowTop_ = true;
-                    vp = regionTop_ + (synth ? ps.spacingBefore : 0);
+                    vp = regionTop_ + ((synth || std::getenv("KEEPSB")) ? ps.spacingBefore : 0);
                 }
                 paraTop = vp;
                 anchorPage = pages_.size() - 1;
@@ -2208,6 +2217,11 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     if (stored > 1 && stored < height - 1 && b.sliceBottom > stored + 1 && b.sliceBottom - stored <= STORED_PART_SLACK &&
                         std::any_of(rowY.begin() + 1, rowY.end() - 1, [&](double r) { return std::fabs(r - stored) <= 1; })) {
                         b.sliceBottom = stored;
+                    } else if (std::getenv("STOREDIN") && table.pageBreak == 2 && stored > 1 && stored < height - 1 &&
+                               b.sliceBottom > stored + 1 && b.sliceBottom - stored <= STORED_PART_SLACK) {
+                        // 저장 높이가 행 안이면 그 높이에서 줄 사이로 자른 위치가 저장 높이와 거의 같을 때만 따른다.
+                        double at = render::TableRenderer::cut(ctx_, table, 0, stored, page.bodyHeight);
+                        if (at > stored - std::atof(std::getenv("STOREDIN")) && at <= stored + 1) b.sliceBottom = at;
                     }
                 }
                 // Almost nothing of the table fits: it starts on the next page instead.
@@ -2244,7 +2258,11 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     // The next page skips the empty rest of the row the first part ends in, when that rest
                     // is more than the cells' bottom padding (not for a continuation in the next column).
                     bool nextColumn = columnCount_ > 1 && !parallel_ && pl->width <= columnWidth() + 300;
-                    if (!nextColumn) {
+                    if (std::getenv("CONS") && page.notes.empty()) {
+                        double fill = render::TableRenderer::partFill(ctx_, table, b.sliceBottom, y + b.sliceBottom, bottom);
+                        p.sliceTop = render::TableRenderer::filledPartTop(ctx_, table, b.sliceBottom, fill);
+                    }
+                    if (!nextColumn && p.sliceTop <= b.sliceBottom + 0.5) {
                         double next = render::TableRenderer::nextPartTop(ctx_, table, b.sliceBottom);
                         double padBottom = 0;
                         const std::vector<double>& ry = render::TableRenderer::geometry(ctx_, table).rowY;

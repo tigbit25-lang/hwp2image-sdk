@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 // Copyright (c) 2026 Wonki Moon
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // Noncommercial use only; commercial use needs a separate license. See LICENSE.
@@ -173,7 +175,7 @@ namespace {
 /// 저장 높이가 허락하는 만큼 칸을 키워 그 개체를 담는다. layered=true 는 글 뒤·글 앞 그림과 그리기
 /// 개체도 센다: 이 개체들은 칸을 저장 높이보다 키우지는 않지만, 칸이 그 아래로 줄지 않게 한다 (글 뒤
 /// 그림으로 만든 표지·순서도 표).
-double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width, bool layered) {
+double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width, bool layered, bool storedTables = false) {
     bool any = false;
     for (const model::Paragraph& p : paras) {
         for (const auto& c : p.controls) {
@@ -183,8 +185,10 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
                 c->kind() != model::ControlKind::Table) continue;
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
             // (글 뒤·글 앞 배치는 그림과 그리기 개체만 센다. 칸 속 표는 위아래 배치일 때만.)
+            const bool wideSquare = std::getenv("SQTBL") && pl != nullptr && pl->textWrap() == 0 &&
+                                    c->kind() == model::ControlKind::Table && pl->width >= width * 0.9;
             if (pl != nullptr && !pl->treatAsChar() && pl->vertRelTo() == 2 &&
-                (pl->textWrap() == 1 || (layered && pl->textWrap() >= 2 && c->kind() != model::ControlKind::Table))) {
+                (pl->textWrap() == 1 || wideSquare || (layered && pl->textWrap() >= 2 && c->kind() != model::ControlKind::Table))) {
                 any = true;
             }
         }
@@ -198,10 +202,12 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
             if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape &&
                 c->kind() != model::ControlKind::Table) continue;
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
-            if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() < 1) continue;
+            const bool wideSquare = std::getenv("SQTBL") && pl != nullptr && pl->textWrap() == 0 &&
+                                    c->kind() == model::ControlKind::Table && pl->width >= width * 0.9;
+            if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || (pl->textWrap() < 1 && !wideSquare)) continue;
             if (pl->textWrap() >= 2 && (!layered || c->kind() == model::ControlKind::Table)) continue;
             double h = pl->height;
-            if (c->kind() == model::ControlKind::Table) {
+            if (c->kind() == model::ControlKind::Table && !storedTables) {
                 h = std::max(h, TableRenderer::geometry(ctx, static_cast<const model::TableControl&>(*c)).rowY.back());
             }
             // [한글] 글 뒤·글 앞 개체는 위로 올린 만큼(음수 세로 위치) 덜 내려온다.
@@ -349,7 +355,13 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
             double textNeed = ParagraphRenderer::listHeight(ctx, list, innerW) + pad[2] + pad[3];
             double need = textNeed;
-            if (pictureSlack > 1) {
+            double nestGrow = 0;  // 칸 속 표가 자기 저장 높이보다 커진 만큼 (표 저장 높이 제한 없이 키운다)
+            if (std::getenv("NESTGROW")) {
+                double grown = pictureExtent(ctx, list, innerW, false);
+                double stored = pictureExtent(ctx, list, innerW, false, true);
+                if (grown > stored + 1) nestGrow = grown - stored;
+            }
+            if (pictureSlack > 1 || nestGrow > 0) {
                 need = std::max(need, pictureExtent(ctx, list, innerW, false) + pad[2] + pad[3]);
                 // [한글] 높이를 저장하지 않은 칸(저장 높이가 위아래 여백뿐)은 글 뒤·글 앞 그림까지 담게 키운다
                 // (글 뒤 그림으로 만든 표지). 높이를 저장한 칸은 그 높이를 지킨다 (한컴 2024).
@@ -360,13 +372,15 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 }
             }
             double have = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
+            if (std::getenv("GDBG")) std::fprintf(stderr, "GDBG tbl %dx%d r%d c%d text %.0f need %.0f have %.0f slack %.0f nest %.0f pics %.0f\n", table.rows, table.cols, c.row, c.col, textNeed, need, have, pictureSlack, nestGrow, pictureExtent(ctx, list, innerW, false));
             if (need > have + 1) {
                 double extra = need - have;
                 if (need > textNeed) {
                     // Pictures grow the row only as far as the table's stored height allows.
                     double fromText = std::max(0.0, textNeed - have);
-                    extra = fromText + std::min(extra - fromText, pictureSlack);
-                    pictureSlack -= extra - fromText;
+                    double fromPics = std::min(extra - fromText, std::max(0.0, pictureSlack) + nestGrow);
+                    extra = fromText + fromPics;
+                    pictureSlack -= std::max(0.0, fromPics - nestGrow);
                 }
                 for (int32_t r = r1; r <= nRows; r++) g.rowY[static_cast<size_t>(r)] += extra;
             }
@@ -508,6 +522,8 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
                 need = std::max(need, ParagraphRenderer::listHeight(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
                                           pad[2] + pad[3]);
+                if (std::getenv("NESTGROW"))
+                    need = std::max(need, pictureExtent(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW, false) + pad[2] + pad[3]);
             }
             if (!zero || other) continue;
             // 다른 행의 칸이 이 행까지 걸쳐 있으면 건드리지 않는다.
@@ -689,6 +705,8 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
     double limit = from + space;
     double total = g.rowY.back();
     if (limit >= total) return total;
+    if (table.pageBreak == 2 && std::getenv("PB2GAP")) limit -= 100.0 + std::max(0, table.placement.outerMargin[3]);
+    const double lineLimit = table.pageBreak == 2 && std::getenv("LINEGAP") ? limit - 100.0 - std::max(0, table.placement.outerMargin[3]) : limit;
     double best = from;
     for (double b : g.rowY) {
         if (b > from + 1 && b <= limit) best = b;
@@ -773,7 +791,14 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 // 이미 위로 옮겨진 자르는 위치를 기준으로 하면 그 위 줄들이 연달아 다음 쪽으로 밀려
                 // 쪽마다 한두 줄씩 덜 들어간다. 옮겨진 위치에 걸치는 줄은 그 위치를 따라 함께 넘어간다.
                 if (pageHeight > 0 && b - a > pageHeight) continue;
-                if (a < cutAt && (b > cutAt || b > limit - pad[3]) && a > from + 1) {
+                const bool lastLine = k + 1 == list.size() && i + 1 == segs.size();
+                const double lsg = (std::getenv("LSGAP") && (!std::getenv("LSLAST") || lastLine) && (!std::getenv("LSCONT") || from > 0)) ? (std::getenv("LSPAD") ? std::atof(std::getenv("LSPAD")) : segs[i].lineSpacing) : 0.0;
+                if (std::getenv("LSDBG") && a < cutAt && !(b > cutAt || b > lineLimit - pad[3]) && b + lsg > lineLimit - pad[3] && a > from + 1)
+                    std::fprintf(stderr, "LSDBG from %.0f r%d c%d k%zu/%zu i%zu/%zu a %.0f b %.0f ls %.0f lim %.0f pad %.0f cut %.0f lh %.0f\n", from, r0, c.col, k, list.size(), i, segs.size(), a, b, (double)segs[i].lineSpacing, lineLimit, pad[3], cutAt, (double)segs[i].lineHeight);
+                if (std::getenv("CUTDBG") && std::fabs(from - std::atof(std::getenv("CUTDBG"))) < 2 && a > limit - 6000 && a < limit + 2000)
+                    std::fprintf(stderr, "CUTDBG from %.0f limit %.0f c%d k%zu i%zu a %.0f b %.0f ls %d pad3 %d cutAt %.0f\n", from, limit, c.col, k, i, a, b, segs[i].lineSpacing, pad[3], cutAt);
+                const double lsLim = (lsg > 0 && std::getenv("LSNOPAD")) ? limit : limit - pad[3];
+                if (a < cutAt && (b > cutAt || b > limit - pad[3] || b + lsg > lsLim) && a > from + 1) {
                     // [한글] 여러 행에 걸친 칸의 줄이 걸리고 그 줄 위와 자르는 위치 사이에 행 경계가 있으면 그
                     // 경계에서 자른다. 다른 칸의 행은 이 조각에 두고, 걸린 줄만 다음 조각 맨 위로 넘어간다
                     // (drawSlice 가 나뉜 칸의 걸친 줄을 다음 조각에서 그린다). 한컴 2024와 같다.
@@ -829,7 +854,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 // tables of several rows still move whole.
                 if (s.control->kind() == model::ControlKind::Table && s.y < cutAt && s.y + s.height > cutAt && s.y > from + 1) {
                     const auto& inner = static_cast<const model::TableControl&>(*s.control);
-                    if (inner.pageBreak != 0 && inner.rows == 1) {
+                    if (inner.pageBreak != 0 && (inner.rows == 1 || std::getenv("NESTCUT"))) {
                         double at = cut(ctx, inner, 0, cutAt - s.y, pageHeight);
                         if (at > 1 && at < cutAt - s.y + 1) {
                             cutAt = s.y + at;
@@ -1052,6 +1077,55 @@ double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& ta
     // The filled part ends 1 pt plus the table's bottom outer margin above the body bottom.
     const double gap = 100.0 + std::max(0, table.placement.outerMargin[3]);
     return insideRow && limit - gap > partBottom ? limit - gap - partBottom : 0;
+}
+
+double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableControl& table, double end, double fill) {
+    if (fill <= 0) return end;
+    const TableGeometry& g = geometry(ctx, table);
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    auto at = std::upper_bound(g.rowY.begin(), g.rowY.end(), end);
+    if (at == g.rowY.end() || at == g.rowY.begin() || *(at - 1) >= end - 1) return end;
+    double rowTop = *(at - 1);
+    double rowBottom = *at;
+    // 다음 조각 시작은 늘려 그린 아래 끝, 다만 행 아래 경계를 넘지 않는다.
+    double top = std::min(end + fill, rowBottom);
+    double contentBottom = rowTop;  // 칸 내용(위에서부터 채운 줄 + 아래 여백)의 가장 아래
+    double firstA = 1e18, lastB = -1, padSum = 0;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        double cellTop = g.rowY[static_cast<size_t>(r0)];
+        double cellBottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(cellTop < end && cellBottom > end)) continue;
+        if (cellBottom > rowBottom + 1 || cellTop < rowTop - 1) return end;  // 여러 행에 걸친 칸
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        const int32_t* pad = padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        for (size_t k = 0; k < list.size(); k++) {
+            if (holdsObjectPara(list[k])) return end;
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                // 앞 조각에 다 그리지 못한 줄(아래가 end 아래): 다음 조각이 그 줄 아래 끝보다 위에서 시작해야
+                // 그 줄이 다음 조각 맨 위로 내려와 그려진다 (drawSlice).
+                double a0 = cellTop + pad[2] + tops[k][i];
+                double b = a0 + segs[i].lineHeight;
+                if (std::getenv("CONS2")) {
+                    if (b > end + 0.5) { firstA = std::min(firstA, a0); lastB = std::max(lastB, b); padSum = std::max(padSum, (double)pad[2] + pad[3]); }
+                } else if (b > end + 0.5) top = std::min(top, b - 1);
+                contentBottom = std::max(contentBottom, b + pad[3]);
+            }
+        }
+    }
+    // 저장된 행 높이에 남는 자리(slack)가 늘린 양보다 적으면, 한컴이 그 행을 앞 쪽의 남는 자리까지 넣어
+    // 저장하지 않은 것이므로 그만큼만 뺀다.
+    if (std::getenv("CONS2") && lastB > 0) top = std::min(top, rowBottom - (lastB - std::max(firstA, end) + padSum));
+    if (std::getenv("SLACK")) top = std::min(top, end + std::max(0.0, rowBottom - contentBottom));
+    return std::max(end, top);
 }
 
 double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& table, double from) {
