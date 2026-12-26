@@ -90,8 +90,14 @@ void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control&
             const double h = TableRenderer::geometry(ctx, table).rowY.back();
             ctx.sliceWinTop = 1;
             ctx.sliceWinBottom = 0;
-            if (table.pageBreak == 2 && winTop < winBottom && y < winBottom - 0.5 && y + h > winTop + 0.5 &&
-                (y < winTop - 0.5 || y + h > winBottom + 0.5)) {
+            // 걸린 끝에서 그 표의 칸이 가운데·아래 정렬일 때만 나눠 그린다. 위쪽 정렬 칸만 걸리면 자르는 위치가 이미
+            // 줄 사이라 통째로 그려 잘라도 같다 (그 경우는 전처럼 둔다).
+            // Only when a crossing cell at the edge is aligned to the middle or the bottom.
+            const bool edgeTop = y < winTop - 0.5 && y + h > winTop + 0.5;
+            const bool edgeBottom = y < winBottom - 0.5 && y + h > winBottom + 0.5;
+            if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom) &&
+                ((edgeTop && TableRenderer::alignedCellAt(ctx, table, winTop - y)) ||
+                 (edgeBottom && TableRenderer::alignedCellAt(ctx, table, winBottom - y)))) {
                 const double sTop = std::max(0.0, winTop - y);
                 const double sBottom = std::min(h, winBottom - y);
                 TableRenderer::drawSlice(ctx, dev, table, x, y + sTop, sTop, sBottom);

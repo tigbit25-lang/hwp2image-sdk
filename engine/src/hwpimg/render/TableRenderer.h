@@ -27,6 +27,9 @@ class TableRenderer {
 public:
     /// Boundaries from the stored cell sizes; rows grow where a cell's text needs more height.
     /// Cached per table in the context.
+    // [한글] y 에 걸친 칸 가운데 가운데·아래 정렬로 내용이 칸 위에서 떨어져 그려지는 칸이 있는가.
+    // Whether a cell crossing y has its content lowered by middle or bottom alignment.
+    static bool alignedCellAt(RenderContext& ctx, const model::TableControl& table, double y);
     // [한글] 행 r 이 쪽에 나뉘어 저장되었는지 (칸 줄 배치의 세로 위치가 되돌아감). 줄 배치가 없으면 true.
     // Whether row r was saved split across pages (a cell's stored line positions restart).
     static bool rowSavedSplit(const model::TableControl& table, int32_t r);

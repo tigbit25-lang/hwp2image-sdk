@@ -245,6 +245,31 @@ double textRowTop(RenderContext& ctx, const model::TableControl& table, double y
 }
 } // namespace
 
+// [한글] y 에 걸친 칸 가운데 가운데·아래 정렬로 내용이 칸 위에서 떨어져 그려지는 칸이 있는가.
+// Whether a cell crossing y has its content lowered by middle or bottom alignment.
+bool TableRenderer::alignedCellAt(RenderContext& ctx, const model::TableControl& table, double y) {
+    const TableGeometry& g = TableRenderer::geometry(ctx, table);
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    for (const model::TableCell& c : table.cells) {
+        if (c.vertAlign == 0) continue;
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        double top = g.rowY[static_cast<size_t>(r0)];
+        double bottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(top < y && bottom > y)) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const int32_t* pad = TableRenderer::padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        double innerH = bottom - top - pad[2] - pad[3];
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        if (ParagraphRenderer::listHeight(ctx, list, innerW) < innerH - 1) return true;
+    }
+    return false;
+}
+
 const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::TableControl& table) {
     auto cached = ctx.tableGeometries.find(&table);
     if (cached != ctx.tableGeometries.end()) return cached->second;
