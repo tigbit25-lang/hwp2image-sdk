@@ -3972,6 +3972,58 @@ public final class EngineTest {
         check(top > 10, "a centred split cell centres its lines inside the part");
     }
 
+    private static void testCenteredCellCountsLayeredObject() {
+        // [한글] 가운데 정렬 칸은 글 앞에 놓인 문단 기준 개체가 닿는 깊이(세로 오프셋 + 높이)까지를 내용으로 보고
+        // 가운데에 둔다 (C++ 시험과 같음). 글 줄 위는 약 23px, 줄 높이만 내용으로 보면 약 44px.
+        // A centred cell centres its content down to the bottom of an object in front of the text.
+        TableControl t = new TableControl();
+        t.rows = 1;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 11190;
+        t.placement.height = 15300;
+        TableCell c = new TableCell();
+        c.width = 11190;
+        c.height = 15300;
+        c.listIndex = 0;
+        c.vertAlign = 1;
+        for (int i = 0; i < 4; i++) c.padding[i] = 140;
+        t.cells.add(c);
+        PictureControl pic = new PictureControl();
+        pic.placement.attr = (2L << 3) | (3L << 21); // 문단 기준, 글 앞
+        pic.placement.vertOffset = 450;
+        pic.placement.horzOffset = 1593;
+        pic.placement.width = 7748;
+        pic.placement.height = 10328;
+        Paragraph p = new Paragraph();
+        p.text = Str.repeat(Document.OBJECT_CHAR, 1) + "x";
+        p.controls.add(pic);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 10900;
+        p.lineSegs.add(seg);
+        ArrayList<Paragraph> list = new ArrayList<>();
+        list.add(p);
+        t.lists.add(list);
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        TableRenderer.drawSlice(ctx, dev, t, 0, 0, 0, 15300);
+        int top = -1;
+        for (int y = 0; y < 200 && top < 0; y++) {
+            for (int x = 0; x < 112; x++) {
+                if ((bmp.get(x, y) & 0xFFFFFF) != 0xFFFFFF) {
+                    top = y;
+                    break;
+                }
+            }
+        }
+        check(top > 15 && top < 33, "a centred cell centres its content down to an object in front of the text");
+    }
+
     private static int firstInkRow(TableControl t) {
         Document doc = new Document();
         FontManager fonts = new FontManager();
@@ -5143,6 +5195,7 @@ public final class EngineTest {
         testDiscardedLinesKeepBreaks();
         testDanglingStoredLineRelaid();
         testSplitCellAlignsInPart();
+        testCenteredCellCountsLayeredObject();
         testSplitCellCentresFromContentTop();
         testSplitCellWithNegativePaddingAligns();
         testPushedLineStartsNextPart();

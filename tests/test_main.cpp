@@ -3155,6 +3155,54 @@ void testSplitCellAlignsInPart() {
     check(drawn == 2 && top > 10, "a centred split cell centres its lines inside the part");
 }
 
+void testCenteredCellCountsLayeredObject() {
+    // [한글] 가운데 정렬 칸은 글 앞에 놓인 문단 기준 개체가 닿는 깊이(세로 오프셋 450 + 높이 10328)까지를 내용으로 보고
+    // 가운데에 둔다 (한컴 2024 자체 제작 시험 문서). 칸 안 높이 15020: 내용 위가 (15020 - 10778) / 2 = 2121 내려가
+    // 글 줄 위는 140 + 2121 = 2261 (약 23px). 줄 높이만 내용으로 보면 4382 (약 44px, 칸 아래 끝에 붙음).
+    // A centred cell centres its content down to the bottom of an object in front of the text.
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 11190;
+    t.placement.height = 15300;
+    model::TableCell c;
+    c.width = 11190; c.height = 15300; c.listIndex = 0; c.vertAlign = 1;
+    for (int32_t& v : c.padding) v = 140;
+    t.cells.push_back(c);
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = (2LL << 3) | (3LL << 21);  // 문단 기준, 글 앞
+    pic->placement.vertOffset = 450;
+    pic->placement.horzOffset = 1593;
+    pic->placement.width = 7748;
+    pic->placement.height = 10328;
+    model::Paragraph p;
+    p.text = std::u16string(1, model::OBJECT_CHAR) + u"x";
+    p.controls.push_back(pic);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10900;
+    p.lineSegs.push_back(seg);
+    t.lists.push_back({p});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, 15300);
+    a.enabled = false;
+    double top = 1e9;
+    for (const auto& b : a.boxes) {
+        if (!b.clipped) top = std::min(top, static_cast<double>(b.y0));
+    }
+    a.boxes.clear();
+    check(top > 15 && top < 33, "a centred cell centres its content down to an object in front of the text");
+}
+
 void testSplitCellWithNegativePaddingAligns() {
     // [한글] 칸 안 여백이 음수(−1)로 저장된 가운데 정렬 칸이 쪽에서 나뉘어도, 한 줄짜리 내용은 조각 안 가운데에 놓인다.
     // 첫 줄 위가 칸 위보다 1 위에 있어 조각에 든 줄에서 빠지던 일을 막는다. 조각 0~5000 에 줄 1000: 약 2000 (20px).
@@ -6323,6 +6371,7 @@ int main(int argc, char** argv) {
     testDanglingStoredLineRelaid();
     testSplitCellAlignsInPart();
     testSplitCellCentresFromContentTop();
+    testCenteredCellCountsLayeredObject();
     testSplitCellWithNegativePaddingAligns();
     testPushedLineStartsNextPart();
     testRowWithNothingDrawnMovesWhole();

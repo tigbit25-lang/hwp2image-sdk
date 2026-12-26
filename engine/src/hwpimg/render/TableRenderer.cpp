@@ -1643,7 +1643,13 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                           (sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1);
         if (contentH < innerH && !crossesCut) {
             double offset = 0;
-            if (c->vertAlign == 1) offset = (innerH - contentH) / 2;
+            // [한글] 가운데 정렬은 글 뒤·글 앞에 놓인 문단 기준 개체가 닿는 깊이(세로 오프셋 + 높이)까지를 내용으로 보고
+            // 가운데에 둔다. 한컴 2024 자체 제작 시험 문서(묶음 칸 속 글 앞 사각형, 세로 오프셋 450)에서 사각형 위 끝이
+            // (칸 안 높이 - 오프셋 - 사각형 높이) / 2 + 오프셋 자리에 놓였다. 줄 높이만 내용으로 보면 개체가 칸 아래로
+            // 밀렸다가 아래 규칙에 막혀 칸 아래 끝에 붙는다. 개체가 칸 안 높이보다 깊이 닿으면 위에서부터 둔다.
+            // A centred cell centres its content down to the bottom of objects behind or in front of
+            // the text anchored to its paragraphs (offset plus height), as Hancom 2024 lays it out.
+            if (c->vertAlign == 1) offset = std::max(0.0, (innerH - std::max(contentH, ParagraphRenderer::layeredExtent(ctx, list, innerW, true))) / 2);
             else if (c->vertAlign == 2) offset = innerH - contentH;
             // [한글] 글 뒤·글 앞에 놓인 문단 기준 개체가 정렬로 내린 자리에서 칸 아래를 넘으면, 넘지 않을 만큼만
             // 내린다 (칸보다 크면 위에서부터). 한컴 2024와 같이 개체가 칸 아래로 밀려 잘리지 않는다.
