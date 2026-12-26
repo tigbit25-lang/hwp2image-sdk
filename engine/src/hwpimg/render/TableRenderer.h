@@ -86,6 +86,9 @@ public:
     /// 바깥 여백을 더한 만큼 위. 행 경계에서 끊긴 조각은 여러 행을 합친 칸이 그 경계를 가로지를 때만 늘린다.
     static double partFill(RenderContext& ctx, const model::TableControl& table, double sliceBottom,
                            double partBottom, double limit);
+    /// [한글] partFill 로 늘려 그린 조각 다음에 이어질 조각의 시작 위치 (늘린 만큼을 이 쪽에서 쓴 것으로 친다).
+    /// Where the part after a filled part starts.
+    static double filledPartTop(RenderContext& ctx, const model::TableControl& table, double end, double fill);
 
 private:
     static std::vector<double> solve(int32_t count, const std::vector<int32_t>& starts,
