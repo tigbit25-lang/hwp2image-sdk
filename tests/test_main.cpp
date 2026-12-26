@@ -3078,6 +3078,169 @@ void testSplitCellCentresFromContentTop() {
     check(drawn == 2 && top >= 16.5, "a split centred cell centres its content from the content top, leading space included");
 }
 
+void testContinuedTitledPartLeavesTopMargin() {
+    // [한글] 칸 단위로 나뉘는 표(pageBreak 2)가 제목 행을 반복하며 새 쪽에서 이어지면, 그 조각은 본문 위에서
+    // 위 바깥 여백(141)만큼 내려 놓인다 (한컴 2024). 행 경계에서 자를 때는 아래 바깥 여백만 남긴다.
+    // A continued part repeating title rows starts the top outer margin below the body top.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto t = std::make_shared<model::TableControl>();
+    t->rows = 301;
+    t->cols = 1;
+    t->pageBreak = 2;
+    t->repeatHeader = true;
+    t->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    t->placement.width = 10000;
+    t->placement.height = 1000 + 300 * 500;
+    for (int i = 0; i < 4; i++) t->placement.outerMargin[i] = 141;
+    for (int32_t r = 0; r < 301; r++) {
+        model::TableCell cell;
+        cell.row = r; cell.width = 10000; cell.height = r == 0 ? 1000 : 500;
+        cell.header = r == 0;
+        t->cells.push_back(cell);
+    }
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(t);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10000;
+    host.lineSegs.push_back(seg);
+    doc.sections[0].paragraphs = {host};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = pages.size() >= 3 && !pages[1].blocks.empty();
+    if (ok) {
+        const layout::PageLayout::Block& b = pages[1].blocks.front();
+        ok = b.sliceTop > 0 && std::fabs(b.y - pages[1].bodyY - 141) < 1;
+    }
+    check(ok, "a continued part with title rows starts the top outer margin below the body top");
+}
+
+void testFilledPartTopUsesRowSlack() {
+    // [한글] 쪽 끝까지 늘려 그린 조각 다음 조각은 늘린 끝에서 시작하되, 넘어가는 줄 아래 끝보다 위,
+    // 그리고 행의 저장 높이 가운데 내용 아래 남는 자리만큼만 내려간다.
+    // The part after a filled part starts at the filled end, above the line still to draw and
+    // within the row's spare height.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 20000;
+    model::TableCell c;
+    c.width = 10000; c.height = 20000; c.listIndex = 0;
+    for (int32_t& v : c.padding) v = 0;
+    t.cells.push_back(c);
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 5; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = i * 1600;  // 줄 0~1000, 1600~2600, 3200~4200, ... 6400~7400
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        list.push_back(p);
+    }
+    t.lists.push_back(list);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 3000 에서 끊고 5000 늘림: 셋째 줄(3200~4200)이 넘어가므로 4199 에서 시작.
+    double a = render::TableRenderer::filledPartTop(ctx, t, 3000, 5000);
+    check(std::fabs(a - 4199) < 1, "the part after a filled part starts above the line still to draw");
+    // 늘린 양이 없으면 그대로.
+    check(std::fabs(render::TableRenderer::filledPartTop(ctx, t, 3000, 0) - 3000) < 1, "an unfilled part leaves the next start");
+    // 저장 높이 8000: 내용 아래(7400) 남는 자리 600 만큼만 → 3600.
+    t.placement.height = 8000;
+    t.cells[0].height = 8000;
+    render::RenderContext ctx2(doc, fonts);
+    double b = render::TableRenderer::filledPartTop(ctx2, t, 3000, 5000);
+    check(std::fabs(b - 3600) < 1, "the part after a filled part moves down by no more than the row's spare height");
+}
+
+void testContinuedPartKeepsLastLineSpacing() {
+    // [한글] 이어지는 조각에서는 칸의 마지막 줄 아래에 줄 간격까지 들어가야 그 줄을 이 쪽에 둔다.
+    // 첫 조각은 전처럼 줄 아래 끝만 본다.
+    // In a continuation part a cell's last line needs room for its line spacing too.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 20000;
+    model::TableCell c;
+    c.width = 10000; c.height = 20000; c.listIndex = 0;
+    for (int32_t& v : c.padding) v = 0;
+    t.cells.push_back(c);
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 4; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = i * 1600;  // 마지막 줄 4800~5800
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        list.push_back(p);
+    }
+    t.lists.push_back(list);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 한계 6000: 마지막 줄 아래(5800)는 들어가지만 줄 간격(6400)은 넘친다.
+    double cont = render::TableRenderer::cut(ctx, t, 100, 5900, 70000);
+    check(cont <= 4800 + 1, "a continuation part moves a cell's last line whose spacing does not fit");
+    double first = render::TableRenderer::cut(ctx, t, 0, 6000, 70000);
+    check(first >= 5800 - 1, "a first part keeps a last line whose spacing does not fit");
+}
+
+void testOverflowingObjectOnLonePageStays() {
+    // [한글] 쪽에 그 문단밖에 없을 때 쪽 아래로 넘치는 개체는, 세로 오프셋을 빼면 들어가면 다음 쪽으로 옮기지
+    // 않고 문단 위에 붙여 둔다. 앞에 다른 글이 있으면 전처럼 다음 쪽으로 옮긴다.
+    // On a page holding only its paragraph, an object that fits without its vertical offset stays.
+    auto build = [](bool leadText) {
+        model::Document doc;
+        doc.sections.resize(1);
+        auto pic = std::make_shared<model::PictureControl>();
+        pic->placement.attr = (2LL << 3) | (1LL << 13) | (1LL << 21);  // 문단 기준, 쪽 안으로, 위아래 배치
+        pic->placement.width = 8000;
+        pic->placement.height = 50000;
+        pic->placement.vertOffset = 20000;
+        model::Paragraph host;
+        host.text = std::u16string(1, model::OBJECT_CHAR);
+        host.controls.push_back(pic);
+        if (leadText) {
+            model::Paragraph lead;
+            lead.text = u"lead";
+            doc.sections[0].paragraphs = {lead, host};
+        } else {
+            doc.sections[0].paragraphs = {host};
+        }
+        return doc;
+    };
+    font::FontManager fonts;
+    model::Document alone = build(false);
+    render::RenderContext ctx(alone, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    bool ok = !pages.empty() && pages[0].blocks.size() == 1 && pages[0].blocks[0].y - pages[0].bodyY < 5000;
+    check(ok, "an overflowing object on a page holding only its paragraph stays, without its offset");
+    model::Document led = build(true);
+    render::RenderContext ctx2(led, fonts);
+    layout::Paginator pager2(ctx2);
+    std::vector<layout::PageLayout> pages2 = pager2.paginate();
+    check(pages2.size() >= 2 && pages2[0].blocks.empty(), "an overflowing object after other text still moves to the next page");
+}
+
 void testSplitRowFillsToPageEnd() {
     // [한글] 행 안에서 나뉜 조각은 한컴 2024처럼 나뉜 칸을 쪽 끝(fill 만큼 아래)까지 늘려 그린다 (배경·테두리).
     // A part split inside a row draws the split cells down to the end of the page.
@@ -5143,6 +5306,10 @@ int main(int argc, char** argv) {
     testSplitCellAlignsInPart();
     testSplitCellCentresFromContentTop();
     testSplitRowFillsToPageEnd();
+    testContinuedTitledPartLeavesTopMargin();
+    testFilledPartTopUsesRowSlack();
+    testContinuedPartKeepsLastLineSpacing();
+    testOverflowingObjectOnLonePageStays();
     testSpanSplitFillsRowsAbove();
     testLineGridCentersLines();
     testShapes();

@@ -810,7 +810,15 @@ public final class TableRenderer {
                     // 이미 위로 옮겨진 자르는 위치를 기준으로 하면 그 위 줄들이 연달아 다음 쪽으로 밀려
                     // 쪽마다 한두 줄씩 덜 들어간다. 옮겨진 위치에 걸치는 줄은 그 위치를 따라 함께 넘어간다.
                     if (pageHeight > 0 && b - a > pageHeight) continue;
-                    if (a < cutAt && (b > cutAt || b > limit - pad[3]) && a > from + 1) {
+                    // [한글] 이어지는 조각(앞 쪽에서 넘어온 조각)에서는 칸의 마지막 줄 아래에 그 줄의 줄 간격까지
+                    // 들어갈 자리가 있어야 그 줄을 이 쪽에 둔다 (칸 아래 여백 대신 줄 간격을 본다). 한컴 2024가
+                    // 이어지는 조각의 마지막 줄을 쪽 끝에 붙이지 않고 다음 쪽으로 넘기는 것과 같다. 첫 조각과
+                    // 칸 가운데 줄은 전과 같다.
+                    // In a continuation part the last line of a cell stays only when its line spacing also
+                    // fits above the limit.
+                    final boolean lastLine = k + 1 == list.size() && i + 1 == segs.size();
+                    final boolean spacingOut = from > 0 && lastLine && b + Math.max(0, segs.get(i).lineSpacing) > limit;
+                    if (a < cutAt && (b > cutAt || b > limit - pad[3] || spacingOut) && a > from + 1) {
                         // [한글] 여러 행에 걸친 칸의 줄이 걸리고 그 줄 위와 자르는 위치 사이에 행 경계가 있으면 그
                         // 경계에서 자른다. 다른 칸의 행은 이 조각에 두고, 걸린 줄만 다음 조각 맨 위로 넘어간다
                         // (drawSlice 가 나뉜 칸의 걸친 줄을 다음 조각에서 그린다). 한컴 2024와 같다.
@@ -1230,6 +1238,56 @@ public final class TableRenderer {
      * the earlier page; on the new page the row takes only what its remaining lines need.
      * Returns the full table height when `from` is not inside the last row.
      */
+    /**
+     * Where the part after a filled part (see partFill) starts: at the filled end, within the row,
+     * above any line that still has to be drawn at the top of the next part, and by no more than
+     * the row's spare height.
+     * [한글] 행 안에서 끊긴 조각을 쪽 끝까지 늘려 그리면(partFill), 한컴 2024는 그 늘린 만큼 나뉜 행의 높이를
+     * 이 쪽에서 쓴 것으로 친다. 다음 조각은 늘린 아래 끝에서 시작한다. 다만
+     *  - 행 아래 경계를 넘지 않는다,
+     *  - 다 그리지 못하고 넘어가는 줄은 다음 조각 맨 위에 그려져야 하므로 그 줄 아래 끝보다 위에서 시작한다,
+     *  - 행의 저장 높이 가운데 내용(줄 + 아래 여백) 아래 남는 자리보다 많이 쓰지 않는다,
+     *  - 여러 행에 걸친 칸이나 개체를 담은 칸이 걸리면 쓰지 않는다.
+     */
+    public static double filledPartTop(RenderContext ctx, TableControl table, double end, double fill) {
+        if (fill <= 0) return end;
+        TableGeometry g = geometry(ctx, table);
+        int nCols = g.colX.size() - 1;
+        int nRows = g.rowY.size() - 1;
+        int at = Lists.upperBound(g.rowY, end);
+        if (at >= g.rowY.size() || at == 0 || g.rowY.get(at - 1) >= end - 1) return end;
+        double rowTop = g.rowY.get(at - 1);
+        double rowBottom = g.rowY.get(at);
+        double top = Math.min(end + fill, rowBottom);
+        double contentBottom = rowTop; // 칸 내용(위에서부터 채운 줄 + 아래 여백)의 가장 아래
+        for (TableCell c : table.cells) {
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            double cellTop = g.rowY.get(r0);
+            double cellBottom = g.rowY.get(r1);
+            if (!(cellTop < end && cellBottom > end)) continue;
+            if (cellBottom > rowBottom + 1 || cellTop < rowTop - 1) return end; // 여러 행에 걸친 칸
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            int[] pad = padding(table, c);
+            int c0 = Math.min(c.col, nCols);
+            int c1 = Math.min(c.col + c.colSpan, nCols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            for (int k = 0; k < list.size(); k++) {
+                if (holdsObjectPara(list.get(k))) return end;
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    double b = cellTop + pad[2] + tops.get(k).get(i) + segs.get(i).lineHeight;
+                    if (b > end + 0.5) top = Math.min(top, b - 1);
+                    contentBottom = Math.max(contentBottom, b + pad[3]);
+                }
+            }
+        }
+        top = Math.min(top, end + Math.max(0.0, rowBottom - contentBottom));
+        return Math.max(end, top);
+    }
+
     public static double tailBottom(RenderContext ctx, TableControl table, double from) {
         // [한글] 여러 쪽으로 나뉜 마지막 행의 남은 부분 높이. 한컴은 나뉜 칸의 행 높이를 앞 쪽의 남는
         // 자리까지 더해 저장하므로, 새 쪽에서는 남은 줄이 필요한 만큼만 차지하게 줄인다.

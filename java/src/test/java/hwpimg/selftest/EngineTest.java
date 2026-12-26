@@ -2311,6 +2311,138 @@ public final class EngineTest {
         check(Math.abs(rows - 43) < 0.01, "a cell-split table keeps both outer margins free on a continuation page");
     }
 
+    private static void testContinuedTitledPartLeavesTopMargin() {
+        // [한글] 칸 단위로 나뉘는 표가 제목 행을 반복하며 새 쪽에서 이어지면 본문 위에서 위 바깥 여백(141)만큼
+        // 내려 놓인다 (C++ 시험과 같음).
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl t = new TableControl();
+        t.rows = 301;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.repeatHeader = true;
+        t.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        t.placement.width = 10000;
+        t.placement.height = 1000 + 300 * 500;
+        for (int i = 0; i < 4; i++) t.placement.outerMargin[i] = 141;
+        for (int r = 0; r < 301; r++) {
+            TableCell cell = new TableCell();
+            cell.row = r;
+            cell.width = 10000;
+            cell.height = r == 0 ? 1000 : 500;
+            cell.header = r == 0;
+            t.cells.add(cell);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(t);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 10000;
+        host.lineSegs.add(seg);
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(host));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        boolean ok = pages.size() >= 3 && !pages.get(1).blocks.isEmpty();
+        if (ok) {
+            PageLayout.Block b = pages.get(1).blocks.get(0);
+            ok = b.sliceTop > 0 && Math.abs(b.y - pages.get(1).bodyY - 141) < 1;
+        }
+        check(ok, "a continued part with title rows starts the top outer margin below the body top");
+    }
+
+    private static TableControl linesTable(int lines, int height) {
+        TableControl t = new TableControl();
+        t.rows = 1;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = height;
+        TableCell c = new TableCell();
+        c.width = 10000;
+        c.height = height;
+        c.listIndex = 0;
+        for (int i = 0; i < 4; i++) c.padding[i] = 0;
+        t.cells.add(c);
+        ArrayList<Paragraph> list = new ArrayList<>();
+        for (int i = 0; i < lines; i++) {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = i * 1600;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            list.add(p);
+        }
+        t.lists.add(list);
+        return t;
+    }
+
+    private static void testFilledPartTopUsesRowSlack() {
+        // [한글] 늘려 그린 조각 다음 조각의 시작 위치 (C++ 시험과 같음).
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        TableControl t = linesTable(5, 20000);
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(Math.abs(TableRenderer.filledPartTop(ctx, t, 3000, 5000) - 4199) < 1,
+                "the part after a filled part starts above the line still to draw");
+        check(Math.abs(TableRenderer.filledPartTop(ctx, t, 3000, 0) - 3000) < 1, "an unfilled part leaves the next start");
+        TableControl s = linesTable(5, 8000);
+        RenderContext ctx2 = new RenderContext(doc, fonts);
+        check(Math.abs(TableRenderer.filledPartTop(ctx2, s, 3000, 5000) - 3600) < 1,
+                "the part after a filled part moves down by no more than the row's spare height");
+    }
+
+    private static void testContinuedPartKeepsLastLineSpacing() {
+        // [한글] 이어지는 조각에서는 칸의 마지막 줄 아래 줄 간격까지 들어가야 그 줄을 둔다 (C++ 시험과 같음).
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        TableControl t = linesTable(4, 20000);
+        RenderContext ctx = new RenderContext(doc, fonts);
+        double cont = TableRenderer.cut(ctx, t, 100, 5900, 70000);
+        check(cont <= 4800 + 1, "a continuation part moves a cell's last line whose spacing does not fit");
+        double first = TableRenderer.cut(ctx, t, 0, 6000, 70000);
+        check(first >= 5800 - 1, "a first part keeps a last line whose spacing does not fit");
+    }
+
+    private static Document loneObjectDoc(boolean leadText) {
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        PictureControl pic = new PictureControl();
+        pic.placement.attr = (2L << 3) | (1L << 13) | (1L << 21); // 문단 기준, 쪽 안으로, 위아래 배치
+        pic.placement.width = 8000;
+        pic.placement.height = 50000;
+        pic.placement.vertOffset = 20000;
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(pic);
+        if (leadText) {
+            Paragraph lead = new Paragraph();
+            lead.text = "lead";
+            doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(lead, host));
+        } else {
+            doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(host));
+        }
+        return doc;
+    }
+
+    private static void testOverflowingObjectOnLonePageStays() {
+        // [한글] 쪽에 그 문단밖에 없으면 넘치는 개체를 세로 오프셋 없이 그 자리에 둔다 (C++ 시험과 같음).
+        FontManager fonts = new FontManager();
+        ArrayList<PageLayout> pages = new Paginator(new RenderContext(loneObjectDoc(false), fonts)).paginate();
+        boolean ok = !pages.isEmpty() && pages.get(0).blocks.size() == 1
+                && pages.get(0).blocks.get(0).y - pages.get(0).bodyY < 5000;
+        check(ok, "an overflowing object on a page holding only its paragraph stays, without its offset");
+        ArrayList<PageLayout> pages2 = new Paginator(new RenderContext(loneObjectDoc(true), fonts)).paginate();
+        check(pages2.size() >= 2 && pages2.get(0).blocks.isEmpty(),
+                "an overflowing object after other text still moves to the next page");
+    }
+
     private static void testFloatAnchorBeforeSpacing() {
         // [한글] 글 앞 개체(문단 기준)만 있는 문단은 개체 위치를 문단 위 간격 앞(문단 위 끝)에서 잰다 (한컴 2024).
         Document doc = new Document();
@@ -4146,6 +4278,10 @@ public final class EngineTest {
         testUnderlineStopsAtLineEnd();
         testDashLeaderDrawsMiddleDots();
         testCellSplitTableKeepsTopMargin();
+        testContinuedTitledPartLeavesTopMargin();
+        testFilledPartTopUsesRowSlack();
+        testContinuedPartKeepsLastLineSpacing();
+        testOverflowingObjectOnLonePageStays();
         testInlineTableFittingPageKeepsStoredRows();
         testRowSplitTableKeepsMergedCellWhole();
         testStaleSpanKeepsOneRowHeights();
