@@ -760,7 +760,18 @@ public final class Paginator {
             if (pg.notes.isEmpty() && end < g.rowY.back() - 1) {
                 double partBottom = pg.bodyY + used + gap + header + end - Math.max(0.0, p.sliceTop);
                 double filledEnd = pg.bodyY + pg.bodyHeight - 100.0 - Math.max(0, p.table.placement.outerMargin[3]);
-                end = TableRenderer.pulledPartEnd(ctx, p.table, p.sliceTop, end, end + filledEnd - partBottom);
+                double target = end + filledEnd - partBottom;
+                boolean[] lineBelow = {false};
+                double pulled = TableRenderer.pulledPartEnd(ctx, p.table, p.sliceTop, end, target, lineBelow);
+                // [한글] 이 조각에 그리는 줄이 늘리는 끝 아래까지 내려와서 올리지 못했으면, 한컴 2024는 그 줄을 다음 쪽으로
+                // 넘긴다: 늘리는 끝을 한계로 다시 자르고, 그 끝으로 올린다.
+                if (lineBelow[0]) {
+                    double reduced = TableRenderer.cut(ctx, p.table, p.sliceTop, target - Math.max(0.0, p.sliceTop), pg.bodyHeight);
+                    if (reduced > p.sliceTop + 1 && reduced < end) {
+                        pulled = TableRenderer.pulledPartEnd(ctx, p.table, p.sliceTop, reduced, target);
+                    }
+                }
+                end = pulled;
             }
             pending.remove(0);
             tableNotes(p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop

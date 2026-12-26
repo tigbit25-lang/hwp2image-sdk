@@ -2511,6 +2511,118 @@ public final class EngineTest {
         check(Math.abs(r[0] - probe[0]) < 1 && Math.abs(r[1] - (limit2 - 100)) < 1,
                 "a continued part cut just above the page end ends 1 pt above the body bottom");
         check(Math.abs(r[2] - r[1]) < 1, "the next part starts where the pulled part ends");
+        // [한글] 둘째 쪽 한계보다 20 위에서 끝나는 줄은 다음 쪽으로 넘어간다 (C++ 시험과 같음).
+        fillPullLines(table, (int) (limit2 - 1020 - top51) % 1300);
+        double[] moved = pullParts(doc2, fonts, table);
+        check(Math.abs(moved[0] - probe[0]) < 1 && Math.abs(moved[1] - (limit2 - 1020)) < 1,
+                "a line ending within 1 pt of the page end moves on to the next page");
+    }
+
+    private static void testNearEndRecutUsesFilledEnd() {
+        // [한글] 넘어가는 줄 때문에 자르는 위치가 쪽 한계보다 위에 있어도, 늘리는 끝을 한계로 다시 자른다 (C++ 시험과 같음).
+        FontManager fonts = new FontManager();
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl table = new TableControl();
+        table.rows = 1;
+        table.cols = 2;
+        table.pageBreak = 2;
+        table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 40000;
+        table.placement.height = 180000;
+        for (int col = 0; col < 2; col++) {
+            TableCell cell = new TableCell();
+            cell.col = col;
+            cell.width = 20000;
+            cell.height = table.placement.height;
+            cell.listIndex = col;
+            for (int i = 0; i < 4; i++) cell.padding[i] = 0;
+            table.cells.add(cell);
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(table);
+        LineSeg hostSeg = new LineSeg();
+        hostSeg.lineHeight = 1000;
+        hostSeg.textHeight = 1000;
+        hostSeg.segmentWidth = 42520;
+        host.lineSegs.add(hostSeg);
+        ArrayList<Paragraph> paras = new ArrayList<>();
+        paras.add(host);
+        doc.sections.get(0).paragraphs = paras;
+        fillTwoColumnLines(table, 0, 0);
+        double[] probe = pullParts(doc, fonts, table);
+        double limit2 = probe[0] + probe[3];
+        double top51 = 747 + 51 * 1300.0;
+        fillTwoColumnLines(table, (int) (limit2 - 50 - top51) % 1300, (int) (limit2 - 1060 - top51) % 1300);
+        double[] r = pullParts(doc, fonts, table);
+        check(Math.abs(r[0] - probe[0]) < 1 && r[1] < limit2 - 1000, "a recut near the page end uses the filled end as its limit");
+    }
+
+    /** 칸 두 개: 줄 0 은 높이 1000 + 747, 줄 50 은 높이 1000 + extra, 나머지 1000, 줄 간격 300. */
+    private static void fillTwoColumnLines(TableControl table, int extra0, int extra1) {
+        table.lists.clear();
+        for (int col = 0; col < 2; col++) {
+            ArrayList<Paragraph> lines = new ArrayList<>();
+            int v = 0;
+            for (int k = 0; v < table.placement.height - 4000; k++) {
+                Paragraph p = new Paragraph();
+                p.text = "x";
+                LineSeg seg = new LineSeg();
+                seg.vertPos = v;
+                seg.lineHeight = 1000 + (k == 0 ? 747 : 0) + (k == 50 ? (col == 0 ? extra0 : extra1) : 0);
+                seg.textHeight = 1000;
+                seg.lineSpacing = 300;
+                seg.segmentWidth = 19000;
+                p.lineSegs.add(seg);
+                lines.add(p);
+                v += seg.lineHeight + seg.lineSpacing;
+            }
+            table.lists.add(lines);
+        }
+    }
+
+    private static void testContinuedRowKeepsFirstLineAtPageEnd() {
+        // [한글] 이어지는 조각에서 쪽 끝에 새로 시작하는 행의 칸 첫 줄은 줄 간격이 넘쳐도 이 쪽에 둔다 (C++ 시험과 같음).
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 10000;
+        for (int r = 0; r < 2; r++) {
+            TableCell c = new TableCell();
+            c.row = r;
+            c.width = 10000;
+            c.height = 5000;
+            c.listIndex = r;
+            for (int i = 0; i < 4; i++) c.padding[i] = 0;
+            t.cells.add(c);
+            ArrayList<Paragraph> list = new ArrayList<>();
+            list.add(oneLinePara(0));
+            t.lists.add(list);
+        }
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(TableRenderer.cut(ctx, t, 100, 6100, 70000) > 6000, "a row starting at the page end keeps its first line");
+        t.lists.get(1).add(oneLinePara(1300));
+        RenderContext ctx2 = new RenderContext(doc, fonts);
+        check(TableRenderer.cut(ctx2, t, 100, 7400, 70000) < 6400,
+                "a later last line still needs its spacing in a continuation part");
+    }
+
+    private static Paragraph oneLinePara(int vertPos) {
+        Paragraph p = new Paragraph();
+        p.text = "x";
+        LineSeg seg = new LineSeg();
+        seg.vertPos = vertPos;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 300;
+        seg.segmentWidth = 9000;
+        p.lineSegs.add(seg);
+        return p;
     }
 
     /** 줄 0 은 높이 1000 + first, 줄 50 은 높이 1000 + extra, 나머지는 1000, 줄 간격은 모두 300. */
@@ -4596,6 +4708,8 @@ public final class EngineTest {
         testFilledPartTopUsesRowSlack();
         testCenteredRowKeepsEmptyRest();
         testPartCutNearPageEndEndsAtFilledEnd();
+        testContinuedRowKeepsFirstLineAtPageEnd();
+        testNearEndRecutUsesFilledEnd();
         testSplitRowFillsEachCell();
         testMultiColumnParagraphEndKeepsSpacing();
         testContinuedPartKeepsLastLineSpacing();

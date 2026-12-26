@@ -555,7 +555,20 @@ double Paginator::placePending(bool columnOnly) {
         if (pg.notes.empty() && end < g.rowY.back() - 1) {
             double partBottom = pg.bodyY + used + gap + header + end - std::max(0.0, p.sliceTop);
             double filledEnd = pg.bodyY + pg.bodyHeight - 100.0 - std::max(0, p.table->placement.outerMargin[3]);
-            end = render::TableRenderer::pulledPartEnd(ctx_, *p.table, p.sliceTop, end, end + filledEnd - partBottom);
+            double target = end + filledEnd - partBottom;
+            bool lineBelow = false;
+            double pulled = render::TableRenderer::pulledPartEnd(ctx_, *p.table, p.sliceTop, end, target, &lineBelow);
+            // [한글] 이 조각에 그리는 줄이 늘리는 끝 아래(쪽 끝 1pt + 아래 바깥 여백 안)까지 내려와서 올리지 못했으면,
+            // 한컴 2024는 그 줄을 다음 쪽으로 넘긴다: 늘리는 끝을 한계로 다시 자르고, 그 끝으로 올린다.
+            // A line drawn in this part that reaches below the filled end moves on to the next page:
+            // cut again with the filled end as the limit.
+            if (lineBelow) {
+                double reduced = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, target - std::max(0.0, p.sliceTop), pg.bodyHeight);
+                if (reduced > p.sliceTop + 1 && reduced < end) {
+                    pulled = render::TableRenderer::pulledPartEnd(ctx_, *p.table, p.sliceTop, reduced, target);
+                }
+            }
+            end = pulled;
         }
         pending_.erase(pending_.begin());
         tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop + header);
