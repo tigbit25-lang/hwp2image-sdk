@@ -1239,7 +1239,36 @@ public final class TableRenderer {
                 }
             }
         }
+        // [한글] 가운데 정렬 칸만 걸친 행은 남은 빈 자리가 줄 하나보다 크면 다음 쪽에 그대로 둔다.
+        if (centeredRestCarries(ctx, table, end, rowTop, rowBottom)) return end;
         return rowBottom;
+    }
+
+    /**
+     * nextPartTop 도움: 조각이 끝난 행의 남은 빈 자리를 다음 쪽에 둘지. 자르는 위치에 걸친 칸이 모두 한 행짜리 가운데
+     * 정렬이고, 남은 빈 높이(자르는 위치 ~ 행 아래 경계)가 그 칸들의 줄 하나와 줄 간격(가장 큰 값)보다 크면, 한컴
+     * 2024는 그 빈 자리를 다음 쪽(다음 단) 맨 위에 그린다. 남은 자리가 줄 하나보다 작으면 전처럼 건너뛴다.
+     */
+    private static boolean centeredRestCarries(RenderContext ctx, TableControl table, double end, double rowTop,
+            double rowBottom) {
+        TableGeometry g = geometry(ctx, table);
+        int nRows = g.rowY.size() - 1;
+        double pitch = 0;
+        boolean any = false;
+        for (TableCell c : table.cells) {
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            double top = g.rowY.get(r0);
+            double bottom = g.rowY.get(r1);
+            if (!(top < end && bottom > end)) continue;
+            if (bottom > rowBottom + 1 || top < rowTop - 1 || c.vertAlign != 1) return false;
+            any = true;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            for (Paragraph para : table.lists.get(c.listIndex)) {
+                for (LineSeg seg : para.lineSegs) pitch = Math.max(pitch, (double) (seg.lineHeight + seg.lineSpacing));
+            }
+        }
+        return any && pitch > 0 && rowBottom - end > pitch;
     }
 
     /**
