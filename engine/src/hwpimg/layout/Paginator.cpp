@@ -78,6 +78,16 @@ std::vector<PageLayout> Paginator::paginate() {
     }
     if (!pages_.empty()) applyLastMaster(pages_.back());
     centerGridLines();
+    // [한글] 그리는 위치만 옮길 표 (placePending 참고). 그 쪽의 같은 표 블록을 찾아 옮긴다.
+    for (const DrawShift& d : drawShifts_) {
+        if (d.page >= pages_.size()) continue;
+        for (PageLayout::Block& b : pages_[d.page].blocks) {
+            if (b.control == d.control && b.sliceTop <= 0) {
+                b.y += d.dy;
+                break;
+            }
+        }
+    }
     return std::move(pages_);
 }
 
@@ -562,6 +572,16 @@ double Paginator::placePending(bool columnOnly) {
             nextTop = render::TableRenderer::filledPartTop(ctx_, *p.table, end, fill);
         }
         bool done = nextTop >= g.rowY.back() - 1;
+        // [한글] 앞 쪽에 들어가지 않아 새 쪽(새 단) 맨 위로 통째로 넘어온 표는 한컴 2024가 본문 위에서 표의 위
+        // 바깥 여백만큼 내려 그린다. 쪽 나눔과 뒤 내용의 자리는 그대로 둔다 (그리는 위치만 옮긴다:
+        // 모든 문서가 처리된 뒤 paginate 끝에서 옮겨 다른 개체의 배치 계산에 끼어들지 않게 한다).
+        // A table moved whole to the top of a new page is drawn the top outer margin lower; only
+        // its drawing moves (applied at the end of paginate), not the page breaks.
+        // (아래 바깥 여백보다 많이 옮기면 뒤 내용과 겹칠 수 있으므로 위·아래 여백 중 작은 값만큼 옮긴다.)
+        if (fresh && gap <= 0 && p.sliceTop <= 0 && done) {
+            double dy = std::max(0, std::min(p.table->placement.outerMargin[2], p.table->placement.outerMargin[3]));
+            if (dy > 0) drawShifts_.push_back({pages_.size() - 1, p.table, dy});
+        }
         // Text stored below the last rows may share this page.
         columnHasContent_ = true;
         afterSlice_ = done;

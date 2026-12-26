@@ -2271,6 +2271,58 @@ public final class EngineTest {
         check(g.rowY.size() == 5 && Math.abs((g.rowY.get(4) - g.rowY.get(3)) - 1765) < 1, "a stale spanning cell does not shrink the row below it");
     }
 
+    private static void testMovedTableKeepsTopMargin() {
+        // [한글] 앞 쪽에 들어가지 않아 다음 쪽 맨 위로 통째로 넘어간 표는 본문 위에서 위 바깥 여백(141)만큼
+        // 내려 그린다 (C++ 시험과 같음).
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl[] tables = new TableControl[2];
+        int[] rowsOf = {43, 2}; // 64500 (첫 쪽에 1500 보다 적게 남김), 3000
+        for (int t = 0; t < 2; t++) {
+            TableControl table = new TableControl();
+            table.rows = rowsOf[t];
+            table.cols = 1;
+            table.pageBreak = 2;
+            table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+            table.placement.width = 40000;
+            table.placement.height = rowsOf[t] * 1500;
+            table.placement.outerMargin[2] = 141;
+            table.placement.outerMargin[3] = 141;
+            for (int r = 0; r < rowsOf[t]; r++) {
+                TableCell cell = new TableCell();
+                cell.row = r;
+                cell.width = 40000;
+                cell.height = 1500;
+                table.cells.add(cell);
+            }
+            tables[t] = table;
+        }
+        ArrayList<Paragraph> paras = new ArrayList<>();
+        for (int t = 0; t < 2; t++) {
+            Paragraph host = new Paragraph();
+            host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+            host.controls.add(tables[t]);
+            LineSeg seg = new LineSeg();
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.segmentWidth = 42520;
+            seg.vertPos = t == 0 ? 0 : 64800; // 둘째 문단의 줄은 첫 쪽 끝에 저장되어 있다
+            host.lineSegs.add(seg);
+            paras.add(host);
+        }
+        doc.sections.get(0).paragraphs = paras;
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        double offset = -1;
+        if (pages.size() >= 2) {
+            for (PageLayout.Block b : pages.get(1).blocks) {
+                if (b.control == tables[1]) offset = b.y - pages.get(1).bodyY;
+            }
+        }
+        check(Math.abs(offset - 141) < 1, "a table moved to the next page is drawn its top outer margin below the body top");
+    }
+
     private static void testCellSplitTableKeepsTopMargin() {
         // [한글] 칸 단위로 나누는 표(pageBreak 2)도 이어지는 쪽에서 행 경계로 자를 때 위·아래 바깥 여백을 모두
         // 남긴다 (C++ 시험과 같음: 1490짜리 행 44개 대신 43개).
@@ -4369,6 +4421,7 @@ public final class EngineTest {
         testInlineObjectUnderline();
         testUnderlineStopsAtLineEnd();
         testDashLeaderDrawsMiddleDots();
+        testMovedTableKeepsTopMargin();
         testCellSplitTableKeepsTopMargin();
         testContinuedTitledPartLeavesTopMargin();
         testFilledPartTopUsesRowSlack();
