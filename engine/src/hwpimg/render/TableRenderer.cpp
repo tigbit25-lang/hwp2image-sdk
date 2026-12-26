@@ -1208,6 +1208,7 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
     double rowBottom = *at;
     double top = std::min(end + fill, rowBottom);
     double contentBottom = rowTop;  // 칸 내용(위에서부터 채운 줄 + 아래 여백)의 가장 아래
+    bool anyCarried = false;            // 다 그리지 못하고 다음 조각으로 넘어가는 줄이 있는 칸이 있는가
     for (const model::TableCell& c : table.cells) {
         int32_t r0 = std::min(c.row, nRows);
         int32_t r1 = std::min(c.row + c.rowSpan, nRows);
@@ -1231,7 +1232,11 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
                 double a = cellTop + pad[2] + tops[k][i];
                 double b = a + segs[i].lineHeight;
                 if (b > end + 0.5) {
-                    top = std::min(top, b - 1);
+                    // [한글] 다음 조각이 넘어가는 줄을 carry 로 받을 수 있으면(이어지는 조각) 시작을 그 줄 아래 끝 위로
+                    // 묶지 않는다: 한컴 2024는 늘린 끝에서 시작하고 그 줄을 다음 조각 맨 위에 내려 그린다
+                    // (carryCrossing). 첫 조각은 carry 를 넘기지 않으므로 전처럼 그 줄 아래 끝보다 위에서 시작한다.
+                    // With a carry list the start is not held above the line; carryCrossing moves the line.
+                    if (carry == nullptr) top = std::min(top, b - 1);
                     if (firstA < 0 || a < firstA) firstA = a;
                 }
                 cellBottomContent = std::max(cellBottomContent, b + pad[3]);
@@ -1242,14 +1247,60 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
         // A line this part did not draw (carriedLines) starts the next part as well.
         const size_t ci = static_cast<size_t>(&c - table.cells.data());
         if (carry != nullptr && ci < carry->size() && (*carry)[ci] >= 0 && (firstA < 0 || (*carry)[ci] < firstA)) firstA = (*carry)[ci];
+        if (firstA >= 0) anyCarried = true;
         if (firstA >= 0) {
             // 시작이 그 줄 위보다 아래면 그 줄은 내려 그려진다: 남은 행에 그 줄부터 내용 끝 + 위 여백이 들어가야 한다.
             double fit = rowBottom - (cellBottomContent - firstA) - pad[2];
             if (top > firstA && fit < top) top = std::max(fit, std::min(top, firstA));
         }
     }
-    top = std::min(top, end + std::max(0.0, rowBottom - contentBottom));
+    // [한글] 넘어가는 줄을 다음 조각 맨 위에 내려 그리는 경우(carry 를 받는 이어지는 조각)에는 그 줄부터의 내용이
+    // 남은 행에 들어가는지(fit)만 따지고, 행의 남는 자리 한도는 두지 않는다.
+    // The spare-height limit applies only when no line is moved to the next part.
+    if (!(carry != nullptr && anyCarried)) top = std::min(top, end + std::max(0.0, rowBottom - contentBottom));
     return std::max(end, top);
+}
+
+void TableRenderer::carryCrossing(RenderContext& ctx, const model::TableControl& table, double end, double top,
+                                  std::vector<double>& carry) {
+    // [한글] 다음 조각 시작이 이 조각 끝에 걸친 줄의 아래 끝보다 아래면, 그 줄은 다음 조각의 걸친 줄 규칙으로 찾을 수
+    // 없다. 그 줄 위를 carry 에 적어 다음 조각 맨 위에 내려 그리게 한다.
+    // Java mapping: TableRenderer.carryCrossing (carry 는 double[]).
+    if (top <= end + 0.5) return;
+    const TableGeometry& g = geometry(ctx, table);
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    if (carry.size() < table.cells.size()) carry.resize(table.cells.size(), -1.0);
+    for (size_t ci = 0; ci < table.cells.size(); ci++) {
+        if (carry[ci] >= 0) continue;
+        const model::TableCell& c = table.cells[ci];
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        double cellTop = g.rowY[static_cast<size_t>(r0)];
+        double cellBottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(cellTop < end && cellBottom > top)) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        const int32_t* pad = padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        bool found = false;
+        for (size_t k = 0; k < list.size() && !found; k++) {
+            if (holdsObjectPara(list[k])) break;
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                double a = cellTop + pad[2] + tops[k][i];
+                double b = a + segs[i].lineHeight;
+                if (b <= end + 0.5) continue;
+                // 다음 조각 시작(top) 위에서 끝나는 줄은 다음 조각에서 걸친 줄로 잡히지 않으니 carry 로 넘긴다.
+                if (b <= top + 0.5) carry[ci] = a;
+                found = true;
+                break;
+            }
+        }
+    }
 }
 
 double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl& table, double top, double end,

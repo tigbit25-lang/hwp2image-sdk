@@ -3794,6 +3794,60 @@ void testFilledPartTopUsesRowSlack() {
     check(std::fabs(c3 - 3800) < 1, "the part after a filled part leaves room for the carried lines down to the content end");
 }
 
+void testFilledPartCarriesSkippedLine() {
+    // [한글] 이어지는 조각을 쪽 끝까지 늘려 그렸으면 다음 조각은 늘린 끝에서 시작하고, 다 그리지 못한 줄은 다음 조각
+    // 맨 위에 내려 그린다 (한컴 2024). 행 20000, 줄 1000·간격 600 (0, 1600, 3200, 4800, 6400): 3000 에서 끊고
+    // 5000 늘리면 다음 조각은 8000 에서 시작하고 3200 줄부터 셋 줄이 그 맨 위에 그려진다. 첫 조각처럼 carry 를 넘기지
+    // 않으면 전처럼 넘어가는 줄 아래 끝(4199) 위에서 시작한다.
+    // A filled continuation part is followed by a part starting at the filled end; the line it did
+    // not draw is carried to the top of the next part.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 20000;
+    model::TableCell c;
+    c.width = 10000; c.height = 20000; c.listIndex = 0;
+    for (int32_t& v : c.padding) v = 0;
+    t.cells.push_back(c);
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 5; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = i * 1600;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        list.push_back(p);
+    }
+    t.lists.push_back(list);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<double> carry(1, -1.0);
+    double top = render::TableRenderer::filledPartTop(ctx, t, 3000, 5000, &carry);
+    check(std::fabs(top - 8000) < 1, "the part after a filled continuation part starts at the filled end");
+    render::TableRenderer::carryCrossing(ctx, t, 3000, top, carry);
+    check(std::fabs(carry[0] - 3200) < 0.5, "the line skipped by the filled start is carried");
+    check(std::fabs(render::TableRenderer::filledPartTop(ctx, t, 3000, 5000) - 4199) < 1,
+          "a first part without a carry list still starts above the line");
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 400, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, top, 20000, 0, &carry);
+    a.enabled = false;
+    int32_t n = 0;
+    for (const auto& b : a.boxes) n += (b.clipped || b.cut) ? 0 : 1;
+    a.boxes.clear();
+    check(n == 3, "the carried line and the lines after it are drawn in the next part");
+}
+
 void testSplitRowFillsEachCell() {
     // [한글] 한 행 안에서 자를 때 칸마다 쪽 한계까지 줄을 채운다. 0번 칸(줄 간격 1300)의 걸친 줄 3900~4900
     // 때문에 자르는 위치가 위로 옮겨져도, 1번 칸(줄 간격 1600)의 3200~4200 줄은 한계(4500) 안이므로
@@ -6121,6 +6175,7 @@ int main(int argc, char** argv) {
     testSplitCellWithNegativePaddingAligns();
     testPushedLineStartsNextPart();
     testCarriedLinesFitTheirRow();
+    testFilledPartCarriesSkippedLine();
     testFilledPartDrawsEndingCellWhole();
     testNegativeHeightCellKeepsRow();
     testIndentWiderThanCellIsDropped();
