@@ -36,6 +36,15 @@ public abstract class VectorSink {
     public abstract void drawGlyph(FontFace face, int glyph, int codePoint, double x, double baseline, double size,
             double scaleX, double boldWidth, int argb, double advance);
 
+    /**
+     * Puts one glyph into the text layer only (not drawn), for a character drawn as a shape, so
+     * text search and copy still find it. Sinks without a text layer ignore it.
+     * [한글] 도형으로 그린 글자를 글자 층에만 넣는다(보이지 않음). 찾기·복사가 되게 한다.
+     */
+    public void drawTextOnly(FontFace face, int glyph, int codePoint, double x, double baseline, double size,
+            double scaleX, double advance) {
+    }
+
     /** Intersects the clip with a rectangle (or with a path when `path` is given) until popClip(). */
     public abstract void pushClip(double x, double y, double w, double h, Path path);
 

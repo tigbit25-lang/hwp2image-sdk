@@ -319,6 +319,13 @@ void PdfVectorWriter::drawImage(const raster::Bitmap& image, double sx, double s
     content_ += num(fw) + " 0 0 " + num(-fh) + " " + num(fx) + " " + num(fy + fh) + " cm " + imageNames_[id] + " Do\nQ\n";
 }
 
+// [한글] 도형으로 그린 글자를 보이지 않는 텍스트(3 Tr)로 글자 층에만 넣는다. 굵기 자리에 -1 을 넘겨 구분한다.
+// A glyph for the text layer only: invisible text (render mode 3), marked by a negative bold width.
+void PdfVectorWriter::drawTextOnly(const font::FontFace& face, int32_t glyph, int32_t codePoint, double x,
+                                   double baseline, double size, double scaleX, double advance) {
+    drawGlyph(face, glyph, codePoint, x, baseline, size, scaleX, -1.0, static_cast<int32_t>(0xFF000000u), advance);
+}
+
 // [한글] 글자 하나를 텍스트로 쓴다 (Identity-H, 글리프 번호). 같은 글꼴·크기·색·기준선이면 한 TJ 묶음에 이어 쓴다.
 // 글리프 폭은 처음 배치에서 받은 폭을 써서(한컴 폭과 글꼴 폭이 다름) 텍스트 도구가 단어 안에 빈칸을 보지 않게 한다.
 // 삽입이 금지된 글꼴(fsType)은 외곽선 패스로 그린다. 가짜 굵게는 채우기+테두리(2 Tr)로 그린다.
@@ -330,6 +337,7 @@ void PdfVectorWriter::drawGlyph(const font::FontFace& face, int32_t glyph, int32
     // fsType bit 1: restricted licence; bit 9: bitmap embedding only. Draw those as outlines.
     int32_t fsType = tt.embeddingFlags();
     if ((fsType & 0x0002) != 0 || (fsType & 0x0200) != 0) {
+        if (boldWidth < 0) return;  // 외곽선으로만 쓰는 글꼴은 글자 층에 넣을 수 없다
         fillPath(font::GlyphCache::glyphPath(face, glyph, size, scaleX, 0).transformed(1, 0, 0, 1, x, baseline),
                  raster::Rasterizer::NONZERO, argb);
         return;
@@ -374,6 +382,8 @@ void PdfVectorWriter::drawGlyph(const font::FontFace& face, int32_t glyph, int32
         if (boldWidth > 0) {
             setStroke(argb);
             content_ += "2 Tr " + num(boldWidth) + " w 0 j ";
+        } else if (boldWidth < 0) {
+            content_ += "3 Tr ";  // 보이지 않는 글자 (글자 층만)
         } else {
             content_ += "0 Tr ";
         }

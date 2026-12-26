@@ -1405,6 +1405,34 @@ public final class EngineTest {
                 "a small triangle keeps the big triangle's advance");
     }
 
+    private static void testSmallTriangleStaysInPdfText() {
+        // [한글] 벡터 PDF: 도형으로 그린 작은 삼각형(▸)도 글자 층에는 그 글자로 남는다 (C++ 시험과 같음).
+        // Vector PDF: a small triangle drawn as a shape still goes into the text layer as that character.
+        final int[] seen = {0, 0, 0}; // 도형 수, 글자 층 수, 글자
+        hwpimg.render.VectorSink sink = new hwpimg.render.VectorSink() {
+            @Override public void fillPath(Path path, int fillRule, int argb) { seen[0]++; }
+            @Override public void strokeLine(double x1, double y1, double x2, double y2, double width, int argb,
+                    DoubleList dash) { }
+            @Override public void drawImage(Bitmap image, double sx, double sy, double sw, double sh, double x,
+                    double y, double w, double h) { }
+            @Override public void drawGlyph(FontFace face, int glyph, int codePoint, double x, double baseline,
+                    double size, double scaleX, double boldWidth, int argb, double advance) { }
+            @Override public void drawTextOnly(FontFace face, int glyph, int codePoint, double x, double baseline,
+                    double size, double scaleX, double advance) {
+                seen[1]++;
+                seen[2] = codePoint;
+            }
+            @Override public void pushClip(double x, double y, double w, double h, Path path) { }
+            @Override public void popClip() { }
+        };
+        FontManager fonts = new FontManager();
+        FontSet set = fonts.resolve("Batang", false, false);
+        Device dev = new Device(sink, fonts.glyphCache(), 72);
+        dev.drawChar(set, 0x25B8, 1000, 10000, 1000, 1.0, 0xFF000000, 0);
+        check(seen[0] == 1 && seen[1] == 1 && seen[2] == 0x25B8,
+                "a small triangle drawn as a shape stays in the PDF text layer");
+    }
+
     private static void testBallotBoxMark() {
         // A checked ballot box the fonts lack is drawn as a square with a check mark, not an empty square.
         FontManager fonts = new FontManager();
@@ -3998,6 +4026,7 @@ public final class EngineTest {
         testColumnSeparatorLine();
         testBallotBoxMark();
         testSmallTriangleShape();
+        testSmallTriangleStaysInPdfText();
         testFullNumberFormat();
         testBorderCornerReach();
         testCellPictureGrowsRow();

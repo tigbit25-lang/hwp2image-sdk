@@ -38,6 +38,13 @@ public:
     /// the character (0 when unknown), so copied text gets no false spaces.
     virtual void drawGlyph(const font::FontFace& face, int32_t glyph, int32_t codePoint, double x, double baseline,
                            double size, double scaleX, double boldWidth, int32_t argb, double advance) = 0;
+    /// Puts one glyph into the text layer only (not drawn), for a character drawn as a shape, so
+    /// text search and copy still find it. Sinks without a text layer ignore it.
+    /// [한글] 도형으로 그린 글자를 글자 층에만 넣는다(보이지 않음). 찾기·복사가 되게 한다.
+    virtual void drawTextOnly(const font::FontFace& face, int32_t glyph, int32_t codePoint, double x, double baseline,
+                              double size, double scaleX, double advance) {
+        (void)face; (void)glyph; (void)codePoint; (void)x; (void)baseline; (void)size; (void)scaleX; (void)advance;
+    }
     /// Intersects the clip with a rectangle (or with a path when `path` is given) until popClip().
     virtual void pushClip(double x, double y, double w, double h, const raster::Path* path) = 0;
     virtual void popClip() = 0;
