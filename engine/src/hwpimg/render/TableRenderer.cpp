@@ -779,13 +779,14 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 // 칸 가운데 줄은 전과 같다.
                 // In a continuation part the last line of a cell stays only when its line spacing also
                 // fits above the limit.
-                // [한글] 칸이 여럿인 표(열 2개 이상)에서는 칸 안 문단의 끝 줄도 같다 (개체를 품은 문단은 빼고).
-                // 한 칸짜리 표(글 상자처럼 쓰는 큰 칸)는 칸의 마지막 줄만 본다 (한컴 2024 쪽 수와 같음).
-                // In a table of several columns the last line of each paragraph in a cell needs its
-                // spacing too (paragraphs holding objects aside); one-column tables check only the
-                // cell's last line.
+                // [한글] 칸이 여럿인 표(열 2개 이상)에서는 칸 안에서 두 줄 이상인 문단의 끝 줄도 같다 (개체를 품은
+                // 문단은 빼고). 한 줄짜리 문단(목록처럼 한 줄씩 쓴 칸)은 줄 아래 끝만 본다. 한 칸짜리 표(글 상자처럼
+                // 쓰는 큰 칸)는 칸의 마지막 줄만 본다 (한컴 2024 쪽 수와 같음).
+                // In a table of several columns the last line of each paragraph of two or more lines in a
+                // cell needs its spacing too (paragraphs holding objects aside); one-line paragraphs and
+                // one-column tables check only the cell's last line.
                 const bool lastLine = k + 1 == list.size() && i + 1 == segs.size();
-                const bool paraEnd = nCols > 1 && i + 1 == segs.size() && !holdsObjectPara(list[k]);
+                const bool paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size() && !holdsObjectPara(list[k]);
                 const bool spacingOut = from > 0 && (lastLine || paraEnd) && b + std::max(0, segs[i].lineSpacing) > limit;
                 if (a < cutAt && (b > cutAt || b > limit - pad[3] || spacingOut) && a > from + 1) {
                     // [한글] 여러 행에 걸친 칸의 줄이 걸리고 그 줄 위와 자르는 위치 사이에 행 경계가 있으면 그
@@ -859,7 +860,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
     // 들어가면 그 줄 아래까지 이 조각에 둔다. 한컴 2024는 나뉜 행의 칸마다 쪽에 들어가는 줄까지 그리고,
     // 행의 앞 부분은 그중 가장 아래 줄에서 끝난다. 한 칸의 걸친 줄 때문에 위로 옮겨진 자르는 위치에
     // 맞춰 다른 칸의 줄까지 줄이지 않는다 (칸마다 따로 채운다). 이어지는 조각에서 칸의 마지막 줄은 그
-    // 줄(여러 열 표는 문단의 끝 줄도)의 줄 간격까지 쪽 한계 안에 들어가야 한다 (위 자르기 규칙과 같음). 그 아래에 걸치는 다른 칸의 줄은 다음 조각 맨 위로
+    // 줄(여러 열 표는 두 줄 이상 문단의 끝 줄도)의 줄 간격까지 쪽 한계 안에 들어가야 한다 (위 자르기 규칙과 같음). 그 아래에 걸치는 다른 칸의 줄은 다음 조각 맨 위로
     // 넘어가므로(drawSlice), 넘어간 줄과 그 아래 줄들이 행 안에 다 들어갈 때만 늘린다. 개체를 품은
     // 칸이나 여러 행에 걸친 칸이 걸리면 늘리지 않는다.
     // Cutting inside one row: any line below the cut (crossing it or not) that fits within the page limit
@@ -896,7 +897,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                     double a = top + pad[2] + tops[k][i];
                     cl.lines.emplace_back(a, a + segs[i].lineHeight);
                     const bool lastLine = k + 1 == list.size() && i + 1 == segs.size();
-                    const bool paraEnd = nCols > 1 && i + 1 == segs.size();  // 개체를 품은 칸은 위에서 이미 뺐다
+                    const bool paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size();  // 개체를 품은 칸은 위에서 이미 뺐다
                     cl.spaced.push_back(from > 0 && (lastLine || paraEnd) ? std::max(0, segs[i].lineSpacing) : 0.0);
                 }
             }

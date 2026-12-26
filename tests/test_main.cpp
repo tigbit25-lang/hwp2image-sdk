@@ -3208,13 +3208,16 @@ void testSplitRowFillsEachCell() {
 }
 
 void testMultiColumnParagraphEndKeepsSpacing() {
-    // [한글] 열이 둘 이상인 표의 이어지는 조각에서는 칸 안 문단의 끝 줄도 줄 간격까지 들어가야 이 쪽에 둔다.
-    // 셋째 줄(3200~4200)은 한계 4500 안이지만 줄 간격(600)까지 4800 이라 넘어가고 3200 에서 자른다.
-    // 한 칸짜리 표는 칸의 마지막 줄만 보므로 그 줄을 둔다.
-    // In a continuation part of a table with several columns a paragraph's last line needs its spacing.
+    // [한글] 열이 둘 이상인 표의 이어지는 조각에서는 두 줄 이상인 문단의 끝 줄도 줄 간격까지 들어가야 이 쪽에 둔다.
+    // 셋째 줄(3200~4200)은 둘째 문단(두 줄)의 끝 줄: 한계 4500 안이지만 줄 간격(600)까지 4800 이라 넘어가고
+    // 3200 에서 자른다. 한 줄짜리 문단(목록처럼 한 줄씩 쓴 칸)의 줄과 한 칸짜리 표는 그 줄을 둔다.
+    // In a continuation part of a table with several columns the last line of a paragraph of two or
+    // more lines needs its spacing; one-line paragraphs and one-column tables keep it.
     model::Document doc;
     font::FontManager fonts;
-    for (int32_t cols = 1; cols <= 2; cols++) {
+    for (int32_t mode = 0; mode < 3; mode++) {
+        const int32_t cols = mode == 0 ? 1 : 2;
+        const bool twoLines = mode != 2;
         model::TableControl t;
         t.rows = 1;
         t.cols = cols;
@@ -3227,23 +3230,31 @@ void testMultiColumnParagraphEndKeepsSpacing() {
             for (int32_t& v : c.padding) v = 0;
             t.cells.push_back(c);
             std::vector<model::Paragraph> list;
-            for (int32_t i = 0; i < 8; i++) {
+            int32_t line = 0;
+            while (line < 9) {
                 model::Paragraph p;
                 p.text = u"x";
-                model::LineSeg seg;
-                seg.vertPos = i * 1600;
-                seg.lineHeight = 1000;
-                seg.textHeight = 1000;
-                seg.lineSpacing = 600;
-                seg.segmentWidth = 4000;
-                p.lineSegs.push_back(seg);
+                // 첫 문단은 한 줄, 그 뒤는 두 줄씩 (twoLines) 또는 한 줄씩
+                const int32_t n = (line == 0 || !twoLines) ? 1 : 2;
+                for (int32_t j = 0; j < n; j++, line++) {
+                    model::LineSeg seg;
+                    seg.vertPos = line * 1600;
+                    seg.textStart = j;
+                    seg.lineHeight = 1000;
+                    seg.textHeight = 1000;
+                    seg.lineSpacing = 600;
+                    seg.segmentWidth = 4000;
+                    p.lineSegs.push_back(seg);
+                }
+                if (n == 2) p.text = u"xy";
                 list.push_back(p);
             }
             t.lists.push_back(list);
         }
         render::RenderContext ctx(doc, fonts);
         double at = render::TableRenderer::cut(ctx, t, 100, 4400, 70000);
-        if (cols == 2) check(at <= 3200 + 1, "a continued multi-column part moves a paragraph end whose spacing does not fit");
+        if (mode == 1) check(at <= 3200 + 1, "a continued multi-column part moves the end of a paragraph of two lines whose spacing does not fit");
+        else if (mode == 2) check(at >= 4200 - 1, "a continued multi-column part keeps a one-line paragraph inside the limit");
         else check(at >= 4200 - 1, "a continued one-column part keeps a paragraph end inside the cell");
     }
 }
