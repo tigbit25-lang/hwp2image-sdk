@@ -1729,7 +1729,10 @@ public final class TableRenderer {
                         for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
                             double a = top + tops.get(k).get(i);
                             double b = a + segs.get(i).lineHeight;
-                            if (a < clipTop - 0.5 || b > clipBottom + 0.5) continue;
+                            // [한글] 칸 안 여백이 음수로 저장된 칸의 첫 줄도 이 조각에 든 줄로 센다 (C++ 와 같음).
+                            double slackTop = Math.max(0, -pad[2]);
+                            double slackBottom = Math.max(0, -pad[3]);
+                            if (a < clipTop - 0.5 - slackTop || b > clipBottom + 0.5 + slackBottom) continue;
                             // [한글] 칸의 첫 줄이 이 조각에 있으면 내용 위 끝은 첫 줄 위가 아니라 칸 내용 위(첫 줄 앞
                             // 간격 포함)로 잡는다. 나뉘지 않은 칸의 정렬(내용 높이 = 첫 줄 앞 간격부터 마지막 줄까지)과 같다.
                             minA = Math.min(minA, (k == 0 && i == 0) ? top : a);

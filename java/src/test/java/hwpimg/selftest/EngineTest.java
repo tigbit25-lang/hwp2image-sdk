@@ -3894,6 +3894,15 @@ public final class EngineTest {
         return -1;
     }
 
+    private static void testSplitCellWithNegativePaddingAligns() {
+        // [한글] 칸 안 여백이 음수(−1)로 저장된 가운데 정렬 칸이 나뉘어도 한 줄짜리 내용은 조각 가운데에 놓인다
+        // (C++ 시험과 같음: 조각 0~5000 에 줄 1000 이면 약 20px 아래).
+        TableControl t = oneCellSplitTable(1, 0, true);
+        for (int i = 0; i < 4; i++) t.cells.get(0).padding[i] = -1;
+        t.lists.get(0).remove(1);
+        check(firstInkRow(t) > 15, "a split centred cell with negative padding centres its line in the part");
+    }
+
     private static void testSplitCellCentresFromContentTop() {
         // [한글] 나뉜 가운데 정렬 칸의 첫 줄이 이 조각에 있으면, 가운데로 놓을 내용은 첫 줄 앞 간격(vertPos)부터
         // 잡는다 (나뉘지 않은 칸과 같이, C++ 시험과 같음). 두 줄을 1000 내리면(줄 1000~3600) 내용 0~3600 을
@@ -4660,6 +4669,7 @@ public final class EngineTest {
         testDanglingStoredLineRelaid();
         testSplitCellAlignsInPart();
         testSplitCellCentresFromContentTop();
+        testSplitCellWithNegativePaddingAligns();
         testSplitRowFillsToPageEnd();
         testSpanSplitFillsRowsAbove();
         testLineGridCentersLines();

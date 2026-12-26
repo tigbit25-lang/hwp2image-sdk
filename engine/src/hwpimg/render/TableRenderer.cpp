@@ -1517,7 +1517,13 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                     for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                         double a = top + tops[k][i];
                         double b = a + segs[i].lineHeight;
-                        if (a < clipTop - 0.5 || b > clipBottom + 0.5) continue;
+                        // [한글] 칸 안 여백이 음수(−1 등)로 저장된 칸은 첫 줄 위가 칸 위보다 그만큼 위에 온다. 그 줄도 이
+                        // 조각에 든 줄로 센다 (빼면 한 줄짜리 칸은 정렬하지 않고, 여러 줄 칸은 정렬 위치가 어긋난다).
+                        // A cell stored with negative padding starts its first line that much above the
+                        // cell top; that line still belongs to this part.
+                        const double slackTop = std::max(0, -pad[2]);
+                        const double slackBottom = std::max(0, -pad[3]);
+                        if (a < clipTop - 0.5 - slackTop || b > clipBottom + 0.5 + slackBottom) continue;
                         // [한글] 칸의 첫 줄이 이 조각에 있으면 내용 위 끝은 첫 줄 위가 아니라 칸 내용 위(첫 줄 앞
                         // 간격 포함)로 잡는다. 나뉘지 않은 칸의 정렬(내용 높이 = 첫 줄 앞 간격부터 마지막 줄까지)과 같다.
                         // The first line of the cell counts from the content top, its leading space included,

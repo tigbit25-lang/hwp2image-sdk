@@ -3081,6 +3081,49 @@ void testSplitCellAlignsInPart() {
     check(drawn == 2 && top > 10, "a centred split cell centres its lines inside the part");
 }
 
+void testSplitCellWithNegativePaddingAligns() {
+    // [한글] 칸 안 여백이 음수(−1)로 저장된 가운데 정렬 칸이 쪽에서 나뉘어도, 한 줄짜리 내용은 조각 안 가운데에 놓인다.
+    // 첫 줄 위가 칸 위보다 1 위에 있어 조각에 든 줄에서 빠지던 일을 막는다. 조각 0~5000 에 줄 1000: 약 2000 (20px).
+    // A split centred cell stored with negative padding still centres its one line in the part.
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 10000;
+    model::TableCell c;
+    c.width = 10000; c.height = 10000; c.listIndex = 0; c.vertAlign = 1;
+    for (int32_t& v : c.padding) v = -1;
+    t.cells.push_back(c);
+    model::Paragraph p;
+    p.text = u"x";
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 9000;
+    p.lineSegs.push_back(seg);
+    t.lists.push_back({p});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, 5000);
+    a.enabled = false;
+    double top = 1e9;
+    int32_t drawn = 0;
+    for (const auto& b : a.boxes) {
+        if (b.clipped) continue;
+        drawn++;
+        top = std::min(top, static_cast<double>(b.y0));
+    }
+    a.boxes.clear();
+    check(drawn == 1 && top > 15, "a split centred cell with negative padding centres its line in the part");
+}
+
 void testSplitCellCentresFromContentTop() {
     // [한글] 나뉜 가운데 정렬 칸의 첫 줄이 이 조각에 있으면, 가운데로 놓을 내용은 첫 줄 앞 간격(vertPos)부터
     // 잡는다 (나뉘지 않은 칸과 같이). 줄 1000~3600 이면 내용 0~3600 을 0~5000 가운데에 두어 700 내려간다.
@@ -5743,6 +5786,7 @@ int main(int argc, char** argv) {
     testDanglingStoredLineRelaid();
     testSplitCellAlignsInPart();
     testSplitCellCentresFromContentTop();
+    testSplitCellWithNegativePaddingAligns();
     testSplitRowFillsToPageEnd();
     testContinuedTitledPartLeavesTopMargin();
     testFilledPartTopUsesRowSlack();
