@@ -1608,6 +1608,11 @@ void testCellSplitFirstPartLeavesMargin() {
     bool ok = pages.size() >= 2 && !pages[0].blocks.empty() &&
               std::fabs(pages[0].blocks[0].sliceBottom - (space - om3 - 100)) < 1;
     check(ok, "a cell-split table's first part ends 1 pt above the bottom outer margin inside a row");
+    // [한글] 첫 조각이 끝난 행의 나머지(줄 아래 빈 자리)가 아래 여백보다 크면 다음 쪽은 그 행 아래 경계에서 시작한다.
+    bool skip = ok && !pages[1].blocks.empty() &&
+                std::fabs(std::fmod(pages[1].blocks[0].sliceTop, 2000.0)) < 1 &&
+                pages[1].blocks[0].sliceTop > pages[0].blocks[0].sliceBottom;
+    check(skip, "the next page starts below the empty rest of the first part's row");
 }
 
 // [한글] 표 칸 안의 칸 나눔 표는 내용보다 큰 저장 행 높이를 그대로 쓴다 (한컴 2024).
@@ -1685,6 +1690,69 @@ void testInconsistentCellWidthsFollowTableWidth() {
 
 // [한글] 칸 자체 여백을 쓴다고 표시한 칸은 여백이 모두 0이어도 표 안쪽 여백을 쓰지 않는다.
 // A cell with its own margins keeps them even when they are all zero.
+// [한글] 행 안에서 앞 조각에 이어지는 칸은 조각 맨 위에 칸의 위 테두리를 긋는다 (한컴 2024).
+// A cell continued from the previous part is drawn with its top border at the part's top.
+void testContinuedCellDrawsTopBorder() {
+    model::Document doc;
+    model::BorderFill bf;
+    bf.top.type = 1;
+    bf.top.width = 8;
+    bf.bottom = bf.left = bf.right = bf.top;
+    doc.docInfo.borderFills.push_back(bf);
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 10000;
+    model::TableCell c;
+    c.width = 10000; c.height = 10000; c.borderFillId = 1;
+    t.cells.push_back(c);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    // 조각은 행 안 5000~8000 (조각 위 = 그림 y 20px, 아래 = 50px).
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 2000, 5000, 8000);
+    check((bmp.get(50, 20) & 0xFFFFFF) != 0xFFFFFF, "a continued cell draws its top border at the part's top");
+}
+
+// [한글] 여러 행에 걸친 칸이 있어도, 조각이 끝난 행의 나머지가 비어 있으면 다음 조각은 그 행 아래 경계에서 시작한다.
+// An empty rest of a row is skipped even when a cell spanning rows crosses it.
+void testNextPartSkipsEmptyRestBesideSpan() {
+    model::TableControl t;
+    t.rows = 2;
+    t.cols = 2;
+    t.pageBreak = 2;
+    t.placement.width = 20000;
+    t.placement.height = 8000;
+    auto list = [] {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        return std::vector<model::Paragraph>{p};
+    };
+    model::TableCell span;
+    span.rowSpan = 2; span.width = 10000; span.height = 8000; span.listIndex = 0;
+    t.cells.push_back(span);
+    t.lists.push_back(list());
+    for (int32_t r = 0; r < 2; r++) {
+        model::TableCell c;
+        c.row = r; c.col = 1; c.width = 10000; c.height = 4000; c.listIndex = r + 1;
+        t.cells.push_back(c);
+        t.lists.push_back(list());
+    }
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(std::fabs(render::TableRenderer::nextPartTop(ctx, t, 2500) - 4000) < 0.5,
+          "the empty rest of a row beside a spanning cell is skipped");
+}
+
 void testOwnZeroCellMarginsKept() {
     model::TableControl t;
     t.padding[0] = t.padding[1] = t.padding[2] = t.padding[3] = 141;
@@ -4904,6 +4972,8 @@ int main(int argc, char** argv) {
     testNestedTableKeepsStoredRows();
     testAreaFloatKeepsTopMargin();
     testOwnZeroCellMarginsKept();
+    testContinuedCellDrawsTopBorder();
+    testNextPartSkipsEmptyRestBesideSpan();
     testInconsistentCellHeightsFollowTableHeight();
     testInconsistentCellWidthsFollowTableWidth();
     testInlineObjectUnderline();

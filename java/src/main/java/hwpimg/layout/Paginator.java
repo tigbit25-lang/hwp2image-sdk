@@ -2704,6 +2704,26 @@ public final class Paginator {
                         p.table = table;
                         p.x = x[0];
                         p.sliceTop = b.sliceBottom;
+                        // [한글] 다음 쪽으로 이어질 때, 첫 조각이 끝난 행에 남은 것이 빈 자리뿐이고 그 빈 자리가 칸의
+                        // 아래 여백보다 크면 다음 조각은 그 행 아래 경계에서 시작한다 (이어지는 조각과 같은 규칙,
+                        // placePending). 아래 여백 안에서 끝났거나 다음 단으로 이어지면 한컴 2024처럼 그대로 둔다.
+                        // The next page skips the empty rest of the row the first part ends in, when that rest
+                        // is more than the cells' bottom padding (not for a continuation in the next column).
+                        boolean nextColumn = columnCount > 1 && !parallel && pl.width <= columnWidth() + 300;
+                        if (!nextColumn) {
+                            double next = TableRenderer.nextPartTop(ctx, table, b.sliceBottom);
+                            double padBottom = 0;
+                            DoubleList ry = TableRenderer.geometry(ctx, table).rowY;
+                            int nr = ry.size() - 1;
+                            for (TableCell tc : table.cells) {
+                                double t0 = ry.get(Math.min(tc.row, nr));
+                                double t1 = ry.get(Math.min(tc.row + tc.rowSpan, nr));
+                                if (t0 < b.sliceBottom && t1 > b.sliceBottom && t1 <= next + 1) {
+                                    padBottom = Math.max(padBottom, TableRenderer.padding(table, tc)[3]);
+                                }
+                            }
+                            if (next - b.sliceBottom > padBottom) p.sliceTop = next;
+                        }
                         p.zOrder = b.zOrder;
                         if (columnCount > 1 && !parallel && pl.width <= columnWidth() + 300) {
                             p.columnOffset = x[0] - colX;

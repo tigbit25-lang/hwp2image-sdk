@@ -2238,6 +2238,26 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     p.table = &table;
                     p.x = x;
                     p.sliceTop = b.sliceBottom;
+                    // [한글] 다음 쪽으로 이어질 때, 첫 조각이 끝난 행에 남은 것이 빈 자리뿐이고 그 빈 자리가 칸의
+                    // 아래 여백보다 크면 다음 조각은 그 행 아래 경계에서 시작한다 (이어지는 조각과 같은 규칙,
+                    // placePending). 아래 여백 안에서 끝났거나 다음 단으로 이어지면 한컴 2024처럼 그대로 둔다.
+                    // The next page skips the empty rest of the row the first part ends in, when that rest
+                    // is more than the cells' bottom padding (not for a continuation in the next column).
+                    bool nextColumn = columnCount_ > 1 && !parallel_ && pl->width <= columnWidth() + 300;
+                    if (!nextColumn) {
+                        double next = render::TableRenderer::nextPartTop(ctx_, table, b.sliceBottom);
+                        double padBottom = 0;
+                        const std::vector<double>& ry = render::TableRenderer::geometry(ctx_, table).rowY;
+                        const int32_t nr = static_cast<int32_t>(ry.size()) - 1;
+                        for (const model::TableCell& c : table.cells) {
+                            double t0 = ry[static_cast<size_t>(std::min(c.row, nr))];
+                            double t1 = ry[static_cast<size_t>(std::min(c.row + c.rowSpan, nr))];
+                            if (t0 < b.sliceBottom && t1 > b.sliceBottom && t1 <= next + 1) {
+                                padBottom = std::max(padBottom, static_cast<double>(render::TableRenderer::padding(table, c)[3]));
+                            }
+                        }
+                        if (next - b.sliceBottom > padBottom) p.sliceTop = next;
+                    }
                     p.zOrder = b.zOrder;
                     if (columnCount_ > 1 && !parallel_ && pl->width <= columnWidth() + 300) p.columnOffset = x - colX;
                     pending_.push_back(p);
