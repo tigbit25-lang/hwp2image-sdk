@@ -755,6 +755,13 @@ public final class Paginator {
                 deferredPage = pages.size();
                 break;
             }
+            // [한글] 행 안에서 쪽 끝 바로 위에 끊긴 조각은 늘려 그리는 끝에서 끝낸다 (TableRenderer.pulledPartEnd).
+            // 늘리는 끝은 partFill 과 같다: 본문 아래에서 1pt(100)와 표의 아래 바깥 여백만큼 위. 각주가 있는 쪽은 그대로.
+            if (pg.notes.isEmpty() && end < g.rowY.back() - 1) {
+                double partBottom = pg.bodyY + used + gap + header + end - Math.max(0.0, p.sliceTop);
+                double filledEnd = pg.bodyY + pg.bodyHeight - 100.0 - Math.max(0, p.table.placement.outerMargin[3]);
+                end = TableRenderer.pulledPartEnd(ctx, p.table, p.sliceTop, end, end + filledEnd - partBottom);
+            }
             pending.remove(0);
             tableNotes(p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop
                     + header);

@@ -548,6 +548,15 @@ double Paginator::placePending(bool columnOnly) {
             deferredPage_ = pages_.size();
             break;
         }
+        // [한글] 행 안에서 쪽 끝 바로 위에 끊긴 조각은 늘려 그리는 끝에서 끝낸다 (TableRenderer::pulledPartEnd).
+        // 늘리는 끝은 partFill 과 같다: 본문 아래에서 1pt(100)와 표의 아래 바깥 여백만큼 위. 각주가 있는 쪽은 늘리는
+        // 끝이 달라 그대로 둔다.
+        // A part cut inside a row just above the page end ends at the filled end instead.
+        if (pg.notes.empty() && end < g.rowY.back() - 1) {
+            double partBottom = pg.bodyY + used + gap + header + end - std::max(0.0, p.sliceTop);
+            double filledEnd = pg.bodyY + pg.bodyHeight - 100.0 - std::max(0, p.table->placement.outerMargin[3]);
+            end = render::TableRenderer::pulledPartEnd(ctx_, *p.table, p.sliceTop, end, end + filledEnd - partBottom);
+        }
         pending_.erase(pending_.begin());
         tableNotes(*p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop + header);
         PageLayout::Block b;
