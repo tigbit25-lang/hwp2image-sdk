@@ -4870,6 +4870,71 @@ public final class EngineTest {
         check(atLines > atRows + 500 && atLines <= 13400, "a nested table splitting inside rows is cut between the row's lines");
     }
 
+    private static TableControl nestedLabelTable(boolean centredLabel) {
+        TableControl inner = new TableControl();
+        inner.rows = 30;
+        inner.cols = 2;
+        inner.pageBreak = 2;
+        inner.placement.attr = (2L << 3) | (1L << 21);  // 문단 기준, 위아래 배치
+        inner.placement.width = 6000;
+        inner.placement.height = 60000;
+        for (int r = 0; r < 30; r++) {
+            for (int col = 0; col < 2; col++) {
+                TableCell c = new TableCell();
+                c.row = r; c.col = col; c.width = 3000; c.height = 2000;
+                c.listIndex = inner.lists.size();
+                c.vertAlign = (col == 0 && centredLabel) ? 1 : 0;
+                inner.cells.add(c);
+                Paragraph p = new Paragraph();
+                p.text = col == 0 ? "x" : "xy";
+                for (int i = 0; i < (col == 0 ? 1 : 2); i++) {
+                    LineSeg seg = new LineSeg();
+                    seg.textStart = i;
+                    seg.vertPos = i * 1000;
+                    seg.lineHeight = 1000;
+                    seg.textHeight = 1000;
+                    seg.segmentWidth = 2500;
+                    p.lineSegs.add(seg.copy());
+                }
+                inner.lists.add(new ArrayList<>(Arrays.asList(p)));
+            }
+        }
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(inner);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 6000;
+        seg.vertPos = 1600;
+        host.lineSegs.add(seg.copy());
+        Paragraph lead = new Paragraph();  // 칸 맨 위에 붙은 개체는 자르는 위치를 옮기지 않으므로 앞 문단을 둔다
+        lead.text = "x";
+        seg.vertPos = 0;
+        lead.lineSegs.add(seg.copy());
+        TableControl outer = new TableControl();
+        outer.rows = 1;
+        outer.cols = 1;
+        outer.pageBreak = 2;
+        outer.placement.width = 7000;
+        outer.placement.height = 61000;
+        TableCell big = new TableCell();
+        big.width = 7000; big.height = 61000; big.listIndex = 0;
+        outer.cells = new ArrayList<>(Arrays.asList(big));
+        outer.lists.add(new ArrayList<>(Arrays.asList(lead, host)));
+        return outer;
+    }
+
+    private static void testNestedTableCutThroughCenteredCell() {
+        // [한글] 칸 속 셀 나눔 표의 쪽 끝 행에 가운데 정렬 칸이 있어도 줄 사이에서 자른다 (C++ 시험과 같음)
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        double atPlain = TableRenderer.cut(ctx, nestedLabelTable(false), 0, 13400, 20000);
+        double atCentred = TableRenderer.cut(ctx, nestedLabelTable(true), 0, 13400, 20000);
+        check(Math.abs(atCentred - atPlain) < 1, "a nested row with a centred cell is cut between lines like a plain row");
+    }
+
     private static void testSpannedRowSplitsWhenFirstLineFits() {
         // [한글] 쪽 끝에 걸친 한 줄짜리 가운데 정렬 행이라도, 그 행에서 시작해 아래 행까지 합친 한 줄짜리 칸의 줄이 위에
         // 붙여 놓았을 때 줄 간격까지 쪽 끝 위에 들어가면 행을 통째로 넘기지 않고 나눈다 (한컴 2024). 줄 간격이
@@ -5283,6 +5348,7 @@ public final class EngineTest {
         testSpannedCellLineCutAtRowEdge();
         testLayeredObjectExtent();
         testNestedSplittableTableCutBetweenLines();
+        testNestedTableCutThroughCenteredCell();
         testRowWithSpanningCellMovesWhole();
         testImageAdjust();
         testObjectNumbers();
