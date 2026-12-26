@@ -3295,6 +3295,86 @@ void testPartCutNearPageEndEndsAtFilledEnd() {
           "a line ending within 1 pt of the page end moves on to the next page");
 }
 
+void testNearEndRecutUsesFilledEnd() {
+    // [한글] 넘어가는 줄 때문에 자르는 위치(end)가 쪽 한계보다 위에 있을 때도, 다른 칸에서 늘리는 끝 아래까지
+    // 내려오는 줄은 늘리는 끝(본문 아래 100 위)을 한계로 다시 잘라 다음 쪽으로 넘긴다 (자르는 위치 기준으로 다시
+    // 자르면 그 줄이 그대로 남는다).
+    // The recut uses the filled end as its limit, not a limit measured from the moved cut.
+    model::Document doc;
+    doc.sections.resize(1);
+    font::FontManager fonts;
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 2;
+    table->pageBreak = 2;
+    table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 40000;
+    table->placement.height = 180000;
+    for (int32_t col = 0; col < 2; col++) {
+        model::TableCell cell;
+        cell.col = col;
+        cell.width = 20000;
+        cell.height = table->placement.height;
+        cell.listIndex = col;
+        for (int32_t& v : cell.padding) v = 0;
+        table->cells.push_back(cell);
+    }
+    // 줄 0 은 높이 1000 + 747, 줄 50 은 높이 1000 + extra[col], 나머지 1000, 줄 간격 300.
+    auto fill = [&](int32_t extra0, int32_t extra1) {
+        table->lists.clear();
+        for (int32_t col = 0; col < 2; col++) {
+            std::vector<model::Paragraph> lines;
+            int32_t v = 0;
+            for (int32_t k = 0; v < table->placement.height - 4000; k++) {
+                model::Paragraph p;
+                p.text = u"x";
+                model::LineSeg seg;
+                seg.vertPos = v;
+                seg.lineHeight = 1000 + (k == 0 ? 747 : 0) + (k == 50 ? (col == 0 ? extra0 : extra1) : 0);
+                seg.textHeight = 1000;
+                seg.lineSpacing = 300;
+                seg.segmentWidth = 19000;
+                p.lineSegs.push_back(seg);
+                lines.push_back(p);
+                v += seg.lineHeight + seg.lineSpacing;
+            }
+            table->lists.push_back(lines);
+        }
+    };
+    model::LineSeg hostSeg;
+    hostSeg.lineHeight = 1000;
+    hostSeg.textHeight = 1000;
+    hostSeg.segmentWidth = 42520;
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(table);
+    host.lineSegs.push_back(hostSeg);
+    doc.sections[0].paragraphs = {host};
+    auto run = [&](double& top2, double& end2, double& body) {
+        render::RenderContext ctx(doc, fonts);
+        layout::Paginator pager(ctx);
+        std::vector<layout::PageLayout> pages = pager.paginate();
+        top2 = end2 = -1;
+        body = 0;
+        if (pages.size() < 3) return;
+        body = pages[1].bodyHeight;
+        for (const auto& blk : pages[1].blocks) {
+            if (blk.control == table.get()) { top2 = blk.sliceTop; end2 = blk.sliceBottom; }
+        }
+    };
+    fill(0, 0);
+    double top2 = 0, end2 = 0, body = 0;
+    run(top2, end2, body);
+    const double limit2 = top2 + body;
+    const double top51 = 747 + 51 * 1300.0;
+    // 0번 칸: 한계 50 위에서 시작하는 줄이 넘어간다 (자르는 위치 = 한계 - 50).
+    // 1번 칸: 한계 60 위에서 끝나는 줄 (늘리는 끝 아래까지 내려옴) → 다음 쪽으로 넘어가 조각은 그 줄 위에서 끝난다.
+    fill(static_cast<int32_t>(limit2 - 50 - top51) % 1300, static_cast<int32_t>(limit2 - 1060 - top51) % 1300);
+    double t2 = 0, e2 = 0, b2 = 0;
+    run(t2, e2, b2);
+    check(std::fabs(t2 - top2) < 1 && e2 < limit2 - 1000, "a recut near the page end uses the filled end as its limit");
+}
+
 void testContinuedRowKeepsFirstLineAtPageEnd() {
     // [한글] 이어지는 조각에서 쪽 끝에 새로 시작하는 행의 칸 첫 줄은 줄 간격이 한계를 넘어도 이 쪽에 둔다
     // (줄 아래 끝만 본다). 둘째 줄부터의 마지막 줄은 전처럼 줄 간격까지 들어가야 한다.
@@ -5669,6 +5749,7 @@ int main(int argc, char** argv) {
     testCenteredRowKeepsEmptyRest();
     testPartCutNearPageEndEndsAtFilledEnd();
     testContinuedRowKeepsFirstLineAtPageEnd();
+    testNearEndRecutUsesFilledEnd();
     testSplitRowFillsEachCell();
     testMultiColumnParagraphEndKeepsSpacing();
     testContinuedPartKeepsLastLineSpacing();

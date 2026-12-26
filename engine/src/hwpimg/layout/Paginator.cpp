@@ -563,7 +563,7 @@ double Paginator::placePending(bool columnOnly) {
             // A line drawn in this part that reaches below the filled end moves on to the next page:
             // cut again with the filled end as the limit.
             if (lineBelow) {
-                double reduced = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space - (end - target), pg.bodyHeight);
+                double reduced = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, target - std::max(0.0, p.sliceTop), pg.bodyHeight);
                 if (reduced > p.sliceTop + 1 && reduced < end) {
                     pulled = render::TableRenderer::pulledPartEnd(ctx_, *p.table, p.sliceTop, reduced, target);
                 }

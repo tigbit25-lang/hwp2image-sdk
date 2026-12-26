@@ -766,7 +766,7 @@ public final class Paginator {
                 // [한글] 이 조각에 그리는 줄이 늘리는 끝 아래까지 내려와서 올리지 못했으면, 한컴 2024는 그 줄을 다음 쪽으로
                 // 넘긴다: 늘리는 끝을 한계로 다시 자르고, 그 끝으로 올린다.
                 if (lineBelow[0]) {
-                    double reduced = TableRenderer.cut(ctx, p.table, p.sliceTop, space - (end - target), pg.bodyHeight);
+                    double reduced = TableRenderer.cut(ctx, p.table, p.sliceTop, target - Math.max(0.0, p.sliceTop), pg.bodyHeight);
                     if (reduced > p.sliceTop + 1 && reduced < end) {
                         pulled = TableRenderer.pulledPartEnd(ctx, p.table, p.sliceTop, reduced, target);
                     }
