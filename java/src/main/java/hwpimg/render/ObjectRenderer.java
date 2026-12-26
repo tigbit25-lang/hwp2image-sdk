@@ -76,6 +76,11 @@ public final class ObjectRenderer {
     }
 
     /** Draws an object with the top-left corner of its box at (x, y). */
+    /** [한글] 칸 속 표를 나눠 그릴 끝인가: 걸친 칸이 가운데·아래 정렬이고 걸친 줄이 없다. */
+    private static boolean sliceEdge(RenderContext ctx, TableControl table, double e) {
+        return TableRenderer.alignedCellAt(ctx, table, e) && !TableRenderer.lineCrosses(ctx, table, e);
+    }
+
     public static void draw(RenderContext ctx, Device dev, Control control, double x, double y) {
         if (ctx.depth >= MAX_DEPTH) return;
         if (control.caption.list >= 0) {
@@ -93,7 +98,27 @@ public final class ObjectRenderer {
             case TABLE:
                 {
                     TableControl table = (TableControl) control;
-                    TableRenderer.draw(ctx, dev, table, x, y);
+                    // [한글] 쪽에서 나뉜 칸 속의 셀 나눔 표가 조각 위·아래 끝에 걸리면, 걸린 끝에서 그 표의 칸이 가운데·아래
+                    // 정렬이고 그 끝에 걸친 줄이 없을 때 그 조각에 든 부분만 나눠 그린다 (C++ 와 같음).
+                    // A cell-split table inside a split cell that crosses the part's edge is drawn as a slice.
+                    double winTop = ctx.sliceWinTop;
+                    double winBottom = ctx.sliceWinBottom;
+                    double h = TableRenderer.geometry(ctx, table).rowY.back();
+                    ctx.sliceWinTop = 1;
+                    ctx.sliceWinBottom = 0;
+                    boolean edgeTop = y < winTop - 0.5 && y + h > winTop + 0.5;
+                    boolean edgeBottom = y < winBottom - 0.5 && y + h > winBottom + 0.5;
+                    if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom)
+                            && (!edgeTop || sliceEdge(ctx, table, winTop - y))
+                            && (!edgeBottom || sliceEdge(ctx, table, winBottom - y))) {
+                        double sTop = Math.max(0.0, winTop - y);
+                        double sBottom = Math.min(h, winBottom - y);
+                        TableRenderer.drawSlice(ctx, dev, table, x, y + sTop, sTop, sBottom);
+                    } else {
+                        TableRenderer.draw(ctx, dev, table, x, y);
+                    }
+                    ctx.sliceWinTop = winTop;
+                    ctx.sliceWinBottom = winBottom;
                     break;
                 }
             case PICTURE:

@@ -267,7 +267,7 @@ public final class TableRenderer {
     // than a page; -1 otherwise.
     // [한글] y 에 걸친 칸 가운데 가운데·아래 정렬로 내용이 칸 위에서 떨어져 그려지는 칸이 있는가.
     // Whether a cell crossing y has its content lowered by middle or bottom alignment.
-    private static boolean alignedCellAt(RenderContext ctx, TableControl table, double y) {
+    public static boolean alignedCellAt(RenderContext ctx, TableControl table, double y) {
         TableGeometry g = geometry(ctx, table);
         int nRows = g.rowY.size() - 1;
         int nCols = g.colX.size() - 1;
@@ -285,6 +285,39 @@ public final class TableRenderer {
             double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
             double innerH = bottom - top - pad[2] - pad[3];
             if (ParagraphRenderer.listHeight(ctx, table.lists.get(c.listIndex), innerW) < innerH - 1) return true;
+        }
+        return false;
+    }
+
+    /**
+     * [한글] y 에 칸 속 줄(위쪽 정렬 기준 자리)이 걸치는 칸이 있는가. 한 쪽보다 높은 줄은 세지 않는다.
+     * Whether a line of some cell (at its top-aligned place) crosses y.
+     */
+    public static boolean lineCrosses(RenderContext ctx, TableControl table, double y) {
+        TableGeometry g = geometry(ctx, table);
+        int nRows = g.rowY.size() - 1;
+        int nCols = g.colX.size() - 1;
+        for (TableCell c : table.cells) {
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            if (!(g.rowY.get(r0) < y && g.rowY.get(r1) > y)) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            int[] pad = padding(table, c);
+            int c0 = Math.min(c.col, nCols);
+            int c1 = Math.min(c.col + c.colSpan, nCols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            double contentTop = g.rowY.get(r0) + pad[2];
+            for (int k = 0; k < list.size(); k++) {
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    double a = contentTop + tops.get(k).get(i);
+                    double b = a + segs.get(i).lineHeight;
+                    if (b - a >= ctx.bodyHeight) continue;
+                    if (a < y - 0.5 && b > y + 0.5) return true;
+                }
+            }
         }
         return false;
     }
@@ -909,11 +942,11 @@ public final class TableRenderer {
                             // below the text row edge found above.
                             if (inner.pageBreak == 2 && at >= 0) {
                                 double inside = cut(ctx, inner, 0, cutAt - s.y, pageHeight);
-                                // [한글] 칸 속 표는 나누지 않은 채 그리므로(행 정렬 그대로), 자르는 위치에 걸친 그 표의 칸이
-                                // 가운데·아래 정렬이면 줄 위치가 맞지 않아 글줄 가운데가 잘린다. 그때는 행 경계(at)를 쓴다.
-                                // The nested table is drawn unsplit, so a crossing cell aligned to the middle or the
-                                // bottom would be cut through a line: keep the row edge then.
-                                if (inside > at && inside < cutAt - s.y + 1 && !alignedCellAt(ctx, inner, inside)) at = inside;
+                                // [한글] 자르는 위치에 걸친 그 표의 칸이 가운데·아래 정렬이어도 줄 사이에서 자른다. 칸 속 표는
+                                // 조각마다 나눠 그리므로(ObjectRenderer 가 drawSlice 로 그림) 나뉜 정렬 칸은 조각 안에서 다시
+                                // 정렬된다 (한컴 2024: 칸 속 표의 행을 줄 사이에서 나눔).
+                                // A crossing cell aligned to the middle or the bottom is cut between lines too.
+                                if (inside > at && inside < cutAt - s.y + 1) at = inside;
                             }
                             if (at >= 0 && s.y + at < cutAt && s.y + at > from + 1) {
                                 cutAt = s.y + at;
@@ -2083,7 +2116,19 @@ public final class TableRenderer {
             if (clipBottom > clipTop) {
                 dev.pushClip(cx[0], clipTop, cw[0], clipBottom - clipTop);
                 ctx.cellListTop = top;
+                // [한글] 쪽에서 나뉜 칸이면 칸 속 셀 나눔 표가 조각만 그리도록 조각의 위·아래 끝을 알린다 (ObjectRenderer).
+                double winTop = ctx.sliceWinTop;
+                double winBottom = ctx.sliceWinBottom;
+                if (crossesCut) {
+                    ctx.sliceWinTop = sliceTop > g.rowY.get(cr0) + 1 ? dy + sliceTop : -1e18;
+                    ctx.sliceWinBottom = sliceBottom < g.rowY.get(cr1) - 1 ? dy + sliceBottom : 1e18;
+                } else {
+                    ctx.sliceWinTop = 1;
+                    ctx.sliceWinBottom = 0;
+                }
                 ParagraphRenderer.drawList(ctx, dev, list, cx[0] + pad[0], top, innerW);
+                ctx.sliceWinTop = winTop;
+                ctx.sliceWinBottom = winBottom;
                 dev.popClip();
             }
         }

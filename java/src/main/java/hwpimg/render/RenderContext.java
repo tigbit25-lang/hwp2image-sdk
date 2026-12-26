@@ -97,6 +97,13 @@ public final class RenderContext {
     public double floatMinY = -1e18;
     /** Top of the cell list the next drawList call draws (set by TableRenderer; drawList resets it). */
     public double cellListTop = -1e18;
+    /**
+     * [한글] 쪽에서 나뉜 칸의 내용을 그리는 중이면 그 조각의 위·아래 끝(장치 좌표). 칸 속 셀 나눔 표가 이 끝에
+     * 걸리면 표를 통째로 그려 자르지 않고 그 조각만 나눠 그린다. 나뉜 칸을 그리지 않을 때는 sliceWinTop > sliceWinBottom.
+     * The part window of a split cell being drawn.
+     */
+    public double sliceWinTop = 1;
+    public double sliceWinBottom = 0;
     /** [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만). */
     public boolean listParagraphBorders = false;
     /** [한글] 세로쓰기 구역의 문단을 나누는 중: 한중일 글자 폭을 글자 크기(정사각 칸)로 잰다. */
