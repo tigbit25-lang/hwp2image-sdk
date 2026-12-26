@@ -454,6 +454,7 @@ public final class TableRenderer {
         // extra back once the other rows of the span grew with their text.
         {
             DoubleList own = new DoubleList(nRows, -1.0);
+            DoubleList ownText = new DoubleList(nRows, 0.0);  // 한 행짜리 칸 전부의 내용 높이
             DoubleList spanNeed = new DoubleList(table.cells.size(), 0.0);
             for (int i = 0; i < table.cells.size(); i++) {
                 TableCell c = table.cells.get(i);
@@ -473,6 +474,15 @@ public final class TableRenderer {
                 if (r1 - r0 == 1 && c.height > 0) {
                     own.set(r0, Math.max(own.get(r0), need));
                 }
+                if (r1 - r0 == 1) ownText.set(r0, Math.max(ownText.get(r0), need));
+            }
+            // [한글] 높이를 저장한 칸이 있는 행이면, 높이가 0이나 음수로 저장된 같은 행의 한 행짜리 칸도 내용 높이만큼은
+            // 행 높이로 친다. 그렇지 않으면 그 칸의 마지막 줄이 줄어든 행 아래로 잘려 어느 쪽에도 보이지 않는다
+            // (한컴 2024는 그 칸의 글을 모두 보인다).
+            // A row with a stored height also keeps the text height of its one-row cells stored with
+            // zero or negative heights; otherwise their last line is cut below the shrunk row.
+            for (int r = 0; r < nRows; r++) {
+                if (own.get(r) >= 0) own.set(r, Math.max(own.get(r), ownText.get(r)));
             }
             for (int r = nRows - 1; r >= 0; r--) {
                 if (own.get(r) < 0) continue;
@@ -1715,7 +1725,12 @@ public final class TableRenderer {
             // left for the next part, which draws it from below its top padding.
             double clipTop = cy[0];
             double clipBottom = cy[0] + ch[0];
-            if (fill > 0) clipBottom = Math.min(clipBottom, dy + sliceBottom); // 늘린 칸 아래에는 글을 그리지 않는다
+            // [한글] 늘린 칸 아래에는 글을 그리지 않는다. 다만 조각 아래 경계에서 끝나는 칸(나뉘지 않음)은 늘린 높이 안에서
+            // 정렬한 글을 늘린 아래 끝까지 그린다: 한컴 2024는 그 칸 글을 늘린 칸 가운데에 온전히 그린다. 조각 아래에서
+            // 자르면 마지막 줄이 잘리고 다음 조각에도 없어 어느 쪽에도 보이지 않는다.
+            // A cell ending at the bottom of a filled part draws its text, aligned in the filled height,
+            // down to the filled end; cutting it at the part bottom would lose its last line.
+            if (fill > 0 && crossesCut) clipBottom = Math.min(clipBottom, dy + sliceBottom);
             // 반복 제목 행 띠(조각 맨 위) 안에는 앞 조각의 내용을 그리지 않는다.
             if (nested.height > 0 && sliceTop > g.rowY.get(cr0) + 1) clipTop = Math.max(clipTop, dy + sliceTop);
             if (crossesCut) {

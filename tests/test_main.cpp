@@ -3175,6 +3175,141 @@ void testPushedLineStartsNextPart() {
     check(drawn(&carry) == 3 && drawn(nullptr) == 2, "the next part draws the carried line at its top");
 }
 
+void testFilledPartDrawsEndingCellWhole() {
+    // [한글] 쪽 끝까지 늘려 그리는 조각(fill)에서, 조각 아래 경계에서 끝나는(나뉘지 않은) 가운데 정렬 칸은 늘린 높이
+    // 안에서 정렬한 글을 늘린 아래 끝까지 온전히 그린다 (한컴 2024). 조각 아래에서 자르면 마지막 줄이 잘리고 다음
+    // 조각에도 없다. 칸 4000 에 줄 셋(높이 1000), 늘린 높이 7000: 줄은 2000~5000 에 놓이고 조각 아래(4000)를 넘는다.
+    // A cell ending at the bottom of a filled part draws its aligned text whole, down to the filled end.
+    model::TableControl t;
+    t.rows = 2;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 8000;
+    for (int32_t r = 0; r < 2; r++) {
+        model::TableCell c;
+        c.row = r; c.width = 10000; c.height = 4000; c.listIndex = r; c.vertAlign = 1;
+        for (int32_t& v : c.padding) v = 0;
+        t.cells.push_back(c);
+    }
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 3; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = i * 1000;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        list.push_back(p);
+    }
+    t.lists.push_back(list);
+    t.lists.push_back({});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, 4000, 3000);
+    a.enabled = false;
+    int32_t n = 0;
+    for (const auto& b : a.boxes) n += b.clipped ? 0 : 1;
+    a.boxes.clear();
+    check(n == 3, "a cell ending at a filled part's bottom keeps all its lines");
+}
+
+void testNegativeHeightCellKeepsRow() {
+    // [한글] 높이를 저장한 칸이 있는 행이면, 높이가 음수로 저장된 같은 행의 칸도 내용 높이만큼 행 높이로 친다. 그렇지
+    // 않으면 여러 행에 걸친 칸의 저장 높이에 맞추려 행을 다시 줄여 그 칸의 마지막 줄이 잘린다. 행 셋(1500), 첫 열은
+    // 세 행에 걸친 칸(4500), 셋째 행 둘째 열 칸은 높이 -1500 에 줄 둘(내용 2300).
+    // A one-row cell stored with a negative height still keeps its row tall enough for its text.
+    model::TableControl t;
+    t.rows = 3;
+    t.cols = 3;
+    t.placement.width = 9000;
+    t.placement.height = 4500;
+    auto addCell = [&](int32_t r, int32_t col, int32_t span, int32_t h, int32_t lines) {
+        model::TableCell c;
+        c.row = r; c.col = col; c.rowSpan = span; c.width = 3000; c.height = h;
+        c.listIndex = static_cast<int32_t>(t.lists.size());
+        for (int32_t& v : c.padding) v = 0;
+        t.cells.push_back(c);
+        model::Paragraph p;
+        p.text = lines == 2 ? u"xy" : u"x";
+        for (int32_t i = 0; i < lines; i++) {
+            model::LineSeg seg;
+            seg.textStart = i;
+            seg.vertPos = i * 1300;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 3000;
+            p.lineSegs.push_back(seg);
+        }
+        t.lists.push_back({p});
+    };
+    addCell(0, 0, 3, 4500, 1);
+    for (int32_t r = 0; r < 3; r++) {
+        addCell(r, 1, 1, r == 2 ? -1500 : 1500, r == 2 ? 2 : 1);
+        addCell(r, 2, 1, 1500, 1);
+    }
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    check(g.rowY.size() == 4 && g.rowY[3] - g.rowY[2] >= 2300 - 0.5, "a negative-height cell keeps its row tall enough");
+}
+
+void testIndentWiderThanCellIsDropped() {
+    // [한글] 내어쓰기가 줄 너비 이상이면(좁은 칸의 "9 / 월") 둘째 줄을 들이지 않는다. 들이면 줄이 칸 밖으로 나가
+    // 잘려 보이지 않는다. 칸 2000, 내어쓰기 3000, 저장된 줄 둘.
+    // An indent as wide as the line is not applied, or the line sits outside the cell.
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.placement.width = 2000;
+    t.placement.height = 3000;
+    model::TableCell c;
+    c.width = 2000; c.height = 3000; c.listIndex = 0;
+    for (int32_t& v : c.padding) v = 0;
+    t.cells.push_back(c);
+    model::Paragraph p;
+    p.text = u"xy";
+    p.paraShapeId = 0;
+    for (int32_t i = 0; i < 2; i++) {
+        model::LineSeg seg;
+        seg.textStart = i;
+        seg.vertPos = i * 1300;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 300;
+        seg.segmentWidth = 2000;
+        p.lineSegs.push_back(seg);
+    }
+    t.lists.push_back({p});
+    model::Document doc;
+    model::ParaShape ps;
+    ps.indent = -3000;
+    doc.docInfo.paraShapes.push_back(ps);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::draw(ctx, dev, t, 0, 0);
+    a.enabled = false;
+    int32_t n = 0;
+    for (const auto& b : a.boxes) n += b.clipped ? 0 : 1;
+    a.boxes.clear();
+    check(n == 2, "a line indented past the cell width is drawn inside the cell");
+}
+
 void testSplitCellCentresFromContentTop() {
     // [한글] 나뉜 가운데 정렬 칸의 첫 줄이 이 조각에 있으면, 가운데로 놓을 내용은 첫 줄 앞 간격(vertPos)부터
     // 잡는다 (나뉘지 않은 칸과 같이). 줄 1000~3600 이면 내용 0~3600 을 0~5000 가운데에 두어 700 내려간다.
@@ -5932,6 +6067,9 @@ int main(int argc, char** argv) {
     testSplitCellCentresFromContentTop();
     testSplitCellWithNegativePaddingAligns();
     testPushedLineStartsNextPart();
+    testFilledPartDrawsEndingCellWhole();
+    testNegativeHeightCellKeepsRow();
+    testIndentWiderThanCellIsDropped();
     testSplitRowFillsToPageEnd();
     testContinuedTitledPartLeavesTopMargin();
     testFilledPartTopUsesRowSlack();

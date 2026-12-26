@@ -3910,6 +3910,132 @@ public final class EngineTest {
         return last;
     }
 
+    private static void testFilledPartDrawsEndingCellWhole() {
+        // [한글] 쪽 끝까지 늘려 그리는 조각(fill)에서, 조각 아래 경계에서 끝나는 가운데 정렬 칸은 늘린 높이 안에서 정렬한
+        // 글을 늘린 아래 끝까지 온전히 그린다 (C++ 시험과 같음). 칸 4000 에 줄 셋, 늘린 높이 7000: 마지막 줄은
+        // 4000~5000(40~50px)에 놓인다. 조각 아래(40px)에서 자르면 이 줄이 없다.
+        // A cell ending at the bottom of a filled part draws its aligned text whole, down to the filled end.
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 8000;
+        for (int r = 0; r < 2; r++) {
+            TableCell c = new TableCell();
+            c.row = r; c.width = 10000; c.height = 4000; c.listIndex = r; c.vertAlign = 1;
+            for (int i = 0; i < 4; i++) c.padding[i] = 0;
+            t.cells.add(c);
+        }
+        ArrayList<Paragraph> list = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = i * 1000;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            list.add(p);
+        }
+        t.lists.add(list);
+        t.lists.add(new ArrayList<>());
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(new Document(), fonts);
+        Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        TableRenderer.drawSlice(ctx, dev, t, 0, 0, 0, 4000, 3000);
+        boolean ink = false;
+        for (int y = 42; y < 52; y++) {
+            for (int x = 0; x < 100; x++) ink = ink || (bmp.get(x, y) & 0xFFFFFF) != 0xFFFFFF;
+        }
+        check(ink, "a cell ending at a filled part's bottom keeps all its lines");
+    }
+
+    private static void testNegativeHeightCellKeepsRow() {
+        // [한글] 높이가 음수로 저장된 한 행짜리 칸도 내용 높이만큼 행 높이로 친다 (C++ 시험과 같음). 행 셋(1500), 첫 열은
+        // 세 행에 걸친 칸(4500), 셋째 행 둘째 열 칸은 높이 -1500 에 줄 둘(내용 2300).
+        // A one-row cell stored with a negative height still keeps its row tall enough for its text.
+        TableControl t = new TableControl();
+        t.rows = 3;
+        t.cols = 3;
+        t.placement.width = 9000;
+        t.placement.height = 4500;
+        int[][] cells = {{0, 0, 3, 4500, 1}, {0, 1, 1, 1500, 1}, {0, 2, 1, 1500, 1}, {1, 1, 1, 1500, 1}, {1, 2, 1, 1500, 1},
+                {2, 1, 1, -1500, 2}, {2, 2, 1, 1500, 1}};
+        for (int[] d : cells) {
+            TableCell c = new TableCell();
+            c.row = d[0]; c.col = d[1]; c.rowSpan = d[2]; c.width = 3000; c.height = d[3];
+            c.listIndex = t.lists.size();
+            for (int i = 0; i < 4; i++) c.padding[i] = 0;
+            t.cells.add(c);
+            Paragraph p = new Paragraph();
+            p.text = d[4] == 2 ? "xy" : "x";
+            for (int i = 0; i < d[4]; i++) {
+                LineSeg seg = new LineSeg();
+                seg.textStart = i;
+                seg.vertPos = i * 1300;
+                seg.lineHeight = 1000;
+                seg.textHeight = 1000;
+                seg.lineSpacing = 300;
+                seg.segmentWidth = 3000;
+                p.lineSegs.add(seg);
+            }
+            ArrayList<Paragraph> l = new ArrayList<>();
+            l.add(p);
+            t.lists.add(l);
+        }
+        RenderContext ctx = new RenderContext(new Document(), new FontManager());
+        TableGeometry g = TableRenderer.geometry(ctx, t);
+        check(g.rowY.size() == 4 && g.rowY.get(3) - g.rowY.get(2) >= 2300 - 0.5, "a negative-height cell keeps its row tall enough");
+    }
+
+    private static void testIndentWiderThanCellIsDropped() {
+        // [한글] 내어쓰기가 줄 너비 이상이면 둘째 줄을 들이지 않는다 (C++ 시험과 같음). 칸 2000(20px), 내어쓰기 3000:
+        // 들이면 둘째 줄(13~23px)이 칸 밖으로 나가 잘린다.
+        // An indent as wide as the line is not applied, or the line sits outside the cell.
+        TableControl t = new TableControl();
+        t.rows = 1;
+        t.cols = 1;
+        t.placement.width = 2000;
+        t.placement.height = 3000;
+        TableCell c = new TableCell();
+        c.width = 2000; c.height = 3000; c.listIndex = 0;
+        for (int i = 0; i < 4; i++) c.padding[i] = 0;
+        t.cells.add(c);
+        Paragraph p = new Paragraph();
+        p.text = "xy";
+        p.paraShapeId = 0;
+        for (int i = 0; i < 2; i++) {
+            LineSeg seg = new LineSeg();
+            seg.textStart = i;
+            seg.vertPos = i * 1300;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 2000;
+            p.lineSegs.add(seg);
+        }
+        ArrayList<Paragraph> l = new ArrayList<>();
+        l.add(p);
+        t.lists.add(l);
+        Document doc = new Document();
+        ParaShape ps = new ParaShape();
+        ps.indent = -3000;
+        doc.docInfo.paraShapes.add(ps);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        TableRenderer.drawSlice(ctx, dev, t, 0, 0, 0, 3000);
+        boolean ink = false;
+        for (int y = 14; y < 26; y++) {
+            for (int x = 0; x < 20; x++) ink = ink || (bmp.get(x, y) & 0xFFFFFF) != 0xFFFFFF;
+        }
+        check(ink, "a line indented past the cell width is drawn inside the cell");
+    }
+
     private static void testPushedLineStartsNextPart() {
         // [한글] 이어지는 조각에서 앞 조각에 걸친 줄을 맨 위로 내려 그리면 칸의 아래 줄들도 함께 밀린다. 밀려서 조각 끝
         // 아래로 나가 그려지지 않는 줄은 원래 자리로는 조각 안이라도 다음 조각 맨 위에 그린다 (C++ 시험과 같음).
@@ -4815,6 +4941,9 @@ public final class EngineTest {
         testSplitCellCentresFromContentTop();
         testSplitCellWithNegativePaddingAligns();
         testPushedLineStartsNextPart();
+        testFilledPartDrawsEndingCellWhole();
+        testNegativeHeightCellKeepsRow();
+        testIndentWiderThanCellIsDropped();
         testSplitRowFillsToPageEnd();
         testSpanSplitFillsRowsAbove();
         testLineGridCentersLines();
