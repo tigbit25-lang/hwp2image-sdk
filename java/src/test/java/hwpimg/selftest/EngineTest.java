@@ -2440,10 +2440,13 @@ public final class EngineTest {
     }
 
     private static void testMultiColumnParagraphEndKeepsSpacing() {
-        // [한글] 열이 둘 이상인 표의 이어지는 조각에서는 문단 끝 줄도 줄 간격까지 들어가야 둔다 (C++ 시험과 같음).
+        // [한글] 열이 둘 이상인 표의 이어지는 조각에서는 두 줄 이상인 문단의 끝 줄도 줄 간격까지 들어가야 둔다.
+        // 한 줄짜리 문단과 한 칸짜리 표는 그 줄을 둔다 (C++ 시험과 같음).
         Document doc = new Document();
         FontManager fonts = new FontManager();
-        for (int cols = 1; cols <= 2; cols++) {
+        for (int mode = 0; mode < 3; mode++) {
+            int cols = mode == 0 ? 1 : 2;
+            boolean twoLines = mode != 2;
             TableControl t = new TableControl();
             t.rows = 1;
             t.cols = cols;
@@ -2459,23 +2462,30 @@ public final class EngineTest {
                 for (int i = 0; i < 4; i++) c.padding[i] = 0;
                 t.cells.add(c);
                 ArrayList<Paragraph> list = new ArrayList<>();
-                for (int i = 0; i < 8; i++) {
+                int line = 0;
+                while (line < 9) {
                     Paragraph p = new Paragraph();
-                    p.text = "x";
-                    LineSeg seg = new LineSeg();
-                    seg.vertPos = i * 1600;
-                    seg.lineHeight = 1000;
-                    seg.textHeight = 1000;
-                    seg.lineSpacing = 600;
-                    seg.segmentWidth = 4000;
-                    p.lineSegs.add(seg);
+                    // 첫 문단은 한 줄, 그 뒤는 두 줄씩 (twoLines) 또는 한 줄씩
+                    int n = (line == 0 || !twoLines) ? 1 : 2;
+                    p.text = n == 2 ? "xy" : "x";
+                    for (int j = 0; j < n; j++, line++) {
+                        LineSeg seg = new LineSeg();
+                        seg.vertPos = line * 1600;
+                        seg.textStart = j;
+                        seg.lineHeight = 1000;
+                        seg.textHeight = 1000;
+                        seg.lineSpacing = 600;
+                        seg.segmentWidth = 4000;
+                        p.lineSegs.add(seg);
+                    }
                     list.add(p);
                 }
                 t.lists.add(list);
             }
             RenderContext ctx = new RenderContext(doc, fonts);
             double at = TableRenderer.cut(ctx, t, 100, 4400, 70000);
-            if (cols == 2) check(at <= 3200 + 1, "a continued multi-column part moves a paragraph end whose spacing does not fit");
+            if (mode == 1) check(at <= 3200 + 1, "a continued multi-column part moves the end of a paragraph of two lines whose spacing does not fit");
+            else if (mode == 2) check(at >= 4200 - 1, "a continued multi-column part keeps a one-line paragraph inside the limit");
             else check(at >= 4200 - 1, "a continued one-column part keeps a paragraph end inside the cell");
         }
     }
