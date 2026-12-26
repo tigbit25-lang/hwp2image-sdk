@@ -892,12 +892,14 @@ public final class TableRenderer {
                 }
             }
         }
-        // [한글] 한 행 안에서 자를 때, 자르는 위치에 걸친 다른 칸의 줄이 쪽 한계 안에 다 들어가면 그 줄
-        // 아래까지 이 조각에 둔다. 한컴 2024는 나뉜 행의 칸마다 쪽에 들어가는 줄까지 그리고, 행의 앞
-        // 부분은 그중 가장 아래 줄에서 끝난다. 그 아래에 걸치는 다른 칸의 줄은 다음 조각 맨 위로
+        // [한글] 한 행 안에서 자를 때, 자르는 위치 아래의 줄(걸친 줄이든 그 아래 줄이든)이 쪽 한계 안에 다
+        // 들어가면 그 줄 아래까지 이 조각에 둔다. 한컴 2024는 나뉜 행의 칸마다 쪽에 들어가는 줄까지 그리고,
+        // 행의 앞 부분은 그중 가장 아래 줄에서 끝난다. 한 칸의 걸친 줄 때문에 위로 옮겨진 자르는 위치에
+        // 맞춰 다른 칸의 줄까지 줄이지 않는다 (칸마다 따로 채운다). 이어지는 조각에서 칸의 마지막 줄은 그
+        // 줄의 줄 간격까지 쪽 한계 안에 들어가야 한다 (위 자르기 규칙과 같음). 그 아래에 걸치는 다른 칸의 줄은 다음 조각 맨 위로
         // 넘어가므로(drawSlice), 넘어간 줄과 그 아래 줄들이 행 안에 다 들어갈 때만 늘린다. 개체를 품은
         // 칸이나 여러 행에 걸친 칸이 걸리면 늘리지 않는다.
-        // Cutting inside one row: a crossing line of another cell that fits within the page limit
+        // Cutting inside one row: any line below the cut (crossing it or not) that fits within the page limit
         // stays in this part, and the part ends below the lowest such line.
         if (cutAt > from + 1 && cutAt < limit) {
             int at = Lists.upperBound(g.rowY, cutAt);
@@ -933,6 +935,8 @@ public final class TableRenderer {
                         double a = top + pad[2] + tops.get(k).get(i);
                         cl.firsts.add(a);
                         cl.seconds.add(a + segs.get(i).lineHeight);
+                        boolean lastLine = k + 1 == list.size() && i + 1 == segs.size();
+                        cl.spaced.add(from > 0 && lastLine ? Math.max(0, segs.get(i).lineSpacing) : 0.0);
                     }
                 }
                 cells.add(cl);
@@ -943,7 +947,9 @@ public final class TableRenderer {
                     for (int i = 0; i < cl.firsts.size(); i++) {
                         double f = cl.firsts.get(i);
                         double sc = cl.seconds.get(i);
-                        if (f < cutAt && sc > cutAt && f > from + 1 && sc <= limit - cl.padBottom) {
+                        double sp = cl.spaced.get(i);
+                        if (sp > 0 && sc + sp > limit) continue;
+                        if (sc > cutAt && f > from + 1 && sc <= limit - cl.padBottom) {
                             newCut = Math.max(newCut, sc);
                         }
                     }
@@ -1070,6 +1076,7 @@ public final class TableRenderer {
         final int padBottom;
         final DoubleList firsts = new DoubleList();
         final DoubleList seconds = new DoubleList();
+        final DoubleList spaced = new DoubleList(); // 이어지는 조각에서 칸의 마지막 줄이면 그 줄 간격 (아니면 0)
 
         CellLines(double rowBottom, int padTop, int padBottom) {
             this.rowBottom = rowBottom;
