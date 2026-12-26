@@ -3207,6 +3207,47 @@ void testSplitRowFillsEachCell() {
     check(std::fabs(at - 4200) < 1, "a split row keeps each cell's lines that fit above the limit");
 }
 
+void testMultiColumnParagraphEndKeepsSpacing() {
+    // [한글] 열이 둘 이상인 표의 이어지는 조각에서는 칸 안 문단의 끝 줄도 줄 간격까지 들어가야 이 쪽에 둔다.
+    // 셋째 줄(3200~4200)은 한계 4500 안이지만 줄 간격(600)까지 4800 이라 넘어가고 3200 에서 자른다.
+    // 한 칸짜리 표는 칸의 마지막 줄만 보므로 그 줄을 둔다.
+    // In a continuation part of a table with several columns a paragraph's last line needs its spacing.
+    model::Document doc;
+    font::FontManager fonts;
+    for (int32_t cols = 1; cols <= 2; cols++) {
+        model::TableControl t;
+        t.rows = 1;
+        t.cols = cols;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 20000;
+        for (int32_t col = 0; col < cols; col++) {
+            model::TableCell c;
+            c.col = col; c.width = 10000 / cols; c.height = 20000; c.listIndex = col;
+            for (int32_t& v : c.padding) v = 0;
+            t.cells.push_back(c);
+            std::vector<model::Paragraph> list;
+            for (int32_t i = 0; i < 8; i++) {
+                model::Paragraph p;
+                p.text = u"x";
+                model::LineSeg seg;
+                seg.vertPos = i * 1600;
+                seg.lineHeight = 1000;
+                seg.textHeight = 1000;
+                seg.lineSpacing = 600;
+                seg.segmentWidth = 4000;
+                p.lineSegs.push_back(seg);
+                list.push_back(p);
+            }
+            t.lists.push_back(list);
+        }
+        render::RenderContext ctx(doc, fonts);
+        double at = render::TableRenderer::cut(ctx, t, 100, 4400, 70000);
+        if (cols == 2) check(at <= 3200 + 1, "a continued multi-column part moves a paragraph end whose spacing does not fit");
+        else check(at >= 4200 - 1, "a continued one-column part keeps a paragraph end inside the cell");
+    }
+}
+
 void testContinuedPartKeepsLastLineSpacing() {
     // [한글] 이어지는 조각에서는 칸의 마지막 줄 아래에 줄 간격까지 들어가야 그 줄을 이 쪽에 둔다.
     // 첫 조각은 전처럼 줄 아래 끝만 본다.
@@ -5351,6 +5392,7 @@ int main(int argc, char** argv) {
     testContinuedTitledPartLeavesTopMargin();
     testFilledPartTopUsesRowSlack();
     testSplitRowFillsEachCell();
+    testMultiColumnParagraphEndKeepsSpacing();
     testContinuedPartKeepsLastLineSpacing();
     testOverflowingObjectOnLonePageStays();
     testSpanSplitFillsRowsAbove();
