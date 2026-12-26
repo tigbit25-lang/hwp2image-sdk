@@ -272,7 +272,11 @@ void ObjectRenderer::floatPosition(const RenderContext& ctx, const model::Object
     }
     int32_t ha = pl.horzAlign();
     if (ha == 1) x = refX + (refW - w) / 2 + pl.horzOffset;
-    else if (ha == 2 || ha == 4) x = refX + refW - w - pl.horzOffset;
+    // [한글] 단·문단 기준(flow)으로 오른쪽에 맞춘 개체는 왼쪽 맞춤이 왼쪽 바깥 여백만큼 들어가는 것처럼 오른쪽 바깥
+    // 여백만큼 안쪽(왼쪽)에 놓인다 (한컴 2024: 단 기준 오른쪽 맞춤 글 앞 표, 바깥 여백 140 이 1.4pt 왼쪽).
+    // A right-aligned object relative to the column or paragraph stays its right outer margin inside,
+    // as a left-aligned one does with its left margin.
+    else if (ha == 2 || ha == 4) x = refX + refW - w - pl.horzOffset - (flow ? pl.outerMargin[1] : 0);
     else x = refX + pl.horzOffset + (flow ? pl.outerMargin[0] : 0);
 
     // Vertical reference: 0 paper, 1 page (body), 2 paragraph.

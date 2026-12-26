@@ -63,6 +63,7 @@ import hwpimg.model.Numbering;
 import hwpimg.model.PageDef;
 import hwpimg.model.ParaHead;
 import hwpimg.model.ParaShape;
+import hwpimg.model.ObjectPlacement;
 import hwpimg.model.Paragraph;
 import hwpimg.model.PictureControl;
 import hwpimg.model.Section;
@@ -3972,6 +3973,26 @@ public final class EngineTest {
         check(top > 10, "a centred split cell centres its lines inside the part");
     }
 
+    private static void testRightAlignedObjectKeepsOuterMargin() {
+        // [한글] 단 기준으로 오른쪽에 맞춘 개체는 오른쪽 바깥 여백만큼 안쪽에 놓인다 (C++ 시험과 같음).
+        // A right-aligned object relative to the column stays its right outer margin inside.
+        RenderContext ctx = new RenderContext(new Document(), new FontManager());
+        ObjectPlacement pl = new ObjectPlacement();
+        pl.attr = (2L << 3) | (2L << 8) | (2L << 10); // 문단 기준 세로, 단 기준 가로, 오른쪽 맞춤
+        pl.width = 5000;
+        pl.height = 3000;
+        pl.horzOffset = 283;
+        for (int i = 0; i < 4; i++) pl.outerMargin[i] = 140;
+        double[] x = new double[1];
+        double[] y = new double[1];
+        ObjectRenderer.floatPosition(ctx, pl, 0, 1000, 40000, x, y);
+        check(Math.abs(x[0] - 35577) < 0.5, "a right-aligned object keeps its right outer margin inside the column");
+        pl.attr = (2L << 3) | (2L << 10); // 용지 기준 가로
+        ObjectRenderer.floatPosition(ctx, pl, 0, 1000, 40000, x, y);
+        check(Math.abs(x[0] - (ctx.paperWidth - 5000 - 283)) < 0.5,
+                "a right-aligned object relative to the paper ignores its outer margin");
+    }
+
     private static void testCenteredCellCountsLayeredObject() {
         // [한글] 가운데 정렬 칸은 글 앞에 놓인 문단 기준 개체가 닿는 깊이(세로 오프셋 + 높이)까지를 내용으로 보고
         // 가운데에 둔다 (C++ 시험과 같음). 글 줄 위는 약 23px, 줄 높이만 내용으로 보면 약 44px.
@@ -5196,6 +5217,7 @@ public final class EngineTest {
         testDanglingStoredLineRelaid();
         testSplitCellAlignsInPart();
         testCenteredCellCountsLayeredObject();
+        testRightAlignedObjectKeepsOuterMargin();
         testSplitCellCentresFromContentTop();
         testSplitCellWithNegativePaddingAligns();
         testPushedLineStartsNextPart();
