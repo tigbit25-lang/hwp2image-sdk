@@ -2557,6 +2557,53 @@ public final class EngineTest {
         return r;
     }
 
+    private static void testCenteredRowKeepsEmptyRest() {
+        // [한글] 가운데 정렬 칸만 걸친 행의 남은 빈 자리가 줄 하나보다 크면 다음 조각에 둔다 (C++ 시험과 같음).
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        TableControl centred = centredRestTable(1);
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(Math.abs(TableRenderer.nextPartTop(ctx, centred, 18000) - 18000) < 1,
+                "the empty rest of a centred row taller than a line stays for the next part");
+        check(Math.abs(TableRenderer.nextPartTop(ctx, centred, 19000) - 20000) < 1,
+                "the empty rest of a centred row shorter than a line is skipped");
+        TableControl top = centredRestTable(0);
+        RenderContext ctx2 = new RenderContext(doc, fonts);
+        check(Math.abs(TableRenderer.nextPartTop(ctx2, top, 18000) - 20000) < 1,
+                "the empty rest of a top-aligned row is skipped");
+    }
+
+    private static TableControl centredRestTable(int vertAlign) {
+        TableControl t = new TableControl();
+        t.rows = 1;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 20000;
+        TableCell c = new TableCell();
+        c.width = 10000;
+        c.height = 20000;
+        c.listIndex = 0;
+        c.vertAlign = vertAlign;
+        for (int i = 0; i < 4; i++) c.padding[i] = 0;
+        t.cells.add(c);
+        ArrayList<Paragraph> list = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = i * 1300;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            list.add(p);
+        }
+        t.lists.add(list);
+        return t;
+    }
+
     private static void testFilledPartTopUsesRowSlack() {
         // [한글] 늘려 그린 조각 다음 조각의 시작 위치 (C++ 시험과 같음).
         Document doc = new Document();
@@ -4547,6 +4594,7 @@ public final class EngineTest {
         testCellSplitTableKeepsTopMargin();
         testContinuedTitledPartLeavesTopMargin();
         testFilledPartTopUsesRowSlack();
+        testCenteredRowKeepsEmptyRest();
         testPartCutNearPageEndEndsAtFilledEnd();
         testSplitRowFillsEachCell();
         testMultiColumnParagraphEndKeepsSpacing();

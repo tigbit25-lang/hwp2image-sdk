@@ -3289,6 +3289,53 @@ void testPartCutNearPageEndEndsAtFilledEnd() {
     check(std::fabs(r.top3 - r.end2) < 1, "the next part starts where the pulled part ends");
 }
 
+void testCenteredRowKeepsEmptyRest() {
+    // [한글] 조각이 끝난 행에 남은 줄이 없을 때, 가운데 정렬 칸만 걸친 행은 남은 빈 높이가 줄 하나와 줄 간격(1300)
+    // 보다 크면 다음 조각이 자르는 위치에서 시작한다 (빈 자리를 다음 쪽에 그린다). 작으면 행 아래 경계에서 시작하고,
+    // 위쪽 정렬 칸은 전처럼 건너뛴다.
+    // The empty rest of a row of centred cells taller than a line stays for the next part.
+    model::Document doc;
+    auto makeTable = [](int32_t vertAlign) {
+        model::TableControl t;
+        t.rows = 1;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 20000;
+        model::TableCell c;
+        c.width = 10000; c.height = 20000; c.listIndex = 0;
+        c.vertAlign = vertAlign;
+        for (int32_t& v : c.padding) v = 0;
+        t.cells.push_back(c);
+        std::vector<model::Paragraph> list;
+        for (int32_t i = 0; i < 3; i++) {
+            model::Paragraph p;
+            p.text = u"x";
+            model::LineSeg seg;
+            seg.vertPos = i * 1300;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 9000;
+            p.lineSegs.push_back(seg);
+            list.push_back(p);
+        }
+        t.lists.push_back(list);
+        return t;
+    };
+    font::FontManager fonts;
+    model::TableControl centred = makeTable(1);
+    render::RenderContext ctx(doc, fonts);
+    check(std::fabs(render::TableRenderer::nextPartTop(ctx, centred, 18000) - 18000) < 1,
+          "the empty rest of a centred row taller than a line stays for the next part");
+    check(std::fabs(render::TableRenderer::nextPartTop(ctx, centred, 19000) - 20000) < 1,
+          "the empty rest of a centred row shorter than a line is skipped");
+    model::TableControl top = makeTable(0);
+    render::RenderContext ctx2(doc, fonts);
+    check(std::fabs(render::TableRenderer::nextPartTop(ctx2, top, 18000) - 20000) < 1,
+          "the empty rest of a top-aligned row is skipped");
+}
+
 void testFilledPartTopUsesRowSlack() {
     // [한글] 쪽 끝까지 늘려 그린 조각 다음 조각은 늘린 끝에서 시작하되, 넘어가는 줄 아래 끝보다 위,
     // 그리고 행의 저장 높이 가운데 내용 아래 남는 자리만큼만 내려간다.
@@ -5572,6 +5619,7 @@ int main(int argc, char** argv) {
     testSplitRowFillsToPageEnd();
     testContinuedTitledPartLeavesTopMargin();
     testFilledPartTopUsesRowSlack();
+    testCenteredRowKeepsEmptyRest();
     testPartCutNearPageEndEndsAtFilledEnd();
     testSplitRowFillsEachCell();
     testMultiColumnParagraphEndKeepsSpacing();

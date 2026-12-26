@@ -1002,6 +1002,36 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
     return cutAt > from + 1 ? cutAt : limit;
 }
 
+// [한글] nextPartTop 도움: 조각이 끝난 행의 남은 빈 자리를 다음 쪽에 둘지. 자르는 위치에 걸친 칸이 모두 한 행짜리
+// 가운데 정렬이고, 남은 빈 높이(자르는 위치 ~ 행 아래 경계)가 그 칸들의 줄 하나와 줄 간격(가장 큰 값)보다 크면,
+// 한컴 2024는 그 빈 자리를 다음 쪽(다음 단) 맨 위에 그린다. 가운데 정렬 칸은 저장된 행 높이 안에서 내용을
+// 가운데에 두므로 그 높이를 행의 크기로 지킨다. 남은 자리가 줄 하나보다 작으면(쪽 끝 여유를 더해 저장한
+// 높이) 전처럼 건너뛴다.
+// Java mapping: a private static method of TableRenderer with the same arguments.
+// The empty rest of a row of single-row centred cells is carried to the next page when it is
+// taller than one line plus its spacing.
+static bool centeredRestCarries(RenderContext& ctx, const model::TableControl& table, double end, double rowTop,
+                                double rowBottom) {
+    const TableGeometry& g = TableRenderer::geometry(ctx, table);
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    double pitch = 0;
+    bool any = false;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        double top = g.rowY[static_cast<size_t>(r0)];
+        double bottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(top < end && bottom > end)) continue;
+        if (bottom > rowBottom + 1 || top < rowTop - 1 || c.vertAlign != 1) return false;
+        any = true;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        for (const model::Paragraph& para : table.lists[static_cast<size_t>(c.listIndex)]) {
+            for (const model::LineSeg& seg : para.lineSegs) pitch = std::max(pitch, static_cast<double>(seg.lineHeight + seg.lineSpacing));
+        }
+    }
+    return any && pitch > 0 && rowBottom - end > pitch;
+}
+
 double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl& table, double end) {
     // [한글] 조각이 행 안에서 끝났는데 그 행에 자르는 위치 아래로 남은 줄이나 개체가 없으면(저장된 행
     // 높이의 남는 자리뿐), 다음 조각은 그 행 아래 경계에서 시작한다. 한컴은 쪽에서 나눈 행을 앞 쪽의
@@ -1048,6 +1078,9 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
             }
         }
     }
+    // [한글] 가운데 정렬 칸만 걸친 행은 남은 빈 자리가 줄 하나보다 크면 다음 쪽에 그대로 둔다.
+    // The empty rest of a row of centred cells taller than a line stays for the next part.
+    if (centeredRestCarries(ctx, table, end, rowTop, rowBottom)) return end;
     return rowBottom;
 }
 
