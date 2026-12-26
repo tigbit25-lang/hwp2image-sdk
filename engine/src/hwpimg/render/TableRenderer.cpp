@@ -1077,6 +1077,51 @@ double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& ta
     return insideRow && limit - gap > partBottom ? limit - gap - partBottom : 0;
 }
 
+double TableRenderer::pulledPartEnd(RenderContext& ctx, const model::TableControl& table, double sliceTop, double end,
+                                    double target) {
+    // [한글] 셀 단위로 나뉘는 표가 행 안에서 끊길 때, 자르는 위치가 쪽 끝 바로 위(본문 아래에서 1pt + 아래 바깥
+    // 여백 안쪽)에 오면 한컴 2024는 그 조각을 늘려 그리는 끝(partFill 과 같은 자리)에서 끝내고 다음 조각도 거기서
+    // 시작한다. 다음 쪽으로 넘어가는 줄은 다음 조각 맨 위에 그려지므로 자리는 같고, 다음 쪽 첫 행이 그만큼 길어진다.
+    // 이 조각에 그리는 줄이 그 끝 아래까지 내려오면 줄이 잘리므로 그대로 둔다. 여러 행에 걸친 칸이나 개체를 품은
+    // 칸이 걸리면 그대로 둔다.
+    // A part cut inside a row just above the page end ends at the filled end instead, and the next
+    // part starts there, when no line drawn in this part reaches below it.
+    if (table.pageBreak != 2 || target >= end - 0.5 || target <= sliceTop + 1) return end;
+    const TableGeometry& g = geometry(ctx, table);
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    auto at = std::upper_bound(g.rowY.begin(), g.rowY.end(), end);
+    if (at == g.rowY.end() || at == g.rowY.begin() || *(at - 1) >= end - 1) return end;  // 행 경계에서 끊김
+    double rowTop = *(at - 1);
+    double rowBottom = *at;
+    if (target <= rowTop + 1) return end;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        double cellTop = g.rowY[static_cast<size_t>(r0)];
+        double cellBottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(cellTop < end && cellBottom > end)) continue;
+        if (cellBottom > rowBottom + 1 || cellTop < rowTop - 1) return end;  // 여러 행에 걸친 칸
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        const int32_t* pad = padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        for (size_t k = 0; k < list.size(); k++) {
+            if (holdsObjectPara(list[k])) return end;
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                double b = cellTop + pad[2] + tops[k][i] + segs[i].lineHeight;
+                // 이 조각에 그리는 줄(end 위에서 끝남)이 target 아래까지 내려오면 올리지 않는다.
+                if (b <= end + 0.5 && b > target + 0.5) return end;
+            }
+        }
+    }
+    return target;
+}
+
 double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableControl& table, double end, double fill) {
     // [한글] 행 안에서 끊긴 조각을 쪽 끝까지 늘려 그리면(partFill), 한컴 2024는 그 늘린 만큼 나뉜 행의 높이를
     // 이 쪽에서 쓴 것으로 친다. 다음 조각은 늘린 아래 끝에서 시작한다. 다만

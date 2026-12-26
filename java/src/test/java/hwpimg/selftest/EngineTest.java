@@ -2435,6 +2435,128 @@ public final class EngineTest {
         return t;
     }
 
+    private static void testPartCutNearPageEndEndsAtFilledEnd() {
+        // [한글] 행 안에서 쪽 끝 바로 위(늘려 그리는 끝 아래)에서 끊긴 조각은 늘려 그리는 끝에서 끝난다 (C++ 시험과 같음).
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        TableControl t = new TableControl();
+        t.rows = 1;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 20000;
+        TableCell c = new TableCell();
+        c.width = 10000;
+        c.height = 20000;
+        c.listIndex = 0;
+        for (int i = 0; i < 4; i++) c.padding[i] = 0;
+        t.cells.add(c);
+        ArrayList<Paragraph> list = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = i * 1300; // 줄 0~1000, 1300~2300, 2600~3600, 3900~4900, ...
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            list.add(p);
+        }
+        t.lists.add(list);
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(Math.abs(TableRenderer.pulledPartEnd(ctx, t, 0, 3900, 3800) - 3800) < 1,
+                "a part cut below the filled end ends at the filled end");
+        check(Math.abs(TableRenderer.pulledPartEnd(ctx, t, 0, 3900, 3500) - 3900) < 1,
+                "a part whose drawn line reaches below the filled end keeps its end");
+        check(Math.abs(TableRenderer.pulledPartEnd(ctx, t, 0, 3900, 4000) - 3900) < 1,
+                "a part cut above the filled end keeps its end");
+
+        // [한글] 쪽 나누기에서: 둘째 쪽(이어지는 조각) 본문 끝 17 위에서 시작하는 줄이 넘어가면, 그 조각은 본문
+        // 아래에서 100 위에서 끝나고 셋째 쪽 조각이 거기서 시작한다.
+        Document doc2 = new Document();
+        Lists.resize(doc2.sections, 1, Section::new);
+        TableControl table = new TableControl();
+        table.rows = 1;
+        table.cols = 1;
+        table.pageBreak = 2;
+        table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 40000;
+        table.placement.height = 180000;
+        TableCell cell = new TableCell();
+        cell.width = 40000;
+        cell.height = table.placement.height;
+        cell.listIndex = 0;
+        for (int i = 0; i < 4; i++) cell.padding[i] = 0;
+        table.cells.add(cell);
+        Paragraph host = new Paragraph();
+        host.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(table);
+        LineSeg hostSeg = new LineSeg();
+        hostSeg.lineHeight = 1000;
+        hostSeg.textHeight = 1000;
+        hostSeg.segmentWidth = 42520;
+        host.lineSegs.add(hostSeg);
+        ArrayList<Paragraph> paras = new ArrayList<>();
+        paras.add(host);
+        doc2.sections.get(0).paragraphs = paras;
+        // 첫 쪽 한계는 줄 사이 간격에 오게 하고, 줄 50 의 높이로 뒤 줄들을 옮겨 둘째 쪽 한계보다 17 위에 줄을 둔다.
+        fillPullLines(table, 747, 0);
+        double[] probe = pullParts(doc2, fonts, table);
+        double limit2 = probe[0] + probe[3];
+        double top51 = 747 + 51 * 1300.0;
+        fillPullLines(table, (int) (limit2 - 17 - top51) % 1300);
+        double[] r = pullParts(doc2, fonts, table);
+        check(Math.abs(r[0] - probe[0]) < 1 && Math.abs(r[1] - (limit2 - 100)) < 1,
+                "a continued part cut just above the page end ends 1 pt above the body bottom");
+        check(Math.abs(r[2] - r[1]) < 1, "the next part starts where the pulled part ends");
+    }
+
+    /** 줄 0 은 높이 1000 + first, 줄 50 은 높이 1000 + extra, 나머지는 1000, 줄 간격은 모두 300. */
+    private static void fillPullLines(TableControl table, int first, int extra) {
+        ArrayList<Paragraph> lines = new ArrayList<>();
+        int v = 0;
+        for (int k = 0; v < table.placement.height - 4000; k++) {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = v;
+            seg.lineHeight = 1000 + (k == 0 ? first : 0) + (k == 50 ? extra : 0);
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 39000;
+            p.lineSegs.add(seg);
+            lines.add(p);
+            v += seg.lineHeight + seg.lineSpacing;
+        }
+        table.lists.clear();
+        table.lists.add(lines);
+    }
+
+    private static void fillPullLines(TableControl table, int extra) {
+        fillPullLines(table, 747, extra);
+    }
+
+    /** 둘째 쪽 조각의 시작과 끝, 셋째 쪽 조각의 시작, 둘째 쪽 본문 높이. */
+    private static double[] pullParts(Document doc, FontManager fonts, TableControl table) {
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        double[] r = {-1, -1, -1, 0};
+        if (pages.size() < 3) return r;
+        r[3] = pages.get(1).bodyHeight;
+        for (PageLayout.Block b : pages.get(1).blocks) {
+            if (b.control == table) {
+                r[0] = b.sliceTop;
+                r[1] = b.sliceBottom;
+            }
+        }
+        for (PageLayout.Block b : pages.get(2).blocks) {
+            if (b.control == table) r[2] = b.sliceTop;
+        }
+        return r;
+    }
+
     private static void testFilledPartTopUsesRowSlack() {
         // [한글] 늘려 그린 조각 다음 조각의 시작 위치 (C++ 시험과 같음).
         Document doc = new Document();
@@ -4425,6 +4547,7 @@ public final class EngineTest {
         testCellSplitTableKeepsTopMargin();
         testContinuedTitledPartLeavesTopMargin();
         testFilledPartTopUsesRowSlack();
+        testPartCutNearPageEndEndsAtFilledEnd();
         testSplitRowFillsEachCell();
         testMultiColumnParagraphEndKeepsSpacing();
         testContinuedPartKeepsLastLineSpacing();

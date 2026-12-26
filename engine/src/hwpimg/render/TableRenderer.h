@@ -89,6 +89,12 @@ public:
     /// [한글] partFill 로 늘려 그린 조각 다음에 이어질 조각의 시작 위치 (늘린 만큼을 이 쪽에서 쓴 것으로 친다).
     /// Where the part after a filled part starts.
     static double filledPartTop(RenderContext& ctx, const model::TableControl& table, double end, double fill);
+    /// [한글] 행 안에서 끊긴 조각의 끝(end)이 늘려 그릴 끝(target, partFill 과 같은 자리)보다 아래이면, 이 조각에
+    /// 그리는 줄이 모두 target 위에서 끝날 때 조각 끝을 target 으로 올린다. 아니면 end 를 그대로 돌려준다.
+    /// The end of a part cut inside a row (pageBreak 2), raised to `target` (the filled end) when
+    /// the cut lies below it and every line drawn in the part ends above it; otherwise `end`.
+    static double pulledPartEnd(RenderContext& ctx, const model::TableControl& table, double sliceTop, double end,
+                                double target);
 
 private:
     static std::vector<double> solve(int32_t count, const std::vector<int32_t>& starts,

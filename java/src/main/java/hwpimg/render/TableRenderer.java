@@ -1262,6 +1262,51 @@ public final class TableRenderer {
      *  - 다음 조각 맨 위로 내려 그리는 줄(drawSlice 의 shift)부터 칸 내용 끝까지가 남은 행(시작 ~ 행 아래
      *    경계)에 위 여백과 함께 들어가야 한다. 들어가지 않으면 칸 맨 아래 줄이 아래 테두리에 걸려 잘린다.
      */
+    /**
+     * 행 안에서 끊긴 조각의 끝(end)이 늘려 그릴 끝(target, partFill 과 같은 자리)보다 아래이면, 이 조각에 그리는 줄이
+     * 모두 target 위에서 끝날 때 조각 끝을 target 으로 올린다. 아니면 end 를 그대로 돌려준다.
+     */
+    public static double pulledPartEnd(RenderContext ctx, TableControl table, double sliceTop, double end, double target) {
+        // [한글] 셀 단위로 나뉘는 표가 행 안에서 끊길 때, 자르는 위치가 쪽 끝 바로 위(본문 아래에서 1pt + 아래 바깥
+        // 여백 안쪽)에 오면 한컴 2024는 그 조각을 늘려 그리는 끝에서 끝내고 다음 조각도 거기서 시작한다. 다음 쪽으로
+        // 넘어가는 줄은 다음 조각 맨 위에 그려지므로 자리는 같고, 다음 쪽 첫 행이 그만큼 길어진다. 이 조각에 그리는
+        // 줄이 그 끝 아래까지 내려오면 줄이 잘리므로 그대로 둔다. 여러 행에 걸친 칸이나 개체를 품은 칸이 걸리면 그대로.
+        if (table.pageBreak != 2 || target >= end - 0.5 || target <= sliceTop + 1) return end;
+        TableGeometry g = geometry(ctx, table);
+        int nCols = g.colX.size() - 1;
+        int nRows = g.rowY.size() - 1;
+        int at = Lists.upperBound(g.rowY, end);
+        if (at >= g.rowY.size() || at == 0 || g.rowY.get(at - 1) >= end - 1) return end; // 행 경계에서 끊김
+        double rowTop = g.rowY.get(at - 1);
+        double rowBottom = g.rowY.get(at);
+        if (target <= rowTop + 1) return end;
+        for (TableCell c : table.cells) {
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            double cellTop = g.rowY.get(r0);
+            double cellBottom = g.rowY.get(r1);
+            if (!(cellTop < end && cellBottom > end)) continue;
+            if (cellBottom > rowBottom + 1 || cellTop < rowTop - 1) return end; // 여러 행에 걸친 칸
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            int[] pad = padding(table, c);
+            int c0 = Math.min(c.col, nCols);
+            int c1 = Math.min(c.col + c.colSpan, nCols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            for (int k = 0; k < list.size(); k++) {
+                if (holdsObjectPara(list.get(k))) return end;
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    double b = cellTop + pad[2] + tops.get(k).get(i) + segs.get(i).lineHeight;
+                    // 이 조각에 그리는 줄(end 위에서 끝남)이 target 아래까지 내려오면 올리지 않는다.
+                    if (b <= end + 0.5 && b > target + 0.5) return end;
+                }
+            }
+        }
+        return target;
+    }
+
     public static double filledPartTop(RenderContext ctx, TableControl table, double end, double fill) {
         if (fill <= 0) return end;
         TableGeometry g = geometry(ctx, table);

@@ -3172,6 +3172,123 @@ void testContinuedTitledPartLeavesTopMargin() {
     check(ok, "a continued part with title rows starts the top outer margin below the body top");
 }
 
+void testPartCutNearPageEndEndsAtFilledEnd() {
+    // [한글] 행 안에서 쪽 끝 바로 위(늘려 그리는 끝 아래)에서 끊긴 조각은, 이 조각에 그리는 줄이 모두 늘리는 끝
+    // 위에서 끝나면 늘리는 끝에서 끝나고 다음 조각도 거기서 시작한다 (한컴 2024).
+    // A part cut inside a row below the filled end ends at the filled end when no drawn line
+    // reaches below it.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 20000;
+    model::TableCell c;
+    c.width = 10000; c.height = 20000; c.listIndex = 0;
+    for (int32_t& v : c.padding) v = 0;
+    t.cells.push_back(c);
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 10; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = i * 1300;  // 줄 0~1000, 1300~2300, 2600~3600, 3900~4900, ...
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 300;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        list.push_back(p);
+    }
+    t.lists.push_back(list);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 3900 에서 끊김(넷째 줄이 넘어감), 늘리는 끝 3800: 그리는 줄은 3600 에서 끝나므로 3800 으로 올린다.
+    check(std::fabs(render::TableRenderer::pulledPartEnd(ctx, t, 0, 3900, 3800) - 3800) < 1,
+          "a part cut below the filled end ends at the filled end");
+    // 늘리는 끝 3500: 셋째 줄(2600~3600)이 그 아래까지 내려오므로 그대로.
+    check(std::fabs(render::TableRenderer::pulledPartEnd(ctx, t, 0, 3900, 3500) - 3900) < 1,
+          "a part whose drawn line reaches below the filled end keeps its end");
+    // 늘리는 끝이 자르는 위치 아래면 그대로.
+    check(std::fabs(render::TableRenderer::pulledPartEnd(ctx, t, 0, 3900, 4000) - 3900) < 1,
+          "a part cut above the filled end keeps its end");
+
+    // [한글] 쪽 나누기에서: 둘째 쪽(이어지는 조각) 본문 끝 17 위에서 시작하는 줄이 넘어가면, 그 조각은 본문
+    // 아래에서 100 위에서 끝나고 셋째 쪽 조각이 거기서 시작한다.
+    model::Document doc2;
+    doc2.sections.resize(1);
+    font::FontManager fonts2;
+    auto table = std::make_shared<model::TableControl>();
+    table->rows = 1;
+    table->cols = 1;
+    table->pageBreak = 2;
+    table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    table->placement.width = 40000;
+    table->placement.height = 180000;
+    model::TableCell cell;
+    cell.width = 40000;
+    cell.height = table->placement.height;
+    cell.listIndex = 0;
+    for (int32_t& v : cell.padding) v = 0;
+    table->cells.push_back(cell);
+    // 줄 위치: 줄 0 은 높이 1000 + first, 줄 50 은 높이 1000 + extra, 나머지는 1000, 줄 간격은 모두 300.
+    auto fillLines = [&](int32_t first, int32_t extra) {
+        std::vector<model::Paragraph> lines;
+        int32_t v = 0;
+        for (int32_t k = 0; v < table->placement.height - 4000; k++) {
+            model::Paragraph p;
+            p.text = u"x";
+            model::LineSeg seg;
+            seg.vertPos = v;
+            seg.lineHeight = 1000 + (k == 0 ? first : 0) + (k == 50 ? extra : 0);
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 39000;
+            p.lineSegs.push_back(seg);
+            lines.push_back(p);
+            v += seg.lineHeight + seg.lineSpacing;
+        }
+        table->lists = {lines};
+    };
+    model::LineSeg hostSeg;
+    hostSeg.lineHeight = 1000;
+    hostSeg.textHeight = 1000;
+    hostSeg.segmentWidth = 42520;
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(table);
+    host.lineSegs.push_back(hostSeg);
+    doc2.sections[0].paragraphs = {host};
+    struct Parts { double top2 = -1, end2 = -1, top3 = -1, body = 0; };
+    auto run = [&]() {
+        render::RenderContext ctx2(doc2, fonts2);
+        layout::Paginator pager(ctx2);
+        std::vector<layout::PageLayout> pages = pager.paginate();
+        Parts r;
+        if (pages.size() < 3) return r;
+        r.body = pages[1].bodyHeight;
+        for (const auto& blk : pages[1].blocks) {
+            if (blk.control == table.get()) { r.top2 = blk.sliceTop; r.end2 = blk.sliceBottom; }
+        }
+        for (const auto& blk : pages[2].blocks) {
+            if (blk.control == table.get()) r.top3 = blk.sliceTop;
+        }
+        return r;
+    };
+    // 첫 쪽 한계는 줄 사이 간격에 오게 하고(첫 쪽 조각은 늘린 끝에서 끝남), 줄 50 의 높이로 뒤 줄들을 옮겨
+    // 둘째 쪽 한계(top2 + 본문 높이)보다 17 위에서 시작하는 줄을 둔다.
+    fillLines(747, 0);
+    Parts probe = run();
+    double limit2 = probe.top2 + probe.body;
+    double top51 = 747 + 51 * 1300.0;  // extra 가 0 일 때 줄 51 의 위
+    fillLines(747, static_cast<int32_t>(limit2 - 17 - top51) % 1300);
+    Parts r = run();
+    check(std::fabs(r.top2 - probe.top2) < 1 && std::fabs(r.end2 - (limit2 - 100)) < 1,
+          "a continued part cut just above the page end ends 1 pt above the body bottom");
+    check(std::fabs(r.top3 - r.end2) < 1, "the next part starts where the pulled part ends");
+}
+
 void testFilledPartTopUsesRowSlack() {
     // [한글] 쪽 끝까지 늘려 그린 조각 다음 조각은 늘린 끝에서 시작하되, 넘어가는 줄 아래 끝보다 위,
     // 그리고 행의 저장 높이 가운데 내용 아래 남는 자리만큼만 내려간다.
@@ -5455,6 +5572,7 @@ int main(int argc, char** argv) {
     testSplitRowFillsToPageEnd();
     testContinuedTitledPartLeavesTopMargin();
     testFilledPartTopUsesRowSlack();
+    testPartCutNearPageEndEndsAtFilledEnd();
     testSplitRowFillsEachCell();
     testMultiColumnParagraphEndKeepsSpacing();
     testContinuedPartKeepsLastLineSpacing();
