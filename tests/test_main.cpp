@@ -3169,6 +3169,44 @@ void testFilledPartTopUsesRowSlack() {
     check(std::fabs(c3 - 3800) < 1, "the part after a filled part leaves room for the carried lines down to the content end");
 }
 
+void testSplitRowFillsEachCell() {
+    // [한글] 한 행 안에서 자를 때 칸마다 쪽 한계까지 줄을 채운다. 0번 칸(줄 간격 1300)의 걸친 줄 3900~4900
+    // 때문에 자르는 위치가 위로 옮겨져도, 1번 칸(줄 간격 1600)의 3200~4200 줄은 한계(4500) 안이므로
+    // 이 조각에 남고 조각은 4200 에서 끝난다 (전에는 걸친 줄만 보아 3600 에서 끝났다).
+    // Cutting inside a row fills each cell up to the limit, not only the lines crossing the cut.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 2;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 20000;
+    for (int32_t col = 0; col < 2; col++) {
+        model::TableCell c;
+        c.col = col; c.width = 5000; c.height = 20000; c.listIndex = col;
+        for (int32_t& v : c.padding) v = 0;
+        t.cells.push_back(c);
+        std::vector<model::Paragraph> list;
+        for (int32_t i = 0; i < 8; i++) {
+            model::Paragraph p;
+            p.text = u"x";
+            model::LineSeg seg;
+            seg.vertPos = i * (col == 0 ? 1300 : 1600);
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = col == 0 ? 300 : 600;
+            seg.segmentWidth = 4000;
+            p.lineSegs.push_back(seg);
+            list.push_back(p);
+        }
+        t.lists.push_back(list);
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double at = render::TableRenderer::cut(ctx, t, 0, 4500, 70000);
+    check(std::fabs(at - 4200) < 1, "a split row keeps each cell's lines that fit above the limit");
+}
+
 void testContinuedPartKeepsLastLineSpacing() {
     // [한글] 이어지는 조각에서는 칸의 마지막 줄 아래에 줄 간격까지 들어가야 그 줄을 이 쪽에 둔다.
     // 첫 조각은 전처럼 줄 아래 끝만 본다.
@@ -5312,6 +5350,7 @@ int main(int argc, char** argv) {
     testSplitRowFillsToPageEnd();
     testContinuedTitledPartLeavesTopMargin();
     testFilledPartTopUsesRowSlack();
+    testSplitRowFillsEachCell();
     testContinuedPartKeepsLastLineSpacing();
     testOverflowingObjectOnLonePageStays();
     testSpanSplitFillsRowsAbove();

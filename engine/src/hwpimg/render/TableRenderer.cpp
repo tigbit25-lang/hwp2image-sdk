@@ -849,12 +849,14 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
             }
         }
     }
-    // [한글] 한 행 안에서 자를 때, 자르는 위치에 걸친 다른 칸의 줄이 쪽 한계 안에 다 들어가면 그 줄
-    // 아래까지 이 조각에 둔다. 한컴 2024는 나뉜 행의 칸마다 쪽에 들어가는 줄까지 그리고, 행의 앞
-    // 부분은 그중 가장 아래 줄에서 끝난다. 그 아래에 걸치는 다른 칸의 줄은 다음 조각 맨 위로
+    // [한글] 한 행 안에서 자를 때, 자르는 위치 아래의 줄(걸친 줄이든 그 아래 줄이든)이 쪽 한계 안에 다
+    // 들어가면 그 줄 아래까지 이 조각에 둔다. 한컴 2024는 나뉜 행의 칸마다 쪽에 들어가는 줄까지 그리고,
+    // 행의 앞 부분은 그중 가장 아래 줄에서 끝난다. 한 칸의 걸친 줄 때문에 위로 옮겨진 자르는 위치에
+    // 맞춰 다른 칸의 줄까지 줄이지 않는다 (칸마다 따로 채운다). 이어지는 조각에서 칸의 마지막 줄은 그
+    // 줄의 줄 간격까지 쪽 한계 안에 들어가야 한다 (위 자르기 규칙과 같음). 그 아래에 걸치는 다른 칸의 줄은 다음 조각 맨 위로
     // 넘어가므로(drawSlice), 넘어간 줄과 그 아래 줄들이 행 안에 다 들어갈 때만 늘린다. 개체를 품은
     // 칸이나 여러 행에 걸친 칸이 걸리면 늘리지 않는다.
-    // Cutting inside one row: a crossing line of another cell that fits within the page limit
+    // Cutting inside one row: any line below the cut (crossing it or not) that fits within the page limit
     // stays in this part, and the part ends below the lowest such line. Lines of other cells
     // crossing the new cut move to the next part, so this applies only when they still fit in
     // the row there; cells holding objects or spanning rows keep the cut as it is.
@@ -862,7 +864,8 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
         auto at = std::upper_bound(g.rowY.begin(), g.rowY.end(), cutAt);
         bool inside = at != g.rowY.begin() && at != g.rowY.end() && *(at - 1) < cutAt - 1;
         // 칸마다 줄 위치 (위에서부터 채운 위치: 나뉜 칸은 정렬을 쓰지 않는다)
-        struct CellLines { double rowBottom; int32_t padTop, padBottom; std::vector<std::pair<double, double>> lines; };
+        // spaced: 이어지는 조각에서 칸의 마지막 줄이면 그 줄 간격 (아니면 0)
+        struct CellLines { double rowBottom; int32_t padTop, padBottom; std::vector<std::pair<double, double>> lines; std::vector<double> spaced; };
         std::vector<CellLines> cells;
         for (const model::TableCell& c : table.cells) {
             if (!inside) break;
@@ -886,6 +889,8 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                     double a = top + pad[2] + tops[k][i];
                     cl.lines.emplace_back(a, a + segs[i].lineHeight);
+                    const bool lastLine = k + 1 == list.size() && i + 1 == segs.size();
+                    cl.spaced.push_back(from > 0 && lastLine ? std::max(0, segs[i].lineSpacing) : 0.0);
                 }
             }
             cells.push_back(std::move(cl));
@@ -893,9 +898,11 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
         double newCut = cutAt;
         if (inside) {
             for (const CellLines& cl : cells) {
-                for (const auto& ln : cl.lines) {
-                    if (ln.first < cutAt && ln.second > cutAt && ln.first > from + 1 &&
-                        ln.second <= limit - cl.padBottom) newCut = std::max(newCut, ln.second);
+                for (size_t li = 0; li < cl.lines.size(); li++) {
+                    const auto& ln = cl.lines[li];
+                    if (cl.spaced[li] > 0 && ln.second + cl.spaced[li] > limit) continue;
+                    if (ln.second > cutAt && ln.first > from + 1 && ln.second <= limit - cl.padBottom)
+                        newCut = std::max(newCut, ln.second);
                 }
             }
         }
