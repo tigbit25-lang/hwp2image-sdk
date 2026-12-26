@@ -1069,7 +1069,10 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
     //  - 다 그리지 못하고 넘어가는 줄은 다음 조각 맨 위에 그려져야 하므로 그 줄 아래 끝보다 위에서 시작한다,
     //  - 행의 저장 높이 가운데 내용(줄 + 아래 여백) 아래 남는 자리보다 많이 쓰지 않는다 (내용으로 정해진 행은
     //    늘린 만큼 줄어들지 않는다),
-    //  - 여러 행에 걸친 칸이나 개체를 담은 칸이 걸리면 쓰지 않는다.
+    //  - 여러 행에 걸친 칸이나 개체를 담은 칸이 걸리면 쓰지 않는다,
+    //  - 다음 조각 맨 위로 내려 그리는 줄(drawSlice 의 shift)부터 칸 내용 끝까지가 남은 행(시작 ~ 행 아래
+    //    경계)에 위 여백과 함께 들어가야 한다. 시작을 내리면 남은 행이 그만큼 줄지만 내려 그리는 줄의 위치는
+    //    그대로라, 들어가지 않으면 칸 맨 아래 줄이 아래 테두리에 걸려 잘린다.
     // The next part starts at the filled bottom of this part, within the row, above any line that
     // still has to be drawn at the top of the next part, and by no more than the row's spare height.
     if (fill <= 0) return end;
@@ -1096,14 +1099,26 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
         int32_t c1 = std::min(c.col + c.colSpan, nCols);
         double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
         std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        double firstA = -1;                 // 이 조각에서 다 그리지 못한 첫 줄의 위
+        double cellBottomContent = cellTop;  // 이 칸 내용(줄 + 아래 여백)의 아래
         for (size_t k = 0; k < list.size(); k++) {
             if (holdsObjectPara(list[k])) return end;
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
-                double b = cellTop + pad[2] + tops[k][i] + segs[i].lineHeight;
-                if (b > end + 0.5) top = std::min(top, b - 1);
-                contentBottom = std::max(contentBottom, b + pad[3]);
+                double a = cellTop + pad[2] + tops[k][i];
+                double b = a + segs[i].lineHeight;
+                if (b > end + 0.5) {
+                    top = std::min(top, b - 1);
+                    if (firstA < 0 || a < firstA) firstA = a;
+                }
+                cellBottomContent = std::max(cellBottomContent, b + pad[3]);
             }
+        }
+        contentBottom = std::max(contentBottom, cellBottomContent);
+        if (firstA >= 0) {
+            // 시작이 그 줄 위보다 아래면 그 줄은 내려 그려진다: 남은 행에 그 줄부터 내용 끝 + 위 여백이 들어가야 한다.
+            double fit = rowBottom - (cellBottomContent - firstA) - pad[2];
+            if (top > firstA && fit < top) top = std::max(fit, std::min(top, firstA));
         }
     }
     top = std::min(top, end + std::max(0.0, rowBottom - contentBottom));

@@ -1247,7 +1247,9 @@ public final class TableRenderer {
      *  - 행 아래 경계를 넘지 않는다,
      *  - 다 그리지 못하고 넘어가는 줄은 다음 조각 맨 위에 그려져야 하므로 그 줄 아래 끝보다 위에서 시작한다,
      *  - 행의 저장 높이 가운데 내용(줄 + 아래 여백) 아래 남는 자리보다 많이 쓰지 않는다,
-     *  - 여러 행에 걸친 칸이나 개체를 담은 칸이 걸리면 쓰지 않는다.
+     *  - 여러 행에 걸친 칸이나 개체를 담은 칸이 걸리면 쓰지 않는다,
+     *  - 다음 조각 맨 위로 내려 그리는 줄(drawSlice 의 shift)부터 칸 내용 끝까지가 남은 행(시작 ~ 행 아래
+     *    경계)에 위 여백과 함께 들어가야 한다. 들어가지 않으면 칸 맨 아래 줄이 아래 테두리에 걸려 잘린다.
      */
     public static double filledPartTop(RenderContext ctx, TableControl table, double end, double fill) {
         if (fill <= 0) return end;
@@ -1274,14 +1276,26 @@ public final class TableRenderer {
             int c1 = Math.min(c.col + c.colSpan, nCols);
             double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
             ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            double firstA = -1; // 이 조각에서 다 그리지 못한 첫 줄의 위
+            double cellBottomContent = cellTop; // 이 칸 내용(줄 + 아래 여백)의 아래
             for (int k = 0; k < list.size(); k++) {
                 if (holdsObjectPara(list.get(k))) return end;
                 ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
                 for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
-                    double b = cellTop + pad[2] + tops.get(k).get(i) + segs.get(i).lineHeight;
-                    if (b > end + 0.5) top = Math.min(top, b - 1);
-                    contentBottom = Math.max(contentBottom, b + pad[3]);
+                    double a = cellTop + pad[2] + tops.get(k).get(i);
+                    double b = a + segs.get(i).lineHeight;
+                    if (b > end + 0.5) {
+                        top = Math.min(top, b - 1);
+                        if (firstA < 0 || a < firstA) firstA = a;
+                    }
+                    cellBottomContent = Math.max(cellBottomContent, b + pad[3]);
                 }
+            }
+            contentBottom = Math.max(contentBottom, cellBottomContent);
+            if (firstA >= 0) {
+                // 시작이 그 줄 위보다 아래면 그 줄은 내려 그려진다: 남은 행에 그 줄부터 내용 끝 + 위 여백이 들어가야 한다.
+                double fit = rowBottom - (cellBottomContent - firstA) - pad[2];
+                if (top > firstA && fit < top) top = Math.max(fit, Math.min(top, firstA));
             }
         }
         top = Math.min(top, end + Math.max(0.0, rowBottom - contentBottom));

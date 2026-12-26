@@ -3163,6 +3163,10 @@ void testFilledPartTopUsesRowSlack() {
     render::RenderContext ctx2(doc, fonts);
     double b = render::TableRenderer::filledPartTop(ctx2, t, 3000, 5000);
     check(std::fabs(b - 3600) < 1, "the part after a filled part moves down by no more than the row's spare height");
+    // [한글] 3500 에서 끊긴 셋째 줄(3200~4200)은 다음 조각 맨 위로 내려 그려진다. 남은 행(시작 ~ 8000)에 그 줄부터
+    // 내용 끝(7400)까지 4200 이 들어가야 하므로 시작은 3800 까지만 (남는 자리 기준 4100 이면 맨 아래 줄이 잘림).
+    double c3 = render::TableRenderer::filledPartTop(ctx2, t, 3500, 5000);
+    check(std::fabs(c3 - 3800) < 1, "the part after a filled part leaves room for the carried lines down to the content end");
 }
 
 void testContinuedPartKeepsLastLineSpacing() {

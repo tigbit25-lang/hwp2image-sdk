@@ -2396,6 +2396,9 @@ public final class EngineTest {
         RenderContext ctx2 = new RenderContext(doc, fonts);
         check(Math.abs(TableRenderer.filledPartTop(ctx2, s, 3000, 5000) - 3600) < 1,
                 "the part after a filled part moves down by no more than the row's spare height");
+        // [한글] 내려 그리는 줄부터 내용 끝까지가 남은 행에 들어가야 한다 (C++ 시험과 같음).
+        check(Math.abs(TableRenderer.filledPartTop(ctx2, s, 3500, 5000) - 3800) < 1,
+                "the part after a filled part leaves room for the carried lines down to the content end");
     }
 
     private static void testContinuedPartKeepsLastLineSpacing() {
