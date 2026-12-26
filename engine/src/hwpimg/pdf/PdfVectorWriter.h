@@ -100,7 +100,7 @@ private:
     State state_;
     TextRun run_;
     std::vector<State> saved_;
-    std::map<const font::TrueTypeFont*, FontEntry> fonts_;
+    std::map<std::pair<const font::TrueTypeFont*, int32_t>, FontEntry> fonts_;  // (글꼴, 몇 번째 벌) -> 글꼴 항목
     std::map<std::string, int32_t> images_;  // content key -> object id
     std::map<int32_t, std::string> imageNames_;
     std::set<int32_t> alphas_;

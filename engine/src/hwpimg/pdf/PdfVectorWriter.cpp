@@ -342,7 +342,19 @@ void PdfVectorWriter::drawGlyph(const font::FontFace& face, int32_t glyph, int32
                  raster::Rasterizer::NONZERO, argb);
         return;
     }
-    FontEntry& f = fonts_[&tt];
+    // [한글] ToUnicode 는 글리프 하나에 글자 하나만 적을 수 있다. 같은 글리프를 다른 글자로도 쓰면(예: 글꼴에 없는
+    // 작은 삼각형 ▸ 을 큰 삼각형 ▶ 의 글리프로 넣을 때) 같은 글꼴을 다른 이름으로 한 벌 더 넣어 그 글자로 적는다.
+    // 그래야 글자 층에서 두 글자가 모두 제 글자로 나온다.
+    // ToUnicode maps a glyph to one character: a glyph used for another character goes into another
+    // copy of the font so both characters come out right in the text layer.
+    int32_t variant = 0;
+    for (;; variant++) {
+        auto it = fonts_.find(std::make_pair(&tt, variant));
+        if (it == fonts_.end()) break;
+        auto mapped = it->second.unicode.find(glyph);
+        if (mapped == it->second.unicode.end() || mapped->second == codePoint) break;
+    }
+    FontEntry& f = fonts_[std::make_pair(&tt, variant)];
     if (f.objectId == 0) {
         f.font = &tt;
         f.objectId = reserveObject();
