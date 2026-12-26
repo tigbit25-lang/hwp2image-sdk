@@ -3384,6 +3384,49 @@ void testIndentWiderThanCellIsDropped() {
     check(n == 2, "a line indented past the cell width is drawn inside the cell");
 }
 
+void testRowWithNothingDrawnMovesWhole() {
+    // [한글] 행 안에서 자를 때 그 행에서 시작하는 칸의 첫 줄이 하나도 자르는 위치 위에 들어가지 않으면 행 위
+    // 경계에서 자른다 (줄 윗부분만 앞 조각 끝에 찍히지 않게). 행 0: 0~2000, 행 1: 2000~12000 (칸 둘, 줄 1000이
+    // 2200, 3800 ... 에서 시작). 2900 까지 들어가면 첫 줄(2200~3200)이 안 들어가므로 2000 에서 자른다.
+    // A row none of whose cells has its first line above the cut moves whole to the next part.
+    model::TableControl t;
+    t.rows = 2;
+    t.cols = 2;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 12000;
+    for (int32_t r = 0; r < 2; r++) {
+        for (int32_t col = 0; col < 2; col++) {
+            model::TableCell c;
+            c.row = r; c.col = col; c.width = 5000; c.height = r == 0 ? 2000 : 10000;
+            c.listIndex = static_cast<int32_t>(t.lists.size());
+            for (int32_t& v : c.padding) v = 0;
+            t.cells.push_back(c);
+            std::vector<model::Paragraph> list;
+            int32_t lines = r == 0 ? 1 : 3 - col;
+            for (int32_t i = 0; i < lines; i++) {
+                model::Paragraph p;
+                p.text = u"x";
+                model::LineSeg seg;
+                seg.vertPos = r == 0 ? 0 : 200 + i * 1600;
+                seg.lineHeight = 1000;
+                seg.textHeight = 1000;
+                seg.lineSpacing = 600;
+                seg.segmentWidth = 4000;
+                p.lineSegs.push_back(seg);
+                list.push_back(p);
+            }
+            t.lists.push_back(list);
+        }
+    }
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(std::fabs(render::TableRenderer::cut(ctx, t, 0, 2900, 0) - 2000) < 0.5,
+          "a row with no first line above the cut moves whole");
+    check(render::TableRenderer::cut(ctx, t, 0, 3500, 0) > 2000.5, "a row whose first line fits is still split");
+}
+
 void testCarriedLinesFitTheirRow() {
     // [한글] 다음 조각 맨 위로 내려 그릴 줄부터 칸 내용 끝까지가 남은 행에 들어가지 않으면, 다음 조각을 그만큼 위에서
     // 시작한다 (한컴 2024는 그 줄들을 모두 그린다). 행 5000, 줄 1000·간격 300 (0, 1300, 2600, 3900): 앞 조각이
@@ -6249,6 +6292,7 @@ int main(int argc, char** argv) {
     testSplitCellCentresFromContentTop();
     testSplitCellWithNegativePaddingAligns();
     testPushedLineStartsNextPart();
+    testRowWithNothingDrawnMovesWhole();
     testCarriedLinesFitTheirRow();
     testFilledPartCarriesSkippedLine();
     testFilledPartDrawsEndingCellWhole();

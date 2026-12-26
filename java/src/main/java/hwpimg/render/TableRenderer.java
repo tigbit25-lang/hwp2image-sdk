@@ -1091,6 +1091,37 @@ public final class TableRenderer {
                         cutAt = rowTop;
                     }
                 }
+                // [한글] 행 안에서 자를 때 이 행에서 시작하는 칸의 첫 줄이 하나도 자르는 위치 위에 들어가지 않으면 행 위
+                // 경계에서 자른다 (C++ 와 같음). Nothing of the row drawn: cut at the row's top.
+                if (rowTop > from + 1 && cutAt > rowTop + 1 && rowBottom > cutAt) {
+                    boolean drawn = false; // 이 행에서 시작하는 칸의 첫 줄이 이 조각에 그려진다
+                    boolean any = false; // 줄이 있는 칸이 걸린다
+                    boolean plain = true; // 개체를 품은 칸이 없다
+                    for (TableCell c : table.cells) {
+                        int r0 = Math.min(c.row, nRows);
+                        int r1 = Math.min(c.row + c.rowSpan, nRows);
+                        double top = g.rowY.get(r0);
+                        double bottom = g.rowY.get(r1);
+                        if (!(top < cutAt && bottom > cutAt)) continue;
+                        if (top < rowTop - 1) continue; // 위 행에서 내려온 칸
+                        if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+                        ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+                        if (list.isEmpty()) continue;
+                        int[] pad = padding(table, c);
+                        int c0 = Math.min(c.col, nCols);
+                        int c1 = Math.min(c.col + c.colSpan, nCols);
+                        double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+                        for (Paragraph para : list) {
+                            if (holdsObjectPara(para)) plain = false;
+                        }
+                        ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+                        ArrayList<LineSeg> segs = ctx.lineSegs(list.get(0), innerW);
+                        if (segs.isEmpty() || tops.isEmpty() || tops.get(0).size() == 0) continue;
+                        any = true;
+                        if (top + pad[2] + tops.get(0).get(0) + segs.get(0).lineHeight <= cutAt + 0.5) drawn = true;
+                    }
+                    if (plain && any && !drawn) cutAt = rowTop;
+                }
             }
         }
         return cutAt > from + 1 ? cutAt : limit;

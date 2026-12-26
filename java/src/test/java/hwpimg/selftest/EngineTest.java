@@ -4129,6 +4129,47 @@ public final class EngineTest {
         check(ink, "a line indented past the cell width is drawn inside the cell");
     }
 
+    private static void testRowWithNothingDrawnMovesWhole() {
+        // [한글] 행 안에서 자를 때 그 행에서 시작하는 칸의 첫 줄이 하나도 안 들어가면 행 위 경계에서 자른다 (C++ 시험과 같음).
+        // A row none of whose cells has its first line above the cut moves whole to the next part.
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 2;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 12000;
+        for (int r = 0; r < 2; r++) {
+            for (int col = 0; col < 2; col++) {
+                TableCell c = new TableCell();
+                c.row = r;
+                c.col = col;
+                c.width = 5000;
+                c.height = r == 0 ? 2000 : 10000;
+                c.listIndex = t.lists.size();
+                for (int i = 0; i < 4; i++) c.padding[i] = 0;
+                t.cells.add(c);
+                ArrayList<Paragraph> list = new ArrayList<>();
+                int lines = r == 0 ? 1 : 3 - col;
+                for (int i = 0; i < lines; i++) {
+                    Paragraph p = new Paragraph();
+                    p.text = "x";
+                    LineSeg seg = new LineSeg();
+                    seg.vertPos = r == 0 ? 0 : 200 + i * 1600;
+                    seg.lineHeight = 1000;
+                    seg.textHeight = 1000;
+                    seg.lineSpacing = 600;
+                    seg.segmentWidth = 4000;
+                    p.lineSegs.add(seg);
+                    list.add(p);
+                }
+                t.lists.add(list);
+            }
+        }
+        RenderContext ctx = new RenderContext(new Document(), new FontManager());
+        check(Math.abs(TableRenderer.cut(ctx, t, 0, 2900, 0) - 2000) < 0.5, "a row with no first line above the cut moves whole");
+        check(TableRenderer.cut(ctx, t, 0, 3500, 0) > 2000.5, "a row whose first line fits is still split");
+    }
+
     private static void testCarriedLinesFitTheirRow() {
         // [한글] 다음 조각 맨 위로 내려 그릴 줄부터 칸 내용 끝까지가 남은 행에 들어가지 않으면 다음 조각을 그만큼 위에서
         // 시작한다 (C++ 시험과 같음). 행 5000, 줄 0·1300·2600·3900: 앞 조각이 2250 에서 끝나면 1400 에서 시작한다.
@@ -5070,6 +5111,7 @@ public final class EngineTest {
         testSplitCellCentresFromContentTop();
         testSplitCellWithNegativePaddingAligns();
         testPushedLineStartsNextPart();
+        testRowWithNothingDrawnMovesWhole();
         testCarriedLinesFitTheirRow();
         testFilledPartDrawsEndingCellWhole();
         testNegativeHeightCellKeepsRow();
