@@ -3310,6 +3310,59 @@ void testIndentWiderThanCellIsDropped() {
     check(n == 2, "a line indented past the cell width is drawn inside the cell");
 }
 
+void testCarriedLinesFitTheirRow() {
+    // [한글] 다음 조각 맨 위로 내려 그릴 줄부터 칸 내용 끝까지가 남은 행에 들어가지 않으면, 다음 조각을 그만큼 위에서
+    // 시작한다 (한컴 2024는 그 줄들을 모두 그린다). 행 5000, 줄 1000·간격 300 (0, 1300, 2600, 3900): 앞 조각이
+    // 2250 에서 끝나면 1300 줄을 950 내려 그려 마지막 줄이 5850 까지 내려가 잘린다. 1400 에서 시작하면 들어간다.
+    // The next part starts higher when the lines moved down to its top would not fit in their row.
+    model::TableControl t;
+    t.rows = 2;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 7000;
+    for (int32_t r = 0; r < 2; r++) {
+        model::TableCell c;
+        c.row = r; c.width = 10000; c.height = r == 0 ? 5000 : 2000; c.listIndex = r;
+        for (int32_t& v : c.padding) v = 0;
+        t.cells.push_back(c);
+    }
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 4; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = i * 1300;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 300;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        list.push_back(p);
+    }
+    t.lists.push_back(list);
+    t.lists.push_back({});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double top = render::TableRenderer::carryFitTop(ctx, t, 2250, 2250, {});
+    check(std::fabs(top - 1400) < 0.5, "the next part starts where the moved-down lines fit their row");
+    auto drawn = [&](double from) {
+        render::Device::GlyphAudit& a = render::Device::audit();
+        a.enabled = true;
+        a.boxes.clear();
+        raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device dev(bmp, fonts.glyphCache(), 72);
+        render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, from, 7000);
+        a.enabled = false;
+        int32_t n = 0;
+        for (const auto& b : a.boxes) n += (b.clipped || b.cut) ? 0 : 1;
+        a.boxes.clear();
+        return n;
+    };
+    check(drawn(top) == 3 && drawn(2250) == 2, "all lines left for the next part are drawn");
+}
+
 void testSplitCellCentresFromContentTop() {
     // [한글] 나뉜 가운데 정렬 칸의 첫 줄이 이 조각에 있으면, 가운데로 놓을 내용은 첫 줄 앞 간격(vertPos)부터
     // 잡는다 (나뉘지 않은 칸과 같이). 줄 1000~3600 이면 내용 0~3600 을 0~5000 가운데에 두어 700 내려간다.
@@ -6067,6 +6120,7 @@ int main(int argc, char** argv) {
     testSplitCellCentresFromContentTop();
     testSplitCellWithNegativePaddingAligns();
     testPushedLineStartsNextPart();
+    testCarriedLinesFitTheirRow();
     testFilledPartDrawsEndingCellWhole();
     testNegativeHeightCellKeepsRow();
     testIndentWiderThanCellIsDropped();

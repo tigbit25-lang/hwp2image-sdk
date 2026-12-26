@@ -4036,6 +4036,42 @@ public final class EngineTest {
         check(ink, "a line indented past the cell width is drawn inside the cell");
     }
 
+    private static void testCarriedLinesFitTheirRow() {
+        // [한글] 다음 조각 맨 위로 내려 그릴 줄부터 칸 내용 끝까지가 남은 행에 들어가지 않으면 다음 조각을 그만큼 위에서
+        // 시작한다 (C++ 시험과 같음). 행 5000, 줄 0·1300·2600·3900: 앞 조각이 2250 에서 끝나면 1400 에서 시작한다.
+        // The next part starts higher when the lines moved down to its top would not fit in their row.
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 7000;
+        for (int r = 0; r < 2; r++) {
+            TableCell c = new TableCell();
+            c.row = r; c.width = 10000; c.height = r == 0 ? 5000 : 2000; c.listIndex = r;
+            for (int i = 0; i < 4; i++) c.padding[i] = 0;
+            t.cells.add(c);
+        }
+        ArrayList<Paragraph> list = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = i * 1300;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            list.add(p);
+        }
+        t.lists.add(list);
+        t.lists.add(new ArrayList<>());
+        RenderContext ctx = new RenderContext(new Document(), new FontManager());
+        double top = TableRenderer.carryFitTop(ctx, t, 2250, 2250, null);
+        check(Math.abs(top - 1400) < 0.5, "the next part starts where the moved-down lines fit their row");
+    }
+
     private static void testPushedLineStartsNextPart() {
         // [한글] 이어지는 조각에서 앞 조각에 걸친 줄을 맨 위로 내려 그리면 칸의 아래 줄들도 함께 밀린다. 밀려서 조각 끝
         // 아래로 나가 그려지지 않는 줄은 원래 자리로는 조각 안이라도 다음 조각 맨 위에 그린다 (C++ 시험과 같음).
@@ -4941,6 +4977,7 @@ public final class EngineTest {
         testSplitCellCentresFromContentTop();
         testSplitCellWithNegativePaddingAligns();
         testPushedLineStartsNextPart();
+        testCarriedLinesFitTheirRow();
         testFilledPartDrawsEndingCellWhole();
         testNegativeHeightCellKeepsRow();
         testIndentWiderThanCellIsDropped();
