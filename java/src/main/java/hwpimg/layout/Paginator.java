@@ -795,6 +795,18 @@ public final class Paginator {
             // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
             // The next part skips the empty rest of the row this part ends in.
             double nextTop = TableRenderer.nextPartTop(ctx, p.table, end);
+            // [한글] 밀려서 다음 조각으로 넘어가는 줄이 있는 칸이 이 행 안에서 끝나면 남은 행을 건너뛰지 않는다 (C++ 와 같음).
+            // The rest of the row is not skipped when a cell ending in it carries a line to the next part.
+            if (nextTop > end + 0.5) {
+                DoubleList ry = TableRenderer.geometry(ctx, p.table).rowY;
+                int nr = ry.size() - 1;
+                for (int ci = 0; ci < p.table.cells.size() && ci < carry.length; ci++) {
+                    if (carry[ci] < 0) continue;
+                    TableCell c = p.table.cells.get(ci);
+                    double t1 = ry.get(Math.min(c.row + c.rowSpan, nr));
+                    if (t1 > end + 0.5 && t1 <= nextTop + 0.5) nextTop = end;
+                }
+            }
             // [한글] 이 조각을 쪽 끝까지 늘려 그렸으면(partFill), 늘린 만큼을 이 쪽에서 쓴 것으로 치고 다음 조각을
             // 시작한다 (TableRenderer.filledPartTop). 각주가 있는 쪽은 늘리는 끝이 달라 전처럼 둔다.
             // A part filled down to the page end has used that height of its row.
@@ -1734,6 +1746,12 @@ public final class Paginator {
                     // bottom; it would only open a blank page.
                     boolean keepBlank = (blank && vp[0] < Lists.back(pages).bodyHeight - notesHeight)
                             || spacingPushedBlank;
+                    // [한글] 여러 단 구역에서 저장 위치가 0 인 빈 문단이 본문 아래로 넘치면 다음 쪽(단)으로 넘긴다 (C++ 와 같음).
+                    // In a multi-column region an empty paragraph stored at vertPos 0 that runs past the bottom moves on.
+                    if (columnCount > 1 && blank && !spacingPushedBlank && j[0] == 0 && seg.vertPos == 0 && vp[0] > 0
+                            && para != lastPara) {
+                        keepBlank = false;
+                    }
                     if (vp[0] + fit > Lists.back(pages).bodyHeight - notesHeight && columnHasContent && !keepBlank) {
                         nextColumn();
                         overflowTop = true;
