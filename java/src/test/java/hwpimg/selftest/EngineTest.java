@@ -4129,6 +4129,41 @@ public final class EngineTest {
         check(ink, "a line indented past the cell width is drawn inside the cell");
     }
 
+    private static void testCharTableRowsFillTableHeight() {
+        // [한글] 글자처럼 취급한 여러 행 표의 행이 표의 저장 높이까지 같은 비율로 늘어난다 (C++ 시험과 같음).
+        // A multi-row character table taller than its rows: the rows grow in proportion.
+        TableControl t = new TableControl();
+        t.rows = 3;
+        t.cols = 1;
+        t.placement.attr = 1; // 글자처럼 취급
+        t.placement.width = 10000;
+        t.placement.height = 6000;
+        for (int r = 0; r < 3; r++) {
+            TableCell c = new TableCell();
+            c.row = r;
+            c.width = 10000;
+            c.height = 282;
+            c.listIndex = r;
+            for (int i = 0; i < 4; i++) c.padding[i] = 141;
+            t.cells.add(c);
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            ArrayList<Paragraph> list = new ArrayList<>();
+            list.add(p);
+            t.lists.add(list);
+        }
+        RenderContext ctx = new RenderContext(new Document(), new FontManager());
+        TableGeometry g = TableRenderer.geometry(ctx, t);
+        check(g.rowY.size() == 4 && Math.abs(g.rowY.get(1) - 2000) < 1 && Math.abs(g.rowY.get(3) - 6000) < 1,
+                "rows of a character table grow to its stored height");
+    }
+
     private static void testRowWithNothingDrawnMovesWhole() {
         // [한글] 행 안에서 자를 때 그 행에서 시작하는 칸의 첫 줄이 하나도 안 들어가면 행 위 경계에서 자른다 (C++ 시험과 같음).
         // A row none of whose cells has its first line above the cut moves whole to the next part.
@@ -5112,6 +5147,7 @@ public final class EngineTest {
         testSplitCellWithNegativePaddingAligns();
         testPushedLineStartsNextPart();
         testRowWithNothingDrawnMovesWhole();
+        testCharTableRowsFillTableHeight();
         testCarriedLinesFitTheirRow();
         testFilledPartDrawsEndingCellWhole();
         testNegativeHeightCellKeepsRow();
