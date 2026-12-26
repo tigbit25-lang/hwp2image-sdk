@@ -393,6 +393,13 @@ public final class PdfVectorWriter extends VectorSink {
                 .append(num(fy + fh)).append(" cm ").append(imageNames.getOrDefault(id, "")).append(" Do\nQ\n");
     }
 
+    /** [한글] 도형으로 그린 글자를 보이지 않는 텍스트(3 Tr)로 글자 층에만 넣는다. 굵기 자리에 -1 을 넘겨 구분한다. */
+    @Override
+    public void drawTextOnly(FontFace face, int glyph, int codePoint, double x, double baseline, double size,
+            double scaleX, double advance) {
+        drawGlyph(face, glyph, codePoint, x, baseline, size, scaleX, -1.0, 0xFF000000, advance);
+    }
+
     @Override
     public void drawGlyph(FontFace face, int glyph, int codePoint, double x, double baseline, double size,
             double scaleX, double boldWidth, int argb, double advance) {
@@ -401,6 +408,7 @@ public final class PdfVectorWriter extends VectorSink {
         // fsType bit 1: restricted licence; bit 9: bitmap embedding only. Draw those as outlines.
         int fsType = tt.embeddingFlags();
         if ((fsType & 0x0002) != 0 || (fsType & 0x0200) != 0) {
+            if (boldWidth < 0) return; // 외곽선으로만 쓰는 글꼴은 글자 층에 넣을 수 없다
             fillPath(GlyphCache.glyphPath(face, glyph, size, scaleX, 0).transformed(1, 0, 0, 1, x, baseline),
                     Rasterizer.NONZERO, argb);
             return;
@@ -451,6 +459,8 @@ public final class PdfVectorWriter extends VectorSink {
             if (boldWidth > 0) {
                 setStroke(argb);
                 content.append("2 Tr ").append(num(boldWidth)).append(" w 0 j ");
+            } else if (boldWidth < 0) {
+                content.append("3 Tr "); // 보이지 않는 글자 (글자 층만)
             } else {
                 content.append("0 Tr ");
             }

@@ -40,6 +40,8 @@ public:
                     const std::vector<double>& dash) override;
     void drawImage(const raster::Bitmap& image, double sx, double sy, double sw, double sh, double x, double y,
                    double w, double h) override;
+    void drawTextOnly(const font::FontFace& face, int32_t glyph, int32_t codePoint, double x, double baseline,
+                      double size, double scaleX, double advance) override;
     void drawGlyph(const font::FontFace& face, int32_t glyph, int32_t codePoint, double x, double baseline,
                    double size, double scaleX, double boldWidth, int32_t argb, double advance) override;
     void pushClip(double x, double y, double w, double h, const raster::Path* path) override;

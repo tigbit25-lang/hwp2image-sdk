@@ -384,12 +384,6 @@ public final class Device {
             double bold = face.syntheticBold() ? GlyphCache.syntheticBoldAdvance(sizePx) / scale : 0.0;
             adv += bold;
             if (glyph[0] == 0) return adv; // no font has it: leave its place empty
-            // [한글] 글꼴에 없는 작은 삼각형은 큰 삼각형의 폭에 작은 도형으로 그린다 (TextPainter 와 같음).
-            int tri = fonts.smallTriangle(codePoint);
-            if (tri >= 0) {
-                sink.fillPath(TextPainter.smallTrianglePath(tri, x, baseline, size, scaleX, adv), Rasterizer.NONZERO, argb);
-                return adv;
-            }
             // [한글] 자르기 영역에 전혀 안 걸리는 글자(표 조각 밖 등)는 PDF에 넣지 않는다. 넣으면 보이지
             // 않는 글자가 글자 층에 남아 복사·검색할 때 같은 행이 두 번 나온다.
             // Glyphs entirely outside the clip are left out of the PDF (they would stay in its text layer).
@@ -407,6 +401,14 @@ public final class Device {
                 // A glyph whose vertical middle lies outside the clip (mostly cut away) is left out too.
                 double gm = (gy0 + gy1) / 2;
                 if (gm <= sinkClips.get(nc - 3) || gm >= sinkClips.get(nc - 1)) return adv;
+            }
+            // [한글] 글꼴에 없는 작은 삼각형은 큰 삼각형의 폭에 작은 도형으로 그린다 (TextPainter 와 같음). 글자는
+            // 보이지 않게 글자 층에 넣어 찾기·복사가 되게 한다.
+            int tri = fonts.smallTriangle(codePoint);
+            if (tri >= 0) {
+                sink.fillPath(TextPainter.smallTrianglePath(tri, x, baseline, size, scaleX, adv), Rasterizer.NONZERO, argb);
+                sink.drawTextOnly(face, glyph[0], codePoint, x, baseline, size, scaleX, advance);
+                return adv;
             }
             sink.drawGlyph(face, glyph[0], codePoint, x, baseline, size, scaleX, bold, argb, advance);
             int mark = fonts.markOver(codePoint);

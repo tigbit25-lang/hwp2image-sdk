@@ -4931,6 +4931,33 @@ void testVectorPdf() {
     check(images == 2, "a picture drawn twice is stored once (plus its mask)");
 }
 
+void testSmallTriangleStaysInPdfText() {
+    // [한글] 벡터 PDF: 도형으로 그린 작은 삼각형(▸)도 글자 층에는 그 글자로 남아 찾기·복사가 된다.
+    // Vector PDF: a small triangle drawn as a shape still goes into the text layer as that character.
+    struct Text : render::VectorSink {
+        int32_t paths = 0;
+        int32_t textOnly = 0;
+        int32_t codePoint = 0;
+        void fillPath(const raster::Path&, int32_t, int32_t) override { paths++; }
+        void strokeLine(double, double, double, double, double, int32_t, const std::vector<double>&) override {}
+        void drawImage(const raster::Bitmap&, double, double, double, double, double, double, double, double) override {}
+        void drawGlyph(const font::FontFace&, int32_t, int32_t, double, double, double, double, double, int32_t,
+                       double) override {}
+        void drawTextOnly(const font::FontFace&, int32_t, int32_t cp, double, double, double, double, double) override {
+            textOnly++;
+            codePoint = cp;
+        }
+        void pushClip(double, double, double, double, const raster::Path*) override {}
+        void popClip() override {}
+    } sink;
+    font::FontManager fonts;
+    std::shared_ptr<font::FontSet> set = fonts.resolve(u"Batang", false, false);
+    render::Device dev(sink, fonts.glyphCache(), 72);
+    dev.drawChar(*set, 0x25B8, 1000, 10000, 1000, 1.0, raster::Bitmap::argb(255, 0, 0, 0));
+    check(sink.paths == 1 && sink.textOnly == 1 && sink.codePoint == 0x25B8,
+          "a small triangle drawn as a shape stays in the PDF text layer");
+}
+
 void testMostlyClippedGlyphLeftOutOfPdfText() {
     // [한글] 벡터 PDF: 자르기 영역에 반 넘게 잘린 글자(나뉜 표 행 끝의 조각)는 글자 층에 넣지 않는다.
     // 다음 조각에 온전히 그려지는 같은 줄이 복사·검색할 때 두 번 나오지 않게 한다.
@@ -5098,6 +5125,7 @@ int main(int argc, char** argv) {
     testHwp3();
     testVectorPdf();
     testMostlyClippedGlyphLeftOutOfPdfText();
+    testSmallTriangleStaysInPdfText();
     if (argc > 1) {
         std::string dir = argv[1];
         testVectorPdfSample(dir);
