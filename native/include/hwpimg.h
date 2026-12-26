@@ -106,11 +106,12 @@ HWPIMG_API void HWPIMG_CALL hwpimg_default_options(HwpRenderOptions* options);
 /* 파일 경로 또는 메모리에서 문서를 엽니다. 형식(HWP 5.0, HWPX, HWP 3.x)은 내용으로 판별합니다. */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_file(const char16_t* path, HwpDoc** outDoc);
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_memory(const uint8_t* data, int32_t length, HwpDoc** outDoc);
-/* 암호 문서: 위 함수는 HWPIMG_E_ENCRYPTED 를 돌려주므로 아래 함수로 암호와 함께 엽니다.
-   암호가 틀리면 HWPIMG_E_WRONG_PASSWORD. 암호가 없는 문서는 암호를 무시합니다.
-   Password-protected documents (HWP 5.0, HWPX): the open functions above return
-   HWPIMG_E_ENCRYPTED; open them with the password instead. HWPIMG_E_WRONG_PASSWORD
-   means it did not match. The password is ignored for documents without one. */
+/* 암호 문서와 손상 문서는 열지 않습니다: 모든 여는 함수가 암호 문서에는 HWPIMG_E_ENCRYPTED(5),
+   손상 문서(읽을 수 없는 부분이 있는 문서)에는 HWPIMG_E_CORRUPT_FILE(4)을 돌려줍니다. 아래 두 함수는
+   예전 호환을 위해 남겼으며 암호를 쓰지 않습니다(암호를 풀지 않음). HWPIMG_E_WRONG_PASSWORD 는 더 나오지 않습니다.
+   Password-protected and damaged documents are not opened: every open function returns
+   HWPIMG_E_ENCRYPTED or HWPIMG_E_CORRUPT_FILE. The two functions below are kept for compatibility
+   and ignore the password (nothing is decrypted). */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_file_with_password(const char16_t* path, const char16_t* password,
                                                                    HwpDoc** outDoc);
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_open_memory_with_password(const uint8_t* data, int32_t length,

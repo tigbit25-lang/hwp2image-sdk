@@ -124,7 +124,7 @@ using (var doc = HwpDocument.Open(@"C:\in\sample.hwp"))
 
 벡터 PDF는 C API에서 `HwpRenderOptions.pdfVector = 1`입니다(API 버전 4에서 추가, 이전 크기의 구조체도 그대로 받습니다). 사용 허락 정보(OS/2 fsType)가 내장을 막은 글꼴은 글자 모양을 윤곽선으로 그려 넣습니다.
 
-암호가 걸린 문서는 `HwpDocument.Open(path)`가 `HwpImageException`(`ErrorCode.Encrypted`)을 던지므로, 호출하는 쪽에서 암호를 받아 `HwpDocument.Open(path, password)`로 엽니다. 암호가 틀리면 `ErrorCode.WrongPassword`입니다(C API `hwpimg_open_file_with_password`, `hwpimg_open_memory_with_password`). 테스트 프로그램은 이때 암호 입력 창을 띄웁니다.
+암호가 걸린 문서와 손상된 문서는 열거나 변환하지 않고 오류 코드만 돌려줍니다. 암호 문서는 `ErrorCode.Encrypted`(C API `HWPIMG_E_ENCRYPTED`, 5), 손상 문서는 `ErrorCode.CorruptFile`(`HWPIMG_E_CORRUPT_FILE`, 4)입니다. 암호를 받는 `HwpDocument.Open(path, password)`와 C API `hwpimg_open_file_with_password`, `hwpimg_open_memory_with_password`는 호환을 위해 남겼지만 암호를 쓰지 않습니다.
 
 ```csharp
 HwpDocument doc;

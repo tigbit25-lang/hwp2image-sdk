@@ -25,8 +25,8 @@ namespace HwpImage
 
         /// <summary>
         /// Opens a .hwp or .hwpx file. A password-protected document throws HwpImageException
-        /// with ErrorCode.Encrypted; open it with <see cref="Open(string, string)"/>.
-        /// <para>.hwp/.hwpx 파일을 엽니다. 암호 문서는 ErrorCode.Encrypted 예외가 나므로 암호를 받는 Open 을 씁니다.</para>
+        /// with ErrorCode.Encrypted and a damaged one with ErrorCode.CorruptFile; neither is converted.
+        /// <para>.hwp/.hwpx 파일을 엽니다. 암호 문서는 ErrorCode.Encrypted, 손상 문서는 ErrorCode.CorruptFile 예외가 나며 변환하지 않습니다.</para>
         /// </summary>
         public static HwpDocument Open(string path)
         {
@@ -48,10 +48,9 @@ namespace HwpImage
         }
 
         /// <summary>
-        /// Opens a password-protected .hwp or .hwpx file (HWP 5.0 saved by Hangul 7.0 or later, or
-        /// HWPX). A wrong password throws HwpImageException with ErrorCode.WrongPassword. The password
-        /// is ignored for documents that have none.
-        /// <para>암호 문서를 엽니다. 암호가 틀리면 ErrorCode.WrongPassword 예외. 암호가 없는 문서는 암호를 무시합니다.</para>
+        /// Kept for compatibility: the password is not used and password-protected documents are not
+        /// decrypted (they throw ErrorCode.Encrypted, damaged ones ErrorCode.CorruptFile).
+        /// <para>호환을 위해 남긴 함수로 암호를 쓰지 않습니다. 암호 문서는 풀지 않고 ErrorCode.Encrypted, 손상 문서는 ErrorCode.CorruptFile 예외가 납니다.</para>
         /// </summary>
         public static HwpDocument Open(string path, string password)
         {
@@ -63,7 +62,7 @@ namespace HwpImage
             return new HwpDocument(h);
         }
 
-        /// <summary>Opens a password-protected document from its bytes. <para>암호 문서를 바이트 배열로 엽니다.</para></summary>
+        /// <summary>Kept for compatibility; the password is not used. <para>호환을 위해 남긴 함수로 암호를 쓰지 않습니다.</para></summary>
         public static HwpDocument Open(byte[] data, string password)
         {
             if (data == null) throw new ArgumentNullException("data");

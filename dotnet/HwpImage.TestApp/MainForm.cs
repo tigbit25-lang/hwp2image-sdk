@@ -337,8 +337,8 @@ namespace HwpImage.TestApp
             var sw = Stopwatch.StartNew();
             try
             {
-                _document = OpenWithPasswordPrompt(path);
-                if (_document == null) return; // the password prompt was cancelled
+                // 암호 문서(ErrorCode.Encrypted)와 손상 문서(ErrorCode.CorruptFile)는 열지 않고 오류 코드만 보여 줍니다.
+                _document = HwpDocument.Open(path);
                 _documentPath = path;
             }
             catch (Exception ex)
@@ -380,49 +380,6 @@ namespace HwpImage.TestApp
             Text = "HWP Image SDK 테스트 - " + info.Name;
             SetStatus("열었습니다: " + path);
             RenderCurrentPage();
-        }
-
-        /// <summary>Opens the file, asking for the password while the document needs one. Null when cancelled.</summary>
-        private HwpDocument OpenWithPasswordPrompt(string path)
-        {
-            string password = null;
-            while (true)
-            {
-                try
-                {
-                    return password == null ? HwpDocument.Open(path) : HwpDocument.Open(path, password);
-                }
-                catch (HwpImageException ex)
-                {
-                    if (ex.Code != ErrorCode.Encrypted && ex.Code != ErrorCode.WrongPassword) throw;
-                    string prompt = ex.Code == ErrorCode.WrongPassword
-                        ? "암호가 맞지 않습니다. 다시 입력하세요."
-                        : "암호가 걸린 문서입니다. 암호를 입력하세요.";
-                    password = AskPassword(prompt);
-                    if (password == null) return null;
-                }
-            }
-        }
-
-        private string AskPassword(string prompt)
-        {
-            using (var form = new Form())
-            using (var label = new Label { Text = prompt, AutoSize = true, Left = 12, Top = 12 })
-            using (var box = new TextBox { UseSystemPasswordChar = true, Left = 12, Top = 40, Width = 260 })
-            using (var ok = new Button { Text = "확인", DialogResult = DialogResult.OK, Left = 116, Top = 72, Width = 75 })
-            using (var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel, Left = 197, Top = 72, Width = 75 })
-            {
-                form.Text = "문서 암호";
-                form.FormBorderStyle = FormBorderStyle.FixedDialog;
-                form.StartPosition = FormStartPosition.CenterParent;
-                form.MinimizeBox = false;
-                form.MaximizeBox = false;
-                form.ClientSize = new Size(286, 108);
-                form.Controls.AddRange(new Control[] { label, box, ok, cancel });
-                form.AcceptButton = ok;
-                form.CancelButton = cancel;
-                return form.ShowDialog(this) == DialogResult.OK ? box.Text : null;
-            }
         }
 
         private void CloseDocument()

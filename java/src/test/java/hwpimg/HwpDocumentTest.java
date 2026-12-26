@@ -41,6 +41,61 @@ public class HwpDocumentTest {
 
     private static String sample(String name) { return SAMPLES.resolve(name).toString(); }
 
+    /** sample.hwpx 의 한 부분만 바꾼 패키지를 만듭니다 (시험용, 압축 없이 저장). */
+    private static byte[] hwpxWithPart(String part, byte[] content) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(Files.newInputStream(SAMPLES.resolve("sample.hwpx")));
+             java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(out)) {
+            java.util.zip.ZipEntry e;
+            while ((e = in.getNextEntry()) != null) {
+                java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[8192];
+                for (int n; (n = in.read(b)) > 0;) buf.write(b, 0, n);
+                byte[] data = e.getName().equals(part) ? content : buf.toByteArray();
+                zip.putNextEntry(new java.util.zip.ZipEntry(e.getName()));
+                zip.write(data);
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static ErrorCode codeOf(byte[] data, String password) {
+        try (HwpDocument doc = HwpDocument.open(data, password)) {
+            return ErrorCode.OK;
+        } catch (HwpException e) {
+            return e.code();
+        }
+    }
+
+    /** 암호 문서는 암호를 주어도 풀지 않고(ENCRYPTED), 손상 문서는 일부만 변환하지 않고 CORRUPT_FILE 을 냅니다. */
+    @Test
+    public void encryptedAndDamagedDocumentsAreRejected() throws Exception {
+        String zero16 = "AAAAAAAAAAAAAAAAAAAAAA==";
+        String zero32 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        String manifest = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><odf:manifest xmlns:odf=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+                + "<odf:file-entry odf:full-path=\"Contents/section0.xml\" odf:media-type=\"application/xml\">"
+                + "<odf:encryption-data odf:checksum-type=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#sha256-1k\" odf:checksum=\"" + zero32 + "\">"
+                + "<odf:algorithm odf:algorithm-name=\"http://www.w3.org/2001/04/xmlenc#aes256-cbc\" odf:initialisation-vector=\"" + zero16 + "\"/>"
+                + "<odf:start-key-generation odf:start-key-generation-name=\"http://www.w3.org/2000/09/xmldsig#sha256\" odf:key-size=\"32\"/>"
+                + "<odf:key-derivation odf:key-derivation-name=\"PBKDF2\" odf:key-size=\"32\" odf:iteration-count=\"1024\" odf:salt=\"" + zero16 + "\"/>"
+                + "</odf:encryption-data></odf:file-entry></odf:manifest>";
+        byte[] locked = hwpxWithPart("META-INF/manifest.xml", manifest.getBytes(StandardCharsets.UTF_8));
+        assertEquals(ErrorCode.ENCRYPTED, codeOf(locked, ""));
+        assertEquals(ErrorCode.ENCRYPTED, codeOf(locked, "secret"));
+        byte[] section;
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(SAMPLES.resolve("sample.hwpx").toFile())) {
+            java.io.InputStream in = z.getInputStream(z.getEntry("Contents/section0.xml"));
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            for (int n; (n = in.read(b)) > 0;) buf.write(b, 0, n);
+            section = buf.toByteArray();
+        }
+        byte[] cut = java.util.Arrays.copyOf(section, section.length / 2);
+        assertEquals(ErrorCode.CORRUPT_FILE, codeOf(hwpxWithPart("Contents/section0.xml", cut), ""));
+        assertEquals(ErrorCode.OK, codeOf(Files.readAllBytes(SAMPLES.resolve("sample.hwpx")), ""));
+    }
+
     @Test
     public void readsTextAndPagesOfBothFormats() {
         for (String name : new String[] {"sample.hwp", "sample.hwpx"}) {

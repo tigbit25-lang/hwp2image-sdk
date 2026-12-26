@@ -2577,7 +2577,13 @@ void testClosingMarkStaysOnForcedBreak() {
 
 // [한글] 시험용 HWPX 꾸러미를 만든다: 자체 샘플의 항목을 그대로 두고 section0.xml 만 바꿔 압축 없이 담는다.
 // Builds a test HWPX package: the entries of our own sample, with section0.xml replaced, stored uncompressed.
+std::vector<uint8_t> hwpxWithPart(const std::string& dir, const std::string& part, const std::string& content);
+
 std::vector<uint8_t> hwpxWithSection(const std::string& dir, const std::string& section) {
+    return hwpxWithPart(dir, "Contents/section0.xml", section);
+}
+
+std::vector<uint8_t> hwpxWithPart(const std::string& dir, const std::string& part, const std::string& content) {
     hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
     std::vector<uint8_t> out;
     std::vector<uint8_t> central;
@@ -2585,8 +2591,7 @@ std::vector<uint8_t> hwpxWithSection(const std::string& dir, const std::string& 
     auto u32 = [&](std::vector<uint8_t>& v, uint32_t x) { u16(v, x & 0xFFFF); u16(v, x >> 16); };
     uint32_t count = 0;
     for (const std::string& name : zip.names()) {
-        std::vector<uint8_t> data = name == "Contents/section0.xml" ? std::vector<uint8_t>(section.begin(), section.end())
-                                                                    : zip.read(name);
+        std::vector<uint8_t> data = name == part ? std::vector<uint8_t>(content.begin(), content.end()) : zip.read(name);
         uint32_t crc = static_cast<uint32_t>(hwpimg::io::Checksum::crc32(data, 0, static_cast<int32_t>(data.size()), 0));
         uint32_t offset = static_cast<uint32_t>(out.size());
         u32(out, 0x04034b50); u16(out, 20); u16(out, 0); u16(out, 0); u16(out, 0); u16(out, 0);
@@ -2606,6 +2611,40 @@ std::vector<uint8_t> hwpxWithSection(const std::string& dir, const std::string& 
     u32(out, 0x06054b50); u16(out, 0); u16(out, 0); u16(out, count); u16(out, count);
     u32(out, static_cast<uint32_t>(central.size())); u32(out, cdOffset); u16(out, 0);
     return out;
+}
+
+// [한글] 암호가 걸린 문서는 암호를 주어도 풀지 않고 암호 오류(Encrypted)를 낸다. 손상된 문서(구역 XML 이 중간에
+// 끊긴 문서)는 읽을 수 있는 데까지 변환하지 않고 손상 오류(CorruptFile)를 낸다.
+// Password-protected documents report Encrypted even with a password; damaged documents report CorruptFile.
+void testEncryptedAndDamagedDocumentsAreRejected(const std::string& dir) {
+    const std::string zero16 = "AAAAAAAAAAAAAAAAAAAAAA==";
+    const std::string zero32 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    const std::string manifest =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><odf:manifest xmlns:odf=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">"
+        "<odf:file-entry odf:full-path=\"Contents/section0.xml\" odf:media-type=\"application/xml\">"
+        "<odf:encryption-data odf:checksum-type=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#sha256-1k\" odf:checksum=\"" + zero32 + "\">"
+        "<odf:algorithm odf:algorithm-name=\"http://www.w3.org/2001/04/xmlenc#aes256-cbc\" odf:initialisation-vector=\"" + zero16 + "\"/>"
+        "<odf:start-key-generation odf:start-key-generation-name=\"http://www.w3.org/2000/09/xmldsig#sha256\" odf:key-size=\"32\"/>"
+        "<odf:key-derivation odf:key-derivation-name=\"PBKDF2\" odf:key-size=\"32\" odf:iteration-count=\"1024\" odf:salt=\"" + zero16 + "\"/>"
+        "</odf:encryption-data></odf:file-entry></odf:manifest>";
+    auto codeOf = [](const std::vector<uint8_t>& data, const std::string& password) {
+        try {
+            api::DocumentLoader::load(data, password);
+        } catch (const HwpException& e) {
+            return static_cast<int32_t>(e.code());
+        }
+        return 0;
+    };
+    std::vector<uint8_t> locked = hwpxWithPart(dir, "META-INF/manifest.xml", manifest);
+    check(codeOf(locked, "") == static_cast<int32_t>(ErrorCode::Encrypted), "an encrypted document reports Encrypted");
+    check(codeOf(locked, "secret") == static_cast<int32_t>(ErrorCode::Encrypted),
+          "an encrypted document is not decrypted with a password");
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> raw = zip.read("Contents/section0.xml");
+    std::string cut(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(raw.size() / 2));
+    check(codeOf(hwpxWithSection(dir, cut), "") == static_cast<int32_t>(ErrorCode::CorruptFile),
+          "a damaged document reports CorruptFile instead of a partial conversion");
+    check(codeOf(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"), "") == 0, "an intact document still opens");
 }
 
 void testHwpxTrackChanges(const std::string& dir) {
@@ -4995,6 +5034,7 @@ int main(int argc, char** argv) {
         testHwpxFormCheckBox(dir);
         testHwpxPageNumberFormatAndHyphen(dir);
         testHwpxTrackChanges(dir);
+        testEncryptedAndDamagedDocumentsAreRejected(dir);
         testSample(dir, "sample.hwp", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");   // "가나다라"
         testSample(dir, "sample.hwpx", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");  // "가나다라"
         testRenderSample(dir, "sample.hwp", 3);

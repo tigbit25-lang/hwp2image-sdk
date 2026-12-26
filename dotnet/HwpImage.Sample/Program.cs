@@ -9,7 +9,7 @@ using HwpImage;
 namespace HwpImageSample
 {
     /// <summary>
-    /// Usage: HwpImage.Sample.exe input.hwp [output-folder] [password]
+    /// Usage: HwpImage.Sample.exe input.hwp [output-folder]
     /// Prints the start of the text, then writes every page as PNG and JPEG, and the whole document as TIFF and PDF.
     /// </summary>
     // [한글] 예제 프로그램: 문서 텍스트 앞부분을 출력하고, 쪽마다 PNG·JPEG, 전체를 TIFF·PDF·벡터 PDF 로 저장한다.
@@ -21,7 +21,7 @@ namespace HwpImageSample
         {
             if (args.Length < 1)
             {
-                Console.Error.WriteLine("usage: HwpImage.Sample <input.hwp|input.hwpx> [output-folder] [password]");
+                Console.Error.WriteLine("usage: HwpImage.Sample <input.hwp|input.hwpx> [output-folder]");
                 return 2;
             }
             string input = args[0];
@@ -61,7 +61,7 @@ namespace HwpImageSample
             try
             {
                 HwpDocument.EnsureFolder(outDir);
-                using (var doc = args.Length > 2 ? HwpDocument.Open(input, args[2]) : HwpDocument.Open(input))
+                using (var doc = HwpDocument.Open(input))
                 {
                     string text = doc.ExtractText();
                     Console.WriteLine(text.Length > 500 ? text.Substring(0, 500) + "..." : text);

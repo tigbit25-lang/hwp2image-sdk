@@ -60,7 +60,7 @@ public final class HwpDocument implements Closeable {
 
     /**
      * 파일을 엽니다. 형식(HWP 5.0, HWPX, HWP 3.x)은 확장자가 아니라 내용으로 구분합니다.
-     * 암호 문서는 {@link ErrorCode#ENCRYPTED} 오류가 나므로 {@link #open(String, String)}을 쓰세요.
+     * 암호 문서는 {@link ErrorCode#ENCRYPTED}, 손상 문서는 {@link ErrorCode#CORRUPT_FILE} 오류가 나며 변환하지 않습니다.
      */
     public static HwpDocument open(String path) { return open(path, ""); }
 
@@ -71,8 +71,8 @@ public final class HwpDocument implements Closeable {
     }
 
     /**
-     * 암호 문서를 엽니다. 암호가 틀리면 {@link ErrorCode#WRONG_PASSWORD} 오류가 납니다.
-     * 암호가 없는 문서라면 {@code password}는 무시합니다.
+     * 호환을 위해 남긴 함수로 {@code password}는 쓰지 않습니다. 암호 문서는 풀지 않고 {@link ErrorCode#ENCRYPTED},
+     * 손상 문서는 {@link ErrorCode#CORRUPT_FILE} 오류가 납니다.
      */
     public static HwpDocument open(String path, String password) {
         require(path != null && password != null, "path and password must not be null");
@@ -86,7 +86,7 @@ public final class HwpDocument implements Closeable {
     /** 메모리에 있는 문서를 엽니다. */
     public static HwpDocument open(byte[] data) { return open(data, ""); }
 
-    /** 메모리에 있는 암호 문서를 엽니다. */
+    /** 호환을 위해 남긴 함수로 암호를 쓰지 않습니다. 암호 문서는 ENCRYPTED, 손상 문서는 CORRUPT_FILE 예외가 납니다. */
     public static HwpDocument open(byte[] data, String password) {
         require(data != null && password != null, "data and password must not be null");
         try {
