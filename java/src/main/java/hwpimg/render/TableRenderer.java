@@ -321,6 +321,29 @@ public final class TableRenderer {
      * Boundaries from the stored cell sizes; rows grow where a cell's text needs more height.
      * Cached per table in the context.
      */
+    /**
+     * [한글] 행 r 을 덮는 칸들에 저장된 줄 배치가 그 행이 쪽에 나뉘어 저장되었음을 보이는지. 쪽이 바뀌면 칸의
+     * 줄 세로 위치가 다시 0 근처에서 시작하므로, 한 칸 안에서 다음 줄의 세로 위치가 앞 줄보다 작아지면 나뉜 것이다.
+     * 저장된 줄 배치가 하나도 없으면 알 수 없으므로 나뉜 것으로 친다 (예전 규칙 그대로).
+     * Whether the stored lines of the cells covering row r show it was saved split across pages.
+     */
+    public static boolean rowSavedSplit(TableControl table, int r) {
+        boolean anyLines = false;
+        for (TableCell c : table.cells) {
+            if (c.row > r || c.row + c.rowSpan <= r) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            int prev = -1;
+            for (Paragraph para : table.lists.get(c.listIndex)) {
+                for (LineSeg seg : para.lineSegs) {
+                    anyLines = true;
+                    if (seg.vertPos < prev) return true;
+                    prev = seg.vertPos;
+                }
+            }
+        }
+        return !anyLines;
+    }
+
     /** [한글] 칸 문단 가운데 저장된 줄 배치(LineSeg)가 있는 것이 하나라도 있는지. */
     public static boolean hasStoredLines(TableControl table) {
         for (TableCell c : table.cells) {
@@ -552,6 +575,11 @@ public final class TableRenderer {
                 double h = g.rowY.get(r + 1) - g.rowY.get(r);
                 double excess = h - need;
                 if (excess <= 1 || excess > need) continue;
+                // [한글] 칸에 저장된 줄 배치가 있는데 어느 칸에서도 줄의 세로 위치가 되돌아가지 않으면(쪽 나눔 흔적
+                // 없음) 이 행은 쪽에 나뉘어 저장된 적이 없다. 앞 쪽 끝 빈 자리가 더해졌을 리 없으므로 한컴 2024처럼
+                // 저장된 높이를 지킨다 (내용 아래 빈 자리가 마지막 조각에 그려진다).
+                // A row whose stored lines never restart at the top keeps its stored height.
+                if (!rowSavedSplit(table, r)) continue;
                 for (int k = r + 1; k <= nRows; k++) {
                     g.rowY.a[k] -= excess;
                 }

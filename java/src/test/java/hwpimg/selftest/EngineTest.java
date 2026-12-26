@@ -2208,6 +2208,49 @@ public final class EngineTest {
         check(Math.abs((g.rowY.get(2) - g.rowY.get(1)) - 20000) < 1, "an inline cell-split table that fits a page keeps its stored row height");
     }
 
+    private static TableControl unsplitRowTable(boolean savedSplit) {
+        TableControl table = new TableControl();
+        table.rows = 1;
+        table.cols = 1;
+        table.pageBreak = 2;
+        table.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 40000;
+        table.placement.height = 14000;
+        TableCell cell = new TableCell();
+        cell.width = 40000;
+        cell.height = 14000;
+        cell.listIndex = 0;
+        Arrays.fill(cell.padding, 0);
+        ArrayList<Paragraph> lines = new ArrayList<>();
+        for (int k = 0; k < 10; k++) {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            // 쪽에 나뉘어 저장된 행은 여섯째 줄부터 세로 위치가 다시 0에서 시작한다.
+            seg.vertPos = (savedSplit && k >= 5 ? k - 5 : k) * 1200;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 200;
+            seg.segmentWidth = 39000;
+            p.lineSegs.add(seg);
+            lines.add(p);
+        }
+        table.lists.add(lines);
+        table.cells.add(cell);
+        return table;
+    }
+
+    private static void testUnsplitSavedRowKeepsStoredHeight() {
+        // [한글] 쪽에 나뉘어 저장된 흔적이 없는 행은 저장 높이를 지키고, 흔적이 있으면 내용 높이로 줄인다 (C++ 시험과 같음)
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        double keptH = TableRenderer.geometry(ctx, unsplitRowTable(false)).rowY.back();
+        double shrunkH = TableRenderer.geometry(ctx, unsplitRowTable(true)).rowY.back();
+        check(Math.abs(keptH - 14000) < 1, "a row saved without a page split keeps its stored height");
+        check(shrunkH < 13000, "a row saved split across pages shrinks to its content");
+    }
+
     private static void testRowSplitTableKeepsMergedCellWhole() {
         // [한글] 행 단위로 나누는 표는 여러 행을 합친 칸 안에서 자르지 않는다 (C++ 시험과 같음)
         Document doc = new Document();
@@ -2580,6 +2623,8 @@ public final class EngineTest {
                 v += seg.lineHeight + seg.lineSpacing;
             }
             table.lists.add(lines);
+            // [한글] 칸 높이는 내용 높이로 둔다 (쪽 나눔 흔적이 없는 행은 저장 높이를 지키므로, C++ 시험과 같음).
+            table.cells.get(col).height = v - 300;
         }
     }
 
@@ -5284,6 +5329,7 @@ public final class EngineTest {
         testContinuedPartKeepsLastLineSpacing();
         testOverflowingObjectOnLonePageStays();
         testInlineTableFittingPageKeepsStoredRows();
+        testUnsplitSavedRowKeepsStoredHeight();
         testRowSplitTableKeepsMergedCellWhole();
         testStaleSpanKeepsOneRowHeights();
         testTextBelowGrownTable();

@@ -482,6 +482,12 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
             double excess = h - need;
             if (excess <= 1 || excess > need) continue;
+            // [한글] 칸에 저장된 줄 배치가 있는데 어느 칸에서도 줄의 세로 위치가 되돌아가지 않으면(쪽 나눔 흔적
+            // 없음) 이 행은 쪽에 나뉘어 저장된 적이 없다. 앞 쪽 끝 빈 자리가 더해졌을 리 없으므로 한컴 2024처럼
+            // 저장된 높이를 지킨다 (내용 아래 빈 자리가 마지막 조각에 그려진다).
+            // A row whose stored lines never restart at the top (never saved split across pages)
+            // keeps its stored height.
+            if (!rowSavedSplit(table, r)) continue;
             for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= excess;
         }
     }
@@ -607,6 +613,28 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         for (size_t i = 0; i < add.size(); i++) g.rowY[i] += add[i];
     }
     return ctx.tableGeometries.emplace(&table, std::move(g)).first->second;
+}
+
+// [한글] 행 r 을 덮는 칸들에 저장된 줄 배치가 그 행이 쪽에 나뉘어 저장되었음을 보이는지. 쪽이 바뀌면 칸의
+// 줄 세로 위치가 다시 0 근처에서 시작하므로, 한 칸 안에서 다음 줄의 세로 위치가 앞 줄보다 작아지면 나뉜 것이다.
+// 저장된 줄 배치가 하나도 없으면 알 수 없으므로 나뉜 것으로 친다 (예전 규칙 그대로).
+// Whether the stored lines of the cells covering row r show it was saved split across pages:
+// a line's vertical position going back up within a cell. Without stored lines, assume so.
+bool TableRenderer::rowSavedSplit(const model::TableControl& table, int32_t r) {
+    bool anyLines = false;
+    for (const model::TableCell& c : table.cells) {
+        if (c.row > r || c.row + c.rowSpan <= r) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        int32_t prev = -1;
+        for (const model::Paragraph& para : table.lists[static_cast<size_t>(c.listIndex)]) {
+            for (const model::LineSeg& seg : para.lineSegs) {
+                anyLines = true;
+                if (seg.vertPos < prev) return true;
+                prev = seg.vertPos;
+            }
+        }
+    }
+    return !anyLines;
 }
 
 // [한글] 칸 문단 가운데 저장된 줄 배치(LineSeg)가 있는 것이 하나라도 있는지. 없으면 다른 프로그램이
