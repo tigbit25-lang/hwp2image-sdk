@@ -13,6 +13,7 @@ java -jar hwp2image.jar 보고서.hwp --format pdf --vector         # 글자 검
 java -jar hwp2image.jar *.hwp --format jpg --dpi 150 --quality 85
 java -jar hwp2image.jar 보고서.hwp --format txt                  # 글자만
 java -jar hwp2image.jar 보고서.hwp --info                        # 쪽 수만 보기
+java -jar hwp2image.jar 보고서.hwp --info --encoding utf-8       # 화면 한국어가 깨지면 출력 인코딩을 직접 고름
 ```
 
 모든 옵션은 `java -jar hwp2image.jar --help`로 볼 수 있습니다.

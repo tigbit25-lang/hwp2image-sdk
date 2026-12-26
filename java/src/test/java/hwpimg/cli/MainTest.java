@@ -34,4 +34,12 @@ public class MainTest {
             System.clearProperty("sun.hwpimgtest.encoding");
         }
     }
+
+    /** --encoding 옵션으로 고른 인코딩을 쓰고, 모르는 이름은 무시합니다. */
+    @Test
+    public void encodingOptionPicksTheCharset() {
+        assertEquals("UTF-8", Main.encodingOption(new String[] {"a.hwp", "--encoding", "utf-8"}));
+        assertEquals("UTF-8", Main.encodingOption(new String[] {"--encoding", "cp65001", "a.hwp"}));
+        org.junit.Assert.assertNull(Main.encodingOption(new String[] {"--encoding", "no-such-charset"}));
+    }
 }
