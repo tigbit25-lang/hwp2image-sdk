@@ -2713,6 +2713,23 @@ void testEncryptedAndDamagedDocumentsAreRejected(const std::string& dir) {
     check(codeOf(hwpxWithSection(dir, cut), "") == static_cast<int32_t>(ErrorCode::CorruptFile),
           "a damaged document reports CorruptFile instead of a partial conversion");
     check(codeOf(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"), "") == 0, "an intact document still opens");
+    // [한글] HWP(CFB): 끝에 몇 바이트(줄바꿈)가 덧붙은 정상 문서는 열리고, 끝이 잘린 문서와 FileHeader 서명이
+    // 덮어써진 문서는 손상 오류를 낸다.
+    // HWP: trailing bytes after the last sector are harmless; a cut file or a broken header is damaged.
+    std::vector<uint8_t> hwp = hwpimg::io::FileUtil::readAll(dir + "/sample.hwp");
+    std::vector<uint8_t> trailing = hwp;
+    trailing.push_back('\r');
+    trailing.push_back('\n');
+    check(codeOf(trailing, "") == 0, "an HWP file with trailing bytes after its last sector still opens");
+    std::vector<uint8_t> cutHwp(hwp.begin(), hwp.end() - 700);
+    check(codeOf(cutHwp, "") == static_cast<int32_t>(ErrorCode::CorruptFile), "a cut HWP file reports CorruptFile");
+    const std::string sig = "HWP Document File";
+    auto at = std::search(hwp.begin(), hwp.end(), sig.begin(), sig.end());
+    check(at != hwp.end(), "the sample HWP holds its file header signature");
+    std::vector<uint8_t> brokenHeader = hwp;
+    std::fill_n(brokenHeader.begin() + (at - hwp.begin()), sig.size(), static_cast<uint8_t>(0xFF));
+    check(codeOf(brokenHeader, "") == static_cast<int32_t>(ErrorCode::CorruptFile),
+          "an HWP file whose header was overwritten reports CorruptFile, not UnsupportedFormat");
 }
 
 void testHwpxTrackChanges(const std::string& dir) {

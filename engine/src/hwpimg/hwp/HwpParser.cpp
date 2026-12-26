@@ -105,10 +105,13 @@ std::unique_ptr<model::Document> HwpParser::parse(const std::vector<uint8_t>& da
 
 // [한글] FileHeader: 서명, 버전, 속성(압축, 암호, 배포용 등). 암호 문서인데 암호가 없으면 Encrypted,
 // 암호로 연 첫 레코드가 맞지 않으면 WrongPassword.
+// FileHeader 스트림은 있는데 서명이 깨져 있으면 형식 오류가 아니라 손상(CorruptFile)이다 (FileHeader 가
+// 없을 때와 같다). 한글 문서의 CFB 구조 안에서 스트림 내용만 덮어써진 경우다.
+// A FileHeader stream with a broken signature is a damaged document, like a missing one.
 void HwpParser::readFileHeader(const std::string& password) {
     std::vector<uint8_t> h = cfb_.readStream("FileHeader");
     if (h.size() < 40 || std::memcmp(h.data(), SIGNATURE, sizeof(SIGNATURE) - 1) != 0) {
-        throw HwpException(ErrorCode::UnsupportedFormat, "Not an HWP 5.0 document");
+        throw HwpException(ErrorCode::CorruptFile, "Damaged HWP 5.0 file header");
     }
     ByteReader r(h);
     r.seek(32);

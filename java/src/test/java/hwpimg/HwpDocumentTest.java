@@ -94,6 +94,23 @@ public class HwpDocumentTest {
         byte[] cut = java.util.Arrays.copyOf(section, section.length / 2);
         assertEquals(ErrorCode.CORRUPT_FILE, codeOf(hwpxWithPart("Contents/section0.xml", cut), ""));
         assertEquals(ErrorCode.OK, codeOf(Files.readAllBytes(SAMPLES.resolve("sample.hwpx")), ""));
+        // HWP(CFB): 끝에 몇 바이트(줄바꿈)가 덧붙은 정상 문서는 열리고, 끝이 잘린 문서와 FileHeader 서명이
+        // 덮어써진 문서는 손상 오류를 냅니다.
+        byte[] hwp = Files.readAllBytes(SAMPLES.resolve("sample.hwp"));
+        byte[] trailing = java.util.Arrays.copyOf(hwp, hwp.length + 2);
+        trailing[hwp.length] = '\r';
+        trailing[hwp.length + 1] = '\n';
+        assertEquals(ErrorCode.OK, codeOf(trailing, ""));
+        assertEquals(ErrorCode.CORRUPT_FILE, codeOf(java.util.Arrays.copyOf(hwp, hwp.length - 700), ""));
+        byte[] sig = "HWP Document File".getBytes(StandardCharsets.US_ASCII);
+        int at = -1;
+        for (int i = 0; at < 0 && i + sig.length <= hwp.length; i++) {
+            if (java.util.Arrays.equals(java.util.Arrays.copyOfRange(hwp, i, i + sig.length), sig)) at = i;
+        }
+        assertTrue(at >= 0);
+        byte[] brokenHeader = hwp.clone();
+        java.util.Arrays.fill(brokenHeader, at, at + sig.length, (byte) 0xFF);
+        assertEquals(ErrorCode.CORRUPT_FILE, codeOf(brokenHeader, ""));
     }
 
     @Test

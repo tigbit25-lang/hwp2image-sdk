@@ -66,12 +66,22 @@ public final class CfbReader {
         }
         readHeader();
         // A truncated file ends inside a sector: pad it so the sectors that are there can be read.
-        int rem = data.size() % sectorSize;
-        if (rem != 0) {
-            data.resize(data.size() + sectorSize - rem, 0);
-            damaged = true;
-        }
+        final int fileSize = data.size();
+        int rem = fileSize % sectorSize;
+        if (rem != 0) data.resize(fileSize + sectorSize - rem, 0);
         readFat();
+        // [한글] 길이가 섹터 크기의 배수가 아니어도 쓰는 섹터(FAT 에서 빈 섹터가 아닌 것)가 모두 파일 안에
+        // 온전히 있으면 손상이 아니다. 정상 문서도 끝에 몇 바이트(예: 줄바꿈)가 덧붙어 있을 수 있다.
+        // 쓰는 섹터가 원래 파일 끝을 넘을 때만(잘린 파일) 손상으로 본다.
+        // A file whose length is not a whole number of sectors is damaged only when a sector in use
+        // reaches past the original end (a truncated file); a few trailing bytes are harmless.
+        if (rem != 0) {
+            for (int i = fat.size() - 1; i >= 0; i--) {
+                if (fat.get(i) == FREE_SECT) continue;
+                if ((long) (i + 2) * sectorSize > fileSize) damaged = true;
+                break;
+            }
+        }
         readDirectory();
     }
 
