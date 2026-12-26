@@ -1868,8 +1868,10 @@ public final class TableRenderer {
             boolean crossesCut = sliceTop > g.rowY.get(cr0) + 1 || sliceBottom < g.rowY.get(cr1) - 1;
             if (contentH < innerH && !crossesCut) {
                 double offset = 0;
+                // [한글] 가운데 정렬은 글 뒤·글 앞에 놓인 문단 기준 개체가 닿는 깊이(세로 오프셋 + 높이)까지를 내용으로 보고
+                // 가운데에 둔다 (한컴 2024 자체 제작 시험 문서로 확인, C++ 쪽 주석 참고).
                 if (c.vertAlign == 1) {
-                    offset = (innerH - contentH) / 2;
+                    offset = (innerH - Math.max(contentH, ParagraphRenderer.layeredExtent(ctx, list, innerW, true))) / 2;
                 } else if (c.vertAlign == 2) {
                     offset = innerH - contentH;
                 }
