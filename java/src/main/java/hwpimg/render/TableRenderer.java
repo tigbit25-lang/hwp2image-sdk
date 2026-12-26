@@ -1560,7 +1560,9 @@ public final class TableRenderer {
                             double a = top + tops.get(k).get(i);
                             double b = a + segs.get(i).lineHeight;
                             if (a < clipTop - 0.5 || b > clipBottom + 0.5) continue;
-                            minA = Math.min(minA, a);
+                            // [한글] 칸의 첫 줄이 이 조각에 있으면 내용 위 끝은 첫 줄 위가 아니라 칸 내용 위(첫 줄 앞
+                            // 간격 포함)로 잡는다. 나뉘지 않은 칸의 정렬(내용 높이 = 첫 줄 앞 간격부터 마지막 줄까지)과 같다.
+                            minA = Math.min(minA, (k == 0 && i == 0) ? top : a);
                             maxB = Math.max(maxB, b);
                         }
                     }

@@ -3029,6 +3029,55 @@ void testSplitCellAlignsInPart() {
     check(drawn == 2 && top > 10, "a centred split cell centres its lines inside the part");
 }
 
+void testSplitCellCentresFromContentTop() {
+    // [한글] 나뉜 가운데 정렬 칸의 첫 줄이 이 조각에 있으면, 가운데로 놓을 내용은 첫 줄 앞 간격(vertPos)부터
+    // 잡는다 (나뉘지 않은 칸과 같이). 줄 1000~3600 이면 내용 0~3600 을 0~5000 가운데에 두어 700 내려간다.
+    // A split centred cell holding its first line centres its content from the content top.
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 10000;
+    model::TableCell c;
+    c.width = 10000; c.height = 10000; c.listIndex = 0; c.vertAlign = 1;
+    for (int32_t& v : c.padding) v = 0;
+    t.cells.push_back(c);
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 2; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = 1000 + i * 1600;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        list.push_back(p);
+    }
+    t.lists.push_back(list);
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    // 첫 줄 위는 1000 + 700 = 1700 (17px). 첫 줄 위로 잡으면 1000 + 200 = 1200 (12px).
+    render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, 5000);
+    a.enabled = false;
+    double top = 1e9;
+    int32_t drawn = 0;
+    for (const auto& b : a.boxes) {
+        if (b.clipped) continue;
+        drawn++;
+        top = std::min(top, static_cast<double>(b.y0));
+    }
+    a.boxes.clear();
+    check(drawn == 2 && top >= 16.5, "a split centred cell centres its content from the content top, leading space included");
+}
+
 void testSplitRowFillsToPageEnd() {
     // [한글] 행 안에서 나뉜 조각은 한컴 2024처럼 나뉜 칸을 쪽 끝(fill 만큼 아래)까지 늘려 그린다 (배경·테두리).
     // A part split inside a row draws the split cells down to the end of the page.
@@ -5092,6 +5141,7 @@ int main(int argc, char** argv) {
     testDiscardedLinesKeepBreaks();
     testDanglingStoredLineRelaid();
     testSplitCellAlignsInPart();
+    testSplitCellCentresFromContentTop();
     testSplitRowFillsToPageEnd();
     testSpanSplitFillsRowsAbove();
     testLineGridCentersLines();

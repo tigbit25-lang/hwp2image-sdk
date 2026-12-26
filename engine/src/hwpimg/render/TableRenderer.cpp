@@ -1344,7 +1344,11 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                         double a = top + tops[k][i];
                         double b = a + segs[i].lineHeight;
                         if (a < clipTop - 0.5 || b > clipBottom + 0.5) continue;
-                        minA = std::min(minA, a);
+                        // [한글] 칸의 첫 줄이 이 조각에 있으면 내용 위 끝은 첫 줄 위가 아니라 칸 내용 위(첫 줄 앞
+                        // 간격 포함)로 잡는다. 나뉘지 않은 칸의 정렬(내용 높이 = 첫 줄 앞 간격부터 마지막 줄까지)과 같다.
+                        // The first line of the cell counts from the content top, its leading space included,
+                        // as in an unsplit cell.
+                        minA = std::min(minA, (k == 0 && i == 0) ? top : a);
                         maxB = std::max(maxB, b);
                     }
                 }

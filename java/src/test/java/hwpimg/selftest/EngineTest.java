@@ -3322,6 +3322,33 @@ public final class EngineTest {
         check(top > 10, "a centred split cell centres its lines inside the part");
     }
 
+    private static int firstInkRow(TableControl t) {
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        TableRenderer.drawSlice(ctx, dev, t, 0, 0, 0, 5000);
+        for (int y = 0; y < 200; y++) {
+            for (int x = 0; x < 100; x++) {
+                if ((bmp.get(x, y) & 0xFFFFFF) != 0xFFFFFF) return y;
+            }
+        }
+        return -1;
+    }
+
+    private static void testSplitCellCentresFromContentTop() {
+        // [한글] 나뉜 가운데 정렬 칸의 첫 줄이 이 조각에 있으면, 가운데로 놓을 내용은 첫 줄 앞 간격(vertPos)부터
+        // 잡는다 (나뉘지 않은 칸과 같이, C++ 시험과 같음). 두 줄을 1000 내리면(줄 1000~3600) 내용 0~3600 을
+        // 0~5000 가운데에 두어 첫 줄 위가 1200 에서 1700 으로 5px 내려간다 (첫 줄 위로 잡으면 그대로 1200).
+        TableControl base = oneCellSplitTable(1, 0, true);
+        TableControl lead = oneCellSplitTable(1, 0, true);
+        for (Paragraph p : lead.lists.get(0)) p.lineSegs.get(0).vertPos += 1000;
+        int a = firstInkRow(base);
+        int b = firstInkRow(lead);
+        check(a > 0 && b - a >= 4, "a split centred cell centres its content from the content top, leading space included");
+    }
+
     private static void testSplitRowFillsToPageEnd() {
         // [한글] 행 안에서 나뉜 조각은 나뉜 칸을 쪽 끝(fill 만큼 아래)까지 늘려 그린다 (C++ 시험과 같음).
         // A part split inside a row draws the split cells down to the end of the page.
@@ -4075,6 +4102,7 @@ public final class EngineTest {
         testDiscardedLinesKeepBreaks();
         testDanglingStoredLineRelaid();
         testSplitCellAlignsInPart();
+        testSplitCellCentresFromContentTop();
         testSplitRowFillsToPageEnd();
         testSpanSplitFillsRowsAbove();
         testLineGridCentersLines();
