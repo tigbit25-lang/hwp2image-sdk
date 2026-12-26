@@ -179,6 +179,10 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         indentOff = std::max(indentOff, std::max(0, ps.indent) + ctx.paraHeadWidth(para, *head));
     }
     double width = seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth;
+    // [한글] 내어쓰기·들여쓰기가 줄 너비 이상이면(좁은 칸의 "9 / 월" 등) 한컴 2024는 그 줄을 들이지 않고 줄 너비
+    // 안에 놓는다. 들이면 줄이 칸 밖으로 나가 잘려 보이지 않는다.
+    // An indent as wide as the line or wider is not applied; the line would sit outside the cell.
+    if (indentOff >= width) indentOff = 0;
     double avail = std::max(0.0, width - indentOff);
 
     std::vector<const model::Control*> objects;
