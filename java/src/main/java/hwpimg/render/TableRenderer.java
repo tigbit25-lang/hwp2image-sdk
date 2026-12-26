@@ -672,6 +672,13 @@ public final class TableRenderer {
                 && table.placement.height > g.rowY.back() + 1) {
             g.rowY.set(g.rowY.size() - 1, table.placement.height);
         }
+        // [한글] 글자처럼 취급한 여러 행 표의 저장 높이가 행 높이 합보다 크면 행들을 같은 비율로 늘린다 (C++ 와 같음).
+        // A multi-row character table taller than its rows: the rows grow in proportion.
+        if (nRows > 1 && emptyRows.isEmpty() && table.placement.treatAsChar() && hasStoredLines(table)
+                && table.placement.height > g.rowY.back() + 1 && g.rowY.back() > 0) {
+            double scale = table.placement.height / g.rowY.back();
+            for (int i = 1; i < g.rowY.size(); i++) g.rowY.set(i, g.rowY.get(i) * scale);
+        }
         // Rows that store no height share what the table's height leaves.
         double left = table.placement.height - g.rowY.back();
         if (!emptyRows.isEmpty() && left > 1) {

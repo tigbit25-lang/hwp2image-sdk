@@ -586,6 +586,16 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         table.placement.height > g.rowY.back() + 1) {
         g.rowY.back() = table.placement.height;
     }
+    // [한글] 글자처럼 취급한 여러 행 표에서 표의 저장 높이가 행 높이 합보다 크면(칸 높이가 옛 값으로 남은 경우)
+    // 한컴 2024는 표 높이를 따른다: 행들을 같은 비율로 늘려 표 높이에 맞춘다. 칸에 저장된 줄 배치가 없으면
+    // (표 높이를 믿을 수 없음) 늘리지 않는다. 한 행짜리 표는 위 규칙과 같은 결과다.
+    // A multi-row table placed as a character whose own height is larger than its rows add up to:
+    // the rows grow in proportion to fill the table's height.
+    if (nRows > 1 && emptyRows.empty() && table.placement.treatAsChar() && storedLines &&
+        table.placement.height > g.rowY.back() + 1 && g.rowY.back() > 0) {
+        const double scale = table.placement.height / g.rowY.back();
+        for (size_t i = 1; i < g.rowY.size(); i++) g.rowY[i] *= scale;
+    }
     // Rows that store no height share what the table's height leaves.
     double left = table.placement.height - g.rowY.back();
     if (!emptyRows.empty() && left > 1) {

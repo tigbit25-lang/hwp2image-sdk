@@ -3384,6 +3384,39 @@ void testIndentWiderThanCellIsDropped() {
     check(n == 2, "a line indented past the cell width is drawn inside the cell");
 }
 
+void testCharTableRowsFillTableHeight() {
+    // [한글] 글자처럼 취급한 여러 행 표의 저장 높이(6000)가 칸 높이로 정한 행 합보다 크면 행들을 같은 비율로
+    // 늘려 표 높이에 맞춘다. 칸 높이 282, 줄 1000, 여백 141: 행마다 1282 -> 2000.
+    // A multi-row character table taller than its rows: the rows grow in proportion.
+    model::TableControl t;
+    t.rows = 3;
+    t.cols = 1;
+    t.placement.attr = 1;  // 글자처럼 취급
+    t.placement.width = 10000;
+    t.placement.height = 6000;
+    for (int32_t r = 0; r < 3; r++) {
+        model::TableCell c;
+        c.row = r; c.width = 10000; c.height = 282; c.listIndex = r;
+        for (int32_t& v : c.padding) v = 141;
+        t.cells.push_back(c);
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 600;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        t.lists.push_back({p});
+    }
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    check(g.rowY.size() == 4 && std::fabs(g.rowY[1] - 2000) < 1 && std::fabs(g.rowY[3] - 6000) < 1,
+          "rows of a character table grow to its stored height");
+}
+
 void testRowWithNothingDrawnMovesWhole() {
     // [한글] 행 안에서 자를 때 그 행에서 시작하는 칸의 첫 줄이 하나도 자르는 위치 위에 들어가지 않으면 행 위
     // 경계에서 자른다 (줄 윗부분만 앞 조각 끝에 찍히지 않게). 행 0: 0~2000, 행 1: 2000~12000 (칸 둘, 줄 1000이
@@ -6293,6 +6326,7 @@ int main(int argc, char** argv) {
     testSplitCellWithNegativePaddingAligns();
     testPushedLineStartsNextPart();
     testRowWithNothingDrawnMovesWhole();
+    testCharTableRowsFillTableHeight();
     testCarriedLinesFitTheirRow();
     testFilledPartCarriesSkippedLine();
     testFilledPartDrawsEndingCellWhole();
