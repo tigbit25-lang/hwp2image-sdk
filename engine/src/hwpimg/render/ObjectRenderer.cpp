@@ -87,9 +87,11 @@ void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control&
             // A cell-split table inside a split cell that crosses the part's edge is drawn as a slice.
             const double winTop = ctx.sliceWinTop;
             const double winBottom = ctx.sliceWinBottom;
+            const double winFill = ctx.sliceWinFill;
             const double h = TableRenderer::geometry(ctx, table).rowY.back();
             ctx.sliceWinTop = 1;
             ctx.sliceWinBottom = 0;
+            ctx.sliceWinFill = 0;
             // 걸린 끝에서 그 표의 칸이 가운데·아래 정렬일 때만 나눠 그린다. 위쪽 정렬 칸만 걸리면 자르는 위치가 이미
             // 줄 사이라 통째로 그려 잘라도 같다 (그 경우는 전처럼 둔다).
             // Only when a crossing cell at the edge is aligned to the middle or the bottom.
@@ -107,12 +109,23 @@ void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control&
                 (!edgeTop || sliceEdge(winTop - y)) && (!edgeBottom || sliceEdge(winBottom - y))) {
                 const double sTop = std::max(0.0, winTop - y);
                 const double sBottom = std::min(h, winBottom - y);
-                TableRenderer::drawSlice(ctx, dev, table, x, y + sTop, sTop, sBottom);
+                // [한글] 나뉜 칸이 쪽 끝까지 늘려 그려지면 한컴 2024는 칸 속 표의 나뉜 행도 늘려 그린다. 늘어난 끝은 칸
+                // 속 표의 아래 바깥 여백만큼 위다 (바깥 표의 늘린 끝과 같은 규칙, TableRenderer::partFill). 칸 자르기
+                // 영역 안에서는 늘린 대로 그리고(조각 끝에 아래 선을 긋지 않음), 늘어난 부분은 칸 자르기 영역 밖이라
+                // 칸을 다 그린 뒤 다시 그린다 (RenderContext::nestedFills).
+                // A nested slice in a filled cell is stretched down to the filled end less its bottom outer margin.
+                double fill = 0;
+                if (edgeBottom && sBottom < h - 1 && winFill > winBottom + 0.5) {
+                    fill = std::max(0.0, winFill - winBottom - std::max(0, table.placement.outerMargin[3]));
+                }
+                TableRenderer::drawSlice(ctx, dev, table, x, y + sTop, sTop, sBottom, fill);
+                if (fill > 0) ctx.nestedFills.push_back({&table, x, y + sTop, sTop, sBottom, fill});
             } else {
                 TableRenderer::draw(ctx, dev, table, x, y);
             }
             ctx.sliceWinTop = winTop;
             ctx.sliceWinBottom = winBottom;
+            ctx.sliceWinFill = winFill;
             break;
         }
         case model::ControlKind::Picture: {

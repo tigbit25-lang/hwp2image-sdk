@@ -103,9 +103,11 @@ public final class ObjectRenderer {
                     // A cell-split table inside a split cell that crosses the part's edge is drawn as a slice.
                     double winTop = ctx.sliceWinTop;
                     double winBottom = ctx.sliceWinBottom;
+                    double winFill = ctx.sliceWinFill;
                     double h = TableRenderer.geometry(ctx, table).rowY.back();
                     ctx.sliceWinTop = 1;
                     ctx.sliceWinBottom = 0;
+                    ctx.sliceWinFill = 0;
                     boolean edgeTop = y < winTop - 0.5 && y + h > winTop + 0.5;
                     boolean edgeBottom = y < winBottom - 0.5 && y + h > winBottom + 0.5;
                     if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom)
@@ -113,12 +115,20 @@ public final class ObjectRenderer {
                             && (!edgeBottom || sliceEdge(ctx, table, winBottom - y))) {
                         double sTop = Math.max(0.0, winTop - y);
                         double sBottom = Math.min(h, winBottom - y);
-                        TableRenderer.drawSlice(ctx, dev, table, x, y + sTop, sTop, sBottom);
+                        // [한글] 나뉜 칸이 쪽 끝까지 늘려 그려지면 칸 속 표의 나뉜 행도 늘려 그린다. 늘어난 끝은 칸 속 표의
+                        // 아래 바깥 여백만큼 위이고, 늘어난 부분은 칸을 다 그린 뒤 다시 그린다 (C++ 와 같음).
+                        double fill = 0;
+                        if (edgeBottom && sBottom < h - 1 && winFill > winBottom + 0.5) {
+                            fill = Math.max(0.0, winFill - winBottom - Math.max(0, table.placement.outerMargin[3]));
+                        }
+                        TableRenderer.drawSlice(ctx, dev, table, x, y + sTop, sTop, sBottom, fill);
+                        if (fill > 0) ctx.nestedFills.add(new RenderContext.NestedFill(table, x, y + sTop, sTop, sBottom, fill));
                     } else {
                         TableRenderer.draw(ctx, dev, table, x, y);
                     }
                     ctx.sliceWinTop = winTop;
                     ctx.sliceWinBottom = winBottom;
+                    ctx.sliceWinFill = winFill;
                     break;
                 }
             case PICTURE:

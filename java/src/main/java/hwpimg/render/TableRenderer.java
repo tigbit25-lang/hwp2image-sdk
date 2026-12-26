@@ -2119,17 +2119,34 @@ public final class TableRenderer {
                 // [한글] 쪽에서 나뉜 칸이면 칸 속 셀 나눔 표가 조각만 그리도록 조각의 위·아래 끝을 알린다 (ObjectRenderer).
                 double winTop = ctx.sliceWinTop;
                 double winBottom = ctx.sliceWinBottom;
+                double winFill = ctx.sliceWinFill;
+                int fillsBefore = ctx.nestedFills.size();
                 if (crossesCut) {
+                    boolean cutBelow = sliceBottom < g.rowY.get(cr1) - 1;
                     ctx.sliceWinTop = sliceTop > g.rowY.get(cr0) + 1 ? dy + sliceTop : -1e18;
-                    ctx.sliceWinBottom = sliceBottom < g.rowY.get(cr1) - 1 ? dy + sliceBottom : 1e18;
+                    ctx.sliceWinBottom = cutBelow ? dy + sliceBottom : 1e18;
+                    // 늘린 칸이면 칸 속 표가 늘어날 끝: 늘린 칸 아래 끝에서 칸 아래 안쪽 여백만큼 위.
+                    ctx.sliceWinFill = cutBelow && fill > 0 ? dy + sliceBottom + fill - pad[3] : 0;
                 } else {
                     ctx.sliceWinTop = 1;
                     ctx.sliceWinBottom = 0;
+                    ctx.sliceWinFill = 0;
                 }
                 ParagraphRenderer.drawList(ctx, dev, list, cx[0] + pad[0], top, innerW);
                 ctx.sliceWinTop = winTop;
                 ctx.sliceWinBottom = winBottom;
+                ctx.sliceWinFill = winFill;
                 dev.popClip();
+                // [한글] 칸 속 표의 늘어난 부분은 칸 자르기 영역(조각 끝에서 막힘) 밖이라, 조각 끝 아래 띠만 열어 다시 그린다.
+                // 조각 안 내용은 이미 그렸고 늘린 띠에는 선과 배경만 있다 (C++ 와 같음).
+                for (int k = fillsBefore; k < ctx.nestedFills.size(); k++) {
+                    RenderContext.NestedFill nf = ctx.nestedFills.get(k);
+                    double bandTop = dy + sliceBottom;
+                    dev.pushClip(cx[0], bandTop, cw[0], Math.max(0.0, cy[0] + ch[0] - bandTop));
+                    drawSlice(ctx, dev, nf.table, nf.x, nf.y, nf.sliceTop, nf.sliceBottom, nf.fill);
+                    dev.popClip();
+                }
+                while (ctx.nestedFills.size() > fillsBefore) ctx.nestedFills.remove(ctx.nestedFills.size() - 1);
             }
         }
         // [한글] 칸 속 표의 제목 행을 조각 맨 위(내용을 내린 띠)에 다시 그린다.

@@ -1893,17 +1893,35 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             // A split cell tells the cell-split tables inside it the part's edges.
             const double winTop = ctx.sliceWinTop;
             const double winBottom = ctx.sliceWinBottom;
+            const double winFill = ctx.sliceWinFill;
+            const size_t fillsBefore = ctx.nestedFills.size();
             if (crossesCut) {
+                const bool cutBelow = sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1;
                 ctx.sliceWinTop = sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1 ? dy + sliceTop : -1e18;
-                ctx.sliceWinBottom = sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1 ? dy + sliceBottom : 1e18;
+                ctx.sliceWinBottom = cutBelow ? dy + sliceBottom : 1e18;
+                // 늘린 칸이면 칸 속 표가 늘어날 끝: 늘린 칸 아래 끝에서 칸 아래 안쪽 여백만큼 위.
+                ctx.sliceWinFill = cutBelow && fill > 0 ? dy + sliceBottom + fill - pad[3] : 0;
             } else {
                 ctx.sliceWinTop = 1;
                 ctx.sliceWinBottom = 0;
+                ctx.sliceWinFill = 0;
             }
             ParagraphRenderer::drawList(ctx, dev, list, cx + pad[0], top, innerW);
             ctx.sliceWinTop = winTop;
             ctx.sliceWinBottom = winBottom;
+            ctx.sliceWinFill = winFill;
             dev.popClip();
+            // [한글] 칸 속 표의 늘어난 부분은 칸 자르기 영역(조각 끝에서 막힘) 밖이라, 조각 끝 아래 띠만 열어 다시 그린다.
+            // 조각 안 내용은 이미 그렸고 늘린 띠에는 선과 배경만 있다 (글은 조각 끝까지만 그린다).
+            // The stretched part of a nested table lies below the cell's clip: draw it again in that band only.
+            for (size_t k = fillsBefore; k < ctx.nestedFills.size(); k++) {
+                const RenderContext::NestedFill nf = ctx.nestedFills[k];
+                double bandTop = dy + sliceBottom;
+                dev.pushClip(cx, bandTop, cw, std::max(0.0, cy + ch - bandTop));
+                drawSlice(ctx, dev, *nf.table, nf.x, nf.y, nf.sliceTop, nf.sliceBottom, nf.fill);
+                dev.popClip();
+            }
+            ctx.nestedFills.resize(fillsBefore);
         }
     }
     // [한글] 칸 속 표의 제목 행을 조각 맨 위(내용을 내린 띠)에 다시 그린다.
