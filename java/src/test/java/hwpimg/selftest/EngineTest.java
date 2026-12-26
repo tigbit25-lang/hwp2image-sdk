@@ -3894,6 +3894,60 @@ public final class EngineTest {
         return -1;
     }
 
+    private static int lastInkRow(TableControl t, double[] carry) {
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        TableRenderer.drawSlice(ctx, dev, t, 0, 0, 5000, 9000, 0, carry);
+        int last = -1;
+        for (int y = 0; y < 200; y++) {
+            for (int x = 5; x < 95; x++) {
+                if ((bmp.get(x, y) & 0xFFFFFF) != 0xFFFFFF) last = y;
+            }
+        }
+        return last;
+    }
+
+    private static void testPushedLineStartsNextPart() {
+        // [한글] 이어지는 조각에서 앞 조각에 걸친 줄을 맨 위로 내려 그리면 칸의 아래 줄들도 함께 밀린다. 밀려서 조각 끝
+        // 아래로 나가 그려지지 않는 줄은 원래 자리로는 조각 안이라도 다음 조각 맨 위에 그린다 (C++ 시험과 같음).
+        // 줄 1000, 간격 300 (0, 1300, ...): 조각 1500~5000 은 3900 줄을 5100 까지 밀어 다음 조각이 그 줄부터 그린다.
+        // A line pushed below the part end by the line moved down to the part top starts the next part.
+        TableControl t = new TableControl();
+        t.rows = 1;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 20000;
+        TableCell c = new TableCell();
+        c.width = 10000; c.height = 20000; c.listIndex = 0;
+        for (int i = 0; i < 4; i++) c.padding[i] = 0;
+        t.cells.add(c);
+        ArrayList<Paragraph> list = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = i * 1300;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            list.add(p);
+        }
+        t.lists.add(list);
+        RenderContext ctx = new RenderContext(new Document(), new FontManager());
+        double[] carry = TableRenderer.carriedLines(ctx, t, 1500, 5000, null);
+        check(carry.length == 1 && Math.abs(carry[0] - 3900) < 0.5, "the line pushed below the part end is carried");
+        // 넘겨받은 줄을 그리면 세 줄(아래 끝 약 36px), 아니면 두 줄(약 25px)만 그려진다.
+        int with = lastInkRow(t, carry);
+        int without = lastInkRow(t, null);
+        check(with > 27 && without > 0 && without <= 27, "the next part draws the carried line at its top");
+    }
+
     private static void testSplitCellWithNegativePaddingAligns() {
         // [한글] 칸 안 여백이 음수(−1)로 저장된 가운데 정렬 칸이 나뉘어도 한 줄짜리 내용은 조각 가운데에 놓인다
         // (C++ 시험과 같음: 조각 0~5000 에 줄 1000 이면 약 20px 아래).
@@ -4760,6 +4814,7 @@ public final class EngineTest {
         testSplitCellAlignsInPart();
         testSplitCellCentresFromContentTop();
         testSplitCellWithNegativePaddingAligns();
+        testPushedLineStartsNextPart();
         testSplitRowFillsToPageEnd();
         testSpanSplitFillsRowsAbove();
         testLineGridCentersLines();

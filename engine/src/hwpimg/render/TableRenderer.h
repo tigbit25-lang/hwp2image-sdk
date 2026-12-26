@@ -39,8 +39,18 @@ public:
 
     /// Draws the part of the table between sliceTop and sliceBottom (table coordinates)
     /// with sliceTop at page position y.
+    /// carry: per cell (index in table.cells), the top of the line the previous part did not draw
+    /// (see carriedLines), drawn at the top of this part; -1 or empty = none.
     static void drawSlice(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y,
-                          double sliceTop, double sliceBottom, double fill = 0);
+                          double sliceTop, double sliceBottom, double fill = 0,
+                          const std::vector<double>* carry = nullptr);
+    /// [한글] 조각을 그릴 때 앞 조각에서 넘어온 줄을 맨 위로 내려 그리면 그 칸의 아래 줄들도 함께 밀린다. 밀려서 이
+    /// 조각 끝(end) 아래로 나가 그려지지 않는 줄은, 원래 자리로는 이 조각 안이라도 다음 조각 맨 위에 그려야 한다
+    /// (한컴 2024). 칸마다 그 첫 줄의 위(표 좌표)를 돌려준다 (없으면 -1). carry 는 이 조각의 것.
+    /// Per cell, the top of the first line this part does not draw because the lines moved down to
+    /// its top push it below `end`, though it lies above `end` where stored; -1 for none.
+    static std::vector<double> carriedLines(RenderContext& ctx, const model::TableControl& table, double sliceTop,
+                                            double end, const std::vector<double>& carry);
 
     /// Height of the title rows repeated at the top of each continued part: the leading rows
     /// made only of header cells, when the table repeats them; 0 otherwise.
@@ -68,7 +78,8 @@ public:
     /// row of a split cell as tall as both parts including the unused room at the bottom of
     /// the earlier page; on the new page the row takes only what its remaining lines need.
     /// Returns the full table height when `from` is not inside the last row.
-    static double tailBottom(RenderContext& ctx, const model::TableControl& table, double from);
+    static double tailBottom(RenderContext& ctx, const model::TableControl& table, double from,
+                             const std::vector<double>* carry = nullptr);
 
     /// Where the next part starts after a part ending at `end`: the bottom of the row that
     /// `end` is inside when nothing of that row (no line, no object) is left below `end`.
@@ -88,7 +99,9 @@ public:
                            double partBottom, double limit);
     /// [한글] partFill 로 늘려 그린 조각 다음에 이어질 조각의 시작 위치 (늘린 만큼을 이 쪽에서 쓴 것으로 친다).
     /// Where the part after a filled part starts.
-    static double filledPartTop(RenderContext& ctx, const model::TableControl& table, double end, double fill);
+    /// carry: the next part's carried lines (carriedLines), which also have to fit in the rest of the row.
+    static double filledPartTop(RenderContext& ctx, const model::TableControl& table, double end, double fill,
+                                const std::vector<double>* carry = nullptr);
     /// [한글] 행 안에서 끊긴 조각의 끝(end)이 늘려 그릴 끝(target, partFill 과 같은 자리)보다 아래이면, 이 조각에
     /// 그리는 줄이 모두 target 위에서 끝날 때 조각 끝을 target 으로 올린다. 아니면 end 를 그대로 돌려준다.
     /// The end of a part cut inside a row (pageBreak 2), raised to `target` (the filled end) when

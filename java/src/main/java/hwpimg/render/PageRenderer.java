@@ -69,9 +69,9 @@ public final class PageRenderer {
             double own = b.headerHeight - b.nestedHeader;
             if (own > 0) {
                 TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, 0, own);
-                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom, fill);
+                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom, fill, b.carry);
             } else {
-                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, fill);
+                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, fill, b.carry);
             }
             if (table.caption.list >= 0) {
                 double full = TableRenderer.geometry(ctx, table).rowY.back();
@@ -79,7 +79,7 @@ public final class PageRenderer {
                 double bottom = b.sliceBottom >= 0 ? b.sliceBottom : full;
                 boolean last = bottom >= full - 1;
                 if (last && top > 0) {
-                    bottom = Math.min(bottom, TableRenderer.tailBottom(ctx, table, top));
+                    bottom = Math.min(bottom, TableRenderer.tailBottom(ctx, table, top, b.carry));
                 }
                 ObjectRenderer.drawCaption(ctx, dev, table, b.x, b.y, table.placement.width, bottom - top, top <= 0,
                         last);

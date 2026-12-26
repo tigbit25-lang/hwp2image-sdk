@@ -1360,6 +1360,11 @@ public final class TableRenderer {
     }
 
     public static double filledPartTop(RenderContext ctx, TableControl table, double end, double fill) {
+        return filledPartTop(ctx, table, end, fill, null);
+    }
+
+    /** carry: the next part's carried lines (carriedLines), which also have to fit in the rest of the row. */
+    public static double filledPartTop(RenderContext ctx, TableControl table, double end, double fill, double[] carry) {
         if (fill <= 0) return end;
         TableGeometry g = geometry(ctx, table);
         int nCols = g.colX.size() - 1;
@@ -1400,6 +1405,10 @@ public final class TableRenderer {
                 }
             }
             contentBottom = Math.max(contentBottom, cellBottomContent);
+            // [한글] 이 조각에서 밀려 그려지지 않은 줄(carriedLines)도 다음 조각 맨 위에 그려지므로 같이 센다.
+            // A line this part did not draw (carriedLines) starts the next part as well.
+            int ci = cellIndex(table, c);
+            if (carry != null && ci < carry.length && carry[ci] >= 0 && (firstA < 0 || carry[ci] < firstA)) firstA = carry[ci];
             if (firstA >= 0) {
                 // 시작이 그 줄 위보다 아래면 그 줄은 내려 그려진다: 남은 행에 그 줄부터 내용 끝 + 위 여백이 들어가야 한다.
                 double fit = rowBottom - (cellBottomContent - firstA) - pad[2];
@@ -1410,7 +1419,87 @@ public final class TableRenderer {
         return Math.max(end, top);
     }
 
+    /** Index of a cell in table.cells (by identity), or the list size when absent. */
+    private static int cellIndex(TableControl table, TableCell c) {
+        for (int i = 0; i < table.cells.size(); i++) {
+            if (table.cells.get(i) == c) return i;
+        }
+        return table.cells.size();
+    }
+
+    /**
+     * [한글] 이 조각에서 앞 조각의 줄을 맨 위로 내려 그리면(drawSlice 의 shift) 그 칸의 줄이 모두 그만큼 밀린다.
+     * 밀린 자리가 조각 끝(end) 아래로 나가 그려지지 않는 첫 줄이, 원래 자리로는 end 안이면(그래서 다음 조각의
+     * 걸친 줄 규칙으로도 찾지 못하면) 그 줄의 위를 칸마다 돌려준다. 다음 조각은 그 줄부터 맨 위로 내려 그린다.
+     * Lines moved down to the top of this part push the cell's later lines down; the first one pushed
+     * below `end` though stored above it is returned per cell, for the next part to draw at its top.
+     */
+    public static double[] carriedLines(RenderContext ctx, TableControl table, double sliceTop, double end,
+            double[] carry) {
+        double[] out = new double[table.cells.size()];
+        java.util.Arrays.fill(out, -1.0);
+        if (sliceTop <= 0) return out;
+        TableGeometry g = geometry(ctx, table);
+        int nCols = g.colX.size() - 1;
+        int nRows = g.rowY.size() - 1;
+        for (int ci = 0; ci < table.cells.size(); ci++) {
+            TableCell c = table.cells.get(ci);
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            double cellTop = g.rowY.get(r0);
+            double cellBottom = g.rowY.get(r1);
+            if (!(cellTop < sliceTop - 1 && cellBottom > end + 0.5)) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            boolean object = false;
+            for (Paragraph para : list) object = object || holdsObjectPara(para);
+            if (object) continue;
+            int[] pad = padding(table, c);
+            int c0 = Math.min(c.col, nCols);
+            int c1 = Math.min(c.col + c.colSpan, nCols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            double contentTop = cellTop + pad[2];
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            // 이 조각에서 맨 위로 내려 그리는 양 (drawSlice 와 같은 규칙)
+            double shift = 0;
+            if (carry != null && ci < carry.length && carry[ci] >= 0 && carry[ci] < sliceTop - 0.5) {
+                shift = sliceTop + pad[2] - carry[ci];
+            }
+            for (int k = 0; k < list.size() && shift <= 0; k++) {
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    double a = contentTop + tops.get(k).get(i);
+                    double b = a + segs.get(i).lineHeight;
+                    if (b - a >= end - sliceTop) continue;
+                    if (a < sliceTop - 0.5 && b > sliceTop + 0.5) {
+                        shift = sliceTop + pad[2] - a;
+                        break;
+                    }
+                }
+            }
+            if (shift <= 0.5) continue;
+            boolean found = false;
+            for (int k = 0; k < list.size() && !found; k++) {
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    double a = contentTop + tops.get(k).get(i);
+                    double b = a + segs.get(i).lineHeight;
+                    if (b + shift <= end + 0.5) continue;
+                    // 원래 자리로도 end 에 걸치거나 아래면 다음 조각의 걸친 줄 규칙이 찾는다.
+                    if (b <= end + 0.5 && a + shift > sliceTop) out[ci] = a;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
     public static double tailBottom(RenderContext ctx, TableControl table, double from) {
+        return tailBottom(ctx, table, from, null);
+    }
+
+    public static double tailBottom(RenderContext ctx, TableControl table, double from, double[] carry) {
         // [한글] 여러 쪽으로 나뉜 마지막 행의 남은 부분 높이. 한컴은 나뉜 칸의 행 높이를 앞 쪽의 남는
         // 자리까지 더해 저장하므로, 새 쪽에서는 남은 줄이 필요한 만큼만 차지하게 줄인다.
         TableGeometry g = geometry(ctx, table);
@@ -1441,6 +1530,10 @@ public final class TableRenderer {
             // 밀린 위치로 잰다 (drawSlice 와 같은 규칙). 밀린 만큼 빼고 재면 마지막 줄이 잘린다.
             // Lines moved down to start this part (as drawSlice draws them) are measured where drawn.
             double shift = 0;
+            // 앞 조각에서 그리지 못하고 넘어온 줄(carriedLines)이 있으면 그 줄을 맨 위로 내린다 (drawSlice 와 같음).
+            int ci = cellIndex(table, c);
+            boolean hasCarry = carry != null && ci < carry.length && carry[ci] >= 0;
+            if (hasCarry && carry[ci] < from - 0.5) shift = from + pad[2] - carry[ci];
             for (int k = 0; k < list.size() && shift <= 0; k++) {
                 if (holdsObjectPara(list.get(k))) continue;
                 ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
@@ -1457,8 +1550,10 @@ public final class TableRenderer {
             for (int k = 0; k < list.size(); k++) {
                 ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
                 for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
-                    double b = contentTop + tops.get(k).get(i) + segs.get(i).lineHeight;
-                    if (b > from) {
+                    double a = contentTop + tops.get(k).get(i);
+                    double b = a + segs.get(i).lineHeight;
+                    boolean carried = hasCarry && a >= carry[ci] - 0.5;
+                    if (b > from || carried) {
                         bottom = Math.max(bottom, b + shift + pad[3]);
                     }
                 }
@@ -1489,6 +1584,15 @@ public final class TableRenderer {
      */
     public static void drawSlice(RenderContext ctx, Device dev, TableControl table, double x, double y,
             double sliceTop, double sliceBottom, double fillIn) {
+        drawSlice(ctx, dev, table, x, y, sliceTop, sliceBottom, fillIn, null);
+    }
+
+    /**
+     * carry: per cell (index in table.cells), the top of the line the previous part did not draw
+     * (see carriedLines), drawn at the top of this part; -1 or null = none.
+     */
+    public static void drawSlice(RenderContext ctx, Device dev, TableControl table, double x, double y,
+            double sliceTop, double sliceBottom, double fillIn, double[] carry) {
         TableGeometry g = geometry(ctx, table);
         int rows = g.rowY.size() - 1;
         double total = g.rowY.back();
@@ -1504,7 +1608,7 @@ public final class TableRenderer {
         final NestedHeader nested = nestedHeader(ctx, table, sliceTop);
         y += nested.height;
         // 마지막 조각이 마지막 행 안에서 시작하면 그 행은 남은 줄 높이만큼만 그린다 (tailBottom).
-        double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop) : total;
+        double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop, carry) : total;
         double shrink = total - tail;
         double dy = y - sliceTop;
         double sliceH = sliceBottom - sliceTop;
@@ -1625,6 +1729,12 @@ public final class TableRenderer {
                     anyObject = anyObject || holdsObjectPara(para);
                 }
                 if (sliceTop > g.rowY.get(cr0) + 1) {
+                    // [한글] 앞 조각에서 밀려 그리지 못한 줄(carriedLines)이 있으면 그 줄부터 맨 위로 내려 그린다.
+                    // A line the previous part did not draw (carriedLines) starts this part.
+                    int ci = cellIndex(table, c);
+                    if (carry != null && ci < carry.length && carry[ci] >= 0 && carry[ci] < sliceTop - 0.5) {
+                        shift = sliceTop + pad[2] - carry[ci];
+                    }
                     for (int k = 0; k < list.size() && shift <= 0; k++) {
                         if (holdsObjectPara(list.get(k))) continue;
                         ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);

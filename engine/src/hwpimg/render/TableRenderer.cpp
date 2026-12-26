@@ -1174,7 +1174,8 @@ double TableRenderer::pulledPartEnd(RenderContext& ctx, const model::TableContro
     return target;
 }
 
-double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableControl& table, double end, double fill) {
+double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableControl& table, double end, double fill,
+                                    const std::vector<double>* carry) {
     // [한글] 행 안에서 끊긴 조각을 쪽 끝까지 늘려 그리면(partFill), 한컴 2024는 그 늘린 만큼 나뉜 행의 높이를
     // 이 쪽에서 쓴 것으로 친다. 다음 조각은 늘린 아래 끝에서 시작한다. 다만
     //  - 행 아래 경계를 넘지 않는다,
@@ -1227,6 +1228,10 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
             }
         }
         contentBottom = std::max(contentBottom, cellBottomContent);
+        // [한글] 이 조각에서 밀려 그려지지 않은 줄(carriedLines)도 다음 조각 맨 위에 그려지므로 같이 센다.
+        // A line this part did not draw (carriedLines) starts the next part as well.
+        const size_t ci = static_cast<size_t>(&c - table.cells.data());
+        if (carry != nullptr && ci < carry->size() && (*carry)[ci] >= 0 && (firstA < 0 || (*carry)[ci] < firstA)) firstA = (*carry)[ci];
         if (firstA >= 0) {
             // 시작이 그 줄 위보다 아래면 그 줄은 내려 그려진다: 남은 행에 그 줄부터 내용 끝 + 위 여백이 들어가야 한다.
             double fit = rowBottom - (cellBottomContent - firstA) - pad[2];
@@ -1237,7 +1242,71 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
     return std::max(end, top);
 }
 
-double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& table, double from) {
+std::vector<double> TableRenderer::carriedLines(RenderContext& ctx, const model::TableControl& table, double sliceTop,
+                                                double end, const std::vector<double>& carry) {
+    // [한글] 이 조각에서 앞 조각의 줄을 맨 위로 내려 그리면(drawSlice 의 shift) 그 칸의 줄이 모두 그만큼 밀린다.
+    // 밀린 자리가 조각 끝(end) 아래로 나가 그려지지 않는 첫 줄이, 원래 자리로는 end 안이면(그래서 다음 조각의
+    // 걸친 줄 규칙으로도 찾지 못하면) 그 줄의 위를 칸마다 돌려준다. 다음 조각은 그 줄부터 맨 위로 내려 그린다.
+    // Lines moved down to the top of this part push the cell's later lines down; the first one pushed
+    // below `end` though stored above it is returned per cell, for the next part to draw at its top.
+    std::vector<double> out(table.cells.size(), -1.0);
+    if (sliceTop <= 0) return out;
+    const TableGeometry& g = geometry(ctx, table);
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    for (size_t ci = 0; ci < table.cells.size(); ci++) {
+        const model::TableCell& c = table.cells[ci];
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        double cellTop = g.rowY[static_cast<size_t>(r0)];
+        double cellBottom = g.rowY[static_cast<size_t>(r1)];
+        if (!(cellTop < sliceTop - 1 && cellBottom > end + 0.5)) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        bool object = false;
+        for (const model::Paragraph& para : list) object = object || holdsObjectPara(para);
+        if (object) continue;
+        const int32_t* pad = padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        double contentTop = cellTop + pad[2];
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        // 이 조각에서 맨 위로 내려 그리는 양 (drawSlice 와 같은 규칙)
+        double shift = 0;
+        if (ci < carry.size() && carry[ci] >= 0 && carry[ci] < sliceTop - 0.5) shift = sliceTop + pad[2] - carry[ci];
+        for (size_t k = 0; k < list.size() && shift <= 0; k++) {
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                double a = contentTop + tops[k][i];
+                double b = a + segs[i].lineHeight;
+                if (b - a >= end - sliceTop) continue;
+                if (a < sliceTop - 0.5 && b > sliceTop + 0.5) {
+                    shift = sliceTop + pad[2] - a;
+                    break;
+                }
+            }
+        }
+        if (shift <= 0.5) continue;
+        bool found = false;
+        for (size_t k = 0; k < list.size() && !found; k++) {
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                double a = contentTop + tops[k][i];
+                double b = a + segs[i].lineHeight;
+                if (b + shift <= end + 0.5) continue;
+                // 원래 자리로도 end 에 걸치거나 아래면 다음 조각의 걸친 줄 규칙이 찾는다.
+                if (b <= end + 0.5 && a + shift > sliceTop) out[ci] = a;
+                found = true;
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& table, double from,
+                                 const std::vector<double>* carry) {
     // [한글] 여러 쪽으로 나뉜 마지막 행의 남은 부분 높이. 한컴은 나뉜 칸의 행 높이를 앞 쪽의 남는
     // 자리까지 더해 저장하므로, 새 쪽에서는 남은 줄이 필요한 만큼만 차지하게 줄인다.
     const TableGeometry& g = geometry(ctx, table);
@@ -1268,6 +1337,9 @@ double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& 
         // 밀린 위치로 잰다 (drawSlice 와 같은 규칙). 밀린 만큼 빼고 재면 마지막 줄이 잘린다.
         // Lines moved down to start this part (as drawSlice draws them) are measured where drawn.
         double shift = 0;
+        // 앞 조각에서 그리지 못하고 넘어온 줄(carriedLines)이 있으면 그 줄을 맨 위로 내린다 (drawSlice 와 같음).
+        const size_t ci = static_cast<size_t>(&c - table.cells.data());
+        if (carry != nullptr && ci < carry->size() && (*carry)[ci] >= 0 && (*carry)[ci] < from - 0.5) shift = from + pad[2] - (*carry)[ci];
         for (size_t k = 0; k < list.size() && shift <= 0; k++) {
             if (holdsObjectPara(list[k])) continue;
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
@@ -1284,8 +1356,10 @@ double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& 
         for (size_t k = 0; k < list.size(); k++) {
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
-                double b = contentTop + tops[k][i] + segs[i].lineHeight;
-                if (b > from) bottom = std::max(bottom, b + shift + pad[3]);
+                double a = contentTop + tops[k][i];
+                double b = a + segs[i].lineHeight;
+                const bool carried = carry != nullptr && ci < carry->size() && (*carry)[ci] >= 0 && a >= (*carry)[ci] - 0.5;
+                if (b > from || carried) bottom = std::max(bottom, b + shift + pad[3]);
             }
             double paraTop = contentTop + anchors[k];
             for (const ParagraphRenderer::FloatSpot& sp : ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
@@ -1297,7 +1371,7 @@ double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& 
 }
 
 void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y,
-                              double sliceTop, double sliceBottom, double fill) {
+                              double sliceTop, double sliceBottom, double fill, const std::vector<double>* carry) {
     const TableGeometry& g = geometry(ctx, table);
     int32_t rows = static_cast<int32_t>(g.rowY.size()) - 1;
     double total = g.rowY.back();
@@ -1311,7 +1385,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
     const NestedHeader nested = nestedHeader(ctx, table, sliceTop);
     y += nested.height;
     // 마지막 조각이 마지막 행 안에서 시작하면 그 행은 남은 줄 높이만큼만 그린다 (tailBottom).
-    double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop) : total;
+    double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop, carry) : total;
     double shrink = total - tail;
     double dy = y - sliceTop;
     double sliceH = sliceBottom - sliceTop;
@@ -1422,6 +1496,12 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             bool anyObject = false;
             for (const model::Paragraph& para : list) anyObject = anyObject || holdsObject(para);
             if (sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1) {
+                // [한글] 앞 조각에서 밀려 그리지 못한 줄(carriedLines)이 있으면 그 줄부터 맨 위로 내려 그린다.
+                // A line the previous part did not draw (carriedLines) starts this part.
+                const size_t ci = static_cast<size_t>(c - table.cells.data());
+                if (carry != nullptr && ci < carry->size() && (*carry)[ci] >= 0 && (*carry)[ci] < sliceTop - 0.5) {
+                    shift = sliceTop + pad[2] - (*carry)[ci];
+                }
                 for (size_t k = 0; k < list.size() && shift <= 0; k++) {
                     if (holdsObject(list[k])) continue;
                     const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);

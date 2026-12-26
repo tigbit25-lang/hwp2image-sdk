@@ -54,6 +54,9 @@ public:
         // (sliceBottom < 0 = the whole table).
         double sliceTop = 0;
         double sliceBottom = -1;
+        // [한글] 앞 조각에서 밀려 그리지 못해 이 조각 맨 위에 그릴 줄의 위 (칸마다, TableRenderer::carriedLines).
+        // Per cell, the top of the line carried over from the previous part (-1 or empty: none).
+        std::vector<double> carry;
         // Title rows (0 to headerHeight) drawn above a continued slice.
         // Includes nestedHeader: the repeated title rows of a table inside a cell, drawn by
         // TableRenderer::drawSlice at the top of the slice itself.
