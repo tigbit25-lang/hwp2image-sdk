@@ -3910,39 +3910,24 @@ public final class EngineTest {
         return last;
     }
 
-<<<<<<< Updated upstream
     private static void testFilledPartDrawsEndingCellWhole() {
         // [한글] 쪽 끝까지 늘려 그리는 조각(fill)에서, 조각 아래 경계에서 끝나는 가운데 정렬 칸은 늘린 높이 안에서 정렬한
         // 글을 늘린 아래 끝까지 온전히 그린다 (C++ 시험과 같음). 칸 4000 에 줄 셋, 늘린 높이 7000: 마지막 줄은
         // 4000~5000(40~50px)에 놓인다. 조각 아래(40px)에서 자르면 이 줄이 없다.
         // A cell ending at the bottom of a filled part draws its aligned text whole, down to the filled end.
-=======
-    private static void testCarriedLinesFitTheirRow() {
-        // [한글] 다음 조각 맨 위로 내려 그릴 줄부터 칸 내용 끝까지가 남은 행에 들어가지 않으면 다음 조각을 그만큼 위에서
-        // 시작한다 (C++ 시험과 같음). 행 5000, 줄 0·1300·2600·3900: 앞 조각이 2250 에서 끝나면 1400 에서 시작한다.
-        // The next part starts higher when the lines moved down to its top would not fit in their row.
->>>>>>> Stashed changes
         TableControl t = new TableControl();
         t.rows = 2;
         t.cols = 1;
         t.pageBreak = 2;
         t.placement.width = 10000;
-<<<<<<< Updated upstream
         t.placement.height = 8000;
         for (int r = 0; r < 2; r++) {
             TableCell c = new TableCell();
             c.row = r; c.width = 10000; c.height = 4000; c.listIndex = r; c.vertAlign = 1;
-=======
-        t.placement.height = 7000;
-        for (int r = 0; r < 2; r++) {
-            TableCell c = new TableCell();
-            c.row = r; c.width = 10000; c.height = r == 0 ? 5000 : 2000; c.listIndex = r;
->>>>>>> Stashed changes
             for (int i = 0; i < 4; i++) c.padding[i] = 0;
             t.cells.add(c);
         }
         ArrayList<Paragraph> list = new ArrayList<>();
-<<<<<<< Updated upstream
         for (int i = 0; i < 3; i++) {
             Paragraph p = new Paragraph();
             p.text = "x";
@@ -3950,23 +3935,12 @@ public final class EngineTest {
             seg.vertPos = i * 1000;
             seg.lineHeight = 1000;
             seg.textHeight = 1000;
-=======
-        for (int i = 0; i < 4; i++) {
-            Paragraph p = new Paragraph();
-            p.text = "x";
-            LineSeg seg = new LineSeg();
-            seg.vertPos = i * 1300;
-            seg.lineHeight = 1000;
-            seg.textHeight = 1000;
-            seg.lineSpacing = 300;
->>>>>>> Stashed changes
             seg.segmentWidth = 9000;
             p.lineSegs.add(seg);
             list.add(p);
         }
         t.lists.add(list);
         t.lists.add(new ArrayList<>());
-<<<<<<< Updated upstream
         FontManager fonts = new FontManager();
         RenderContext ctx = new RenderContext(new Document(), fonts);
         Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
@@ -4060,11 +4034,42 @@ public final class EngineTest {
             for (int x = 0; x < 20; x++) ink = ink || (bmp.get(x, y) & 0xFFFFFF) != 0xFFFFFF;
         }
         check(ink, "a line indented past the cell width is drawn inside the cell");
-=======
+    }
+
+    private static void testCarriedLinesFitTheirRow() {
+        // [한글] 다음 조각 맨 위로 내려 그릴 줄부터 칸 내용 끝까지가 남은 행에 들어가지 않으면 다음 조각을 그만큼 위에서
+        // 시작한다 (C++ 시험과 같음). 행 5000, 줄 0·1300·2600·3900: 앞 조각이 2250 에서 끝나면 1400 에서 시작한다.
+        // The next part starts higher when the lines moved down to its top would not fit in their row.
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 7000;
+        for (int r = 0; r < 2; r++) {
+            TableCell c = new TableCell();
+            c.row = r; c.width = 10000; c.height = r == 0 ? 5000 : 2000; c.listIndex = r;
+            for (int i = 0; i < 4; i++) c.padding[i] = 0;
+            t.cells.add(c);
+        }
+        ArrayList<Paragraph> list = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = i * 1300;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            list.add(p);
+        }
+        t.lists.add(list);
+        t.lists.add(new ArrayList<>());
         RenderContext ctx = new RenderContext(new Document(), new FontManager());
         double top = TableRenderer.carryFitTop(ctx, t, 2250, 2250, null);
         check(Math.abs(top - 1400) < 0.5, "the next part starts where the moved-down lines fit their row");
->>>>>>> Stashed changes
     }
 
     private static void testPushedLineStartsNextPart() {
@@ -4972,13 +4977,10 @@ public final class EngineTest {
         testSplitCellCentresFromContentTop();
         testSplitCellWithNegativePaddingAligns();
         testPushedLineStartsNextPart();
-<<<<<<< Updated upstream
+        testCarriedLinesFitTheirRow();
         testFilledPartDrawsEndingCellWhole();
         testNegativeHeightCellKeepsRow();
         testIndentWiderThanCellIsDropped();
-=======
-        testCarriedLinesFitTheirRow();
->>>>>>> Stashed changes
         testSplitRowFillsToPageEnd();
         testSpanSplitFillsRowsAbove();
         testLineGridCentersLines();
