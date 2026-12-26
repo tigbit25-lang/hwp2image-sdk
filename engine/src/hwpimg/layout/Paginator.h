@@ -39,6 +39,7 @@ private:
         const model::TableControl* table = nullptr;
         double x = 0;
         double sliceTop = 0;  // table coordinate where this page's part starts
+        std::vector<double> carry;  // lines carried over from the previous part (TableRenderer::carriedLines)
         int32_t zOrder = 0;
         // Offset from its column's left edge, for a table that fits in one column of a page
         // of several: its rows continue in the next column. -1: at x on the next page.

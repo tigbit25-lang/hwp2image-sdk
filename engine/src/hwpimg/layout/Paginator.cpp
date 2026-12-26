@@ -503,7 +503,7 @@ double Paginator::placePending(bool columnOnly) {
         // [한글] 이 쪽에서 자른 위치가 마지막 행의 남은 줄보다 아래이고 남은 것이 얇은 빈 띠뿐이면
         // 표는 여기서 끝난다. 저장된 행 높이의 빈 자리 때문에 빈 조각만 있는 쪽을 하나 더 만들지 않는다.
         if (end < g.rowY.back() - 1 && p.sliceTop > 0 && g.rowY.back() - end < pg.bodyHeight / 10 &&
-            render::TableRenderer::tailBottom(ctx_, *p.table, p.sliceTop) <= end + 1) {
+            render::TableRenderer::tailBottom(ctx_, *p.table, p.sliceTop, &p.carry) <= end + 1) {
             end = g.rowY.back();
         }
         // 한컴은 이어지는 쪽에서 행 경계로 자를 때 표 아래 바깥 여백까지 남긴다 (마지막 조각이 아닐 때).
@@ -581,7 +581,11 @@ double Paginator::placePending(bool columnOnly) {
         b.sliceTop = p.sliceTop;
         b.sliceBottom = end;
         b.zOrder = p.zOrder;
+        b.carry = p.carry;
         pg.blocks.push_back(b);
+        // [한글] 이 조각에서 밀려 그려지지 않는 줄은 다음 조각 맨 위에 그린다 (TableRenderer::carriedLines).
+        // Lines this part pushes below its end start the next part.
+        std::vector<double> carry = render::TableRenderer::carriedLines(ctx_, *p.table, p.sliceTop, end, p.carry);
         // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
         // The next part skips the empty rest of the row this part ends in.
         double nextTop = render::TableRenderer::nextPartTop(ctx_, *p.table, end);
@@ -591,7 +595,7 @@ double Paginator::placePending(bool columnOnly) {
         if (nextTop <= end + 0.5 && pg.notes.empty()) {
             double fill = render::TableRenderer::partFill(ctx_, *p.table, end, b.y + header + end - std::max(0.0, p.sliceTop),
                                                           pg.bodyY + pg.bodyHeight);
-            nextTop = render::TableRenderer::filledPartTop(ctx_, *p.table, end, fill);
+            nextTop = render::TableRenderer::filledPartTop(ctx_, *p.table, end, fill, &carry);
         }
         bool done = nextTop >= g.rowY.back() - 1;
         // [한글] 앞 쪽에 들어가지 않아 새 쪽(새 단) 맨 위로 통째로 넘어온 표는 한컴 2024가 본문 위에서 표의 위
@@ -608,11 +612,12 @@ double Paginator::placePending(bool columnOnly) {
         columnHasContent_ = true;
         afterSlice_ = done;
         // 마지막 조각은 남은 줄이 필요한 만큼만 자리를 차지한다 (TableRenderer::tailBottom).
-        double tail = done ? render::TableRenderer::tailBottom(ctx_, *p.table, b.sliceTop) : end;
+        double tail = done ? render::TableRenderer::tailBottom(ctx_, *p.table, b.sliceTop, &p.carry) : end;
         prevBottom_ = used + gap + std::min(end, tail) - b.sliceTop + header;
         prevTop_ = 0;
         if (!done) {
             p.sliceTop = nextTop;
+            p.carry = std::move(carry);
             pending_.insert(pending_.begin(), p);
             // On a page of several columns the rows go on at the top of the next column.
             if (p.columnOffset >= 0 && !parallel_ && column_ + 1 < columnCount_) {
@@ -1941,7 +1946,7 @@ double Paginator::belowFloats(double vp, double height, const model::Paragraph* 
             double h = pl->height;
             if (b.control->kind() == model::ControlKind::Table) {
                 const auto& table = static_cast<const model::TableControl&>(*b.control);
-                h = b.sliceBottom >= 0 ? std::min(b.sliceBottom, render::TableRenderer::tailBottom(ctx_, table, b.sliceTop)) -
+                h = b.sliceBottom >= 0 ? std::min(b.sliceBottom, render::TableRenderer::tailBottom(ctx_, table, b.sliceTop, &b.carry)) -
                                              b.sliceTop + b.headerHeight
                                        : render::TableRenderer::geometry(ctx_, table).rowY.back();
             }

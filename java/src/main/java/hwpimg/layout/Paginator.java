@@ -161,6 +161,7 @@ public final class Paginator {
         public TableControl table = null;
         public double x = 0;
         public double sliceTop = 0; // table coordinate where this page's part starts
+        public double[] carry = null; // lines carried over from the previous part (TableRenderer.carriedLines)
         public int zOrder = 0;
         // Offset from its column's left edge, for a table that fits in one column of a page
         // of several: its rows continue in the next column. -1: at x on the next page.
@@ -172,6 +173,7 @@ public final class Paginator {
             c.table = table;
             c.x = x;
             c.sliceTop = sliceTop;
+            c.carry = carry == null ? null : carry.clone();
             c.zOrder = zOrder;
             c.columnOffset = columnOffset;
             return c;
@@ -709,7 +711,7 @@ public final class Paginator {
             // [한글] 이 쪽에서 자른 위치가 마지막 행의 남은 줄보다 아래이고 남은 것이 얇은 빈 띠뿐이면
             // 표는 여기서 끝난다. 저장된 행 높이의 빈 자리 때문에 빈 조각만 있는 쪽을 하나 더 만들지 않는다.
             if (end < g.rowY.back() - 1 && p.sliceTop > 0 && g.rowY.back() - end < pg.bodyHeight / 10
-                    && TableRenderer.tailBottom(ctx, p.table, p.sliceTop) <= end + 1) {
+                    && TableRenderer.tailBottom(ctx, p.table, p.sliceTop, p.carry) <= end + 1) {
                 end = g.rowY.back();
             }
             // 한컴은 이어지는 쪽에서 행 경계로 자를 때 표 아래 바깥 여백까지 남긴다 (마지막 조각이 아닐 때).
@@ -785,7 +787,11 @@ public final class Paginator {
             b.sliceTop = p.sliceTop;
             b.sliceBottom = end;
             b.zOrder = p.zOrder;
+            b.carry = p.carry;
             pg.blocks.add(b.copy());
+            // [한글] 이 조각에서 밀려 그려지지 않는 줄은 다음 조각 맨 위에 그린다 (TableRenderer.carriedLines).
+            // Lines this part pushes below its end start the next part.
+            double[] carry = TableRenderer.carriedLines(ctx, p.table, p.sliceTop, end, p.carry);
             // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
             // The next part skips the empty rest of the row this part ends in.
             double nextTop = TableRenderer.nextPartTop(ctx, p.table, end);
@@ -795,7 +801,7 @@ public final class Paginator {
             if (nextTop <= end + 0.5 && pg.notes.isEmpty()) {
                 double fill = TableRenderer.partFill(ctx, p.table, end, b.y + header + end - Math.max(0.0, p.sliceTop),
                         pg.bodyY + pg.bodyHeight);
-                nextTop = TableRenderer.filledPartTop(ctx, p.table, end, fill);
+                nextTop = TableRenderer.filledPartTop(ctx, p.table, end, fill, carry);
             }
             boolean done = nextTop >= g.rowY.back() - 1;
             // [한글] 앞 쪽에 들어가지 않아 새 쪽(새 단) 맨 위로 통째로 넘어온 표는 한컴 2024가 본문 위에서 표의 위
@@ -809,11 +815,12 @@ public final class Paginator {
             columnHasContent = true;
             afterSlice = done;
             // 마지막 조각은 남은 줄이 필요한 만큼만 자리를 차지한다 (TableRenderer.tailBottom).
-            double tail = done ? TableRenderer.tailBottom(ctx, p.table, b.sliceTop) : end;
+            double tail = done ? TableRenderer.tailBottom(ctx, p.table, b.sliceTop, p.carry) : end;
             prevBottom = used + gap + Math.min(end, tail) - b.sliceTop + header;
             prevTop = 0;
             if (!done) {
                 p.sliceTop = nextTop;
+                p.carry = carry;
                 pending.add(0, p.copy());
                 // On a page of several columns the rows go on at the top of the next column.
                 if (p.columnOffset >= 0 && !parallel && column + 1 < columnCount) {
@@ -2384,7 +2391,7 @@ public final class Paginator {
                 double h = pl.height;
                 if (b.control.kind() == ControlKind.TABLE) {
                     TableControl table = (TableControl) b.control;
-                    h = b.sliceBottom >= 0 ? Math.min(b.sliceBottom, TableRenderer.tailBottom(ctx, table, b.sliceTop))
+                    h = b.sliceBottom >= 0 ? Math.min(b.sliceBottom, TableRenderer.tailBottom(ctx, table, b.sliceTop, b.carry))
                             - b.sliceTop + b.headerHeight : TableRenderer.geometry(ctx, table).rowY.back();
                 }
                 double top = b.y - page.bodyY - pl.outerMargin[2];

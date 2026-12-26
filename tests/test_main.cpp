@@ -3124,6 +3124,57 @@ void testSplitCellWithNegativePaddingAligns() {
     check(drawn == 1 && top > 15, "a split centred cell with negative padding centres its line in the part");
 }
 
+void testPushedLineStartsNextPart() {
+    // [한글] 이어지는 조각에서 앞 조각에 걸친 줄을 맨 위로 내려 그리면 칸의 아래 줄들도 함께 밀린다. 밀려서 조각 끝
+    // 아래로 나가 그려지지 않는 줄은 원래 자리로는 조각 안이라도 다음 조각 맨 위에 그린다 (한컴 2024). 빠뜨리면
+    // 그 줄 글자가 어느 쪽에도 없다. 줄 1000, 간격 300 (0, 1300, 2600, ...): 조각 1500~5000 은 1300 줄을 200
+    // 내려 그려 3900 줄이 5100 까지 밀린다. 다음 조각(5000~)은 3900 줄부터 그린다.
+    // A line pushed below the part end by the line moved down to the part top starts the next part.
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 20000;
+    model::TableCell c;
+    c.width = 10000; c.height = 20000; c.listIndex = 0;
+    for (int32_t& v : c.padding) v = 0;
+    t.cells.push_back(c);
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 6; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = i * 1300;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 300;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        list.push_back(p);
+    }
+    t.lists.push_back(list);
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<double> carry = render::TableRenderer::carriedLines(ctx, t, 1500, 5000, {});
+    check(carry.size() == 1 && std::fabs(carry[0] - 3900) < 0.5, "the line pushed below the part end is carried");
+    auto drawn = [&](const std::vector<double>* with) {
+        render::Device::GlyphAudit& a = render::Device::audit();
+        a.enabled = true;
+        a.boxes.clear();
+        raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device dev(bmp, fonts.glyphCache(), 72);
+        render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 5000, 9000, 0, with);
+        a.enabled = false;
+        int32_t n = 0;
+        for (const auto& b : a.boxes) n += b.clipped ? 0 : 1;
+        a.boxes.clear();
+        return n;
+    };
+    check(drawn(&carry) == 3 && drawn(nullptr) == 2, "the next part draws the carried line at its top");
+}
+
 void testSplitCellCentresFromContentTop() {
     // [한글] 나뉜 가운데 정렬 칸의 첫 줄이 이 조각에 있으면, 가운데로 놓을 내용은 첫 줄 앞 간격(vertPos)부터
     // 잡는다 (나뉘지 않은 칸과 같이). 줄 1000~3600 이면 내용 0~3600 을 0~5000 가운데에 두어 700 내려간다.
@@ -5880,6 +5931,7 @@ int main(int argc, char** argv) {
     testSplitCellAlignsInPart();
     testSplitCellCentresFromContentTop();
     testSplitCellWithNegativePaddingAligns();
+    testPushedLineStartsNextPart();
     testSplitRowFillsToPageEnd();
     testContinuedTitledPartLeavesTopMargin();
     testFilledPartTopUsesRowSlack();
