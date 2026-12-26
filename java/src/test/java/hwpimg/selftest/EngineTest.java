@@ -2439,6 +2439,47 @@ public final class EngineTest {
         check(Math.abs(at - 4200) < 1, "a split row keeps each cell's lines that fit above the limit");
     }
 
+    private static void testMultiColumnParagraphEndKeepsSpacing() {
+        // [한글] 열이 둘 이상인 표의 이어지는 조각에서는 문단 끝 줄도 줄 간격까지 들어가야 둔다 (C++ 시험과 같음).
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        for (int cols = 1; cols <= 2; cols++) {
+            TableControl t = new TableControl();
+            t.rows = 1;
+            t.cols = cols;
+            t.pageBreak = 2;
+            t.placement.width = 10000;
+            t.placement.height = 20000;
+            for (int col = 0; col < cols; col++) {
+                TableCell c = new TableCell();
+                c.col = col;
+                c.width = 10000 / cols;
+                c.height = 20000;
+                c.listIndex = col;
+                for (int i = 0; i < 4; i++) c.padding[i] = 0;
+                t.cells.add(c);
+                ArrayList<Paragraph> list = new ArrayList<>();
+                for (int i = 0; i < 8; i++) {
+                    Paragraph p = new Paragraph();
+                    p.text = "x";
+                    LineSeg seg = new LineSeg();
+                    seg.vertPos = i * 1600;
+                    seg.lineHeight = 1000;
+                    seg.textHeight = 1000;
+                    seg.lineSpacing = 600;
+                    seg.segmentWidth = 4000;
+                    p.lineSegs.add(seg);
+                    list.add(p);
+                }
+                t.lists.add(list);
+            }
+            RenderContext ctx = new RenderContext(doc, fonts);
+            double at = TableRenderer.cut(ctx, t, 100, 4400, 70000);
+            if (cols == 2) check(at <= 3200 + 1, "a continued multi-column part moves a paragraph end whose spacing does not fit");
+            else check(at >= 4200 - 1, "a continued one-column part keeps a paragraph end inside the cell");
+        }
+    }
+
     private static void testContinuedPartKeepsLastLineSpacing() {
         // [한글] 이어지는 조각에서는 칸의 마지막 줄 아래 줄 간격까지 들어가야 그 줄을 둔다 (C++ 시험과 같음).
         Document doc = new Document();
@@ -4322,6 +4363,7 @@ public final class EngineTest {
         testContinuedTitledPartLeavesTopMargin();
         testFilledPartTopUsesRowSlack();
         testSplitRowFillsEachCell();
+        testMultiColumnParagraphEndKeepsSpacing();
         testContinuedPartKeepsLastLineSpacing();
         testOverflowingObjectOnLonePageStays();
         testInlineTableFittingPageKeepsStoredRows();
