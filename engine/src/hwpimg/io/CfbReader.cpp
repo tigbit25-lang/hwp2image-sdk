@@ -25,12 +25,22 @@ CfbReader::CfbReader(std::vector<uint8_t> fileData) : data_(std::move(fileData))
     }
     readHeader();
     // A truncated file ends inside a sector: pad it so the sectors that are there can be read.
-    size_t rem = data_.size() % static_cast<size_t>(sectorSize_);
-    if (rem != 0) {
-        data_.resize(data_.size() + static_cast<size_t>(sectorSize_) - rem, 0);
-        damaged_ = true;
-    }
+    const size_t fileSize = data_.size();
+    size_t rem = fileSize % static_cast<size_t>(sectorSize_);
+    if (rem != 0) data_.resize(fileSize + static_cast<size_t>(sectorSize_) - rem, 0);
     readFat();
+    // [한글] 길이가 섹터 크기의 배수가 아니어도 쓰는 섹터(FAT 에서 빈 섹터가 아닌 것)가 모두 파일 안에
+    // 온전히 있으면 손상이 아니다. 정상 문서도 끝에 몇 바이트(예: 줄바꿈)가 덧붙어 있을 수 있다.
+    // 쓰는 섹터가 원래 파일 끝을 넘을 때만(잘린 파일) 손상으로 본다.
+    // A file whose length is not a whole number of sectors is damaged only when a sector in use
+    // reaches past the original end (a truncated file); a few trailing bytes are harmless.
+    if (rem != 0) {
+        for (size_t i = fat_.size(); i-- > 0;) {
+            if (fat_[i] == FREE_SECT) continue;
+            if (static_cast<uint64_t>(i + 2) * static_cast<uint64_t>(sectorSize_) > fileSize) damaged_ = true;
+            break;
+        }
+    }
     readDirectory();
 }
 

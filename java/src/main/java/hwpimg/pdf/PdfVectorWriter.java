@@ -61,6 +61,7 @@ public final class PdfVectorWriter extends VectorSink {
     private TextRun run = new TextRun();
     private ArrayList<State> saved = new ArrayList<>();
     private Map<TrueTypeFont, FontEntry> fonts = new LinkedHashMap<>();
+    private int fontCount = 0; // 넣은 글꼴 벌 수 (같은 글꼴의 다른 벌 포함): 글꼴 이름 번호
     private Map<String, Integer> images = new TreeMap<>(); // content key -> object id
     private Map<Integer, String> imageNames = new TreeMap<>();
     private Set<Integer> alphas = new TreeSet<>();
@@ -72,6 +73,7 @@ public final class PdfVectorWriter extends VectorSink {
         public Set<Integer> glyphs = new TreeSet<>();
         public Map<Integer, Integer> unicode = new TreeMap<>(); // glyph -> code point
         public Map<Integer, Double> widths = new TreeMap<>(); // glyph -> width written in /W (text space, 1/1000 em)
+        public FontEntry next = null; // 같은 글꼴의 다음 벌 (같은 글리프를 다른 글자로 쓸 때)
     }
 
     /** Glyphs of one run share a text object: BT, one TJ array with spacing adjustments, ET. */
@@ -413,11 +415,17 @@ public final class PdfVectorWriter extends VectorSink {
                     Rasterizer.NONZERO, argb);
             return;
         }
+        // [한글] ToUnicode 는 글리프 하나에 글자 하나만 적을 수 있다. 같은 글리프를 다른 글자로도 쓰면(예: 글꼴에 없는
+        // 작은 삼각형 ▸ 을 큰 삼각형 ▶ 의 글리프로 넣을 때) 같은 글꼴을 다른 이름으로 한 벌 더 넣어(next) 그 글자로 적는다.
         FontEntry f = fonts.computeIfAbsent(tt, k -> new FontEntry());
+        while (f.unicode.containsKey(glyph) && f.unicode.get(glyph) != codePoint) {
+            if (f.next == null) f.next = new FontEntry();
+            f = f.next;
+        }
         if (f.objectId == 0) {
             f.font = tt;
             f.objectId = reserveObject();
-            f.name = "/F" + String.valueOf(fonts.size());
+            f.name = "/F" + String.valueOf(++fontCount);
         }
         f.glyphs.add(glyph);
         if (!f.unicode.containsKey(glyph)) {
@@ -578,7 +586,7 @@ public final class PdfVectorWriter extends VectorSink {
         // 글꼴 개체 순서는 개체 번호 순 (포인터 주소 순이면 실행마다 PDF 바이트가 달라진다).
         ArrayList<FontEntry> fonts = new ArrayList<>();
         for (Map.Entry<TrueTypeFont, FontEntry> entry : this.fonts.entrySet()) {
-            fonts.add(entry.getValue());
+            for (FontEntry f = entry.getValue(); f != null; f = f.next) fonts.add(f);
         }
         Lists.sort(fonts, (a, b) -> a.objectId < b.objectId);
         for (FontEntry f : fonts) {

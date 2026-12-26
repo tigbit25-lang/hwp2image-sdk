@@ -2713,6 +2713,23 @@ void testEncryptedAndDamagedDocumentsAreRejected(const std::string& dir) {
     check(codeOf(hwpxWithSection(dir, cut), "") == static_cast<int32_t>(ErrorCode::CorruptFile),
           "a damaged document reports CorruptFile instead of a partial conversion");
     check(codeOf(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"), "") == 0, "an intact document still opens");
+    // [한글] HWP(CFB): 끝에 몇 바이트(줄바꿈)가 덧붙은 정상 문서는 열리고, 끝이 잘린 문서와 FileHeader 서명이
+    // 덮어써진 문서는 손상 오류를 낸다.
+    // HWP: trailing bytes after the last sector are harmless; a cut file or a broken header is damaged.
+    std::vector<uint8_t> hwp = hwpimg::io::FileUtil::readAll(dir + "/sample.hwp");
+    std::vector<uint8_t> trailing = hwp;
+    trailing.push_back('\r');
+    trailing.push_back('\n');
+    check(codeOf(trailing, "") == 0, "an HWP file with trailing bytes after its last sector still opens");
+    std::vector<uint8_t> cutHwp(hwp.begin(), hwp.end() - 700);
+    check(codeOf(cutHwp, "") == static_cast<int32_t>(ErrorCode::CorruptFile), "a cut HWP file reports CorruptFile");
+    const std::string sig = "HWP Document File";
+    auto at = std::search(hwp.begin(), hwp.end(), sig.begin(), sig.end());
+    check(at != hwp.end(), "the sample HWP holds its file header signature");
+    std::vector<uint8_t> brokenHeader = hwp;
+    std::fill_n(brokenHeader.begin() + (at - hwp.begin()), sig.size(), static_cast<uint8_t>(0xFF));
+    check(codeOf(brokenHeader, "") == static_cast<int32_t>(ErrorCode::CorruptFile),
+          "an HWP file whose header was overwritten reports CorruptFile, not UnsupportedFormat");
 }
 
 void testHwpxTrackChanges(const std::string& dir) {
@@ -4929,6 +4946,23 @@ void testVectorPdf() {
     std::string tag = "/Subtype /Image /Width 2";
     for (auto it = out.begin(); (it = std::search(it, out.end(), tag.begin(), tag.end())) != out.end(); ++it) images++;
     check(images == 2, "a picture drawn twice is stored once (plus its mask)");
+
+    // [한글] 같은 글리프를 두 글자로 쓰면(글꼴에 없는 ▸ 를 ▶ 글리프로 글자 층에 넣을 때) 글꼴을 한 벌 더 넣어
+    // ToUnicode 가 두 글자를 모두 제 글자로 적는다. 같은 글자를 다시 쓰면 벌을 늘리지 않는다.
+    // One glyph used for two characters goes into a second copy of the font, so both map right.
+    auto countOf = [](const std::vector<uint8_t>& bytes, const std::string& t) {
+        size_t n = 0;
+        for (auto it = bytes.begin(); (it = std::search(it, bytes.end(), t.begin(), t.end())) != bytes.end(); ++it) n++;
+        return n;
+    };
+    pdf::PdfVectorWriter w2;
+    w2.beginPage(59528, 84188);
+    w2.drawGlyph(ff, glyph, 0x25B6, 7200, 14400, 1000, 1.0, 0, raster::Bitmap::argb(255, 0, 0, 0), 0);
+    w2.drawTextOnly(ff, glyph, 0x25B8, 9000, 14400, 1000, 1.0, 0);
+    w2.drawGlyph(ff, glyph, 0x25B6, 11000, 14400, 1000, 1.0, 0, raster::Bitmap::argb(255, 0, 0, 0), 0);
+    w2.endPage();
+    std::vector<uint8_t> two = w2.finish();
+    check(countOf(two, "/ToUnicode") == 2, "one glyph used for two characters maps each to its own character");
 }
 
 void testSmallTriangleStaysInPdfText() {

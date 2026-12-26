@@ -163,10 +163,12 @@ public final class HwpParser {
         return doc;
     }
 
+    // [한글] FileHeader 스트림은 있는데 서명이 깨져 있으면 형식 오류가 아니라 손상(CORRUPT_FILE)이다
+    // (FileHeader 가 없을 때와 같다). 한글 문서의 CFB 구조 안에서 스트림 내용만 덮어써진 경우다.
     private void readFileHeader(String password) {
         ByteList h = cfb.readStream("FileHeader");
         if (h.size() < 40 || !h.startsWith(SIGNATURE)) {
-            throw new HwpException(ErrorCode.UNSUPPORTED_FORMAT, "Not an HWP 5.0 document");
+            throw new HwpException(ErrorCode.CORRUPT_FILE, "Damaged HWP 5.0 file header");
         }
         ByteReader r = new ByteReader(h);
         r.seek(32);

@@ -148,14 +148,30 @@ public final class Main {
 
     /** 콘솔 글자 집합에 맞춘 출력. Windows 명령 창에서도 한글이 깨지지 않게 합니다. */
     private static PrintStream console(FileDescriptor fd) {
-        String name = System.getProperty("stdout.encoding");
-        if (name == null) name = System.getProperty("sun.stdout.encoding");
-        if (name == null) name = System.getProperty("sun.jnu.encoding");
         try {
-            Charset cs = name == null ? Charset.defaultCharset() : Charset.forName(name);
-            return new PrintStream(new FileOutputStream(fd), true, cs.name());
-        } catch (java.io.UnsupportedEncodingException | IllegalArgumentException e) {
+            return new PrintStream(new FileOutputStream(fd), true, consoleCharset(fd == FileDescriptor.err ? "stderr" : "stdout").name());
+        } catch (java.io.UnsupportedEncodingException e) {
             return new PrintStream(new FileOutputStream(fd), true);
         }
+    }
+
+    /**
+     * 콘솔 글자 인코딩. 오류 출력은 stderr 의 인코딩을 따로 본다(stdout 만 돌려 받은 경우에도 맞게).
+     * Windows 콘솔이 UTF-8(코드 페이지 65001)이면 Java 8~17 은 "cp65001" 을 알려 주는데, 이 이름을 모르는
+     * Java 에서는 기본 인코딩(MS949)으로 떨어져 한국어가 깨지므로 UTF-8 로 바꿔 읽는다.
+     */
+    static java.nio.charset.Charset consoleCharset(String stream) {
+        String[] keys = {stream + ".encoding", "sun." + stream + ".encoding", "sun.jnu.encoding"};
+        for (String key : keys) {
+            String name = System.getProperty(key);
+            if (name == null || name.isEmpty()) continue;
+            if (name.equalsIgnoreCase("cp65001") || name.equals("65001")) return java.nio.charset.StandardCharsets.UTF_8;
+            try {
+                return Charset.forName(name);
+            } catch (IllegalArgumentException e) {
+                // 모르는 이름이면 다음 후보로
+            }
+        }
+        return Charset.defaultCharset();
     }
 }

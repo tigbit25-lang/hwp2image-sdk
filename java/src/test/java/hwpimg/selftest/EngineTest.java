@@ -3989,6 +3989,21 @@ public final class EngineTest {
             images++;
         }
         check(images == 2, "a picture drawn twice is stored once (plus its mask)");
+
+        // [한글] 같은 글리프를 두 글자로 쓰면(글꼴에 없는 ▸ 를 ▶ 글리프로 글자 층에 넣을 때) 글꼴을 한 벌 더 넣어
+        // ToUnicode 가 두 글자를 모두 제 글자로 적는다. 같은 글자를 다시 쓰면 벌을 늘리지 않는다.
+        PdfVectorWriter w2 = new PdfVectorWriter();
+        w2.beginPage(59528, 84188);
+        w2.drawGlyph(ff, glyph[0], 0x25B6, 7200, 14400, 1000, 1.0, 0, Bitmap.argb(255, 0, 0, 0), 0);
+        w2.drawTextOnly(ff, glyph[0], 0x25B8, 9000, 14400, 1000, 1.0, 0);
+        w2.drawGlyph(ff, glyph[0], 0x25B6, 11000, 14400, 1000, 1.0, 0, Bitmap.argb(255, 0, 0, 0), 0);
+        w2.endPage();
+        ByteList two = w2.finish();
+        int maps = 0;
+        for (int at = Lists.indexOf(two, "/ToUnicode", 0); at >= 0; at = Lists.indexOf(two, "/ToUnicode", at + 1)) {
+            maps++;
+        }
+        check(maps == 2, "one glyph used for two characters maps each to its own character");
     }
 
     private static void testVectorPdfSample(String dir) {
