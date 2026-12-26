@@ -104,6 +104,29 @@ public final class RenderContext {
      */
     public double sliceWinTop = 1;
     public double sliceWinBottom = 0;
+    /**
+     * [한글] 나뉜 칸이 쪽 끝까지 늘려 그려지면(partFill) 칸 속 셀 나눔 표가 늘어날 아래 끝(장치 좌표, 늘린 칸 끝에서
+     * 칸 아래 안쪽 여백만큼 위). 늘리지 않으면 0 (C++ 와 같음).
+     */
+    public double sliceWinFill = 0;
+
+    /** [한글] 늘린 칸 속 표의 늘어난 부분을 칸 자르기 영역 밖에서 다시 그릴 일 (C++ RenderContext::NestedFill). */
+    public static final class NestedFill {
+        public final hwpimg.model.TableControl table;
+        public final double x, y, sliceTop, sliceBottom, fill;
+
+        public NestedFill(hwpimg.model.TableControl table, double x, double y, double sliceTop, double sliceBottom,
+                double fill) {
+            this.table = table;
+            this.x = x;
+            this.y = y;
+            this.sliceTop = sliceTop;
+            this.sliceBottom = sliceBottom;
+            this.fill = fill;
+        }
+    }
+
+    public final java.util.List<NestedFill> nestedFills = new ArrayList<>();
     /** [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만). */
     public boolean listParagraphBorders = false;
     /** [한글] 세로쓰기 구역의 문단을 나누는 중: 한중일 글자 폭을 글자 크기(정사각 칸)로 잰다. */

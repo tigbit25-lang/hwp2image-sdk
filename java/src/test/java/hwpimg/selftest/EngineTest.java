@@ -4871,6 +4871,11 @@ public final class EngineTest {
     }
 
     private static TableControl nestedLabelTable(boolean centredLabel) {
+        return nestedLabelTable(centredLabel, 0, 0);
+    }
+
+    // [한글] innerBorder: 칸 속 표 칸의 테두리 번호, innerMarginBottom: 칸 속 표의 아래 바깥 여백 (C++ 와 같음).
+    private static TableControl nestedLabelTable(boolean centredLabel, int innerBorder, int innerMarginBottom) {
         TableControl inner = new TableControl();
         inner.rows = 30;
         inner.cols = 2;
@@ -4878,12 +4883,14 @@ public final class EngineTest {
         inner.placement.attr = (2L << 3) | (1L << 21);  // 문단 기준, 위아래 배치
         inner.placement.width = 6000;
         inner.placement.height = 60000;
+        inner.placement.outerMargin[3] = innerMarginBottom;
         for (int r = 0; r < 30; r++) {
             for (int col = 0; col < 2; col++) {
                 TableCell c = new TableCell();
                 c.row = r; c.col = col; c.width = 3000; c.height = 2000;
                 c.listIndex = inner.lists.size();
                 c.vertAlign = (col == 0 && centredLabel) ? 1 : 0;
+                c.borderFillId = innerBorder;
                 inner.cells.add(c);
                 Paragraph p = new Paragraph();
                 p.text = col == 0 ? "x" : "xy";
@@ -4923,6 +4930,39 @@ public final class EngineTest {
         outer.cells = new ArrayList<>(Arrays.asList(big));
         outer.lists.add(new ArrayList<>(Arrays.asList(lead, host)));
         return outer;
+    }
+
+    private static void testNestedSliceStretchesInFilledCell() {
+        // [한글] 쪽 끝까지 늘려 그린 나뉜 칸 속의 셀 나눔 표도 나뉜 행을 늘린 칸 끝(칸 아래 안쪽 여백과 칸 속 표의 아래
+        // 바깥 여백만큼 위)까지 늘려 그린다 (C++ 시험과 같음).
+        // A nested cell-split table in a filled split cell stretches down to the filled end too.
+        Document doc = new Document();
+        BorderFill bf = new BorderFill();
+        for (BorderLine l : new BorderLine[] {bf.top, bf.bottom, bf.left, bf.right}) {
+            l.type = 1;
+            l.width = 8;
+        }
+        doc.docInfo.borderFills.add(bf);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableControl outer = nestedLabelTable(true, 1, 500);
+        double cutAt = TableRenderer.cut(ctx, outer, 0, 13400, 20000);
+        double fill = 4000;
+        int[] pad = TableRenderer.padding(outer, outer.cells.get(0));
+        double innerEnd = cutAt + fill - pad[3] - 500;
+        Bitmap bmp = new Bitmap(100, 220, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);  // 1 화소 = 100
+        TableRenderer.drawSlice(ctx, dev, outer, 0, 0, 0, cutAt, fill);
+        java.util.function.DoublePredicate inkRow = yy -> {
+            int py = (int) (yy / 100);
+            for (int px = 0; px < 100; px++) {
+                if ((bmp.get(px, py) & 0xFFFFFF) != 0xFFFFFF) return true;
+            }
+            return false;
+        };
+        check(innerEnd > cutAt + 1500, "nested fill test setup leaves room below the cut");
+        check(inkRow.test(cutAt + 1000), "a nested slice in a filled cell draws its column lines below the part end");
+        check(!inkRow.test(innerEnd + 250), "the nested slice stops its bottom outer margin above the filled end");
     }
 
     private static void testNestedTableCutThroughCenteredCell() {
@@ -5349,6 +5389,7 @@ public final class EngineTest {
         testLayeredObjectExtent();
         testNestedSplittableTableCutBetweenLines();
         testNestedTableCutThroughCenteredCell();
+        testNestedSliceStretchesInFilledCell();
         testRowWithSpanningCellMovesWhole();
         testImageAdjust();
         testObjectNumbers();

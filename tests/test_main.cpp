@@ -5733,64 +5733,70 @@ void testNestedSplittableTableCutBetweenLines() {
     check(atLines > atRows + 500 && atLines <= 13400, "a nested table splitting inside rows is cut between the row's lines");
 }
 
+// [한글] 칸 속 셀 나눔 표(30행 2열, 첫 열은 한 줄짜리 항목 이름, 둘째 열은 두 줄)를 품은 1×1 셀 나눔 표 (시험용).
+// innerBorder: 칸 속 표 칸의 테두리 번호, innerMarginBottom: 칸 속 표의 아래 바깥 여백.
+static model::TableControl nestedLabelTable(bool centredLabel, int32_t innerBorder = 0, int32_t innerMarginBottom = 0) {
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 30;
+    inner->cols = 2;
+    inner->pageBreak = 2;
+    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.width = 6000;
+    inner->placement.height = 60000;
+    inner->placement.outerMargin[3] = innerMarginBottom;
+    for (int32_t r = 0; r < 30; r++) {
+        for (int32_t col = 0; col < 2; col++) {
+            model::TableCell c;
+            c.row = r; c.col = col; c.width = 3000; c.height = 2000;
+            c.listIndex = static_cast<int32_t>(inner->lists.size());
+            c.vertAlign = (col == 0 && centredLabel) ? 1 : 0;
+            c.borderFillId = innerBorder;
+            inner->cells.push_back(c);
+            model::Paragraph p;
+            p.text = col == 0 ? u"x" : u"xy";
+            for (int32_t i = 0; i < (col == 0 ? 1 : 2); i++) {
+                model::LineSeg seg;
+                seg.textStart = i;
+                seg.vertPos = i * 1000;
+                seg.lineHeight = 1000;
+                seg.textHeight = 1000;
+                seg.segmentWidth = 2500;
+                p.lineSegs.push_back(seg);
+            }
+            inner->lists.push_back({p});
+        }
+    }
+    model::Paragraph host;
+    host.text = std::u16string(1, model::OBJECT_CHAR);
+    host.controls.push_back(inner);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 6000;
+    seg.vertPos = 1600;
+    host.lineSegs.push_back(seg);
+    model::Paragraph lead;  // 칸 맨 위에 붙은 개체는 자르는 위치를 옮기지 않으므로 앞 문단을 둔다
+    lead.text = u"x";
+    seg.vertPos = 0;
+    lead.lineSegs.push_back(seg);
+    model::TableControl outer;
+    outer.rows = 1;
+    outer.cols = 1;
+    outer.pageBreak = 2;
+    outer.placement.width = 7000;
+    outer.placement.height = 61000;
+    model::TableCell big;
+    big.width = 7000; big.height = 61000; big.listIndex = 0;
+    outer.cells = {big};
+    outer.lists.push_back({lead, host});
+    return outer;
+}
+
 void testNestedTableCutThroughCenteredCell() {
     // [한글] 칸 속 셀 나눔 표의 쪽 끝 행에 가운데 정렬 칸(항목 이름처럼 한 줄짜리)이 있어도 그 행을 통째로 넘기지 않고
     // 줄 사이에서 자른다 (한컴 2024). 칸 속 표는 조각마다 나눠 그리고 정렬 칸은 조각 안에서 다시 정렬한다.
     // A nested cell-split table is cut between lines even when the crossing row has a centred cell.
-    auto make = [](bool centredLabel) {
-        auto inner = std::make_shared<model::TableControl>();
-        inner->rows = 30;
-        inner->cols = 2;
-        inner->pageBreak = 2;
-        inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
-        inner->placement.width = 6000;
-        inner->placement.height = 60000;
-        for (int32_t r = 0; r < 30; r++) {
-            for (int32_t col = 0; col < 2; col++) {
-                model::TableCell c;
-                c.row = r; c.col = col; c.width = 3000; c.height = 2000;
-                c.listIndex = static_cast<int32_t>(inner->lists.size());
-                c.vertAlign = (col == 0 && centredLabel) ? 1 : 0;
-                inner->cells.push_back(c);
-                model::Paragraph p;
-                p.text = col == 0 ? u"x" : u"xy";
-                for (int32_t i = 0; i < (col == 0 ? 1 : 2); i++) {
-                    model::LineSeg seg;
-                    seg.textStart = i;
-                    seg.vertPos = i * 1000;
-                    seg.lineHeight = 1000;
-                    seg.textHeight = 1000;
-                    seg.segmentWidth = 2500;
-                    p.lineSegs.push_back(seg);
-                }
-                inner->lists.push_back({p});
-            }
-        }
-        model::Paragraph host;
-        host.text = std::u16string(1, model::OBJECT_CHAR);
-        host.controls.push_back(inner);
-        model::LineSeg seg;
-        seg.lineHeight = 1000;
-        seg.textHeight = 1000;
-        seg.segmentWidth = 6000;
-        seg.vertPos = 1600;
-        host.lineSegs.push_back(seg);
-        model::Paragraph lead;  // 칸 맨 위에 붙은 개체는 자르는 위치를 옮기지 않으므로 앞 문단을 둔다
-        lead.text = u"x";
-        seg.vertPos = 0;
-        lead.lineSegs.push_back(seg);
-        model::TableControl outer;
-        outer.rows = 1;
-        outer.cols = 1;
-        outer.pageBreak = 2;
-        outer.placement.width = 7000;
-        outer.placement.height = 61000;
-        model::TableCell big;
-        big.width = 7000; big.height = 61000; big.listIndex = 0;
-        outer.cells = {big};
-        outer.lists.push_back({lead, host});
-        return outer;
-    };
+    auto make = [](bool centredLabel) { return nestedLabelTable(centredLabel); };
     model::Document doc;
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
@@ -5799,6 +5805,38 @@ void testNestedTableCutThroughCenteredCell() {
     double atPlain = render::TableRenderer::cut(ctx, plain, 0, 13400, 20000);
     double atCentred = render::TableRenderer::cut(ctx, centred, 0, 13400, 20000);
     check(std::fabs(atCentred - atPlain) < 1, "a nested row with a centred cell is cut between lines like a plain row");
+}
+
+void testNestedSliceStretchesInFilledCell() {
+    // [한글] 쪽 끝까지 늘려 그린 나뉜 칸(partFill) 속의 셀 나눔 표도, 한컴 2024처럼 나뉜 행을 늘린 칸 끝(칸 아래 안쪽
+    // 여백과 칸 속 표의 아래 바깥 여백만큼 위)까지 늘려 그린다. 전에는 칸 자르기 영역에 막혀 조각 끝에서 끊겼다.
+    // A nested cell-split table in a filled split cell stretches down to the filled end too.
+    model::Document doc;
+    model::BorderFill bf;
+    bf.top.type = 1;
+    bf.top.width = 8;
+    bf.bottom = bf.left = bf.right = bf.top;
+    doc.docInfo.borderFills.push_back(bf);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl outer = nestedLabelTable(true, 1, 500);
+    double cutAt = render::TableRenderer::cut(ctx, outer, 0, 13400, 20000);
+    const double fill = 4000;
+    const int32_t* pad = render::TableRenderer::padding(outer, outer.cells[0]);
+    double innerEnd = cutAt + fill - pad[3] - 500;
+    raster::Bitmap bmp(100, 220, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);  // 1 화소 = 100
+    render::TableRenderer::drawSlice(ctx, dev, outer, 0, 0, 0, cutAt, fill);
+    auto inkRow = [&](double y) {
+        int32_t py = static_cast<int32_t>(y / 100);
+        for (int32_t px = 0; px < 100; px++) {
+            if ((bmp.get(px, py) & 0xFFFFFF) != 0xFFFFFF) return true;
+        }
+        return false;
+    };
+    check(innerEnd > cutAt + 1500, "nested fill test setup leaves room below the cut");
+    check(inkRow(cutAt + 1000), "a nested slice in a filled cell draws its column lines below the part end");
+    check(!inkRow(innerEnd + 250), "the nested slice stops its bottom outer margin above the filled end");
 }
 
 void testRowWithSpanningCellMovesWhole() {
@@ -6562,6 +6600,7 @@ int main(int argc, char** argv) {
     testLayeredObjectExtent();
     testNestedSplittableTableCutBetweenLines();
     testNestedTableCutThroughCenteredCell();
+    testNestedSliceStretchesInFilledCell();
     testRowWithSpanningCellMovesWhole();
     testVerticalTextBoxColumns();
     testFooterBottomAlignment();

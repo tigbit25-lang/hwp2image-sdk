@@ -21,6 +21,7 @@
 #include <set>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace hwpimg {
 namespace render {
@@ -156,6 +157,18 @@ public:
     /// edge is drawn as a slice instead of being clipped.
     double sliceWinTop = 1;
     double sliceWinBottom = 0;
+    /// [한글] 나뉜 칸이 쪽 끝까지 늘려 그려지면(partFill) 칸 속 셀 나눔 표가 늘어날 아래 끝(장치 좌표, 늘린 칸 끝에서
+    /// 칸 아래 안쪽 여백만큼 위). 늘리지 않으면 0. 한컴 2024는 칸 속 표의 나뉜 행도 이 끝까지 늘려 그린다.
+    /// The filled end the cell-split table inside a filled split cell stretches down to (0 if none).
+    double sliceWinFill = 0;
+    /// [한글] 늘린 칸 속 표의 늘어난 부분을 칸 자르기 영역 밖에서 다시 그릴 일 (칸의 글을 다 그린 뒤 TableRenderer 가
+    /// 늘어난 띠만 열어 그린다). 칸 자르기 영역은 글이 조각 아래로 나오지 않게 조각 끝에서 막혀 있기 때문이다.
+    /// Filled slices of nested tables, drawn again in the band below the cell's clip.
+    struct NestedFill {
+        const model::TableControl* table;
+        double x, y, sliceTop, sliceBottom, fill;
+    };
+    std::vector<NestedFill> nestedFills;
     /// [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만).
     /// Drawing a header or footer list: paragraph border lines are drawn too.
     bool listParagraphBorders = false;
