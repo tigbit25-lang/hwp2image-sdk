@@ -997,7 +997,12 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
         double top = g.rowY[static_cast<size_t>(r0)];
         double bottom = g.rowY[static_cast<size_t>(r1)];
         if (!(top < end && bottom > end)) continue;
-        if (bottom > rowBottom + 1 || top < rowTop - 1) return end;  // 여러 행에 걸친 칸
+        // [한글] 여러 행에 걸친 칸은 자르는 위치와 그 행 아래 경계 사이에 걸친 줄이나 개체가 있을 때만
+        // 빈 자리 건너뛰기를 막는다. 그 칸의 다른 줄(앞 행, 뒤 행)은 상관없다. 한컴 2024는 왼쪽에 긴 묶음
+        // 칸이 있는 표에서도 앞 쪽에서 끝난 행의 빈 나머지를 다음 쪽에 두지 않는다.
+        // A cell spanning rows only blocks the skip when a line or object of it lies between the cut
+        // and the row's bottom.
+        const bool spans = bottom > rowBottom + 1 || top < rowTop - 1;
         if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
         const int32_t* pad = padding(table, c);
         int32_t c0 = std::min(c.col, nCols);
@@ -1010,9 +1015,14 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
         for (size_t k = 0; k < list.size(); k++) {
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
-                if (contentTop + tops[k][i] + segs[i].lineHeight > end) return end;
+                double a = contentTop + tops[k][i];
+                double b = a + segs[i].lineHeight;
+                if (spans ? (b > end && a < rowBottom) : b > end) return end;
             }
-            if (!ParagraphRenderer::floatSpots(ctx, list[k], contentTop + anchors[k], 0, innerW).empty()) return end;
+            for (const ParagraphRenderer::FloatSpot& f :
+                 ParagraphRenderer::floatSpots(ctx, list[k], contentTop + anchors[k], 0, innerW)) {
+                if (!spans || (f.y + f.height > end && f.y < rowBottom)) return end;
+            }
         }
     }
     return rowBottom;
@@ -1371,6 +1381,14 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         int32_t cr1 = std::min(c->row + c->rowSpan, rows);
         if (sliceBottom < total && sliceBottom < g.rowY[static_cast<size_t>(cr1)] + 1 && fill > 0) ch = dy + sliceBottom + fill - cy;
         else if (sliceBottom < total && sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1) ch = dy + sliceBottom - cy;
+        // [한글] 조각 위 경계에서 나뉜 칸(앞 조각에서 이어지는 칸)은 그 경계에 위 테두리를 그어 연다.
+        // 한컴 2024는 행 안에서 다음 쪽으로 이어진 칸의 맨 위에 칸의 위 테두리를 다시 긋는다
+        // (칸 속 표의 제목 행을 반복하는 조각은 그 띠가 맨 위라 제외).
+        // A cell continued from the previous part gets its top border at the part's top.
+        if (sliceTop > 0 && nested.height <= 0 && g.rowY[static_cast<size_t>(std::min(c->row, rows))] < sliceTop - 1) {
+            ch -= dy + sliceTop - cy;
+            cy = dy + sliceTop;
+        }
         BorderPainter::borders(dev, *bf, cx, cy, cw, ch);
     }
     if (partial) dev.popClip();

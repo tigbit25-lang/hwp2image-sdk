@@ -49,6 +49,7 @@ import hwpimg.metafile.EmfPlayer;
 import hwpimg.metafile.VtChart;
 import hwpimg.metafile.WmfPlayer;
 import hwpimg.model.BorderFill;
+import hwpimg.model.BorderLine;
 import hwpimg.model.Bullet;
 import hwpimg.model.ControlKind;
 import hwpimg.model.CharShape;
@@ -2077,6 +2078,70 @@ public final class EngineTest {
         boolean ok = pages.size() >= 2 && !pages.get(0).blocks.isEmpty()
                 && Math.abs(pages.get(0).blocks.get(0).sliceBottom - (space - om3 - 100)) < 1;
         check(ok, "a cell-split table's first part ends 1 pt above the bottom outer margin inside a row");
+        // [한글] 첫 조각이 끝난 행의 나머지(줄 아래 빈 자리)가 아래 여백보다 크면 다음 쪽은 그 행 아래 경계에서 시작한다.
+        boolean skip = ok && !pages.get(1).blocks.isEmpty()
+                && Math.abs(pages.get(1).blocks.get(0).sliceTop % 2000.0) < 1
+                && pages.get(1).blocks.get(0).sliceTop > pages.get(0).blocks.get(0).sliceBottom;
+        check(skip, "the next page starts below the empty rest of the first part's row");
+    }
+
+    private static void testContinuedCellDrawsTopBorder() {
+        // [한글] 행 안에서 앞 조각에 이어지는 칸은 조각 맨 위에 칸의 위 테두리를 긋는다 (C++ 시험과 같음).
+        // A cell continued from the previous part is drawn with its top border at the part's top.
+        Document doc = new Document();
+        BorderFill bf = new BorderFill();
+        for (BorderLine l : new BorderLine[] {bf.top, bf.bottom, bf.left, bf.right}) {
+            l.type = 1;
+            l.width = 8;
+        }
+        doc.docInfo.borderFills.add(bf);
+        TableControl t = oneCellSplitTable(0, 1, false);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(200, 200, 0xFFFFFFFF);
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        // 조각은 행 안 5000~8000 (조각 위 = 그림 y 20px, 아래 = 50px).
+        TableRenderer.drawSlice(ctx, dev, t, 0, 2000, 5000, 8000, 0);
+        check((bmp.get(50, 20) & 0xFFFFFF) != 0xFFFFFF, "a continued cell draws its top border at the part's top");
+    }
+
+    private static void testNextPartSkipsEmptyRestBesideSpan() {
+        // [한글] 여러 행에 걸친 칸이 있어도, 조각이 끝난 행의 나머지가 비어 있으면 다음 조각은 그 행 아래 경계에서
+        // 시작한다 (C++ 시험과 같음).
+        // An empty rest of a row is skipped even when a cell spanning rows crosses it.
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 2;
+        t.pageBreak = 2;
+        t.placement.width = 20000;
+        t.placement.height = 8000;
+        for (int i = 0; i < 3; i++) {
+            TableCell c = new TableCell();
+            if (i == 0) {
+                c.rowSpan = 2;
+                c.height = 8000;
+            } else {
+                c.row = i - 1;
+                c.col = 1;
+                c.height = 4000;
+            }
+            c.width = 10000;
+            c.listIndex = i;
+            t.cells.add(c);
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            ArrayList<Paragraph> list = new ArrayList<>();
+            list.add(p);
+            t.lists.add(list);
+        }
+        RenderContext ctx = new RenderContext(new Document(), new FontManager());
+        check(Math.abs(TableRenderer.nextPartTop(ctx, t, 2500) - 4000) < 0.5,
+                "the empty rest of a row beside a spanning cell is skipped");
     }
 
     private static void testInlineTableFittingPageKeepsStoredRows() {
@@ -4001,6 +4066,8 @@ public final class EngineTest {
         testNestedTableKeepsStoredRows();
         testAreaFloatKeepsTopMargin();
         testOwnZeroCellMarginsKept();
+        testContinuedCellDrawsTopBorder();
+        testNextPartSkipsEmptyRestBesideSpan();
         testInconsistentCellHeightsFollowTableHeight();
         testInconsistentCellWidthsFollowTableWidth();
         testInlineObjectUnderline();
