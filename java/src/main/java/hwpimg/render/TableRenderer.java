@@ -1444,6 +1444,80 @@ public final class TableRenderer {
      * Lines moved down to the top of this part push the cell's later lines down; the first one pushed
      * below `end` though stored above it is returned per cell, for the next part to draw at its top.
      */
+    /**
+     * The start of the next part, moved up from {@code top} (not above lines {@code end} already
+     * drew whole) so that the lines moved down to its top still fit inside their row.
+     * [한글] 다음 조각 맨 위로 내려 그릴 줄(앞 조각에서 넘어온 줄, 없으면 시작에 걸친 첫 줄)부터 칸 내용 끝까지가 남은
+     * 행에 위 여백과 함께 들어가지 않으면 시작을 그만큼 올린다. 이 조각에서 이미 그린 줄이 다시 그려지면 그대로 둔다.
+     */
+    public static double carryFitTop(RenderContext ctx, TableControl table, double top, double end, double[] carry) {
+        TableGeometry g = geometry(ctx, table);
+        int nCols = g.colX.size() - 1;
+        int nRows = g.rowY.size() - 1;
+        if (top >= g.rowY.back() - 1 || end > top + 0.5) return top;
+        double result = top;
+        for (int ci = 0; ci < table.cells.size(); ci++) {
+            TableCell c = table.cells.get(ci);
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            double cellTop = g.rowY.get(r0);
+            double cellBottom = g.rowY.get(r1);
+            if (!(cellTop < top - 1 && cellBottom > top + 1)) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            int[] pad = padding(table, c);
+            int c0 = Math.min(c.col, nCols);
+            int c1 = Math.min(c.col + c.colSpan, nCols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            double first = carry != null && ci < carry.length && carry[ci] >= 0 && carry[ci] < top - 0.5 ? carry[ci] : -1;
+            double contentEnd = -1;
+            for (int k = 0; k < list.size(); k++) {
+                if (holdsObjectPara(list.get(k))) return top;
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    double a = cellTop + pad[2] + tops.get(k).get(i);
+                    double b = a + segs.get(i).lineHeight;
+                    if (first < 0 && a < top - 0.5 && b > top + 0.5) first = a;
+                    contentEnd = Math.max(contentEnd, b);
+                }
+            }
+            if (first < 0 || contentEnd < 0) continue;
+            // 내려 그린 뒤 마지막 줄 아래 끝: contentEnd + (top + 위 여백 - first)
+            double over = contentEnd + (top + pad[2] - first) + Math.max(0, pad[3]) - cellBottom;
+            if (over > 0.5) result = Math.min(result, top - over);
+        }
+        if (result >= top - 0.5) return top;
+        // [한글] 올린 시작과 이 조각 끝 사이에 이 조각에서 이미 그린 줄(아래 끝이 그 사이)이 있으면 다시 그려지므로 올리지 않는다.
+        for (int ci = 0; ci < table.cells.size(); ci++) {
+            TableCell c = table.cells.get(ci);
+            int r0 = Math.min(c.row, nRows);
+            int r1 = Math.min(c.row + c.rowSpan, nRows);
+            double cellTop = g.rowY.get(r0);
+            double cellBottom = g.rowY.get(r1);
+            if (!(cellTop < top + 1 && cellBottom > result - 1)) continue;
+            if (cellTop > result - 1) return top;  // 올린 자리 안에서 시작하는 칸
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            int[] pad = padding(table, c);
+            int c0 = Math.min(c.col, nCols);
+            int c1 = Math.min(c.col + c.colSpan, nCols);
+            double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            double carried = carry != null && ci < carry.length ? carry[ci] : -1;
+            for (int k = 0; k < list.size(); k++) {
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    double a = cellTop + pad[2] + tops.get(k).get(i);
+                    double b = a + segs.get(i).lineHeight;
+                    if (carried >= 0 && a >= carried - 0.5) continue;  // 넘어온 줄은 이 조각에서 그리지 않았다
+                    if (b > result + 0.5 && b <= end + 0.5) return top;
+                }
+            }
+        }
+        return result;
+    }
+
     public static double[] carriedLines(RenderContext ctx, TableControl table, double sliceTop, double end,
             double[] carry) {
         double[] out = new double[table.cells.size()];

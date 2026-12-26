@@ -49,6 +49,13 @@ public:
     /// (한컴 2024). 칸마다 그 첫 줄의 위(표 좌표)를 돌려준다 (없으면 -1). carry 는 이 조각의 것.
     /// Per cell, the top of the first line this part does not draw because the lines moved down to
     /// its top push it below `end`, though it lies above `end` where stored; -1 for none.
+    /// [한글] 다음 조각의 시작(top)에서 칸의 첫 줄을 맨 위로 내려 그리면(drawSlice 의 shift) 그 칸의 남은 줄이 행 아래
+    /// 경계를 넘어 마지막 줄이 잘릴 수 있다. 한컴 2024는 그 줄들을 모두 그린다. 그럴 때 다음 조각을 그만큼 위(이 조각
+    /// 끝 end 위)에서 시작해 남은 줄이 행 안에 들어가게 한다. 이 조각에서 이미 다 그린 줄이 다시 그려지면 그대로 둔다.
+    /// The start of the next part, moved up from `top` (not above lines `end` already drew whole) so
+    /// that the lines moved down to its top still fit inside their row; `top` when not needed.
+    static double carryFitTop(RenderContext& ctx, const model::TableControl& table, double top, double end,
+                              const std::vector<double>& carry);
     static std::vector<double> carriedLines(RenderContext& ctx, const model::TableControl& table, double sliceTop,
                                             double end, const std::vector<double>& carry);
 

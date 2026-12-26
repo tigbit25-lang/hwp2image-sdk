@@ -3175,24 +3175,40 @@ void testPushedLineStartsNextPart() {
     check(drawn(&carry) == 3 && drawn(nullptr) == 2, "the next part draws the carried line at its top");
 }
 
+<<<<<<< Updated upstream
 void testFilledPartDrawsEndingCellWhole() {
     // [한글] 쪽 끝까지 늘려 그리는 조각(fill)에서, 조각 아래 경계에서 끝나는(나뉘지 않은) 가운데 정렬 칸은 늘린 높이
     // 안에서 정렬한 글을 늘린 아래 끝까지 온전히 그린다 (한컴 2024). 조각 아래에서 자르면 마지막 줄이 잘리고 다음
     // 조각에도 없다. 칸 4000 에 줄 셋(높이 1000), 늘린 높이 7000: 줄은 2000~5000 에 놓이고 조각 아래(4000)를 넘는다.
     // A cell ending at the bottom of a filled part draws its aligned text whole, down to the filled end.
+=======
+void testCarriedLinesFitTheirRow() {
+    // [한글] 다음 조각 맨 위로 내려 그릴 줄부터 칸 내용 끝까지가 남은 행에 들어가지 않으면, 다음 조각을 그만큼 위에서
+    // 시작한다 (한컴 2024는 그 줄들을 모두 그린다). 행 5000, 줄 1000·간격 300 (0, 1300, 2600, 3900): 앞 조각이
+    // 2250 에서 끝나면 1300 줄을 950 내려 그려 마지막 줄이 5850 까지 내려가 잘린다. 1400 에서 시작하면 들어간다.
+    // The next part starts higher when the lines moved down to its top would not fit in their row.
+>>>>>>> Stashed changes
     model::TableControl t;
     t.rows = 2;
     t.cols = 1;
     t.pageBreak = 2;
     t.placement.width = 10000;
+<<<<<<< Updated upstream
     t.placement.height = 8000;
     for (int32_t r = 0; r < 2; r++) {
         model::TableCell c;
         c.row = r; c.width = 10000; c.height = 4000; c.listIndex = r; c.vertAlign = 1;
+=======
+    t.placement.height = 7000;
+    for (int32_t r = 0; r < 2; r++) {
+        model::TableCell c;
+        c.row = r; c.width = 10000; c.height = r == 0 ? 5000 : 2000; c.listIndex = r;
+>>>>>>> Stashed changes
         for (int32_t& v : c.padding) v = 0;
         t.cells.push_back(c);
     }
     std::vector<model::Paragraph> list;
+<<<<<<< Updated upstream
     for (int32_t i = 0; i < 3; i++) {
         model::Paragraph p;
         p.text = u"x";
@@ -3200,6 +3216,16 @@ void testFilledPartDrawsEndingCellWhole() {
         seg.vertPos = i * 1000;
         seg.lineHeight = 1000;
         seg.textHeight = 1000;
+=======
+    for (int32_t i = 0; i < 4; i++) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = i * 1300;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 300;
+>>>>>>> Stashed changes
         seg.segmentWidth = 9000;
         p.lineSegs.push_back(seg);
         list.push_back(p);
@@ -3209,6 +3235,7 @@ void testFilledPartDrawsEndingCellWhole() {
     model::Document doc;
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
+<<<<<<< Updated upstream
     render::Device::GlyphAudit& a = render::Device::audit();
     a.enabled = true;
     a.boxes.clear();
@@ -3308,6 +3335,24 @@ void testIndentWiderThanCellIsDropped() {
     for (const auto& b : a.boxes) n += b.clipped ? 0 : 1;
     a.boxes.clear();
     check(n == 2, "a line indented past the cell width is drawn inside the cell");
+=======
+    double top = render::TableRenderer::carryFitTop(ctx, t, 2250, 2250, {});
+    check(std::fabs(top - 1400) < 0.5, "the next part starts where the moved-down lines fit their row");
+    auto drawn = [&](double from) {
+        render::Device::GlyphAudit& a = render::Device::audit();
+        a.enabled = true;
+        a.boxes.clear();
+        raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device dev(bmp, fonts.glyphCache(), 72);
+        render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, from, 7000);
+        a.enabled = false;
+        int32_t n = 0;
+        for (const auto& b : a.boxes) n += (b.clipped || b.cut) ? 0 : 1;
+        a.boxes.clear();
+        return n;
+    };
+    check(drawn(top) == 3 && drawn(2250) == 2, "all lines left for the next part are drawn");
+>>>>>>> Stashed changes
 }
 
 void testSplitCellCentresFromContentTop() {
@@ -6067,9 +6112,13 @@ int main(int argc, char** argv) {
     testSplitCellCentresFromContentTop();
     testSplitCellWithNegativePaddingAligns();
     testPushedLineStartsNextPart();
+<<<<<<< Updated upstream
     testFilledPartDrawsEndingCellWhole();
     testNegativeHeightCellKeepsRow();
     testIndentWiderThanCellIsDropped();
+=======
+    testCarriedLinesFitTheirRow();
+>>>>>>> Stashed changes
     testSplitRowFillsToPageEnd();
     testContinuedTitledPartLeavesTopMargin();
     testFilledPartTopUsesRowSlack();
