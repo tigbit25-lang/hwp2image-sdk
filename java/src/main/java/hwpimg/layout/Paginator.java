@@ -93,6 +93,20 @@ public final class Paginator {
     private double flow = 0; // where the next paragraph starts (body-relative)
     // stored lines to move below the page
     private Set<LineSeg> overflowing = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** paginate 끝에서 그리는 위치만 옮길 표 블록 (쪽 번호, 표, 옮길 거리). */
+    private static final class DrawShift {
+        final int page;
+        final Control control;
+        final double dy;
+
+        DrawShift(int page, Control control, double dy) {
+            this.page = page;
+            this.control = control;
+            this.dy = dy;
+        }
+    }
+
+    private final ArrayList<DrawShift> drawShifts = new ArrayList<>();
     private boolean afterSlice = false; // the last rows of a split table were just placed on this page
     private Paragraph lastPara = null; // last paragraph of the document
     private Paragraph nextPara = null; // paragraph after the one being placed (same section)
@@ -223,6 +237,16 @@ public final class Paginator {
             applyLastMaster(Lists.back(pages));
         }
         centerGridLines();
+        // [한글] 그리는 위치만 옮길 표 (placePending 참고). 그 쪽의 같은 표 블록을 찾아 옮긴다.
+        for (DrawShift d : drawShifts) {
+            if (d.page >= pages.size()) continue;
+            for (PageLayout.Block b : pages.get(d.page).blocks) {
+                if (b.control == d.control && b.sliceTop <= 0) {
+                    b.y += d.dy;
+                    break;
+                }
+            }
+        }
         return pages;
     }
 
@@ -756,6 +780,13 @@ public final class Paginator {
                 nextTop = TableRenderer.filledPartTop(ctx, p.table, end, fill);
             }
             boolean done = nextTop >= g.rowY.back() - 1;
+            // [한글] 앞 쪽에 들어가지 않아 새 쪽(새 단) 맨 위로 통째로 넘어온 표는 한컴 2024가 본문 위에서 표의 위
+            // 바깥 여백만큼 내려 그린다. 쪽 나눔과 뒤 내용의 자리는 그대로 둔다 (그리는 위치만 paginate 끝에서
+            // 옮긴다). 아래 바깥 여백보다 많이 옮기면 뒤 내용과 겹칠 수 있으므로 위·아래 여백 중 작은 값만큼 옮긴다.
+            if (fresh && gap <= 0 && p.sliceTop <= 0 && done) {
+                double dy = Math.max(0, Math.min(p.table.placement.outerMargin[2], p.table.placement.outerMargin[3]));
+                if (dy > 0) drawShifts.add(new DrawShift(pages.size() - 1, p.table, dy));
+            }
             // Text stored below the last rows may share this page.
             columnHasContent = true;
             afterSlice = done;

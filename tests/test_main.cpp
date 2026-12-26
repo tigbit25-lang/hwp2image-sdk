@@ -2071,6 +2071,58 @@ void testStaleSpanKeepsOneRowHeights() {
     check(g.rowY.size() == 5 && std::fabs((g.rowY[4] - g.rowY[3]) - 1765) < 1, "a stale spanning cell does not shrink the row below it");
 }
 
+void testMovedTableKeepsTopMargin() {
+    // [한글] 앞 쪽에 들어가지 않아 다음 쪽 맨 위로 통째로 넘어간 표는 본문 위에서 위 바깥 여백(141)만큼
+    // 내려 그린다 (한컴 2024). 쪽 나눔은 그대로다.
+    // A table moved whole to the top of the next page is drawn the top outer margin lower.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto makeTable = [](int32_t rows) {
+        auto table = std::make_shared<model::TableControl>();
+        table->rows = rows;
+        table->cols = 1;
+        table->pageBreak = 2;
+        table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        table->placement.width = 40000;
+        table->placement.height = rows * 1500;
+        table->placement.outerMargin[2] = 141;
+        table->placement.outerMargin[3] = 141;
+        for (int32_t r = 0; r < rows; r++) {
+            model::TableCell cell;
+            cell.row = r;
+            cell.width = 40000;
+            cell.height = 1500;
+            table->cells.push_back(cell);
+        }
+        return table;
+    };
+    auto first = makeTable(43);  // 64500: 첫 쪽에 1500 보다 적게 남는다
+    auto second = makeTable(2);  // 3000: 거의 들어가지 않으므로 통째로 다음 쪽으로 간다
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 42520;
+    model::Paragraph a;
+    a.text = std::u16string(1, model::OBJECT_CHAR);
+    a.controls.push_back(first);
+    a.lineSegs.push_back(seg);
+    model::Paragraph b = a;
+    b.controls = {second};
+    b.lineSegs[0].vertPos = 64800;  // 둘째 문단의 줄은 첫 쪽 끝에 저장되어 있다 (표만 다음 쪽으로 간다)
+    doc.sections[0].paragraphs = {a, b};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    double offset = -1;
+    if (pages.size() >= 2) {
+        for (const auto& blk : pages[1].blocks) {
+            if (blk.control == second.get()) offset = blk.y - pages[1].bodyY;
+        }
+    }
+    check(std::fabs(offset - 141) < 1, "a table moved to the next page is drawn its top outer margin below the body top");
+}
+
 void testCellSplitTableKeepsTopMargin() {
     // [한글] 칸 단위로 나누는 표(pageBreak 2)도 이어지는 쪽에서 행 경계로 자를 때는 위·아래 바깥 여백을
     // 모두 남긴다 (한컴 2024). 본문 65764에 1490짜리 행 44개(65560)가 들어가지만, 남는 204가 여백 합 282보다
@@ -5373,6 +5425,7 @@ int main(int argc, char** argv) {
     testWideSquareTableAnchorsAboveSpacing();
     testStoredFirstPartHeight();
     testCellSplitFirstPartLeavesMargin();
+    testMovedTableKeepsTopMargin();
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
     testNestedTableKeepsStoredRows();

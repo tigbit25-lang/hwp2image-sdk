@@ -148,6 +148,10 @@ private:
     double prevTop_ = -1;    // top of the last line in the current column
     double flow_ = 0;        // where the next paragraph starts (body-relative)
     std::set<const model::LineSeg*> overflowing_;  // stored lines to move below the page
+    // [한글] paginate 끝에서 그리는 위치만 옮길 표 블록 (쪽 번호, 표, 옮길 거리)
+    // Java mapping: a small static class with the same three fields.
+    struct DrawShift { size_t page; const model::Control* control; double dy; };
+    std::vector<DrawShift> drawShifts_;
     bool afterSlice_ = false;  // the last rows of a split table were just placed on this page
     const model::Paragraph* lastPara_ = nullptr;     // last paragraph of the document
     const model::Paragraph* nextPara_ = nullptr;     // paragraph after the one being placed (same section)
