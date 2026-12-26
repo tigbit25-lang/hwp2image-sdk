@@ -787,7 +787,13 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 // one-column tables check only the cell's last line.
                 const bool lastLine = k + 1 == list.size() && i + 1 == segs.size();
                 const bool paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size() && !holdsObjectPara(list[k]);
-                const bool spacingOut = from > 0 && (lastLine || paraEnd) && b + std::max(0, segs[i].lineSpacing) > limit;
+                // [한글] 칸의 첫 줄(행이 이 조각에서 시작하는 칸의 한 줄짜리 내용 등)은 줄 아래 끝만 본다. 한컴 2024는
+                // 쪽 끝에서 새로 시작하는 행의 첫 줄을 줄 간격이 넘쳐도 이 쪽에 둔다.
+                // A cell's first line checks only its bottom: a row starting at the page end keeps its
+                // first line on this page even when its spacing does not fit.
+                const bool firstLine = k == 0 && i == 0;
+                const bool spacingOut = from > 0 && (lastLine || paraEnd) && !firstLine &&
+                                        b + std::max(0, segs[i].lineSpacing) > limit;
                 if (a < cutAt && (b > cutAt || b > limit - pad[3] || spacingOut) && a > from + 1) {
                     // [한글] 여러 행에 걸친 칸의 줄이 걸리고 그 줄 위와 자르는 위치 사이에 행 경계가 있으면 그
                     // 경계에서 자른다. 다른 칸의 행은 이 조각에 두고, 걸린 줄만 다음 조각 맨 위로 넘어간다
@@ -1111,7 +1117,8 @@ double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& ta
 }
 
 double TableRenderer::pulledPartEnd(RenderContext& ctx, const model::TableControl& table, double sliceTop, double end,
-                                    double target) {
+                                    double target, bool* lineBelow) {
+    if (lineBelow != nullptr) *lineBelow = false;
     // [한글] 셀 단위로 나뉘는 표가 행 안에서 끊길 때, 자르는 위치가 쪽 끝 바로 위(본문 아래에서 1pt + 아래 바깥
     // 여백 안쪽)에 오면 한컴 2024는 그 조각을 늘려 그리는 끝(partFill 과 같은 자리)에서 끝내고 다음 조각도 거기서
     // 시작한다. 다음 쪽으로 넘어가는 줄은 다음 조각 맨 위에 그려지므로 자리는 같고, 다음 쪽 첫 행이 그만큼 길어진다.
@@ -1148,7 +1155,10 @@ double TableRenderer::pulledPartEnd(RenderContext& ctx, const model::TableContro
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 double b = cellTop + pad[2] + tops[k][i] + segs[i].lineHeight;
                 // 이 조각에 그리는 줄(end 위에서 끝남)이 target 아래까지 내려오면 올리지 않는다.
-                if (b <= end + 0.5 && b > target + 0.5) return end;
+                if (b <= end + 0.5 && b > target + 0.5) {
+                    if (lineBelow != nullptr) *lineBelow = true;
+                    return end;
+                }
             }
         }
     }

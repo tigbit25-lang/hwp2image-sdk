@@ -93,8 +93,10 @@ public:
     /// 그리는 줄이 모두 target 위에서 끝날 때 조각 끝을 target 으로 올린다. 아니면 end 를 그대로 돌려준다.
     /// The end of a part cut inside a row (pageBreak 2), raised to `target` (the filled end) when
     /// the cut lies below it and every line drawn in the part ends above it; otherwise `end`.
+    /// [한글] lineBelow 가 있으면, 이 조각에 그리는 줄이 target 아래까지 내려와서 올리지 못했을 때 true 로 둔다.
+    /// When given, `lineBelow` is set when a line drawn in the part reaching below `target` kept the end.
     static double pulledPartEnd(RenderContext& ctx, const model::TableControl& table, double sliceTop, double end,
-                                double target);
+                                double target, bool* lineBelow = nullptr);
 
 private:
     static std::vector<double> solve(int32_t count, const std::vector<int32_t>& starts,

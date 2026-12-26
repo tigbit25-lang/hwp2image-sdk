@@ -3287,6 +3287,53 @@ void testPartCutNearPageEndEndsAtFilledEnd() {
     check(std::fabs(r.top2 - probe.top2) < 1 && std::fabs(r.end2 - (limit2 - 100)) < 1,
           "a continued part cut just above the page end ends 1 pt above the body bottom");
     check(std::fabs(r.top3 - r.end2) < 1, "the next part starts where the pulled part ends");
+    // [한글] 둘째 쪽 한계보다 20 위에서 끝나는 줄(늘리는 끝 아래까지 내려옴)은 다음 쪽으로 넘어간다: 조각은 그 줄
+    // 위(한계 - 1020)에서 끝난다.
+    fillLines(747, static_cast<int32_t>(limit2 - 1020 - top51) % 1300);
+    Parts moved = run();
+    check(std::fabs(moved.top2 - probe.top2) < 1 && std::fabs(moved.end2 - (limit2 - 1020)) < 1,
+          "a line ending within 1 pt of the page end moves on to the next page");
+}
+
+void testContinuedRowKeepsFirstLineAtPageEnd() {
+    // [한글] 이어지는 조각에서 쪽 끝에 새로 시작하는 행의 칸 첫 줄은 줄 간격이 한계를 넘어도 이 쪽에 둔다
+    // (줄 아래 끝만 본다). 둘째 줄부터의 마지막 줄은 전처럼 줄 간격까지 들어가야 한다.
+    // A row starting at the end of a continuation part keeps its first line when only its
+    // spacing overflows.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 2;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 10000;
+    std::vector<model::Paragraph> lists[2];
+    for (int32_t r = 0; r < 2; r++) {
+        model::TableCell c;
+        c.row = r;
+        c.width = 10000; c.height = 5000; c.listIndex = r;
+        for (int32_t& v : c.padding) v = 0;
+        t.cells.push_back(c);
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 300;
+        seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        t.lists.push_back({p});
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 둘째 행(5000~)의 한 줄 5000~6000, 한계 6100: 줄 간격(300)은 넘치지만 첫 줄이므로 남는다.
+    check(render::TableRenderer::cut(ctx, t, 100, 6100, 70000) > 6000, "a row starting at the page end keeps its first line");
+    // 둘째 행에 줄을 하나 더 두면(마지막 줄 6300~7300) 한계 7400 에서 그 줄은 줄 간격 때문에 넘어간다.
+    model::Paragraph second = t.lists[1][0];
+    second.lineSegs[0].vertPos = 1300;
+    t.lists[1].push_back(second);
+    render::RenderContext ctx2(doc, fonts);
+    check(render::TableRenderer::cut(ctx2, t, 100, 7400, 70000) < 6400, "a later last line still needs its spacing in a continuation part");
 }
 
 void testCenteredRowKeepsEmptyRest() {
@@ -5621,6 +5668,7 @@ int main(int argc, char** argv) {
     testFilledPartTopUsesRowSlack();
     testCenteredRowKeepsEmptyRest();
     testPartCutNearPageEndEndsAtFilledEnd();
+    testContinuedRowKeepsFirstLineAtPageEnd();
     testSplitRowFillsEachCell();
     testMultiColumnParagraphEndKeepsSpacing();
     testContinuedPartKeepsLastLineSpacing();
