@@ -270,6 +270,38 @@ bool TableRenderer::alignedCellAt(RenderContext& ctx, const model::TableControl&
     return false;
 }
 
+// [한글] y 에 칸 속 줄(위쪽 정렬 기준 자리)이 걸치는 칸이 있는가. drawSlice 는 조각 위 끝에 걸친 줄을 그 조각 맨 위로
+// 내려 그리므로, 걸친 줄이 있으면 나눠 그릴 때 아래 행과 겹칠 수 있다. 한 쪽보다 높은 줄은 세지 않는다.
+// Whether a line of some cell (at its top-aligned place) crosses y.
+bool TableRenderer::lineCrosses(RenderContext& ctx, const model::TableControl& table, double y) {
+    const TableGeometry& g = TableRenderer::geometry(ctx, table);
+    int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    for (const model::TableCell& c : table.cells) {
+        int32_t r0 = std::min(c.row, nRows);
+        int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        if (!(g.rowY[static_cast<size_t>(r0)] < y && g.rowY[static_cast<size_t>(r1)] > y)) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const int32_t* pad = TableRenderer::padding(table, c);
+        int32_t c0 = std::min(c.col, nCols);
+        int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        double contentTop = g.rowY[static_cast<size_t>(r0)] + pad[2];
+        for (size_t k = 0; k < list.size(); k++) {
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                double a = contentTop + tops[k][i];
+                double b = a + segs[i].lineHeight;
+                if (b - a >= ctx.bodyHeight) continue;
+                if (a < y - 0.5 && b > y + 0.5) return true;
+            }
+        }
+    }
+    return false;
+}
+
 const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::TableControl& table) {
     auto cached = ctx.tableGeometries.find(&table);
     if (cached != ctx.tableGeometries.end()) return cached->second;

@@ -95,9 +95,16 @@ void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control&
             // Only when a crossing cell at the edge is aligned to the middle or the bottom.
             const bool edgeTop = y < winTop - 0.5 && y + h > winTop + 0.5;
             const bool edgeBottom = y < winBottom - 0.5 && y + h > winBottom + 0.5;
+            // 또 그 끝에 칸 속 표의 어느 칸의 줄도 걸치지 않아야 한다 (TableRenderer::lineCrosses).
+            // 칸 바깥 줄에 맞춰 정해진 끝이 칸 속 표의 줄에 걸치면, 나눠 그릴 때 걸친 줄을 다음 조각 맨 위로 내려
+            // 그 아래 행과 겹치므로 전처럼 통째로 그려 자른다.
+            // The edge must also be the nested table's own cut (no line crossing it).
+            auto sliceEdge = [&](double e) {
+                return TableRenderer::alignedCellAt(ctx, table, e) &&
+                       !TableRenderer::lineCrosses(ctx, table, e);
+            };
             if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom) &&
-                ((edgeTop && TableRenderer::alignedCellAt(ctx, table, winTop - y)) ||
-                 (edgeBottom && TableRenderer::alignedCellAt(ctx, table, winBottom - y)))) {
+                (!edgeTop || sliceEdge(winTop - y)) && (!edgeBottom || sliceEdge(winBottom - y))) {
                 const double sTop = std::max(0.0, winTop - y);
                 const double sBottom = std::min(h, winBottom - y);
                 TableRenderer::drawSlice(ctx, dev, table, x, y + sTop, sTop, sBottom);
