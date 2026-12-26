@@ -4367,6 +4367,94 @@ public final class EngineTest {
         check(atLines > atRows + 500 && atLines <= 13400, "a nested table splitting inside rows is cut between the row's lines");
     }
 
+    private static void testSpannedRowSplitsWhenFirstLineFits() {
+        // [한글] 쪽 끝에 걸친 한 줄짜리 가운데 정렬 행이라도, 그 행에서 시작해 아래 행까지 합친 한 줄짜리 칸의 줄이 위에
+        // 붙여 놓았을 때 줄 간격까지 쪽 끝 위에 들어가면 행을 통째로 넘기지 않고 나눈다 (한컴 2024). 줄 간격이
+        // 쪽 끝을 넘으면 전처럼 통째로 넘긴다.
+        // A centred one-line row with a cell spanning down splits when that cell's first line fits at the top.
+        IntFunction<TableControl> make = spacing -> {
+            TableControl t = new TableControl();
+            t.rows = 3;
+            t.cols = 2;
+            t.pageBreak = 2;
+            t.placement.width = 10000;
+            t.placement.height = 9000;
+            int[][] cells = {{0, 0, 1}, {0, 1, 1}, {1, 0, 2}, {1, 1, 1}, {2, 1, 1}};
+            for (int[] rc : cells) {
+                TableCell c = new TableCell();
+                c.row = rc[0]; c.col = rc[1]; c.rowSpan = rc[2]; c.width = 5000; c.height = 3000 * rc[2];
+                c.vertAlign = 1;
+                c.listIndex = t.lists.size();
+                t.cells.add(c);
+                Paragraph p = new Paragraph();
+                p.text = "x";
+                LineSeg seg = new LineSeg();
+                seg.lineHeight = 1000;
+                seg.textHeight = 1000;
+                seg.lineSpacing = spacing;
+                seg.segmentWidth = 4000;
+                p.lineSegs.add(seg);
+                t.lists.add(new ArrayList<>(Arrays.asList(p)));
+            }
+            return t;
+        };
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        // 둘째 행 3000~6000: 오른쪽 칸의 가운데 줄 4000~5000 은 쪽 끝 4600 에 걸치지만, 합친 왼쪽 칸의 첫 줄을
+        // 위에 붙이면 3000~4000 이라 들어간다.
+        double at = TableRenderer.cut(ctx, make.apply(0), 0, 4600, 40000);
+        check(at > 3000.5, "a row with a cell spanning down splits when that cell's first line fits");
+        at = TableRenderer.cut(ctx, make.apply(700), 0, 4600, 40000);
+        check(Math.abs(at - 3000) < 0.5, "the row moves whole when the first line's spacing does not fit");
+    }
+
+    private static double sectionGapRegionTop(int breakType) {
+        Document doc = new Document();
+        doc.sections.add(new Section());
+        Section sec = doc.sections.get(0);
+        SectionDefControl def = new SectionDefControl();
+        def.columnGap = 1134;
+        sec.sectionDef = def;
+        IntFunction<Paragraph> para = vp -> {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vp;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 10000;
+            p.lineSegs.add(seg);
+            return p;
+        };
+        sec.paragraphs.add(para.apply(0));
+        sec.paragraphs.add(para.apply(1600));
+        Paragraph next = para.apply(0);
+        next.breakType = breakType;
+        GenericControl cold = new GenericControl(ControlKind.COLUMN_DEF, Document.ctrlId('c', 'o', 'l', 'd'));
+        cold.columnCount = 2;
+        cold.columnGap = 1000;
+        next.controls.add(cold);
+        sec.paragraphs.add(next);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        if (pages.size() != 1 || pages.get(0).lines.size() != 3) return -1;
+        return pages.get(0).lines.get(2).y - pages.get(0).bodyY;
+    }
+
+    private static void testColumnRegionUsesSectionGap() {
+        // [한글] 나누기 표시 없이 문단 안에서 단 정의가 바뀌고 저장된 첫 줄 위치가 0으로 다시 시작하면, 새 단 구역은
+        // 앞 줄의 아래 끝(줄 간격은 빼고)에서 구역 정의의 '단 사이 간격'만큼 아래에서 시작한다 (한컴 2024).
+        // 다단 나누기로 시작한 구역은 전처럼 앞 줄의 줄 간격 아래에서 시작한다.
+        // A column definition changed without a break starts its region the section's column-region
+        // spacing below the previous lines; a column-region break keeps the line spacing.
+        // 앞 줄은 1600~2600: 새 구역은 2600 + 1134 에서 시작한다 (줄 간격을 더한 3200 이 아니다).
+        check(Math.abs(sectionGapRegionTop(0) - 3734) < 0.5, "a column definition changed without a break uses the section's region gap");
+        check(Math.abs(sectionGapRegionTop(2) - 3200) < 0.5, "a column-region break keeps the line spacing");
+    }
+
     private static void testRowWithSpanningCellMovesWhole() {
         // [한글] 쪽 끝에 걸친 행에 그 행에서 시작해 아래로 걸친 칸이 있어도, 한 줄짜리 칸들과 걸친 칸의 첫 줄이
         // (정렬한 자리에서) 모두 쪽에 들어가지 않으면 행을 통째로 다음 쪽으로 넘긴다 (한컴 2024).
@@ -4632,6 +4720,8 @@ public final class EngineTest {
         testShapeCurrentSize();
         testParallelColumns();
         testColumnSeparatorLine();
+        testColumnRegionUsesSectionGap();
+        testSpannedRowSplitsWhenFirstLineFits();
         testBallotBoxMark();
         testSmallTriangleShape();
         testSmallTriangleStaysInPdfText();

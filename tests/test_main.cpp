@@ -4005,6 +4005,52 @@ void testColumnSeparatorLine() {
     check(!none.empty() && none[0].rules.empty(), "no separator without a line type");
 }
 
+void testColumnRegionUsesSectionGap() {
+    // [한글] 나누기 표시 없이 문단 안에서 단 정의가 바뀌고 저장된 첫 줄 위치가 0으로 다시 시작하면, 새 단 구역은
+    // 앞 줄의 아래 끝(줄 간격은 빼고)에서 구역 정의의 '단 사이 간격'만큼 아래에서 시작한다 (한컴 2024).
+    // 다단 나누기로 시작한 구역은 전처럼 앞 줄의 줄 간격 아래에서 시작한다.
+    // A column definition changed without a break starts its region the section's column-region
+    // spacing below the previous lines; a column-region break keeps the line spacing.
+    auto regionTop = [](int32_t breakType) {
+        model::Document doc;
+        doc.sections.resize(1);
+        model::Section& sec = doc.sections[0];
+        auto def = std::make_shared<model::SectionDefControl>();
+        def->columnGap = 1134;
+        sec.sectionDef = def;
+        auto para = [](int32_t vp) {
+            model::Paragraph p;
+            p.text = u"x";
+            model::LineSeg seg;
+            seg.vertPos = vp;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 600;
+            seg.segmentWidth = 10000;
+            p.lineSegs.push_back(seg);
+            return p;
+        };
+        sec.paragraphs.push_back(para(0));
+        sec.paragraphs.push_back(para(1600));
+        model::Paragraph next = para(0);
+        next.breakType = breakType;
+        auto cold = std::make_shared<model::GenericControl>(model::ControlKind::ColumnDef, model::ctrlId('c', 'o', 'l', 'd'));
+        cold->columnCount = 2;
+        cold->columnGap = 1000;
+        next.controls.push_back(cold);
+        sec.paragraphs.push_back(next);
+        font::FontManager fonts;
+        render::RenderContext ctx(doc, fonts);
+        layout::Paginator pager(ctx);
+        std::vector<layout::PageLayout> pages = pager.paginate();
+        if (pages.size() != 1 || pages[0].lines.size() != 3) return -1.0;
+        return pages[0].lines[2].y - pages[0].bodyY;
+    };
+    // 앞 줄은 1600~2600: 새 구역은 2600 + 1134 에서 시작한다 (줄 간격을 더한 3200 이 아니다).
+    check(std::fabs(regionTop(0) - 3734) < 0.5, "a column definition changed without a break uses the section's region gap");
+    check(std::fabs(regionTop(2) - 3200) < 0.5, "a column-region break keeps the line spacing");
+}
+
 void testParallelColumns() {
     // Parallel columns: the left column runs over two pages; after a column break the right
     // column starts back on the first page, and its page break goes to the second page.
@@ -4659,6 +4705,52 @@ void testCenteredOneLineRowMovesWhole() {
     model::TableControl two = make(2);
     at = render::TableRenderer::cut(ctx, two, 0, 4600, 40000);
     check(at > 3000.5, "a row of several lines still splits between its lines");
+}
+
+void testSpannedRowSplitsWhenFirstLineFits() {
+    // [한글] 쪽 끝에 걸친 한 줄짜리 가운데 정렬 행이라도, 그 행에서 시작해 아래 행까지 합친 한 줄짜리 칸의 줄이 위에
+    // 붙여 놓았을 때 줄 간격까지 쪽 끝 위에 들어가면 행을 통째로 넘기지 않고 나눈다 (한컴 2024). 줄 간격이
+    // 쪽 끝을 넘으면 전처럼 통째로 넘긴다.
+    // A centred one-line row with a cell spanning down splits when that cell's first line fits at the top.
+    auto make = [](int32_t spacing) {
+        model::TableControl t;
+        t.rows = 3;
+        t.cols = 2;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 9000;
+        auto cell = [&](int32_t row, int32_t col, int32_t span) {
+            model::TableCell c;
+            c.row = row; c.col = col; c.rowSpan = span; c.width = 5000; c.height = 3000 * span;
+            c.vertAlign = 1;
+            c.listIndex = static_cast<int32_t>(t.lists.size());
+            t.cells.push_back(c);
+            model::Paragraph p;
+            p.text = u"x";
+            model::LineSeg seg;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = spacing;
+            seg.segmentWidth = 4000;
+            p.lineSegs.push_back(seg);
+            t.lists.push_back({p});
+        };
+        cell(0, 0, 1); cell(0, 1, 1);
+        cell(1, 0, 2); cell(1, 1, 1);
+        cell(2, 1, 1);
+        return t;
+    };
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 둘째 행 3000~6000: 오른쪽 칸의 가운데 줄 4000~5000 은 쪽 끝 4600 에 걸치지만, 합친 왼쪽 칸의 첫 줄을
+    // 위에 붙이면 3000~4000 이라 들어간다.
+    model::TableControl fits = make(0);
+    double at = render::TableRenderer::cut(ctx, fits, 0, 4600, 40000);
+    check(at > 3000.5, "a row with a cell spanning down splits when that cell's first line fits");
+    model::TableControl spaced = make(700);
+    at = render::TableRenderer::cut(ctx, spaced, 0, 4600, 40000);
+    check(std::fabs(at - 3000) < 0.5, "the row moves whole when the first line's spacing does not fit");
 }
 
 void testNestedTableCutInsideSpannedCell() {
@@ -5745,6 +5837,7 @@ int main(int argc, char** argv) {
     testShapeCurrentSize();
     testParallelColumns();
     testColumnSeparatorLine();
+    testColumnRegionUsesSectionGap();
     testBallotBoxMark();
     testSmallTriangleShape();
     testFullNumberFormat();
@@ -5819,6 +5912,7 @@ int main(int argc, char** argv) {
     testSplitCellDrawsWholeLines();
     testNestedTableCutInsideSpannedCell();
     testCenteredOneLineRowMovesWhole();
+    testSpannedRowSplitsWhenFirstLineFits();
     testFormBoxCaption();
     testPackageWithoutPreviewShowsLabel();
     testSpannedCellLineCutAtRowEdge();
