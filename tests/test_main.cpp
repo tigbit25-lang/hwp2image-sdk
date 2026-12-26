@@ -2067,6 +2067,53 @@ void testInlineTableFittingPageKeepsStoredRows() {
     check(std::fabs((g.rowY[2] - g.rowY[1]) - 20000) < 1, "an inline cell-split table that fits a page keeps its stored row height");
 }
 
+void testUnsplitSavedRowKeepsStoredHeight() {
+    // [한글] 칸 나눔 표(글자처럼 아님)의 위쪽 정렬 행이 내용(약 12000)보다 큰 높이(14000)를 저장했어도, 칸에 저장된
+    // 줄 배치에 쪽 나눔 흔적(세로 위치가 되돌아감)이 없으면 쪽 끝 빈 자리가 더해진 것이 아니므로 저장 높이를
+    // 지킨다 (한컴 2024). 흔적이 있으면 전처럼 내용 높이로 줄인다.
+    // A row saved without a page split keeps its stored height; one saved split shrinks to its content.
+    auto make = [](bool savedSplit) {
+        auto table = std::make_shared<model::TableControl>();
+        table->rows = 1;
+        table->cols = 1;
+        table->pageBreak = 2;
+        table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        table->placement.width = 40000;
+        table->placement.height = 14000;
+        model::TableCell cell;
+        cell.width = 40000;
+        cell.height = 14000;
+        cell.listIndex = 0;
+        for (int32_t& v : cell.padding) v = 0;
+        std::vector<model::Paragraph> lines;
+        for (int32_t k = 0; k < 10; k++) {
+            model::Paragraph p;
+            p.text = u"x";
+            model::LineSeg seg;
+            // 쪽에 나뉘어 저장된 행은 여섯째 줄부터 세로 위치가 다시 0에서 시작한다.
+            seg.vertPos = (savedSplit && k >= 5 ? k - 5 : k) * 1200;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 200;
+            seg.segmentWidth = 39000;
+            p.lineSegs.push_back(seg);
+            lines.push_back(p);
+        }
+        table->lists.push_back(lines);
+        table->cells.push_back(cell);
+        return table;
+    };
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    auto kept = make(false);
+    auto shrunk = make(true);
+    const double keptH = render::TableRenderer::geometry(ctx, *kept).rowY.back();
+    const double shrunkH = render::TableRenderer::geometry(ctx, *shrunk).rowY.back();
+    check(std::fabs(keptH - 14000) < 1, "a row saved without a page split keeps its stored height");
+    check(shrunkH < 13000, "a row saved split across pages shrinks to its content");
+}
+
 void testRowSplitTableKeepsMergedCellWhole() {
     // [한글] 행 단위로 나누는 표(pageBreak 1)는 여러 행을 합친 칸 안에서 자르지 않는다 (한컴 2024).
     // 행 4개(각 10000) 중 1~2행을 첫 열의 칸이 합쳤다. 25000 자리에는 2행 경계(20000)까지 들어가지만
@@ -3841,6 +3888,9 @@ void testNearEndRecutUsesFilledEnd() {
                 v += seg.lineHeight + seg.lineSpacing;
             }
             table->lists.push_back(lines);
+            // [한글] 칸 높이는 내용 높이로 둔다 (쪽에 나뉘어 저장된 흔적이 없는 행은 저장 높이를 지키므로,
+            // 내용으로 정해진 행을 만들려면 저장 높이가 내용보다 크지 않아야 한다).
+            table->cells[static_cast<size_t>(col)].height = v - 300;
         }
     };
     model::LineSeg hostSeg;
@@ -6368,6 +6418,7 @@ int main(int argc, char** argv) {
     testMovedTableKeepsTopMargin();
     testCellSplitTableKeepsTopMargin();
     testInlineTableFittingPageKeepsStoredRows();
+    testUnsplitSavedRowKeepsStoredHeight();
     testNestedTableKeepsStoredRows();
     testAreaFloatKeepsTopMargin();
     testOwnZeroCellMarginsKept();

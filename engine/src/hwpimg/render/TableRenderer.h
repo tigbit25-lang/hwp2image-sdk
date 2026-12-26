@@ -27,6 +27,9 @@ class TableRenderer {
 public:
     /// Boundaries from the stored cell sizes; rows grow where a cell's text needs more height.
     /// Cached per table in the context.
+    // [한글] 행 r 이 쪽에 나뉘어 저장되었는지 (칸 줄 배치의 세로 위치가 되돌아감). 줄 배치가 없으면 true.
+    // Whether row r was saved split across pages (a cell's stored line positions restart).
+    static bool rowSavedSplit(const model::TableControl& table, int32_t r);
     // 칸 문단에 저장된 줄 배치가 하나라도 있는지 (없으면 표의 저장 높이를 믿지 않는다).
     static bool hasStoredLines(const model::TableControl& table);
     static const TableGeometry& geometry(RenderContext& ctx, const model::TableControl& table);
