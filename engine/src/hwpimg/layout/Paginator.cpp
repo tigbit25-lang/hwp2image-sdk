@@ -716,12 +716,18 @@ void Paginator::nextColumn() {
     }
 }
 
-void Paginator::startColumnRegion(const model::Paragraph& para) {
+void Paginator::startColumnRegion(const model::Paragraph& para, bool sectionGap) {
     // A new column definition starts below everything already on the page (in every column of
     // the previous one); its stored positions start again at 0 there.
+    // [한글] sectionGap: 나누기 표시 없이 문단 안에서 단 정의가 바뀌면, 한컴 2024는 새 구역을 앞 줄의
+    // 아래 끝(줄 간격은 빼고)에서 구역 정의의 '단 사이 간격'(서로 다른 단 구역 사이 간격)만큼 아래에서
+    // 시작한다. 다단 나누기로 시작하는 구역은 전처럼 앞 줄의 줄 간격 아래에서 시작한다.
+    // With sectionGap (a column definition changed without a break) the region starts the
+    // section's column-region spacing below the previous lines' bottoms, not their line spacing.
     closeColumnRegion();
     const PageLayout& pg = pages_.back();
-    double top = column_ == 0 ? nextLineY_ : 0;
+    const bool regionGap = sectionGap && sectionDef_ != nullptr;
+    double top = column_ == 0 && !regionGap ? nextLineY_ : 0;
     if (!columnHasContent_) top = 0;
     for (const PageLayout::Line& l : pg.lines) {
         if (l.para == nullptr || l.noteNumber > 0) continue;
@@ -729,9 +735,10 @@ void Paginator::startColumnRegion(const model::Paragraph& para) {
         if (l.seg < 0 || static_cast<size_t>(l.seg) >= ls.size()) continue;
         const model::LineSeg& s = ls[static_cast<size_t>(l.seg)];
         int32_t advance = s.textHeight > 0 ? std::min(s.textHeight, s.lineHeight) : s.lineHeight;
-        top = std::max(top, l.y - pg.bodyY + advance + std::max(0, s.lineSpacing));
+        double after = regionGap ? std::max(0, sectionDef_->columnGap) : std::max(0, s.lineSpacing);
+        top = std::max(top, l.y - pg.bodyY + advance + after);
     }
-    top = std::max(top, nextLineY_ * (columnHasContent_ ? 1 : 0));
+    if (!regionGap) top = std::max(top, nextLineY_ * (columnHasContent_ ? 1 : 0));
     // [한글] 여러 단에 나뉘어 놓인 표 조각도 내용으로 친다 (새 구역은 가장 긴 단 아래에서 시작).
     // Parts of a table split over the columns count as content too.
     for (const PageLayout::Block& b : pg.blocks) {
@@ -1140,7 +1147,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
     // 0 starts a column region below the content, like a column-region break.
     else if (columnDef != nullptr && hasContent && (para.breakType & 15) == 0 &&
              !para.lineSegs.empty() && !ctx_.synthesized(para) && para.lineSegs[0].vertPos <= 0 && nextLineY_ > 0) {
-        startColumnRegion(para);
+        startColumnRegion(para, true);
     }
     if (deferColumnDef && !newColumnDef) applyColumnDef();
     // An object of this paragraph placed on the paper that no text can go beside, over lines

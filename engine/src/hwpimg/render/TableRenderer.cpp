@@ -1000,6 +1000,15 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                     if (segs.empty() || tops.empty() || tops[0].empty()) continue;
                     double firstBottom = top + pad[2] + offset + tops[0][0] + segs[0].lineHeight;
                     if (firstBottom <= cutAt + 0.5) { anyFits = true; break; }
+                    // [한글] 이 행에서 시작해 아래 행까지 합친 한 줄짜리 칸이 있으면, 그 줄을 위에 붙여 놓았을 때 줄과
+                    // 줄 간격, 칸 아래 여백까지 자르는 위치 위에 들어가면 행을 넘기지 않고 나눈다 (한컴 2024: 합친 칸은
+                    // 어차피 다음 쪽으로 이어지므로 쪽 끝 행을 줄여서라도 이 쪽에 둔다).
+                    // A one-line cell spanning down from this row: when its line, placed at the top, fits
+                    // with its line spacing and bottom padding, the row is split rather than moved.
+                    if (spannedHere && lineCount == 1 && firstBottom - offset + pad[3] + std::max(0, segs[0].lineSpacing) <= cutAt + 0.5) {
+                        anyFits = true;
+                        break;
+                    }
                 }
                 if (simple && !anyFits && rowCells > 0) cutAt = rowTop;
             }
