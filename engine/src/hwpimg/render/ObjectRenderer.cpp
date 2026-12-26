@@ -81,7 +81,25 @@ void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control&
     switch (control.kind()) {
         case model::ControlKind::Table: {
             const auto& table = static_cast<const model::TableControl&>(control);
-            TableRenderer::draw(ctx, dev, table, x, y);
+            // [한글] 쪽에서 나뉜 칸 속의 셀 나눔 표가 조각 위·아래 끝에 걸리면, 표를 통째로 그려 조각 끝에서 자르지 않고
+            // 그 조각에 든 부분만 나눠 그린다 (TableRenderer::drawSlice). 한컴 2024는 칸 속 표의 행을 줄 사이에서
+            // 나누고, 나뉜 가운데·아래 정렬 칸은 조각마다 그 안에서 다시 정렬한다. 칸 속 표 안의 표는 다시 묻지 않는다.
+            // A cell-split table inside a split cell that crosses the part's edge is drawn as a slice.
+            const double winTop = ctx.sliceWinTop;
+            const double winBottom = ctx.sliceWinBottom;
+            const double h = TableRenderer::geometry(ctx, table).rowY.back();
+            ctx.sliceWinTop = 1;
+            ctx.sliceWinBottom = 0;
+            if (table.pageBreak == 2 && winTop < winBottom && y < winBottom - 0.5 && y + h > winTop + 0.5 &&
+                (y < winTop - 0.5 || y + h > winBottom + 0.5)) {
+                const double sTop = std::max(0.0, winTop - y);
+                const double sBottom = std::min(h, winBottom - y);
+                TableRenderer::drawSlice(ctx, dev, table, x, y + sTop, sTop, sBottom);
+            } else {
+                TableRenderer::draw(ctx, dev, table, x, y);
+            }
+            ctx.sliceWinTop = winTop;
+            ctx.sliceWinBottom = winBottom;
             break;
         }
         case model::ControlKind::Picture: {

@@ -149,6 +149,13 @@ public:
     /// it; drawList takes it and resets it). Objects of a cell do not go above the cell's top.
     /// [한글] 다음 drawList 가 그릴 칸 목록의 위 끝. 칸 속 문단 기준 개체는 칸 위로 나가지 않는다.
     double cellListTop = -1e18;
+    /// [한글] 쪽에서 나뉜 칸의 내용을 그리는 중이면 그 조각의 위·아래 끝(장치 좌표). 칸 속 셀 나눔 표가 이 끝에
+    /// 걸리면 표를 통째로 그려 자르지 않고 그 조각만 나눠 그린다 (가운데 정렬 칸을 조각 안에서 다시 정렬).
+    /// 나뉜 칸을 그리지 않을 때는 sliceWinTop > sliceWinBottom.
+    /// The part window of a split cell being drawn: a cell-split table inside it that crosses an
+    /// edge is drawn as a slice instead of being clipped.
+    double sliceWinTop = 1;
+    double sliceWinBottom = 0;
     /// [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만).
     /// Drawing a header or footer list: paragraph border lines are drawn too.
     bool listParagraphBorders = false;
