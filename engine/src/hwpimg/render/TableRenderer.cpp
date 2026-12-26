@@ -1022,6 +1022,42 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 }
                 if (simple && !anyFits && rowCells > 0) cutAt = rowTop;
             }
+            // [한글] 행 안에서 자를 때, 이 행에서 시작하는 칸(아래로 합친 칸 포함) 가운데 첫 줄이 자르는 위치 위에
+            // 온전히 들어가는 칸이 하나도 없으면(이 조각에 그 행의 글이 한 줄도 그려지지 않음) 행 위 경계에서
+            // 자른다. 그러지 않으면 그 행의 위 여백과 줄 윗부분만 앞 조각 끝에 찍힌다. 한컴 2024는 그 행을 통째로
+            // 다음 쪽(다음 단)으로 넘긴다. 줄이 여럿인 칸도 같다 (나뉜 칸의 줄은 위에서부터 채운 자리로 본다).
+            // 개체를 품은 칸이 걸리면 그대로 둔다.
+            // Cutting inside a row where no cell starting in it has its first line wholly above the
+            // cut (nothing of the row would be drawn in this part): cut at the row's top instead.
+            if (rowTop > from + 1 && cutAt > rowTop + 1 && rowBottom > cutAt) {
+                bool drawn = false;  // 이 행에서 시작하는 칸의 첫 줄이 이 조각에 그려진다
+                bool any = false;    // 줄이 있는 칸이 걸린다
+                bool plain = true;   // 개체를 품은 칸이 없다
+                for (const model::TableCell& c : table.cells) {
+                    int32_t r0 = std::min(c.row, nRows);
+                    int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+                    double top = g.rowY[static_cast<size_t>(r0)];
+                    double bottom = g.rowY[static_cast<size_t>(r1)];
+                    if (!(top < cutAt && bottom > cutAt)) continue;
+                    if (top < rowTop - 1) continue;  // 위 행에서 내려온 칸은 이 행 위 경계에서 어차피 나뉜다
+                    if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+                    const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+                    if (list.empty()) continue;
+                    const int32_t* pad = padding(table, c);
+                    int32_t c0 = std::min(c.col, nCols);
+                    int32_t c1 = std::min(c.col + c.colSpan, nCols);
+                    double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+                    for (const model::Paragraph& para : list) {
+                        if (holdsObjectPara(para)) plain = false;
+                    }
+                    std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+                    const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[0], innerW);
+                    if (segs.empty() || tops.empty() || tops[0].empty()) continue;
+                    any = true;
+                    if (top + pad[2] + tops[0][0] + segs[0].lineHeight <= cutAt + 0.5) drawn = true;
+                }
+                if (plain && any && !drawn) cutAt = rowTop;
+            }
         }
     }
     return cutAt > from + 1 ? cutAt : limit;
