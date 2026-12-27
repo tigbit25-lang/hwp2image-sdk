@@ -1103,6 +1103,26 @@ void testCellFillsMeetWithoutSeam() {
     check(even, "cells of one colour meet without a pale line");
 }
 
+void testConnectorRoutes() {
+    // 꺾인 연결선은 안쪽 점을 지나고, 곡선 연결선은 그 점을 모서리로 둥글게 돈다. 직선은 두 점뿐이다.
+    // A bent connector passes its inner points; a curved one rounds them; a straight one has none.
+    model::ShapeGeometry g;
+    g.type = model::ShapeGeometry::LINE;
+    g.points = {0, 0, 1000, 600};
+    model::ShapeGeometry bent = g;
+    bent.setConnector(1, {500, 0, 500, 600});
+    check(bent.points == std::vector<int32_t>({0, 0, 500, 0, 500, 600, 1000, 600}) && bent.segmentTypes.empty(), "bent connector points");
+    model::ShapeGeometry straight = g;
+    straight.setConnector(0, {500, 0, 500, 600});
+    check(straight.points.size() == 4, "straight connector keeps two points");
+    model::ShapeGeometry curved = g;
+    curved.setConnector(2, {500, 0, 500, 600});
+    const raster::Path path = render::ShapeRenderer::outline(curved);
+    const std::vector<double>& c = path.coords();
+    check(path.verbs().size() == 3 && c.size() == 14 && c[6] == 500 && c[7] == 300 && c[12] == 1000 && c[13] == 600,
+          "curved connector joins two quarter ellipses at the middle");
+}
+
 void testParagraphFollowsLastTablePart() {
     // 다음 쪽으로 이어진 표의 마지막 조각 뒤 문단이 옛 저장 위치에서는 자기 표가 이 쪽에 들어가지 않지만
     // 조각 바로 아래로 올리면 들어가면, 한컴 2024처럼 조각 바로 아래에 놓는다.
@@ -6877,6 +6897,7 @@ int main(int argc, char** argv) {
     testCellZoneBorder();
     testRowsWithoutHeightKeepStoredOnes();
     testCellFillsMeetWithoutSeam();
+    testConnectorRoutes();
     testParagraphFollowsLastTablePart();
     testParagraphWithStackedTablesFollowsPart();
     testRowSplitTableLeavesOuterMargins();

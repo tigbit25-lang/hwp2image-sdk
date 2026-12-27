@@ -1268,6 +1268,24 @@ void HwpParser::parseShapeData(const Record& data, model::ShapeGeometry& g) {
             case HwpTag::SHAPE_COMPONENT_LINE:
                 g.type = model::ShapeGeometry::LINE;
                 for (int32_t k = 0; k < 4; k++) g.points.push_back(r.readI32());
+                // [한글] 연결선은 뒤에 종류(0~2 직선, 3~5 꺾임, 6~8 곡선), 이어진 개체와 자리 네 값, 점 목록(x, y, 점 종류)이 온다.
+                // A connector goes on with its kind, the two objects it joins and the points it passes.
+                // (직선은 끝에 2바이트 속성만 있다. / A plain line ends with two bytes of flags.)
+                if (r.remaining() >= 24) {
+                    const int64_t kind = r.readU32();
+                    for (int32_t k = 0; k < 4; k++) r.readU32();
+                    const int32_t count = static_cast<int32_t>(std::min<int64_t>(r.readU32(), r.remaining() / 10));
+                    std::vector<int32_t> inner;
+                    for (int32_t k = 0; k < count; k++) {
+                        const int32_t x = r.readI32();
+                        const int32_t y = r.readI32();
+                        if (r.readU16() == 2) {  // 안쪽 점 (양 끝 점은 3과 26)
+                            inner.push_back(x);
+                            inner.push_back(y);
+                        }
+                    }
+                    g.setConnector(static_cast<int32_t>(std::min<int64_t>(kind, 9) / 3), inner);
+                }
                 break;
             case HwpTag::SHAPE_COMPONENT_RECTANGLE:
                 g.type = model::ShapeGeometry::RECT;

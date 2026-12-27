@@ -1125,6 +1125,17 @@ void HwpxParser::parseShape(const XmlElement& el, model::ShapeGeometry& g) {
         g.type = model::ShapeGeometry::LINE;
         addPoint(g, el.child("startPt"));
         addPoint(g, el.child("endPt"));
+        const XmlElement* passed = el.is("connectLine") ? el.child("controlPoints") : nullptr;
+        if (passed != nullptr) {
+            const std::string kind = el.attr("type");
+            std::vector<int32_t> inner;
+            for (const XmlElement* pt : passed->childrenNamed("point")) {
+                if (pt->attrInt("type", 0) != 2) continue;  // 양 끝 점은 3과 26
+                inner.push_back(pt->attrInt("x", 0));
+                inner.push_back(pt->attrInt("y", 0));
+            }
+            g.setConnector(kind.compare(0, 6, "STROKE") == 0 ? 1 : (kind.compare(0, 3, "ARC") == 0 ? 2 : 0), inner);
+        }
     } else if (el.is("polygon")) {
         g.type = model::ShapeGeometry::POLYGON;
         for (const XmlElement* pt : el.childrenNamed("pt")) addPoint(g, pt);

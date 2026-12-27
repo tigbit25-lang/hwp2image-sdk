@@ -146,8 +146,25 @@ raster::Path ShapeRenderer::outline(const model::ShapeGeometry& g) {
             break;
         case model::ShapeGeometry::LINE:
             if (pts.size() >= 4) {
+                const size_t n = pts.size() / 2;
                 p.moveTo(pts[0], pts[1]);
-                p.lineTo(pts[2], pts[3]);
+                // [한글] 곡선 연결선: 안쪽 점은 모서리다. 하나면 4분의 1 타원 하나, 둘이면 두 점의 가운데에서 이어지는 둘.
+                // A curved connector rounds its corner points with a quarter ellipse each.
+                const bool curved = !g.segmentTypes.empty() && (n == 3 || n == 4);
+                const double k = 0.5522847498;
+                auto corner = [&](double x0, double y0, double cx, double cy, double x1, double y1) {
+                    p.cubicTo(x0 + (cx - x0) * k, y0 + (cy - y0) * k, x1 + (cx - x1) * k, y1 + (cy - y1) * k, x1, y1);
+                };
+                if (curved && n == 3) {
+                    corner(pts[0], pts[1], pts[2], pts[3], pts[4], pts[5]);
+                } else if (curved) {
+                    const double mx = (pts[2] + pts[4]) / 2.0;
+                    const double my = (pts[3] + pts[5]) / 2.0;
+                    corner(pts[0], pts[1], pts[2], pts[3], mx, my);
+                    corner(mx, my, pts[4], pts[5], pts[6], pts[7]);
+                } else {
+                    for (size_t i = 1; i < n; i++) p.lineTo(pts[2 * i], pts[2 * i + 1]);
+                }
             }
             break;
         case model::ShapeGeometry::ARC: {
