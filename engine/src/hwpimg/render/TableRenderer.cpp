@@ -673,6 +673,18 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     // the rows grow in proportion to fill the table's height.
     if (nRows > 1 && emptyRows.empty() && table.placement.treatAsChar() && storedLines &&
         table.placement.height > g.rowY.back() + 1 && g.rowY.back() > 0) {
+        // [한글] 여러 행에 걸친 칸의 저장 높이가 그 행들의 합보다 크면, 모자란 만큼을 먼저 걸친 마지막 행이 갖는다.
+        // A spanning cell that stores more than its rows add up to: its last row takes the difference first.
+        for (size_t cellIndex : growOrder) {
+            const model::TableCell& c = table.cells[cellIndex];
+            const int32_t r0 = std::min(c.row, nRows);
+            const int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+            if (r1 - r0 < 2) continue;
+            const double have = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
+            const double extra = std::min(c.height - have, table.placement.height - g.rowY.back());
+            if (extra <= 1) continue;
+            for (int32_t r = r1; r <= nRows; r++) g.rowY[static_cast<size_t>(r)] += extra;
+        }
         const double scale = table.placement.height / g.rowY.back();
         for (size_t i = 1; i < g.rowY.size(); i++) g.rowY[i] *= scale;
     }
