@@ -554,6 +554,22 @@ std::vector<double> ParagraphRenderer::floatTops(RenderContext& ctx, const std::
             const model::LineSeg& last = segs.back();
             flow = tops[k].back() + last.lineHeight + std::max(0, last.lineSpacing) +
                    ctx.paraShape(paras[k].paraShapeId).spacingAfter;
+            // [한글] 첫 줄이 자기 위아래 배치 개체와 같은 높이에 저장되고 다음 문단이 그 개체 바로 아래에서
+            // 시작하면, 그 사이 빈칸은 이 개체의 자리다. 다음 문단의 개체 자리로 보면 두 개체가 겹친다.
+            // Room between this paragraph and the next that this paragraph's own object fills is not
+            // room for the next paragraph's object.
+            if (k + 1 < paras.size() && !tops[k + 1].empty() && !ctx.synthesized(paras[k])) {
+                double below = 0;
+                for (const auto& c : paras[k].controls) {
+                    if (!model::isObjectKind(c->kind())) continue;
+                    const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
+                    if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() != 1) continue;
+                    below = std::max(below, static_cast<double>(pl->vertOffset + pl->outerMargin[2] + pl->height +
+                                                                pl->outerMargin[3]));
+                }
+                below += out.back();
+                if (below > flow && std::abs(tops[k + 1][0] - below) <= 100) flow = below;
+            }
         }
     }
     return out;
