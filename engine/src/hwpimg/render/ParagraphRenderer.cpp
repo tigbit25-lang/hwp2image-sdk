@@ -282,6 +282,14 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                     const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
                     if (cell > st->size * st->scaleX * it.squeeze * 0.8 && own < cell * 0.7) gx += cell - own;
                 }
+                if ((it.codePoint >= 0xAC00 && it.codePoint <= 0xD7A3) || it.codePoint == 0xB7) {
+                    // [한글] 한컴 글꼴의 한글과 가운뎃점은 칸(대개 1em) 가운데에 있다. 칸보다 좁은 내장 글꼴의 글자를 칸 왼쪽에
+                    // 붙이면 글이 0.02~0.04em 왼쪽으로 치우친다 (한컴 2024 PDF의 글자 위치와 비교).
+                    // Hangul and the middle dot sit in the middle of its cell, which is wider than the embedded glyph's own.
+                    const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
+                    const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
+                    gx += (cell - own) / 2;
+                }
                 dev.drawChar(*st->fonts, it.codePoint, gx, base, st->size, st->scaleX * it.squeeze, color, it.width);
                 if (change == 1 && !st->underline) {
                     double uy = base + st->size * 0.12;

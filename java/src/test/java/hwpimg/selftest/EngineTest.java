@@ -30,6 +30,7 @@ import hwpimg.equation.EqBox;
 import hwpimg.equation.EqLayout;
 import hwpimg.equation.EqNode;
 import hwpimg.equation.EqParser;
+import hwpimg.font.EmbeddedFonts;
 import hwpimg.font.FontFace;
 import hwpimg.font.FontManager;
 import hwpimg.font.FontSet;
@@ -406,6 +407,29 @@ public final class EngineTest {
         check(FontManager.classify("함초롬바탕") == FontManager.CLASS_SERIF, "classify 바탕 as serif");
         check(FontManager.classify("Malgun Gothic") == FontManager.CLASS_SANS, "classify Malgun Gothic");
         check(FontManager.classify("Times New Roman") == FontManager.CLASS_SERIF, "classify Times");
+        // [한글] 배포할 수 없는 글꼴 이름은 비슷한 오픈소스 글꼴로, 나눔이 더 비슷한 이름은 -1 로 (C++ 시험과 같음).
+        check(FontManager.lookAlike("돋움체", false) == EmbeddedFonts.GOTHIC_REGULAR, "look-alike 돋움체");
+        check(FontManager.lookAlike("한양중고딕", true) == EmbeddedFonts.GOTHIC_BOLD, "look-alike bold 한양중고딕");
+        check(FontManager.lookAlike("한양견고딕", false) == EmbeddedFonts.GOTHIC_BOLD, "look-alike 한양견고딕");
+        check(FontManager.lookAlike("HY견고딕", false) == EmbeddedFonts.HEADLINE, "look-alike HY견고딕");
+        check(FontManager.lookAlike("HY헤드라인M", false) == EmbeddedFonts.HEADLINE, "look-alike HY헤드라인M");
+        check(FontManager.lookAlike("Times New Roman", true) == EmbeddedFonts.TIMES_BOLD, "look-alike bold Times");
+        check(FontManager.lookAlike("맑은 고딕", false) == -1 && FontManager.lookAlike("함초롬돋움", false) == -1
+                && FontManager.lookAlike("휴먼명조", false) == -1, "faces the Nanum fonts match best");
+        if (EmbeddedFonts.get(EmbeddedFonts.GOTHIC_REGULAR) != null) {
+            FontManager alike = new FontManager();
+            FontSet dotum = alike.resolve("돋움", false, false);
+            int[] g = {0};
+            check(dotum.find(0xAC00, g) == 0 && g[0] != 0, "돋움 draws Hangul with the look-alike");
+            check(dotum.find('.', g) != 0 && dotum.find(' ', g) != 0 && g[0] != 0,
+                    "punctuation and spaces stay with the Nanum fonts");
+            FontSet arial = alike.resolve("Arial", false, false);
+            check(arial.find('A', g) == 0 && g[0] != 0 && arial.find(0xAC00, g) != 0, "Arial look-alike is Latin only");
+        }
+        // JAR 에는 비슷한 글꼴이 모두 들어 있어야 한다. / The JAR carries every look-alike.
+        for (int role = 0; role < EmbeddedFonts.ROLE_COUNT; role++) {
+            check(EmbeddedFonts.get(role) != null, EmbeddedFonts.fileName(role));
+        }
         check(TrueTypeFont.faceCount(bytes(IntList.values(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))) == 0,
                 "faceCount rejects non-font");
         FontManager fonts = new FontManager();

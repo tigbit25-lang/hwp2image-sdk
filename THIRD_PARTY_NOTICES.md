@@ -14,12 +14,20 @@ mapping to Unicode, generated from the published Microsoft mapping
 
 ## Embedded fonts
 
-The library embeds these fonts (see fonts/README.md). Both are licensed under the
+The library embeds these fonts (see fonts/README.md). All are licensed under the
 SIL Open Font License, Version 1.1; the full license texts are in fonts/OFL-Nanum.txt
-and fonts/OFL-NotoSerifKR.txt.
+fonts/OFL-NotoSerifKR.txt and the other fonts/OFL-*.txt files.
 
 - Nanum Gothic, Nanum Myeongjo (Regular, Bold), unmodified.
   Copyright (c) 2010, NHN Corporation, with Reserved Font Names Nanum, NanumGothic,
   NanumMyeongjo and others.
 - Noto Serif KR, a subset (Hanja and symbols, weight 400) made with
   tools/fonts/make_fallback.py. Copyright 2012 Google Inc. No Reserved Font Name.
+- Subsets (letters and digits) under other names, made with tools/fonts/make_substitutes.py,
+  in the native library and the Java JAR:
+  - HwpSubGothic: Noto Sans KR. Copyright 2014-2021 Adobe, with Reserved Font Name "Source".
+  - HwpSubHeadline: Gothic A1 ExtraBold. (C) Copyright HanYang I&C Co.,Ltd.
+  - HwpSubArial, HwpSubTimes, HwpSubCourier: Arimo, Tinos, Cousine. Copyright 2026 The Arimo,
+    Tinos and Cousine Project Authors.
+  - HwpSubCalibri: Carlito. Copyright 2013 The Carlito Project Authors, with Reserved Font
+    Name "Carlito".

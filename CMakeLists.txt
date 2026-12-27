@@ -30,6 +30,9 @@ if(HWPIMG_EMBED_FONTS)
     ${CMAKE_SOURCE_DIR}/fonts/NanumGothic-Regular.ttf
     ${CMAKE_SOURCE_DIR}/fonts/NanumGothic-Bold.ttf
     ${CMAKE_SOURCE_DIR}/fonts/NotoSerifKR-Fallback.ttf)
+  # Open-source look-alikes of fonts that cannot be shipped (tools/fonts/make_substitutes.py).
+  file(GLOB HWPIMG_SUBSTITUTE_FONTS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/fonts/substitute/*.ttf)
+  list(APPEND HWPIMG_FONT_FILES ${HWPIMG_SUBSTITUTE_FONTS})
 endif()
 set(HWPIMG_FONT_SOURCE ${CMAKE_BINARY_DIR}/generated/EmbeddedFontData.cpp)
 add_custom_command(

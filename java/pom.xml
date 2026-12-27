@@ -42,6 +42,14 @@
           <include>*.ttf</include>
         </includes>
       </resource>
+      <!-- 배포할 수 없는 글꼴을 대신하는 비슷한 오픈소스 글꼴 (라이선스 문서는 ../fonts/OFL-*.txt). -->
+      <resource>
+        <directory>../fonts/substitute</directory>
+        <targetPath>hwpimg/fonts/substitute</targetPath>
+        <includes>
+          <include>*.ttf</include>
+        </includes>
+      </resource>
       <resource>
         <directory>../fonts</directory>
         <targetPath>META-INF/licenses</targetPath>

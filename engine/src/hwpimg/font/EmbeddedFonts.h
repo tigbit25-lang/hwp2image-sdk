@@ -26,7 +26,20 @@ public:
     static constexpr int32_t SANS_REGULAR = 2;
     static constexpr int32_t SANS_BOLD = 3;
     static constexpr int32_t FALLBACK = 4;  // Hanja and symbols missing from the others
-    static constexpr int32_t ROLE_COUNT = 5;
+    // [한글] 배포할 수 없는 글꼴을 대신하는 비슷한 오픈소스 글꼴 (글자와 숫자만, 기호는 위의 글꼴에서 찾는다).
+    // Open-source look-alikes of fonts that cannot be shipped (letters and digits only).
+    static constexpr int32_t GOTHIC_REGULAR = 5;    // 돋움, 굴림, 중고딕 ...
+    static constexpr int32_t GOTHIC_BOLD = 6;
+    static constexpr int32_t HEADLINE = 7;          // HY헤드라인M, HY견고딕 ...
+    static constexpr int32_t ARIAL_REGULAR = 8;     // the four Latin families: bold is regular + 1
+    static constexpr int32_t ARIAL_BOLD = 9;
+    static constexpr int32_t TIMES_REGULAR = 10;
+    static constexpr int32_t TIMES_BOLD = 11;
+    static constexpr int32_t CALIBRI_REGULAR = 12;
+    static constexpr int32_t CALIBRI_BOLD = 13;
+    static constexpr int32_t COURIER_REGULAR = 14;
+    static constexpr int32_t COURIER_BOLD = 15;
+    static constexpr int32_t ROLE_COUNT = 16;
 
     /// File name used for each role.
     static std::string fileName(int32_t role);
