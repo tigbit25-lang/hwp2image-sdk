@@ -2015,9 +2015,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
     // [한글] 칸 속 표의 제목 행을 조각 맨 위(내용을 내린 띠)에 다시 그린다.
     // The repeated title rows of the table inside the cell, in the band above the moved content.
     if (nested.height > 0) drawSlice(ctx, dev, *nested.table, x + nested.x, y - nested.height, 0, nested.height);
-    for (const model::TableCell* c : visible) {
-        const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
-        if (bf == nullptr) continue;
+    auto drawBorders = [&](const model::TableCell* c, const model::BorderFill* bf) {
         double cx, cy, cw, ch;
         box(*c, cx, cy, cw, ch);
         // [한글] 조각 아래 경계에서 나뉜 칸은 그 경계에 아래 테두리를 그어 닫는다 (한컴과 같이).
@@ -2034,6 +2032,28 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             cy = dy + sliceTop;
         }
         BorderPainter::borders(dev, *bf, cx, cy, cw, ch);
+    };
+    for (const model::TableCell* c : visible) {
+        const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
+        if (bf != nullptr) drawBorders(c, bf);
+    }
+    // [한글] 셀 영역의 테두리는 영역 바깥 둘레에, 칸 테두리 위에 그린다 (안쪽 칸 경계에는 긋지 않는다).
+    // Cell zones: their borders run around the zone, over the cells' own.
+    for (const model::TableControl::Zone& z : table.zones) {
+        const model::BorderFill* bf = ctx.borderFill(z.borderFillId);
+        if (bf == nullptr) continue;
+        if (bf->left.type == 0 && bf->right.type == 0 && bf->top.type == 0 && bf->bottom.type == 0) continue;
+        for (const model::TableCell* c : visible) {
+            const int32_t row1 = c->row + c->rowSpan - 1;
+            const int32_t col1 = c->col + c->colSpan - 1;
+            if (c->row < z.row0 || c->col < z.col0 || row1 > z.row1 || col1 > z.col1) continue;
+            model::BorderFill edge;
+            if (c->col == z.col0) edge.left = bf->left;
+            if (col1 == z.col1) edge.right = bf->right;
+            if (c->row == z.row0) edge.top = bf->top;
+            if (row1 == z.row1) edge.bottom = bf->bottom;
+            drawBorders(c, &edge);
+        }
     }
     if (partial) dev.popClip();
 }
