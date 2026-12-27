@@ -1648,8 +1648,8 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
 // 한컴 2024는 그 빈 자리를 다음 쪽(다음 단) 맨 위에 그린다. 가운데 정렬 칸은 저장된 행 높이 안에서 내용을
 // 가운데에 두므로 그 높이를 행의 크기로 지킨다. 남은 자리가 줄 하나보다 작으면(쪽 끝 여유를 더해 저장한
 // 높이) 전처럼 건너뛴다.
-// Java mapping: a private static method of TableRenderer with the same arguments.
 // 위쪽 정렬 칸이나 여러 행에 걸친 칸이 섞여 있어도 가운데 정렬 칸이 하나라도 있으면 같다 (doc02 83쪽).
+// Java mapping: a private static method of TableRenderer with the same arguments.
 // The empty rest of a row holding a single-row centred cell is carried to the next page when it is
 // taller than one line of the centred cells plus its spacing, whatever the other cells are.
 static bool centeredRestCarries(RenderContext& ctx, const model::TableControl& table, double end, double rowTop,
