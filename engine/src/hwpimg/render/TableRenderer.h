@@ -109,6 +109,10 @@ public:
     /// [한글] 자르는 위치(at) 바로 위에 저장된 줄의 세로 위치가 되돌아간 줄이 있으면 그 줄 위로 올린 위치, 아니면 at.
     /// `at` raised to a line just above it where the stored positions start over; otherwise `at`.
     static double storedCut(RenderContext& ctx, const model::TableControl& table, double from, double at);
+    /// [한글] 이 조각의 마지막 줄 아래에 칸 아래 여백이 들어갈 자리가 없고(target 은 늘리는 끝) 저장된 줄 위치가 그 줄에서
+    /// 되돌아갔으면, 한컴이 그 줄부터 다음 쪽에 둔 것이므로 그 위에서 자른다. 아니면 end.
+    /// Cuts above the part's last line when it leaves no room for the padding and its stored position starts over.
+    static double tightCut(RenderContext& ctx, const model::TableControl& table, double from, double end, double target);
 
     /// Where to end a slice that starts at `from` and may be `space` tall: the last row
     /// boundary that fits, or inside a row too tall for a page, between two text lines.
@@ -125,6 +129,16 @@ public:
     /// keeps the rest of the stored height. Without it only the remaining lines count.
     static double tailBottom(RenderContext& ctx, const model::TableControl& table, double from,
                              const std::vector<double>* carry = nullptr, double used = 1e18);
+    /// [한글] 행 경계(end)에서 끊긴 조각을 쪽 끝까지 늘리면(fill), 그 경계를 가로지르는 걸친 칸은 늘린 자리에 온전히 들어가는
+    /// 줄까지 이 쪽에 둔다 (n061 552쪽의 한컴 2024 PDF). 이 칸의 글이 끝나는 자리를 돌려주고, 다음 줄의 위를 next 에 적는다.
+    /// In a part cut on a row edge and filled down, a cell spanning that edge keeps the lines that fit whole in the
+    /// filled room. Returns where its text ends (`end` when nothing more fits); `next` gets the top of its next line.
+    static double filledCellEnd(RenderContext& ctx, const model::TableControl& table, size_t ci, double sliceTop, double end,
+                                double fill, double* next);
+    /// [한글] filledCellEnd 로 더 그린 칸마다 다음 조각(top 에서 시작)의 첫 줄을 carry 에 적는다.
+    /// Notes in `carry` the next line of each cell that filledCellEnd extended, for the part starting at `top`.
+    static void carryFilled(RenderContext& ctx, const model::TableControl& table, double sliceTop, double end, double fill, double top,
+                            std::vector<double>& carry);
     /// [한글] 여러 행에 걸친 칸은 저장 높이가 그 행들의 높이 합을 정한다. end 에서 끝난 조각이 쪽 끝까지 늘어났거나(fill)
     /// 남은 빈 자리를 건너뛰었으면(next) 그만큼을 이미 쓴 것이므로, 걸친 마지막 행을 그만큼 줄이거나 늘려 합을 맞춘다.
     /// A spanning cell's stored height fixes the total of its rows: what a part used beyond its slice (its fill, or

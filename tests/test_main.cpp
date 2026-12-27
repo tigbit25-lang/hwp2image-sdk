@@ -4929,6 +4929,143 @@ void testSpanningCellKeepsStoredHeight() {
     check(std::fabs(render::TableRenderer::geometry(ctx, t).rowY[2] - 15000) < 1, "the last spanned row never shrinks below its own height");
 }
 
+void testSpanningCellDrawsIntoFilledRoom() {
+    // [한글] 행 경계에서 끊겨 쪽 끝까지 늘어난 조각에서, 그 경계를 가로지르는 칸은 늘린 자리에 온전히 들어가는 줄까지 이 쪽에
+    // 두고 다음 조각은 그다음 줄에서 시작한다.
+    // A cell spanning the row edge a filled part ends on keeps the lines that fit whole in the filled room.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = partTestTable({5000, 15000});
+    t.cols = 2;
+    model::TableCell side = t.cells[0];
+    side.col = 1;
+    side.rowSpan = 2;
+    side.height = 20000;
+    side.listIndex = 2;
+    t.cells.push_back(side);
+    std::vector<model::Paragraph> lines;
+    for (int32_t k = 0; k < 10; k++) lines.push_back(partTestLine(k * 1600, 1000, 600));
+    t.lists.push_back(lines);
+    // 줄 k 는 1600k ~ 1600k + 1000. 5000 에서 끊겨 3000 늘어나면 줄 4(6400 ~ 7400)까지 들어간다.
+    double next = -1;
+    check(std::fabs(render::TableRenderer::filledCellEnd(ctx, t, 2, 0, 5000, 3000, &next) - 7400) < 1 && std::fabs(next - 8000) < 1,
+          "a spanning cell draws the lines that fit in the filled room");
+    std::vector<double> carry;
+    render::TableRenderer::carryFilled(ctx, t, 0, 5000, 3000, 5000, carry);
+    check(carry.size() == 3 && carry[0] < 0 && carry[1] < 0 && std::fabs(carry[2] - 8000) < 1, "the next part goes on at the line after them");
+    check(std::fabs(render::TableRenderer::filledCellEnd(ctx, t, 2, 0, 4000, 3000, nullptr) - 4000) < 1, "a cut inside a row keeps its lines");
+}
+
+void testRowGrownForSpanTextGivesBackFill() {
+    // [한글] 걸친 칸의 글 때문에 커진 마지막 행도, 행들의 합이 그 칸의 저장 높이와 같으면 앞 쪽에서 더 쓴 만큼 줄어든다.
+    // A last spanned row grown for the spanning cell's text also gives back what the earlier part used.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = partTestTable({10000, 5000, 5000});
+    t.cols = 2;
+    model::TableCell side = t.cells[0];
+    side.col = 1;
+    side.rowSpan = 2;
+    side.height = 18000;
+    side.listIndex = 3;
+    t.cells.push_back(side);
+    t.lists.push_back({partTestLine(0, 18000, 0)});
+    check(std::fabs(render::TableRenderer::geometry(ctx, t).rowY[2] - 18000) < 1, "the last spanned row grows for the text");
+    render::TableRenderer::settleSpans(ctx, t, 8000, 8000, 1200);
+    check(std::fabs(render::TableRenderer::geometry(ctx, t).rowY[2] - 16800) < 1, "it gives back the height the earlier part used");
+}
+
+void testTightLastLineFollowsStoredRestart() {
+    // [한글] 조각의 마지막 줄 아래에 칸 아래 여백도 들어가지 않을 때, 저장된 줄 위치가 그 줄에서 되돌아갔으면 그 줄부터 넘긴다.
+    // A last line without room for the bottom padding moves on when its stored position starts over.
+    font::FontManager fonts;
+    auto endAt = [&](bool restart, double target, double from) {
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = partTestTable({3000, 20000});
+        t.cells[1].padding[3] = 141;
+        t.lists[1].clear();
+        for (int32_t k = 0; k < 8; k++) t.lists[1].push_back(partTestLine(restart && k >= 2 ? (k - 2) * 1600 : k * 1600, 1000, 600));
+        return render::TableRenderer::tightCut(ctx, t, from, 7200, target);  // 셋째 줄은 6200 ~ 7200
+    };
+    check(std::fabs(endAt(true, 7250, 0) - 6200) < 1, "a tight last line where the stored positions start over moves on");
+    check(std::fabs(endAt(false, 7250, 0) - 7200) < 1, "without a restart the tight line stays");
+    check(std::fabs(endAt(true, 7600, 0) - 7200) < 1, "a line with room for the padding stays");
+    check(std::fabs(endAt(true, 7250, 4000) - 7200) < 1, "a cell continued from the page before is left alone");
+}
+
+void testCentredRestCarriesBesideOtherCells() {
+    // [한글] 가운데 정렬 칸이 있는 행의 빈 나머지는 위쪽 정렬 칸이 섞여 있어도 다음 조각에 둔다.
+    // The empty rest of a row with a centred cell stays for the next part beside top-aligned cells too.
+    font::FontManager fonts;
+    for (int32_t align : {1, 0}) {
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = partTestTable({10000, 5000});
+        t.cols = 2;
+        model::TableCell side = t.cells[0];
+        side.col = 1;
+        side.vertAlign = align;
+        side.listIndex = 2;
+        t.cells.push_back(side);
+        t.lists.push_back({partTestLine(0, 1000, 300)});
+        const double next = render::TableRenderer::nextPartTop(ctx, t, 6000);
+        check(std::fabs(next - (align == 1 ? 6000 : 10000)) < 1, "the empty rest is kept only beside a centred cell");
+    }
+}
+
+void testHeaderFitsPageWidth() {
+    // [한글] 본문 폭이 다른 쪽에 이어 쓰인 한 줄짜리 머리말은 그 쪽의 본문 폭으로 놓는다. 저장된 문단은 바꾸지 않는다.
+    // A one-line header used on a page of another body width takes that width; the stored paragraph is unchanged.
+    model::Document doc;
+    doc.docInfo.paraShapes.emplace_back();
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::GenericControl header(model::ControlKind::Header, model::ctrlId('h', 'e', 'a', 'd'));
+    header.lists.push_back({partTestLine(0, 1000, 300)});
+    layout::PageLayout page;
+    page.header = &header;
+    page.bodyX = 5000;
+    for (double width : {9000.0, 40000.0}) {
+        page.bodyWidth = width;
+        render::PageRenderer::render(ctx, page, 20, raster::Bitmap::argb(255, 255, 255, 255));
+        const bool fitted = ctx.marginLists.size() == 1 && ctx.marginLists.begin()->second[0].lineSegs[0].segmentWidth == 40000;
+        check(width < 10000 ? ctx.marginLists.empty() : fitted, "a header line takes the width of its page");
+    }
+    check(header.lists[0][0].lineSegs[0].segmentWidth == 9000, "the stored header line is unchanged");
+}
+
+void testNestedTableCentredInFilledPart() {
+    // [한글] 가운데 정렬 칸이 칸 속 표의 행 경계에서 끊기고 쪽 끝까지 늘어나면, 그 표의 조각도 늘린 높이 가운데에 놓인다.
+    // A nested table cut at its row edge is centred in the height the outer part is filled to.
+    font::FontManager fonts;
+    for (int32_t align : {1, 0}) {
+        model::Document doc;
+        model::BorderFill bf;
+        bf.fillType = 1;
+        bf.backgroundColor = 0x0000FF;  // 빨강
+        doc.docInfo.borderFills.push_back(bf);
+        auto inner = std::make_shared<model::TableControl>(partTestTable({5000, 5000}));
+        for (model::TableCell& c : inner->cells) c.borderFillId = 1;
+        inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        model::TableControl t = partTestTable({10000});
+        t.cells[0].vertAlign = align;
+        model::Paragraph holder = partTestLine(0, 1000, 0);
+        holder.lineSegs[0].vertPos = 10000;
+        holder.text = std::u16string(1, model::OBJECT_CHAR);
+        holder.controls.push_back(inner);
+        t.lists[0] = {holder};
+        render::RenderContext ctx(doc, fonts);
+        raster::Bitmap bmp(120, 120, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device dev(bmp, fonts.glyphCache(), 72);
+        render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, 5000, 2000);  // 늘린 2000 의 절반(10px)만큼 내려온다
+        check(((bmp.get(50, 5) & 0xFFFFFF) == 0xFFFFFF) == (align == 1), "a nested table's part is centred in the filled part");
+        check((bmp.get(50, 30) & 0xFFFFFF) == 0xFF0000, "the nested part is drawn");
+    }
+}
+
 void testRowGrowsForMovedLines() {
     // [한글] 내려 그릴 줄이 남은 행에 들어가지 않는데 시작을 올리면 이미 그린 줄이 다시 나오는 경우에는 행을 키운다.
     // When the start cannot move up without drawing a line twice, the row grows for the moved lines.
@@ -7403,6 +7540,12 @@ int main(int argc, char** argv) {
     testOneCellTableSplitsByLines();
     testNestedCutFollowsHeaderAndStoredLines();
     testRowWithInlinePictureMovesWhole();
+    testSpanningCellDrawsIntoFilledRoom();
+    testRowGrownForSpanTextGivesBackFill();
+    testTightLastLineFollowsStoredRestart();
+    testCentredRestCarriesBesideOtherCells();
+    testHeaderFitsPageWidth();
+    testNestedTableCentredInFilledPart();
     testSpanningCellKeepsStoredHeight();
     testRowGrowsForMovedLines();
     testColumnDefDoesNotHideRestart();

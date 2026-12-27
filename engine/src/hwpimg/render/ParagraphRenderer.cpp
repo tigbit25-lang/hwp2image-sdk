@@ -887,7 +887,10 @@ void drawListBackgrounds(RenderContext& ctx, Device& dev, const std::vector<mode
             if (ctx.paraShape(paras[j].paraShapeId).borderFillId != ps.borderFillId || tops[j].empty()) break;
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(paras[j], width);
             for (size_t i = 0; i < segs.size() && i < tops[j].size(); i++) {
-                bottom = std::max(bottom, tops[j][i] + segs[i].lineHeight);
+                // [한글] 머리말·꼬리말 문단의 아래 테두리 선은 줄 간격까지 지난 자리에 놓인다 (n061 문서의 한컴 2024 PDF).
+                // In headers and footers the bottom border lies below the line's spacing.
+                const double spacing = ctx.listParagraphBorders ? std::max(0, segs[i].lineSpacing) : 0;
+                bottom = std::max(bottom, tops[j][i] + segs[i].lineHeight + spacing);
             }
         }
         double bx = x + ps.leftMargin - ps.borderSpacing[0];

@@ -604,7 +604,9 @@ double Paginator::placePending(bool columnOnly) {
                     pulled = render::TableRenderer::pulledPartEnd(ctx_, *p.table, p.sliceTop, reduced, target);
                 }
             }
-            end = pulled;
+            // [한글] 마지막 줄 아래에 칸 아래 여백을 둘 자리도 없이 빠듯하면, 저장된 줄 위치가 거기서 되돌아갔는지 본다 (n064 48쪽).
+            // When the last line leaves no room for the cell's bottom padding, the stored positions decide.
+            end = render::TableRenderer::tightCut(ctx_, *p.table, p.sliceTop, pulled, target);
         }
         // [한글] 칸이 하나뿐인 표는 마지막 줄 아래에서 끝나고 다음 첫 줄 위에서 이어진다 (TableRenderer::oneCellPart).
         // A one-cell table ends below its last line and goes on above the next one.
@@ -693,6 +695,9 @@ double Paginator::placePending(bool columnOnly) {
                 fillHere = std::max(fillHere, filledEnd - (b.y + header + end - std::max(0.0, p.sliceTop)));
                 p.used += render::TableRenderer::usedRest(ctx_, *p.table, p.sliceTop, end, fillHere, nextTop);
             }
+            // [한글] 늘린 자리에 더 그린 걸친 칸은 다음 조각을 그다음 줄부터 시작한다.
+            // Spanning cells that drew more lines in the filled room go on at the line after them.
+            if (!byLines && spanFill > 0) render::TableRenderer::carryFilled(ctx_, *p.table, p.sliceTop, end, spanFill, nextTop, carry);
             if (!byLines) render::TableRenderer::settleSpans(ctx_, *p.table, end, nextTop, spanFill);
             p.sliceTop = nextTop;
             p.carry = std::move(carry);
@@ -2615,6 +2620,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     if (!byLines && !nextColumn && p.sliceTop > b.sliceBottom - 0.5) {
                         p.sliceTop = render::TableRenderer::carryFitTop(ctx_, table, p.sliceTop, b.sliceBottom, p.carry);
                     }
+                    if (!byLines && fillHere > 0) render::TableRenderer::carryFilled(ctx_, table, 0, b.sliceBottom, fillHere, p.sliceTop, p.carry);
                     if (!byLines) render::TableRenderer::settleSpans(ctx_, table, b.sliceBottom, p.sliceTop, fillHere);
                     p.used = page.notes.empty()
                                  ? render::TableRenderer::usedRest(ctx_, table, 0, b.sliceBottom, fillHere, p.sliceTop)
