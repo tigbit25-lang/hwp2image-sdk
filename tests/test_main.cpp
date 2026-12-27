@@ -3940,6 +3940,35 @@ void testContinuedTitledPartLeavesTopMargin() {
     check(ok, "a continued part with title rows starts the top outer margin below the body top");
 }
 
+void testPartStoredTableKeepsSpanHeight() {
+    // [한글] 쪽을 넘어가는 표는 첫 쪽 조각 높이만 표 높이로 저장한다. 그 아래에서 여러 행에 걸친 칸의 저장
+    // 높이가 걸친 행 높이 합보다 크면, 첫 조각 경계가 그대로인 한 한컴 2024처럼 아래 행을 늘려 그 높이를
+    // 지킨다. 전에는 표 저장 높이가 행 높이 합보다 작으면 걸친 칸 높이를 무시했다.
+    // A table storing only its first part's height still gives spanning cells below it their stored height.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 3;
+    t.cols = 2;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 1000;  // 첫 조각(0행)의 높이만 저장
+    auto add = [&t](int32_t col, int32_t row, int32_t rowSpan, int32_t height) {
+        model::TableCell c;
+        c.col = col; c.row = row; c.rowSpan = rowSpan; c.width = 5000; c.height = height; c.listIndex = -1;
+        t.cells.push_back(c);
+    };
+    add(0, 0, 1, 1000);
+    add(1, 0, 1, 1000);
+    add(0, 1, 2, 2500);  // 1~2행에 걸친 칸: 한 행짜리 칸 합(2000)보다 큼
+    add(1, 1, 1, 1000);
+    add(1, 2, 1, 1000);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    bool ok = g.rowY.size() == 4 && std::fabs(g.rowY[1] - 1000) < 1 && std::fabs(g.rowY[3] - 3500) < 1;
+    check(ok, "a table storing only its first part keeps the stored height of a spanning cell below it");
+}
+
 void testPulledPartEndBesideSpanningCell() {
     // [한글] 왼쪽 칸이 여러 행에 걸쳐 있어도, 그 칸의 줄이 늘리는 끝 아래까지 내려오지 않으면 빈 자리에서 끊긴 조각은
     // 늘리는 끝에서 끝난다 (한컴 2024). 전에는 여러 행에 걸친 칸이 걸리면 늘 그대로 두었다.
@@ -6970,6 +6999,7 @@ int main(int argc, char** argv) {
     testFilledPartTopUsesRowSlack();
     testCenteredRowKeepsEmptyRest();
     testPulledPartEndBesideSpanningCell();
+    testPartStoredTableKeepsSpanHeight();
     testPartCutNearPageEndEndsAtFilledEnd();
     testContinuedRowKeepsFirstLineAtPageEnd();
     testNearEndRecutUsesFilledEnd();
