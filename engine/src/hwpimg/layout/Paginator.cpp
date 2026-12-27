@@ -1802,6 +1802,11 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 double below = belowFloats(paraTop, 1);
                 if (below > paraTop) paraTop = std::max(paraTop, std::min(below, vp));
             }
+            // [한글] 표 하나만 품은 문단의 다음 문단이 표 높이와 위아래 바깥 여백만큼만 아래에 저장돼 있으면, 한컴은 표의 세로
+            // 위치를 쓰지 않고 문단 맨 위에 놓은 것이다 (세로 위치를 쓴 배치에서는 그만큼 더 아래에 저장된다).
+            // When the next paragraph is stored below by just the table's height and margins, the stored
+            // layout put the table at the paragraph's top without its vertical offset.
+            if (!flowed && !synth) paraTop -= unusedTableOffset(para);
             placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
             // A table set in the line as a character goes below the paragraph's own object
             // placed above and below text (the stored line may sit on top of it); when it no
@@ -1923,6 +1928,29 @@ double Paginator::ownFloatRoom(const model::Paragraph& para, double room) const 
         if (extent > 0 && room >= extent - 100 && room <= extent + 2000) best = std::max(best, extent);
     }
     return best;
+}
+
+double Paginator::unusedTableOffset(const model::Paragraph& para) const {
+    if (sectionParas_ == nullptr || sectionParas_->empty() || &para < &sectionParas_->front() ||
+        &para >= &sectionParas_->back() || para.lineSegs.size() != 1 || para.lineSegs[0].segmentWidth != 0 ||
+        !anchorOnlyPara(para)) {
+        return 0;
+    }
+    const model::Paragraph& next = *(&para + 1);
+    if (next.lineSegs.empty() || ctx_.synthesized(next) || ctx_.paraShape(next.paraShapeId).spacingBefore != 0) return 0;
+    const model::ObjectPlacement* table = nullptr;
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+        if (table != nullptr || pl == nullptr || c->kind() != model::ControlKind::Table) return 0;
+        table = pl;
+    }
+    if (table == nullptr || table->treatAsChar() || table->textWrap() != 1 || table->vertRelTo() != 2 || table->vertOffset <= 0) {
+        return 0;
+    }
+    const int32_t extent = table->height + table->outerMargin[2] + table->outerMargin[3];
+    const int32_t stored = next.lineSegs[0].vertPos - para.lineSegs[0].vertPos;
+    return std::abs(stored - extent) <= 2 ? table->vertOffset : 0;
 }
 
 bool Paginator::objectCoversPlacedLines(const model::Paragraph& para) const {

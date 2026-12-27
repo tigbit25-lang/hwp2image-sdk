@@ -52,6 +52,7 @@ private:
     double placePending(bool columnOnly = false);
     bool textStoredBelow(const model::TableControl& table, double top, double bodyHeight) const;
 
+    double unusedTableOffset(const model::Paragraph& para) const;
     bool storedPageStart(const model::Paragraph& para) const;
     void startSection(int32_t index, const model::Section& section);
     void newPage();
