@@ -125,6 +125,11 @@ public:
     /// keeps the rest of the stored height. Without it only the remaining lines count.
     static double tailBottom(RenderContext& ctx, const model::TableControl& table, double from,
                              const std::vector<double>* carry = nullptr, double used = 1e18);
+    /// [한글] 여러 행에 걸친 칸은 저장 높이가 그 행들의 높이 합을 정한다. end 에서 끝난 조각이 쪽 끝까지 늘어났거나(fill)
+    /// 남은 빈 자리를 건너뛰었으면(next) 그만큼을 이미 쓴 것이므로, 걸친 마지막 행을 그만큼 줄이거나 늘려 합을 맞춘다.
+    /// A spanning cell's stored height fixes the total of its rows: what a part used beyond its slice (its fill, or
+    /// less when an empty rest is skipped) is taken from the last spanned row.
+    static void settleSpans(RenderContext& ctx, const model::TableControl& table, double end, double next, double fill);
     /// [한글] end 에서 끝난 조각 뒤에 next 에서 이어질 때, 나뉜 마지막 행에서 내용 말고 더 쓴 높이 (used 에 더할 값).
     /// What a part ending at `end` and going on at `next` adds to `used`; `fill` is partFill's.
     static double usedRest(RenderContext& ctx, const model::TableControl& table, double from, double end, double fill, double next);

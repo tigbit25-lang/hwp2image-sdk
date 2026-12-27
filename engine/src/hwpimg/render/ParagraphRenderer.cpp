@@ -725,6 +725,15 @@ double storedSpaceScale(RenderContext& ctx, const std::vector<model::Paragraph>&
 
 } // namespace
 
+// [한글] 칸 첫 문단에 붙는 단 정의는 그려지는 것이 아니므로 세지 않는다.
+// Column definitions (kept in the first paragraph of a list) draw nothing and do not count.
+static bool holdsControls(const model::Paragraph& para) {
+    for (const auto& c : para.controls) {
+        if (c->kind() != model::ControlKind::ColumnDef) return true;
+    }
+    return false;
+}
+
 // [한글] 목록의 줄마다 목록 위에서부터의 위치 (문단별). 저장된 위치를 쓰되, 작성 프로그램이 쪽에서 나눈 곳 뒤는 이어 붙이고,
 // 줄 정보가 없는 문단은 흘려서 놓는다. 다시 배치한 줄은 그 앞의 위아래 배치 표 아래로 간다.
 std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
@@ -790,7 +799,7 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                     const double gap = t.empty() ? (std::max(0, lastAfter) + std::max(0, before)) * spaceScale : 0.0;
                     base = std::max(lastEnd + gap, t.empty() ? floatBottom : 0.0) - seg.vertPos;
                 } else if (t.empty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1 && visibleText(para) && lastHadText &&
-                           para.controls.empty() && !lastHadControls && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
+                           !holdsControls(para) && !lastHadControls && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
                     // [한글] 글자가 있는 새 문단이 글자가 있는 앞 문단의 마지막 줄과 같은 저장 위치·폭에
                     // 있으면(저장 값이 낡음) 그대로 두면 두 줄이 겹쳐 찍힌다. 앞 줄 다음 자리로 이어
                     // 놓는다. 개체가 있는 문단과 빈 줄은 저장된 대로 둔다.
@@ -827,7 +836,7 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
         }
         prevFlow = flow;
         lastAfter = segs.empty() ? 0 : ctx.paraShape(para.paraShapeId).spacingAfter;
-        lastHadControls = !para.controls.empty();
+        lastHadControls = holdsControls(para);
         lastHadText = visibleText(para);
         if (!t.empty()) {
             for (const auto& c : para.controls) {

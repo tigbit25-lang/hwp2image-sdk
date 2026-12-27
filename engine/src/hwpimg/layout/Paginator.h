@@ -45,6 +45,9 @@ private:
         // Offset from its column's left edge, for a table that fits in one column of a page
         // of several: its rows continue in the next column. -1: at x on the next page.
         double columnOffset = -1;
+        // [한글] 앞 표의 마지막 조각 아래에는 통째로 들어갈 때만 놓는다. 아니면 그다음 쪽에서 시작한다.
+        // Goes below another table's last part only when it fits there whole.
+        bool ownPage = false;
     };
     /// Places the waiting parts of split tables at the top of the current column, going on
     /// into the next columns of the page while rows remain. Returns how far down the current

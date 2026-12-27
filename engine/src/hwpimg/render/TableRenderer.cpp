@@ -504,6 +504,15 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 }
             }
             double have = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
+            // [한글] 여러 행에 걸친 칸(둘째 단계)의 저장 높이가 그 행들보다 크면 마지막 행이 나머지를 갖는다. 이렇게 더한 높이는
+            // 쪽에서 나뉠 때 다시 줄일 수 있어 따로 적어 둔다 (settleSpans).
+            // A spanning cell (second pass) stored taller than its rows gives the rest to its last row; that height
+            // is noted because settleSpans may take it back.
+            double spare = 0;
+            if (pass == 1 && c.height > std::max(need, have) + 1) {
+                spare = c.height - std::max(need, have);
+                textNeed = need = c.height;
+            }
             if (need > have + 1) {
                 double extra = need - have;
                 if (need > textNeed) {
@@ -513,6 +522,10 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                     pictureSlack -= extra - fromText;
                 }
                 for (int32_t r = r1; r <= nRows; r++) g.rowY[static_cast<size_t>(r)] += extra;
+                if (spare > 0) {
+                    g.spare.resize(static_cast<size_t>(nRows), 0.0);
+                    g.spare[static_cast<size_t>(r1) - 1] += spare;
+                }
             }
         }
     }
@@ -575,6 +588,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             }
             if (!spanned || allowed <= 1) continue;
             for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= allowed;
+            if (!g.spare.empty()) g.spare[static_cast<size_t>(r)] = std::max(0.0, g.spare[static_cast<size_t>(r)] - allowed);
         }
         // [한글] 높이를 저장하지 않은 행이 섞여 있으면 그 아래 행의 저장 높이를 자리로 바꾸지 못하고 고르게 나눈다. 모든 행을
         // 저장 높이와 내용 높이 가운데 큰 값으로 잡은 합이 표의 저장 높이와 같으면 그 행 높이가 맞다 (한컴 2024).
@@ -970,6 +984,14 @@ bool holdsFloat(const model::Paragraph& para) {
     }
     return false;
 }
+
+// [한글] 문단의 끝 줄 다음에 저장된 줄 위치가 위로 돌아가면, 한컴이 그 끝 줄까지 앞 쪽에 넣고 쪽을 나눈 것이다. 이때는 줄 간격이
+// 쪽 끝을 넘어도 그 줄을 이 쪽에 둔다 (pps_design_eval 6쪽의 한컴 2024 PDF).
+// The stored positions restart after a paragraph's last line: Hancom kept that line on the page before.
+bool storedPartEnd(RenderContext& ctx, const std::vector<model::Paragraph>& list, size_t k, const model::LineSeg& last) {
+    if (k + 1 >= list.size() || list[k + 1].lineSegs.empty() || ctx.synthesized(list[k]) || ctx.synthesized(list[k + 1])) return false;
+    return last.vertPos > 0 && list[k + 1].lineSegs.front().vertPos < last.vertPos;
+}
 } // namespace
 
 double TableRenderer::nestedCut(RenderContext& ctx, const model::TableControl& table, double space, double pageHeight) {
@@ -983,6 +1005,53 @@ double TableRenderer::nestedCut(RenderContext& ctx, const model::TableControl& t
 }
 
 namespace {
+/// [한글] 문단 첫 줄 위에 두는 간격. 간격을 절반으로 저장하는 문서가 있어 저장된 줄 위치를 넘지 않게 한다.
+/// The space above a paragraph's first line, no more than its stored position (some documents store half of it).
+double leadingSpace(RenderContext& ctx, const model::Paragraph& para, const model::LineSeg& first) {
+    return std::max(0, std::min(ctx.paraShape(para.paraShapeId).spacingBefore, first.vertPos));
+}
+/// [한글] 이 조각의 첫 줄이 조각 위 경계와 칸 위 여백 사이에 있으면, 위 여백 아래로 내릴 양 (n112 24쪽). 아니면 0.
+/// How far down the part's first line moves when it lies between the part's top and the cell's top padding.
+double firstLineDrop(RenderContext& ctx, const model::TableControl& table, const std::vector<model::Paragraph>& list,
+                     const std::vector<std::vector<double>>& tops, double innerW, double contentTop, double from, double padTop) {
+    // 칸이 하나뿐인 표의 조각은 문단 위 간격 없이 첫 줄 위 여백에서 시작한다 (oneCellPart).
+    // A one-cell part starts at the padding above its first line, without the paragraph space.
+    const bool byLines = table.pageBreak == 2 && table.cells.size() == 1;
+    for (const model::Paragraph& p : list) {
+        if (holdsFloat(p)) return 0;
+    }
+    for (size_t k = 0; k < list.size(); k++) {
+        const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+        for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+            const double a = contentTop + tops[k][i];
+            if (a + segs[i].lineHeight <= from + 0.5) continue;
+            const double at = from + padTop + (i == 0 && !byLines ? leadingSpace(ctx, list[k], segs[0]) : 0);
+            return a >= from - 0.5 && a < at - 0.5 ? at - a : 0;
+        }
+    }
+    return 0;
+}
+/// [한글] 앞 조각에서 나뉜 칸 속 표만 이 조각에 남았으면, 칸 위 여백과 그 표의 위 바깥 여백만큼 내릴 양 (n045 7쪽). 아니면 0.
+/// How far a nested table left alone in this part moves down: the cell's top padding and its own top margin.
+double nestedPartDrop(RenderContext& ctx, const std::vector<model::Paragraph>& list, const std::vector<std::vector<double>>& tops,
+                      double innerW, double contentTop, double from, double padTop) {
+    const std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, list, innerW, tops);
+    double drop = 0;
+    for (size_t k = 0; k < list.size(); k++) {
+        const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+        for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+            if (contentTop + tops[k][i] + segs[i].lineHeight > from + 0.5) return 0;
+        }
+        for (const ParagraphRenderer::FloatSpot& f : ParagraphRenderer::floatSpots(ctx, list[k], contentTop + anchors[k], 0, innerW)) {
+            if (f.y + f.height <= from + 1) continue;
+            if (f.y >= from - 1 || f.control->kind() != model::ControlKind::Table) return 0;
+            const auto& inner = static_cast<const model::TableControl&>(*f.control);
+            if (inner.pageBreak != 2 || TableRenderer::headerHeight(ctx, inner) > 0) return 0;
+            drop = std::max(drop, padTop + std::max(0, inner.placement.outerMargin[2]));
+        }
+    }
+    return drop;
+}
 /// [한글] 이 조각의 첫 줄이 조각 위 경계보다 아래로 적혀 있는지 (oneCellPart). 그 위의 줄은 앞 조각에서 이미 그렸다.
 /// Whether the part's first line is noted below its top: the lines above it were drawn in the part before.
 bool startsAtLine(const std::vector<double>* carry, size_t cell, double from) {
@@ -1209,7 +1278,8 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 // cell needs its spacing too (paragraphs holding objects aside); one-line paragraphs and
                 // one-column tables check only the cell's last line.
                 const bool lastLine = k + 1 == list.size() && i + 1 == segs.size();
-                const bool paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size() && !holdsObjectPara(list[k]);
+                const bool paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size() && !holdsObjectPara(list[k]) &&
+                                     !storedPartEnd(ctx, list, k, segs[i]);
                 // [한글] 칸의 첫 줄(행이 이 조각에서 시작하는 칸의 한 줄짜리 내용 등)은 줄 아래 끝만 본다. 한컴 2024는
                 // 쪽 끝에서 새로 시작하는 행의 첫 줄을 줄 간격이 넘쳐도 이 쪽에 둔다.
                 // A cell's first line checks only its bottom: a row starting at the page end keeps its
@@ -1340,7 +1410,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                     double a = top + pad[2] + tops[k][i];
                     cl.lines.emplace_back(a, a + segs[i].lineHeight);
                     const bool lastLine = k + 1 == list.size() && i + 1 == segs.size();
-                    const bool paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size();  // 개체를 품은 칸은 위에서 이미 뺐다
+                    const bool paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size() && !storedPartEnd(ctx, list, k, segs[i]);  // 개체를 품은 칸은 위에서 이미 뺐다
                     cl.spaced.push_back(from > 0 && top < from - 1 && (lastLine || paraEnd) ? std::max(0, segs[i].lineSpacing) : 0.0);
                 }
             }
@@ -1584,8 +1654,10 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
         }
     }
     // [한글] 가운데 정렬 칸만 걸친 행은 남은 빈 자리가 줄 하나보다 크면 다음 쪽에 그대로 둔다.
-    // The empty rest of a row of centred cells taller than a line stays for the next part.
-    if (centeredRestCarries(ctx, table, end, rowTop, rowBottom)) return end;
+    // 표의 마지막 행이면 다음 쪽에 빈 상자만 남으므로 두지 않는다.
+    // The empty rest of a row of centred cells taller than a line stays for the next part, except in the
+    // last row, where nothing but an empty box would be left.
+    if (rowBottom < g.rowY.back() - 1 && centeredRestCarries(ctx, table, end, rowTop, rowBottom)) return end;
     return rowBottom;
 }
 
@@ -1901,6 +1973,9 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
     int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
     if (top >= g.rowY.back() - 1 || end > top + 0.5) return top;
     double result = top;
+    double grow = 0;        // 들어가지 않는 만큼 (한 행짜리 칸)
+    bool cutText = false;   // 글이 있는 줄이 행 아래 경계에서 잘린다
+    int32_t growRow = -1;
     for (size_t ci = 0; ci < table.cells.size(); ci++) {
         const model::TableCell& c = table.cells[ci];
         int32_t r0 = std::min(c.row, nRows);
@@ -1917,20 +1992,39 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
         std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
         double first = ci < carry.size() && carry[ci] >= 0 && carry[ci] < top - 0.5 ? carry[ci] : -1;
         double contentEnd = -1;
+        double textEnd = -1;  // 글이나 개체가 있는 문단의 마지막 줄 아래 끝
+        double lead = 0;  // 첫 줄이 문단의 첫 줄이면 그 문단 위 간격
         for (size_t k = 0; k < list.size(); k++) {
-            if (holdsObjectPara(list[k])) return top;
+            if (holdsFloat(list[k])) return top;
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 double a = cellTop + pad[2] + tops[k][i];
                 double b = a + segs[i].lineHeight;
                 if (first < 0 && a < top - 0.5 && b > top + 0.5) first = a;
+                // 시작보다 아래에 있는 첫 줄도 위 여백과 문단 위 간격 아래로 내려 그린다 (firstLineDrop).
+                // The first line below the start is moved down to its padding too.
+                if (first < 0 && b > top + 0.5 && a >= top - 0.5) {
+                    first = a;
+                    lead = i == 0 ? leadingSpace(ctx, list[k], segs[0]) : 0;
+                }
                 contentEnd = std::max(contentEnd, b);
+                if (!list[k].controls.empty() || std::any_of(list[k].text.begin(), list[k].text.end(), [](char16_t ch) { return ch > 32 && ch != 0x3000; })) {
+                    textEnd = std::max(textEnd, b);
+                }
             }
         }
         if (first < 0 || contentEnd < 0) continue;
         // 내려 그린 뒤 마지막 줄 아래 끝: contentEnd + (top + 위 여백 - first)
-        double over = contentEnd + (top + pad[2] - first) + std::max(0, pad[3]) - cellBottom;
+        double over = contentEnd + (top + pad[2] + lead - first) + std::max(0, pad[3]) - cellBottom;
         if (over > 0.5) result = std::min(result, top - over);
+        const double hidden = textEnd + (top + pad[2] + lead - first) - cellBottom;
+        // (시작에 걸쳤지만 넘어온 줄이 아니면 앞 조각에서 이미 그린 줄이므로 세지 않는다. 한 쪽을 넘게 남은 행도 다음 쪽에서 다시 본다)
+        const bool goesOn = (first >= top - 0.5 || (ci < carry.size() && carry[ci] >= 0)) && cellBottom - top <= ctx.bodyHeight;
+        if (goesOn && textEnd > 0 && hidden > 0.5) cutText = true;
+        if (goesOn && over > grow && r1 - r0 == 1) {
+            grow = over;
+            growRow = r0;
+        }
     }
     if (result >= top - 0.5) return top;
     // [한글] 올린 시작과 이 조각 끝 사이에 이 조각에서 이미 그린 줄(아래 끝이 그 사이)이 있으면 다시 그려지므로 올리지 않는다.
@@ -1957,7 +2051,16 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
                 double a = cellTop + pad[2] + tops[k][i];
                 double b = a + segs[i].lineHeight;
                 if (carried >= 0 && a >= carried - 0.5) continue;  // 넘어온 줄은 이 조각에서 그리지 않았다
-                if (b > result + 0.5 && b <= end + 0.5) return top;
+                if (b > result + 0.5 && b <= end + 0.5) {
+                    // [한글] 시작을 올릴 수 없으면 그 행을 모자란 만큼 키운다. 그러지 않으면 내려 그린 칸의 마지막 줄이 행 아래
+                    // 경계에서 잘린다 (pps_design_eval 15쪽).
+                    // When the start cannot move up, the row grows instead, or the last line would be cut at its bottom.
+                    if (cutText && growRow >= 0) {
+                        TableGeometry& own = ctx.tableGeometries.find(&table)->second;
+                        for (int32_t r = growRow + 1; r <= nRows; r++) own.rowY[static_cast<size_t>(r)] += grow;
+                    }
+                    return top;
+                }
             }
         }
     }
@@ -2009,6 +2112,7 @@ std::vector<double> TableRenderer::carriedLines(RenderContext& ctx, const model:
                 }
             }
         }
+        if (shift <= 0 && !startsAtLine(&carry, ci, sliceTop)) shift = firstLineDrop(ctx, table, list, tops, innerW, contentTop, sliceTop, pad[2]);
         if (shift <= 0.5) continue;
         bool found = false;
         for (size_t k = 0; k < list.size() && !found; k++) {
@@ -2025,6 +2129,61 @@ std::vector<double> TableRenderer::carriedLines(RenderContext& ctx, const model:
         }
     }
     return out;
+}
+
+void TableRenderer::settleSpans(RenderContext& ctx, const model::TableControl& table, double end, double next, double fill) {
+    geometry(ctx, table);
+    TableGeometry& g = ctx.tableGeometries.find(&table)->second;
+    const int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    const double extra = end + fill - next;
+    g.taken.resize(table.cells.size(), 0.0);
+    std::vector<int32_t> lasts;
+    for (size_t i = 0; i < table.cells.size(); i++) {
+        const model::TableCell& c = table.cells[i];
+        const int32_t r0 = std::min(c.row, nRows);
+        const int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        if (r1 - r0 < 2 || g.rowY[static_cast<size_t>(r0)] >= end - 1 || g.rowY[static_cast<size_t>(r1)] <= next + 1) continue;
+        g.taken[i] += extra;
+        if (g.rowY[static_cast<size_t>(r1) - 1] >= next - 1) lasts.push_back(r1 - 1);
+    }
+    std::sort(lasts.begin(), lasts.end());
+    lasts.erase(std::unique(lasts.begin(), lasts.end()), lasts.end());
+    // 그 행을 지나는 걸친 칸 모두의 저장 높이를 지키는 만큼 바꾼다. 줄일 때는 spare 까지만 줄인다.
+    // Every spanning cell over the row keeps its stored height; a row shrinks by no more than its spare.
+    for (int32_t r : lasts) {
+        double least = -1e18;
+        bool ends = false;
+        for (size_t i = 0; i < table.cells.size(); i++) {
+            const model::TableCell& c = table.cells[i];
+            const int32_t r0 = std::min(c.row, nRows);
+            const int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+            if (r1 - r0 < 2 || r0 > r || r1 <= r) continue;
+            const double over = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)] - (c.height - g.taken[i]);
+            least = std::max(least, -over);
+            ends = true;
+        }
+        if (!ends) continue;
+        double spare = g.spare.empty() ? 0 : g.spare[static_cast<size_t>(r)];
+        // [한글] 그 행만의 칸이 저장한 높이와 글이 들어갈 높이보다는 줄이지 않는다 (issue9353 문서: 뒤쪽 행의 글이 가려짐).
+        // Never below the stored height or the text of the cells of that row alone.
+        for (const model::TableCell& c : table.cells) {
+            if (spare <= 0) break;
+            if (c.row != r || c.rowSpan != 1 || c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+            const int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+            const int32_t* pad = padding(table, c);
+            const int32_t c0 = std::min(c.col, nCols);
+            const int32_t c1 = std::min(c.col + c.colSpan, nCols);
+            const double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+            const double own = std::max(static_cast<double>(c.height),
+                                        textHeight(ctx, c, table.lists[static_cast<size_t>(c.listIndex)], innerW) + pad[2] + pad[3]);
+            spare = std::min(spare, std::max(0.0, g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)] - own));
+        }
+        const double by = std::max(least, -spare);
+        if (std::fabs(by) <= 1) continue;
+        g.spare.resize(static_cast<size_t>(nRows), 0.0);
+        g.spare[static_cast<size_t>(r)] = std::max(0.0, g.spare[static_cast<size_t>(r)] + by);
+        for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] += by;
+    }
 }
 
 double TableRenderer::usedRest(RenderContext& ctx, const model::TableControl& table, double from, double end, double fill, double next) {
@@ -2088,6 +2247,8 @@ double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& 
                 }
             }
         }
+        if (shift <= 0 && !startsAtLine(carry, ci, from)) shift = firstLineDrop(ctx, table, list, tops, innerW, contentTop, from, pad[2]);
+        const double nestedDrop = nestedPartDrop(ctx, list, tops, innerW, contentTop, from, pad[2]);
         shift = std::max(0.0, shift);
         for (size_t k = 0; k < list.size(); k++) {
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
@@ -2099,7 +2260,7 @@ double TableRenderer::tailBottom(RenderContext& ctx, const model::TableControl& 
             }
             double paraTop = contentTop + anchors[k];
             for (const ParagraphRenderer::FloatSpot& sp : ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
-                if (sp.y + sp.height > from) bottom = std::max(bottom, sp.y + sp.height + pad[3]);
+                if (sp.y + sp.height > from) bottom = std::max(bottom, sp.y + sp.height + nestedDrop + pad[3]);
             }
         }
     }
@@ -2259,6 +2420,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         if (fill > 0 && crossesCut) clipBottom = std::min(clipBottom, dy + sliceBottom);
         // 반복 제목 행 띠(조각 맨 위) 안에는 앞 조각의 내용을 그리지 않는다.
         if (nested.height > 0 && sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1) clipTop = std::max(clipTop, dy + sliceTop);
+        double nestedDrop = 0;  // 칸 속 표의 나머지를 내려 그리는 양 (nestedPartDrop)
         if (crossesCut) {
             // (개체를 품은 문단의 줄은 개체가 줄 밖으로 나올 수 있어 전처럼 자르기 영역으로만 다룬다.)
             auto holdsObject = [](const model::Paragraph& para) {
@@ -2298,7 +2460,25 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                         }
                     }
                 }
-                if (shift > 0) {
+                if (shift <= 0 && !atLine) {
+                    shift = firstLineDrop(ctx, table, list, tops, innerW, contentTop, sliceTop, pad[2]);
+                    // [한글] 이 조각에서 끝나는 칸은 마지막 줄이 칸 아래로 나가지 않는 만큼만 내린다.
+                    // A cell ending in this part moves down only while its last line stays inside it.
+                    const double cellEnd = g.rowY[static_cast<size_t>(cr1)];
+                    if (shift > 0 && sliceBottom >= cellEnd - 1) {
+                        double lastEnd = contentTop;
+                        for (size_t k = 0; k < list.size(); k++) {
+                            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+                            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) lastEnd = std::max(lastEnd, contentTop + tops[k][i] + segs[i].lineHeight);
+                        }
+                        shift = std::min(shift, std::max(0.0, cellEnd - lastEnd));
+                    }
+                }
+                nestedDrop = nestedPartDrop(ctx, list, tops, innerW, contentTop, sliceTop, pad[2]);
+                if (nestedDrop > 0) {
+                    top += nestedDrop;
+                    clipTop = std::max(clipTop, dy + sliceTop + nestedDrop);
+                } else if (shift > 0) {
                     top += shift;
                     clipTop = std::max(clipTop, dy + sliceTop + pad[2]);
                 } else if (atLine) {
@@ -2374,7 +2554,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                             if (b <= nextTop + 0.5) prevBottom = std::max(prevBottom, b);
                         }
                     }
-                    if (!anyObject && prevBottom >= 0 && nextTop < sliceBottom + 0.5 && nextTop - prevBottom <= nextHeight + 0.5) {
+                    if (!anyFloat && prevBottom >= 0 && nextTop < sliceBottom + 0.5 && nextTop - prevBottom <= nextHeight + 0.5) {
                         clipBottom = std::min(clipBottom, dy + (prevBottom + nextTop) / 2);
                     }
                 }
@@ -2407,7 +2587,11 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                         // 간격 포함)로 잡는다. 나뉘지 않은 칸의 정렬(내용 높이 = 첫 줄 앞 간격부터 마지막 줄까지)과 같다.
                         // The first line of the cell counts from the content top, its leading space included,
                         // as in an unsplit cell.
-                        minA = std::min(minA, (k == 0 && i == 0) ? top : a);
+                        // 앞 조각에서 이어진 칸이면 이 조각의 첫 문단 위 간격도 센다 (n029 254쪽).
+                        // In a continued part the space before its first paragraph counts too.
+                        const bool byLines = table.pageBreak == 2 && table.cells.size() == 1;  // 문단 위 간격 없이 시작 (firstLineDrop)
+                        const double lead = i == 0 && !byLines ? leadingSpace(ctx, list[k], segs[0]) : 0;
+                        minA = std::min(minA, (k == 0 && i == 0) ? top : a - lead);
                         maxB = std::max(maxB, b);
                     }
                 }
@@ -2435,7 +2619,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             const size_t fillsBefore = ctx.nestedFills.size();
             if (crossesCut) {
                 const bool cutBelow = sliceBottom < g.rowY[static_cast<size_t>(cr1)] - 1;
-                ctx.sliceWinTop = sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1 ? dy + sliceTop : -1e18;
+                ctx.sliceWinTop = sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1 ? dy + sliceTop + nestedDrop : -1e18;
                 ctx.sliceWinBottom = cutBelow ? dy + sliceBottom : 1e18;
                 // 늘린 칸이면 칸 속 표가 늘어날 끝: 늘린 칸 아래 끝에서 칸 아래 안쪽 여백만큼 위.
                 ctx.sliceWinFill = cutBelow && fill > 0 ? dy + sliceBottom + fill - pad[3] : 0;
