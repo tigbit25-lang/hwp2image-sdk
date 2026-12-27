@@ -168,7 +168,8 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
             for (size_t i : endingAt[e]) least[e] = std::max(least[e], least[static_cast<size_t>(starts[i])] + sizes[i]);
             usable = !endingAt[e].empty();
         }
-        if (usable && std::fabs(least.back() - total) <= 1) b = least;
+        // (끝 경계가 지금과 같을 때도: 안쪽 경계만 달라진다. / Also when the end stays where it is.)
+        if (usable && (std::fabs(least.back() - total) <= 1 || std::fabs(least.back() - b.back()) <= 1)) b = least;
     }
     return b;
 }
