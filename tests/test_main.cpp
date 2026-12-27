@@ -6352,6 +6352,36 @@ void testFollowingFloatKeepsBelow() {
     check(at.size() == 2 && std::fabs(at[1] - 7000) < 1, "a table below another paragraph's table keeps its own place");
 }
 
+void testLineAlignmentBaseline() {
+    // [한글] 문단 세로 정렬이 위면 저장된 기준선 0 에서 글꼴 어센트만큼, 가운데면 절반 자리에서 0.35배만큼 아래가 기준선이다.
+    // Top and centre line alignment: the stored baseline is the alignment point, not the text baseline.
+    auto top = [](int64_t align, int32_t gap) {
+        model::Document doc;
+        doc.docInfo.paraShapes.resize(1);
+        doc.docInfo.paraShapes[0].attr1 = align << 20;
+        model::Paragraph p;
+        p.text = u"\uAC00";
+        model::LineSeg seg;
+        seg.lineHeight = 1000; seg.textHeight = 1000; seg.baselineGap = gap; seg.segmentWidth = 8000;
+        p.lineSegs.push_back(seg);
+        font::FontManager fonts;
+        render::RenderContext ctx(doc, fonts);
+        render::Device::GlyphAudit& a = render::Device::audit();
+        a.enabled = true;
+        a.boxes.clear();
+        raster::Bitmap bmp(400, 400, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device dev(bmp, fonts.glyphCache(), 720);
+        render::ParagraphRenderer::drawList(ctx, dev, {p}, 1000, 1000, 8000);
+        a.enabled = false;
+        double y = a.boxes.empty() ? -1 : a.boxes[0].y0;
+        a.boxes.clear();
+        return y;
+    };
+    const double base = top(0, 850);  // 한컴 글꼴의 기준선 0.85
+    check(std::fabs(top(2, 500) - base) < 1.0, "centre line alignment puts the baseline 0.35 em below the middle");
+    check(std::fabs(top(1, 0) - base - 1.0) < 1.5, "top line alignment puts the baseline one ascent below the top");
+}
+
 void testPageBackgroundFirstPageOnPaper() {
     // [한글] 쪽 테두리/배경: 배경은 '채울 영역'이 종이면 종이 전체에, '첫 쪽에만'이면 구역 첫 쪽에만 그린다
     // (한컴 2024). 테두리 선은 그대로 테두리 자리에 남는다.
@@ -7049,6 +7079,7 @@ int main(int argc, char** argv) {
     testVerticalCellText();
     testSpreadComposeInFrame();
     testFollowingFloatKeepsBelow();
+    testLineAlignmentBaseline();
     testFooterBottomAlignment();
     testCellKeepsHeightForPictureBehindText();
     testNestedTableHeaderRepeats();

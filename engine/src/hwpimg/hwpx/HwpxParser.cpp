@@ -423,6 +423,10 @@ void HwpxParser::parseHeader(const XmlElement& head) {
             int32_t align = 0;
             if (const XmlElement* a = p->child("align")) align = indexOf(a->attr("horizontal"), aligns, 6, 0);
             ps.attr1 = static_cast<int64_t>(align) << 2;
+            // [한글] 문단 세로 정렬(글꼴 기준·위·가운데·아래)도 HWP 5.0 의 비트 20-21 에 둔다.
+            // Vertical alignment of the characters in a line, at its HWP 5.0 bits.
+            static const char* vertical[4] = {"BASELINE", "TOP", "CENTER", "BOTTOM"};
+            if (const XmlElement* a = p->child("align")) ps.attr1 |= static_cast<int64_t>(indexOf(a->attr("vertical"), vertical, 4, 0)) << 20;
             ps.tabDefId = p->attrInt("tabPrIDRef", 0);
             // [한글] 줄 나눔 기준과 공백 최소값을 HWP 5.0 의 속성 비트와 같은 자리에 넣는다.
             // 같은 문서를 HWP 와 HWPX 로 저장한 쌍(공개 표본 1만여 문단)에서 확인한 대응:

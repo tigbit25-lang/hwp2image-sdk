@@ -213,6 +213,21 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
     }
     double baseline = lineTop + std::max(static_cast<double>(seg.baselineGap), maxSize * 0.8);
     double lineHeight = seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight;
+    // [한글] 문단 세로 정렬이 위·가운데면 저장된 기준선은 정렬점이다 (위 0, 가운데 글자 높이의 절반). 한컴 2024는 글자
+    // 기준선을 위 정렬이면 그 점에서 글꼴 어센트만큼, 가운데면 글자 크기의 0.35배만큼 아래에 둔다.
+    // With top or centre line alignment the stored baseline is the alignment point; the text's
+    // baseline lies one font ascent, or 0.35 em, below it.
+    const int32_t lineAlign = ctx.paraShape(para.paraShapeId).lineAlign();
+    if ((lineAlign == 1 || lineAlign == 2) && maxSize > 0 && !ctx.synthesized(para)) {
+        bool plain = true;
+        double ascent = 0;
+        for (const LineLayout::Item& it : items) {
+            if (it.kind == LineLayout::OBJECT) plain = false;
+            if (it.kind == LineLayout::CHAR && it.style != nullptr && it.codePoint > ' ') ascent = std::max(ascent, it.style->size * it.style->ascent);
+        }
+        if (plain && lineAlign == 2 && std::abs(seg.baselineGap * 2 - seg.textHeight) <= 2) baseline = lineTop + seg.baselineGap + maxSize * 0.35;
+        if (plain && lineAlign == 1 && seg.baselineGap == 0 && ascent > 0) baseline = lineTop + ascent;
+    }
 
     // Highlighter pen and character shading first, then text and decorations.
     if (!para.highlights.empty()) {
