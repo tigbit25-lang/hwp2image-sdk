@@ -27,7 +27,7 @@ public final class FontSet {
             {0x27AE, 0x21E8}, {0x27AF, 0x21E8}, {0x27B1, 0x21E8}, {0x27B2, 0x2192}, {0x27B3, 0x2192},
             {0x27B5, 0x2192}, {0x27B8, 0x2192}, {0x27BA, 0x2192}, {0x27BB, 0x2192}, {0x27BC, 0x2192},
             {0x27BD, 0x2192}, {0x27BE, 0x21E8}, {0x2B05, 0x2190}, {0x2B06, 0x2191}, {0x2B07, 0x2193},
-            {0x2764, 0x2665}, {0x2765, 0x2665}, {0x2763, 0x2665}, {0xF003B, 0x2B07}, {0xF012B, 0x329E},
+            {0x2764, 0x2665}, {0x2765, 0x2665}, {0x2763, 0x2665}, {0xF003B, 0x2B07},
             // 작은 검은 삼각형(▸ ◂ ▴ ▾)은 내장 글꼴에 없어서 큰 검은 삼각형으로 그린다
             {0x25B8, 0x25B6}, {0x25C2, 0x25C0}, {0x25B4, 0x25B2}, {0x25BE, 0x25BC}};
 
@@ -101,6 +101,12 @@ public final class FontSet {
      * Hangul syllable shown inside a square for Hancom's boxed part-of-speech marks in the
      * private use area (U+F00C3 and others), or 0 when `codePoint` is not one of them.
      */
+    /**
+     * [한글] 한컴 사용자 영역의 도장 표시. 한컴 2024는 원 안에 "인"을 그린다 (유니코드 ㊞ U+329E 는 한자 印 이다).
+     * Hancom's seal mark: the syllable "in" inside a circle.
+     */
+    public static final int SEAL_MARK = 0xF012B;
+
     public static int boxedSyllable(int codePoint) {
         // [한글] 한 자리 네모 숫자(U+F02B1~U+F02B9, 문단 앞 번호)도 같은 모양으로 그린다.
         if (codePoint >= 0xF02B1 && codePoint <= 0xF02B9) return '1' + (codePoint - 0xF02B1); // boxed digit
@@ -115,6 +121,8 @@ public final class FontSet {
                 return 0xC811; // affix
             case 0xF00F0:
                 return 0xD615; // adjective
+            case SEAL_MARK:
+                return 0xC778; // "in" in a circle (seal mark)
             default:
                 return 0;
         }

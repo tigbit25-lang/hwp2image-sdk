@@ -393,6 +393,24 @@ public final class TableRenderer {
         return false;
     }
 
+    /**
+     * [한글] 첫 조각의 높이만 저장한 표에서 칸 속 위아래 배치 개체에 맞춰 키울 높이 (여백 뺌). 키우지 않으면 0.
+     * 그림은 저장된 칸 높이가 그림의 절반도 안 될 때만, 칸 속 표는 저장 높이를 넘으면 키운다 (n075 47쪽: 표의 마지막 행이 잘렸다).
+     * How high a cell of a table that stores only its first part's height grows for its objects (0: it does not).
+     */
+    private static double heldExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width, double pads, double stored) {
+        final double held = pictureExtent(ctx, paras, width, false) + pads;
+        if (held > 2.0 * stored) return held;
+        boolean onlyTables = held > stored;
+        for (Paragraph p : paras) {
+            for (Control c : p.controls) {
+                if (c.kind() == ControlKind.PICTURE || c.kind() == ControlKind.SHAPE) onlyTables = false;
+            }
+        }
+        return onlyTables ? held : 0;
+    }
+
+    // [한글] 표의 y 위치에 걸친 행이 글과 글자처럼 놓인 그림만 담은 한 쪽보다 짧은 행이면 그 행의 위 경계, 아니면 -1.
     private static double textRowTop(RenderContext ctx, TableControl table, double y, double pageHeight) {
         TableGeometry g = geometry(ctx, table);
         int nRows = g.rowY.size() - 1;
@@ -409,7 +427,12 @@ public final class TableRenderer {
             if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
             for (Paragraph p : table.lists.get(c.listIndex)) {
                 for (Control k : p.controls) {
-                    if (LineLayout.placementOf(k) != null) return -1;
+                    final ObjectPlacement pl = LineLayout.placementOf(k);
+                    if (pl == null) continue;
+                    // [한글] 글자처럼 놓인 그림은 글줄과 같다: 그림을 가로질러 자르지 않는다 (n088 18쪽).
+                    // An inline picture is a line like any other and is not cut through.
+                    if (pl.treatAsChar() && (k.kind() == ControlKind.PICTURE || k.kind() == ControlKind.SHAPE)) continue;
+                    return -1;
                 }
             }
             // [한글] 여러 행에 걸친 칸(소기능 이름 등)은 그 칸 맨 위까지 올리지 않는다. 한컴 2024는 걸친 칸을
@@ -545,10 +568,28 @@ public final class TableRenderer {
         // 개체(칸 속 표 등)가 저장 높이보다 길면 한컴 2024는 그 행을 개체에 맞춰 키운다 (n075 23쪽부터).
         // A table crossing pages stores only its first part's height, which says nothing about its rows:
         // they grow to hold the objects placed in their cells.
-        // [한글] 저장 높이가 개체의 절반도 안 되는 칸만 키운다 (그보다 크면 저장 높이를 믿는다).
-        // Only cells storing less than half of what their objects need grow; otherwise the stored height stands.
-        final boolean firstPartOnly = table.pageBreak == 2 && ctx.bodyHeight > 0 && g.rowY.back() > ctx.bodyHeight
-                && table.placement.height <= ctx.bodyHeight && !ctx.nestedInCell(table);
+        boolean firstPartOnly = table.pageBreak == 2 && ctx.bodyHeight > 0 && table.placement.height <= ctx.bodyHeight
+                && !ctx.nestedInCell(table);
+        if (firstPartOnly && g.rowY.back() <= ctx.bodyHeight) {
+            // [한글] 저장된 칸 높이의 합은 한 쪽보다 짧아도 글 높이로 잡은 합이 한 쪽을 넘으면 쪽을 넘는 표다 (doc01 5쪽: 넘어간
+            // 행의 그림이 잘리던 표).
+            // Rows whose text alone runs past a page make a crossing table even when the stored cell heights do not.
+            double[] tall = new double[nRows];
+            for (int r = 0; r < nRows; r++) tall[r] = g.rowY.get(r + 1) - g.rowY.get(r);
+            for (TableCell c : table.cells) {
+                if (c.rowSpan != 1 || c.row >= nRows || c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+                final int[] pad = padding(table, c);
+                final int c0 = Math.min(c.col, nCols);
+                final int c1 = Math.min(c.col + c.colSpan, nCols);
+                final double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+                final double text = textHeight(ctx, c, table.lists.get(c.listIndex), innerW) + pad[2] + pad[3];
+                tall[c.row] = Math.max(tall[c.row], text);
+            }
+            double sum = 0;
+            for (double h : tall) sum += h;
+            firstPartOnly = sum > ctx.bodyHeight;
+        }
+        final boolean firstPartOnlyF = firstPartOnly;
         // [한글] 여러 행에 걸친 칸은 적게 걸친 칸부터 본다. 많이 걸친 칸을 먼저 키우면, 그 안의 적게 걸친 칸이 나중에
         // 다른 행을 또 키워서 표가 필요한 것보다 커진다 (한컴 2024는 겹쳐 키우지 않는다).
         // Cells spanning fewer rows come first, so that the growth they cause also serves the cells
@@ -571,9 +612,8 @@ public final class TableRenderer {
                 ArrayList<Paragraph> list = table.lists.get(c.listIndex);
                 double textNeed = textHeight(ctx, c, list, innerW) + pad[2] + pad[3];
                 double need = textNeed;
-                if (firstPartOnly) {
-                    final double held = pictureExtent(ctx, list, innerW, false) + pad[2] + pad[3];
-                    if (held > 2.0 * c.height) textNeed = need = Math.max(need, held);
+                if (firstPartOnlyF) {
+                    textNeed = need = Math.max(need, heldExtent(ctx, list, innerW, pad[2] + pad[3], c.height));
                 }
                 if (pictureSlack > 1) {
                     need = Math.max(need, pictureExtent(ctx, list, innerW, false) + pad[2] + pad[3]);
@@ -584,6 +624,14 @@ public final class TableRenderer {
                     }
                 }
                 double have = g.rowY.get(r1) - g.rowY.get(r0);
+                // [한글] 여러 행에 걸친 칸(둘째 단계)의 저장 높이가 그 행들보다 크면 마지막 행이 나머지를 갖는다. 이렇게 더한 높이는
+                // 쪽에서 나뉠 때 다시 줄일 수 있어 따로 적어 둔다 (settleSpans).
+                // A spanning cell (second pass) stored taller than its rows gives the rest to its last row.
+                double spare = 0;
+                if (pass == 1 && c.height > Math.max(need, have) + 1) {
+                    spare = c.height - Math.max(need, have);
+                    textNeed = need = c.height;
+                }
                 if (need > have + 1) {
                     double extra = need - have;
                     if (need > textNeed) {
@@ -594,6 +642,10 @@ public final class TableRenderer {
                     }
                     for (int r = r1; r <= nRows; r++) {
                         g.rowY.a[r] += extra;
+                    }
+                    if (spare > 0) {
+                        if (g.spare.size() < nRows) g.spare.resize(nRows, 0.0);
+                        g.spare.set(r1 - 1, g.spare.get(r1 - 1) + spare);
                     }
                 }
             }
@@ -622,6 +674,10 @@ public final class TableRenderer {
                     double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
                     need = Math.max(need, textHeight(ctx, c, table.lists.get(c.listIndex), innerW)
                             + pad[2] + pad[3]);
+                    // [한글] 첫 조각 높이만 저장한 표는 칸 속 개체에 맞춰 행을 키운다 (위의 firstPartOnly).
+                    if (firstPartOnlyF) {
+                        need = Math.max(need, heldExtent(ctx, table.lists.get(c.listIndex), innerW, pad[2] + pad[3], c.height));
+                    }
                 }
                 spanNeed.set(i, need);
                 if (r1 - r0 == 1 && c.height > 0) {
@@ -657,6 +713,7 @@ public final class TableRenderer {
                 for (int k = r + 1; k <= nRows; k++) {
                     g.rowY.a[k] -= allowed;
                 }
+                if (!g.spare.isEmpty()) g.spare.set(r, Math.max(0.0, g.spare.get(r) - allowed));
             }
             // [한글] 높이를 저장하지 않은 행이 섞여 있으면 그 아래 행의 저장 높이를 자리로 바꾸지 못하고 고르게 나눈다. 모든 행을
             // 저장 높이와 내용 높이 가운데 큰 값으로 잡은 합이 표의 저장 높이와 같으면 그 행 높이가 맞다 (한컴 2024).
@@ -673,7 +730,14 @@ public final class TableRenderer {
                 int r1 = Math.min(table.cells.get(i).row + table.cells.get(i).rowSpan, nRows);
                 everyRow = r1 <= r0 || natural.get(r1) - natural.get(r0) >= spanNeed.get(i) - 1;
             }
-            if (everyRow && Math.abs(natural.back() - table.placement.height) <= 1) g.rowY = natural;
+            // [한글] 쪽을 넘는 표는 첫 조각의 높이만 저장하므로 합을 견줄 수 없다. 높이 없는 행이 있고 합이 한 쪽보다 길면
+            // 마찬가지로 저장 높이와 내용 높이 가운데 큰 값을 쓴다 (n061 449쪽의 한컴 2024 PDF).
+            // A table crossing pages stores only its first part's height, so its sum cannot be compared.
+            boolean anyZero = false;
+            for (TableCell c : table.cells) anyZero = anyZero || c.height <= 0;
+            final boolean crossesPages = table.pageBreak == 2 && natural.back() > ctx.bodyHeight && ctx.bodyHeight > 0
+                    && table.placement.height <= ctx.bodyHeight && anyZero;
+            if (everyRow && (crossesPages || Math.abs(natural.back() - table.placement.height) <= 1)) g.rowY = natural;
         }
         // [한글] 칸 안에서 쪽을 나누는 표(쪽 경계에서 셀 나눔)에서는, 옛 버전이 행을 여러 쪽에 나눠 놓을 때
         // 앞 쪽 끝에 남은 빈 자리까지 행 높이에 더해 저장한다. 한컴 2024는 이 높이를 쓰지 않고 내용으로
@@ -725,7 +789,7 @@ public final class TableRenderer {
                 // 없음) 이 행은 쪽에 나뉘어 저장된 적이 없다. 앞 쪽 끝 빈 자리가 더해졌을 리 없으므로 한컴 2024처럼
                 // 저장된 높이를 지킨다 (내용 아래 빈 자리가 마지막 조각에 그려진다).
                 // A row whose stored lines never restart at the top keeps its stored height.
-                if (!rowSavedSplit(table, r)) continue;
+                if (r == nRows - 1 || !rowSavedSplit(table, r)) continue;
                 for (int k = r + 1; k <= nRows; k++) {
                     g.rowY.a[k] -= excess;
                 }
@@ -984,7 +1048,11 @@ public final class TableRenderer {
                 int r0 = Math.min(c.row, nRows);
                 int r1 = Math.min(c.row + c.rowSpan, nRows);
                 if (g.rowY.get(r0) < from && g.rowY.get(r1) > from) {
-                    topPad = Math.max(topPad, (double) padding(table, c)[2]);
+                    // [한글] 이 쪽보다 아래까지 이어지는 행이면 내려온 만큼을 다 치고, 아니면 칸 위 여백까지만 친다.
+                    // The whole shift counts only in a row that goes on past this page.
+                    final double shift = continuedShift(ctx, table, g, c, from);
+                    final boolean goesOn = r1 - r0 == 1 && g.rowY.get(r1) > from + space;
+                    topPad = Math.max(topPad, goesOn ? shift : Math.min(shift, (double) padding(table, c)[2]));
                 }
             }
             limit -= topPad;
@@ -1045,10 +1113,13 @@ public final class TableRenderer {
                     // [한글] 칸이 여럿인 표(열 2개 이상)에서는 칸 안에서 두 줄 이상인 문단의 끝 줄도 같다 (개체를
                     // 품은 문단은 빼고). 한 줄짜리 문단과 한 칸짜리 표는 칸의 마지막 줄만 본다.
                     final boolean lastLine = k + 1 == list.size() && i + 1 == segs.size();
-                    final boolean paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size() && !holdsObjectPara(list.get(k));
+                    final boolean paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size() && !holdsObjectPara(list.get(k))
+                            && !storedPartEnd(ctx, list, k, segs.get(i));
                     // [한글] 칸의 첫 줄은 줄 아래 끝만 본다 (쪽 끝에서 새로 시작하는 행의 첫 줄은 이 쪽에 둔다).
                     final boolean firstLine = k == 0 && i == 0;
-                    final boolean spacingOut = from > 0 && (lastLine || paraEnd) && !firstLine
+                    // [한글] 이 조각에서 시작하는 행의 칸은 줄 아래 끝만 본다: 줄 간격이 넘쳐도 마지막 줄을 이 쪽에 두고 행을 쪽
+                    // 끝에 맞춰 줄인다 (n029 220쪽의 한컴 2024 PDF). 줄 간격까지 보는 것은 앞 쪽에서 넘어온 칸뿐이다.
+                    final boolean spacingOut = from > 0 && top < from - 1 && (lastLine || paraEnd) && !firstLine
                             && b + Math.max(0, segs.get(i).lineSpacing) > limit;
                     if (a < cutAt && (b > cutAt || b > limit - pad[3] || spacingOut) && a > from + 1) {
                         // [한글] 여러 행에 걸친 칸의 줄이 걸리고 그 줄 위와 자르는 위치 사이에 행 경계가 있으면 그
@@ -1072,7 +1143,9 @@ public final class TableRenderer {
                 if (topNested != null) {
                     ParagraphRenderer.FloatSpot s = topNested;
                     if (s.y < cutAt && s.y + s.height > cutAt) {
-                        double at = cut(ctx, (TableControl) s.control, 0, cutAt - s.y, pageHeight);
+                        final TableControl inner = (TableControl) s.control;
+                        final double keep = pad[3] + Math.max(0, inner.placement.outerMargin[3]);
+                        final double at = nestedCut(ctx, inner, Math.min(cutAt, limit - keep) - s.y, pageHeight);
                         if (at > 1 && at < cutAt - s.y + 1 && s.y + at > from + 1) cutAt = s.y + at;
                         else if (s.y > from + 1) cutAt = s.y;
                     }
@@ -1117,8 +1190,11 @@ public final class TableRenderer {
                     if (s.control.kind() == ControlKind.TABLE && s.y < cutAt && s.y + s.height > cutAt
                             && s.y > from + 1) {
                         TableControl inner = (TableControl) s.control;
-                        if (inner.pageBreak != 0 && inner.rows == 1) {
-                            double at = cut(ctx, inner, 0, cutAt - s.y, pageHeight);
+                        // [한글] 셀 단위로 나뉘는 표(pageBreak 2)는 여러 행이어도 쪽 끝에서 나눈다 (n098). 표 아래에는 그 표의
+                        // 아래 바깥 여백과 칸 아래 여백이 남아야 한다 (n075).
+                        if (inner.pageBreak == 2 || (inner.pageBreak != 0 && inner.rows == 1)) {
+                            final double keep = pad[3] + Math.max(0, inner.placement.outerMargin[3]);
+                            final double at = nestedCut(ctx, inner, Math.min(cutAt, limit - keep) - s.y, pageHeight);
                             if (at > 1 && at < cutAt - s.y + 1) {
                                 cutAt = s.y + at;
                                 continue;
@@ -1152,10 +1228,6 @@ public final class TableRenderer {
                 double top = g.rowY.get(r0);
                 double bottom = g.rowY.get(r1);
                 if (!(top < cutAt && bottom > cutAt)) continue;
-                if (r1 - r0 != 1) {
-                    inside = false;
-                    break;
-                }
                 if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
                 ArrayList<Paragraph> list = table.lists.get(c.listIndex);
                 int[] pad = padding(table, c);
@@ -1175,8 +1247,8 @@ public final class TableRenderer {
                         cl.firsts.add(a);
                         cl.seconds.add(a + segs.get(i).lineHeight);
                         boolean lastLine = k + 1 == list.size() && i + 1 == segs.size();
-                        boolean paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size(); // 개체를 품은 칸은 위에서 이미 뺐다
-                        cl.spaced.add(from > 0 && (lastLine || paraEnd) ? Math.max(0, segs.get(i).lineSpacing) : 0.0);
+                        boolean paraEnd = nCols > 1 && i > 0 && i + 1 == segs.size() && !storedPartEnd(ctx, list, k, segs.get(i)); // 개체를 품은 칸은 위에서 이미 뺐다
+                        cl.spaced.add(from > 0 && top < from - 1 && (lastLine || paraEnd) ? Math.max(0, segs.get(i).lineSpacing) : 0.0);
                     }
                 }
                 cells.add(cl);
@@ -1257,8 +1329,8 @@ public final class TableRenderer {
                         // [한글] 위 행에서 시작해 이 행까지 걸친 칸은 어차피 이 행 위 경계에서 나뉘므로 보지 않는다.
                         // A cell spanning down from a row above is split at this row's top anyway.
                         if (r1 - r0 != 1 && top < rowTop - 1) continue;
-                        // [한글] 이 행에서 시작해 아래로 걸친 칸은 줄이 여럿이어도 첫 줄(정렬한 자리)만 본다.
-                        // A cell starting here and spanning down: only its first line, placed with its alignment.
+                        // [한글] 이 행에서 시작해 아래로 걸친 칸은 줄이 여럿이어도 첫 줄(칸 맨 위에 둔 자리)만 본다.
+                        // A cell starting here and spanning down: only its first line, placed at the top.
                         boolean spannedHere = r1 - r0 != 1;
                         if (!spannedHere) rowCells++;
                         if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
@@ -1268,17 +1340,6 @@ public final class TableRenderer {
                         int c0 = Math.min(c.col, nCols);
                         int c1 = Math.min(c.col + c.colSpan, nCols);
                         double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
-                        double innerH = bottom - top - pad[2] - pad[3];
-                        double contentH = Math.max(ParagraphRenderer.listHeight(ctx, list, innerW),
-                                ParagraphRenderer.floatExtent(ctx, list, innerW, true));
-                        double offset = 0;
-                        if (contentH < innerH) {
-                            if (c.vertAlign == 1) {
-                                offset = (innerH - contentH) / 2;
-                            } else if (c.vertAlign == 2) {
-                                offset = innerH - contentH;
-                            }
-                        }
                         // 줄이 둘 이상이거나 개체를 품은 칸이 걸리면 줄 사이에서 나눌 수 있으므로 이 규칙을 쓰지 않는다.
                         int lineCount = 0;
                         for (Paragraph para : list) {
@@ -1294,18 +1355,8 @@ public final class TableRenderer {
                         ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
                         ArrayList<LineSeg> segs = ctx.lineSegs(list.get(0), innerW);
                         if (segs.isEmpty() || tops.isEmpty() || tops.get(0).size() == 0) continue;
-                        double firstBottom = top + pad[2] + offset + tops.get(0).get(0) + segs.get(0).lineHeight;
+                        double firstBottom = top + pad[2] + tops.get(0).get(0) + segs.get(0).lineHeight;
                         if (firstBottom <= cutAt + 0.5) {
-                            anyFits = true;
-                            break;
-                        }
-                        // [한글] 이 행에서 시작해 아래 행까지 합친 한 줄짜리 칸이 있으면, 그 줄을 위에 붙여 놓았을 때 줄과
-                        // 줄 간격, 칸 아래 여백까지 자르는 위치 위에 들어가면 행을 넘기지 않고 나눈다 (한컴 2024: 합친 칸은
-                        // 어차피 다음 쪽으로 이어지므로 쪽 끝 행을 줄여서라도 이 쪽에 둔다).
-                        // A one-line cell spanning down from this row: when its line, placed at the top, fits
-                        // with its line spacing and bottom padding, the row is split rather than moved.
-                        if (spannedHere && lineCount == 1
-                                && firstBottom - offset + pad[3] + Math.max(0, segs.get(0).lineSpacing) <= cutAt + 0.5) {
                             anyFits = true;
                             break;
                         }
@@ -1335,7 +1386,7 @@ public final class TableRenderer {
                         int c1 = Math.min(c.col + c.colSpan, nCols);
                         double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
                         for (Paragraph para : list) {
-                            if (holdsObjectPara(para)) plain = false;
+                            if (holdsFloat(para)) plain = false;
                         }
                         ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
                         ArrayList<LineSeg> segs = ctx.lineSegs(list.get(0), innerW);
@@ -1345,6 +1396,39 @@ public final class TableRenderer {
                     }
                     if (plain && any && !drawn) cutAt = rowTop;
                 }
+            }
+        }
+        // [한글] 한 행이 여러 쪽에 걸칠 때, 앞 쪽에서 넘어온 줄을 맨 위로 내려 그린 만큼 이 조각의 줄도 내려온다. 자르는 위치 위의
+        // 마지막 줄이 내려온 자리까지 조각 끝을 내린다. 그러지 않으면 자리가 있는데도 그 줄이 다음 쪽으로 밀린다.
+        // Inside one row going on over several pages the lines sit lower than their stored place by the
+        // shift of the carried line: the part ends below the last line where it is drawn.
+        if (cutAt > from + 1) {
+            final int row = Lists.upperBound(g.rowY, cutAt);
+            if (row != 0 && row != g.rowY.size() && g.rowY.get(row - 1) < from - 1) {
+                double lowered = cutAt;
+                for (TableCell c : table.cells) {
+                    final int r0 = Math.min(c.row, nRows);
+                    final int r1 = Math.min(c.row + c.rowSpan, nRows);
+                    final double top = g.rowY.get(r0);
+                    if (!(top < from - 1 && g.rowY.get(r1) > cutAt + 1)) continue;
+                    if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+                    final double shift = continuedShift(ctx, table, g, c, from);
+                    final int[] pad = padding(table, c);
+                    if (shift <= pad[2]) continue;
+                    final int c0 = Math.min(c.col, nCols);
+                    final int c1 = Math.min(c.col + c.colSpan, nCols);
+                    final double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+                    final ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+                    final ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+                    for (int k = 0; k < list.size(); k++) {
+                        final ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                        for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                            final double b = top + pad[2] + tops.get(k).get(i) + segs.get(i).lineHeight;
+                            if (b <= cutAt + 0.5) lowered = Math.max(lowered, b + shift);
+                        }
+                    }
+                }
+                if (lowered <= from + space && lowered < g.rowY.get(row) - 1) cutAt = lowered;
             }
         }
         return cutAt > from + 1 ? cutAt : limit;
@@ -1368,17 +1452,24 @@ public final class TableRenderer {
 
     /** 표·그림 등 개체를 품은 문단인지 (그런 줄은 개체가 줄 밖으로 나올 수 있어 따로 다룬다). */
     /** A table inside a cell whose title rows repeat at the top of a continued part. */
+    /** Tables inside cells whose title rows repeat at the top of a continued part (one per cell at most). */
     public static final class NestedHeader {
-        public TableControl table = null; // the table inside the cell
-        public double x = 0;              // its left edge, from the outer table's left edge
-        public double height = 0;         // its title rows' height (0 = nothing repeats)
+        public static final class Title {
+            public TableControl table = null; // the table inside the cell
+            public double x = 0;              // its left edge, from the outer table's left edge
+            public double height = 0;         // its title rows' height
+            Title(TableControl table, double x, double height) { this.table = table; this.x = x; this.height = height; }
+        }
+        public ArrayList<Title> titles = new ArrayList<>();
+        public double height = 0; // the tallest title (0 = nothing repeats)
     }
 
     /**
      * The title rows of a table inside a cell that a part starting at `sliceTop` cuts through,
      * when that table repeats them and they lie wholly above the cut (Hancom 2024).
      * [한글] 칸 속 표가 제목 행 반복을 켜 두었고 조각 위 경계가 그 표를 가로지르면(제목 행은 앞 조각에
-     * 다 있음), 이어지는 조각 맨 위에 그 표의 제목 행을 다시 그린다. 여러 개면 가장 높은 것 하나.
+     * 다 있음), 이어지는 조각 맨 위에 그 표의 제목 행을 다시 그린다. 나란한 칸에 반복 표가 하나씩 있으면 모두 반복하고,
+     * 내용은 가장 높은 제목 행만큼 내린다 (n075 25쪽).
      */
     public static NestedHeader nestedHeader(RenderContext ctx, TableControl table, double sliceTop) {
         NestedHeader out = new NestedHeader();
@@ -1408,11 +1499,8 @@ public final class TableRenderer {
                     TableControl inner = (TableControl) s.control;
                     double head = headerHeight(ctx, inner);
                     if (head <= 0 || s.y + head > sliceTop + 1 || s.y + s.height <= sliceTop + 1) continue;
-                    if (head > out.height) {
-                        out.table = inner;
-                        out.x = s.x;
-                        out.height = head;
-                    }
+                    out.titles.add(new NestedHeader.Title(inner, s.x, head));
+                    out.height = Math.max(out.height, head);
                 }
             }
         }
@@ -1435,6 +1523,297 @@ public final class TableRenderer {
             else if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') return false;
         }
         return any;
+    }
+
+    /**
+     * [한글] 앞 쪽에서 이어진 칸의 줄이 이 조각에서 아래로 내려오는 양. 조각의 첫 줄은 조각 위 끝에서 칸 위 여백만큼 아래에
+     * 놓이므로, 첫 줄이 이미 조각 위 끝보다 아래에 있으면(칸 높이에 남은 자리가 없는 칸) 그만큼 덜 내려온다.
+     * 줄을 앞 쪽에 다 그린 칸은 0, 개체를 품은 칸은 위 여백 그대로다.
+     * How far the lines of a cell continued from the page before move down in this part.
+     */
+    private static double continuedShift(RenderContext ctx, TableControl table, TableGeometry g, TableCell c, double from) {
+        final int[] pad = padding(table, c);
+        final double whole = pad[2];
+        if (c.listIndex < 0 || c.listIndex >= table.lists.size()) return whole;
+        final int nCols = g.colX.size() - 1;
+        final int nRows = g.rowY.size() - 1;
+        final int c0 = Math.min(c.col, nCols);
+        final int c1 = Math.min(c.col + c.colSpan, nCols);
+        final double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+        final double contentTop = g.rowY.get(Math.min(c.row, nRows)) + pad[2];
+        final ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+        final ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+        for (int k = 0; k < list.size(); k++) {
+            if (holdsObjectPara(list.get(k))) return whole;
+            final ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+            for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                final double a = contentTop + tops.get(k).get(i);
+                if (a + segs.get(i).lineHeight <= from + 1) continue;
+                // 칸이 하나뿐인 표에서 앞 조각의 마지막 줄이 위 여백까지 걸친 것 (oneCellPart). / Drawn in the part before.
+                if (table.pageBreak == 2 && table.cells.size() == 1 && a + segs.get(i).lineHeight <= from + whole + 0.5) continue;
+                // 한 쪽보다 높은 줄은 가로질러 자르므로 내려오지 않는다. / A line taller than a page is cut through.
+                if (segs.get(i).lineHeight >= ctx.bodyHeight) return whole;
+                return Math.max(0.0, from + whole - a);
+            }
+        }
+        return 0;
+    }
+
+    /** [한글] 글자처럼 놓이지 않은 개체를 품은 문단인지. / Whether a paragraph anchors a floating object. */
+    private static boolean holdsFloat(Paragraph para) {
+        for (Control ctl : para.controls) {
+            final ObjectPlacement pl = ctl != null ? LineLayout.placementOf(ctl) : null;
+            if (pl != null && !pl.treatAsChar()) return true;
+        }
+        return false;
+    }
+
+    /**
+     * [한글] 문단의 끝 줄 다음에 저장된 줄 위치가 위로 돌아가면, 한컴이 그 끝 줄까지 앞 쪽에 넣고 쪽을 나눈 것이다. 이때는 줄 간격이
+     * 쪽 끝을 넘어도 그 줄을 이 쪽에 둔다 (pps_design_eval 6쪽의 한컴 2024 PDF).
+     * The stored positions restart after a paragraph's last line: Hancom kept that line on the page before.
+     */
+    private static boolean storedPartEnd(RenderContext ctx, ArrayList<Paragraph> list, int k, LineSeg last) {
+        if (k + 1 >= list.size() || list.get(k + 1).lineSegs.isEmpty() || ctx.synthesized(list.get(k))
+                || ctx.synthesized(list.get(k + 1))) return false;
+        return last.vertPos > 0 && list.get(k + 1).lineSegs.get(0).vertPos < last.vertPos;
+    }
+
+    /**
+     * [한글] 칸 속 표를 `space` 안에서 자를 위치 (cut 에 제목 행과 저장된 쪽 나눔 규칙을 더함). 0 이면 통째로 넘긴다.
+     * Where a table inside a cell is cut within `space`; 0 when it moves on whole.
+     */
+    public static double nestedCut(RenderContext ctx, TableControl table, double space, double pageHeight) {
+        double at = cut(ctx, table, 0, space, pageHeight);
+        if (at <= 1) return at;
+        // [한글] 반복하는 제목 행도 다 들어가지 않으면 표를 통째로 다음 쪽으로 넘긴다 (n075 28쪽).
+        // When not even the repeated title rows fit, the whole table moves on.
+        if (at < headerHeight(ctx, table) - 1) return 0;
+        return storedCut(ctx, table, 0, at);
+    }
+
+    /** [한글] 떠 있는 개체 가운데 위 끝이 from ~ to 안에 있는 것이 있는가. */
+    private static boolean floatsReach(RenderContext ctx, ArrayList<Paragraph> list, ArrayList<DoubleList> tops, double innerW,
+            double contentTop, double from, double to) {
+        boolean any = false;
+        for (Paragraph p : list) any = any || holdsFloat(p);
+        if (!any) return false;
+        final DoubleList anchors = ParagraphRenderer.floatTops(ctx, list, innerW, tops);
+        for (int k = 0; k < list.size(); k++) {
+            for (ParagraphRenderer.FloatSpot f : ParagraphRenderer.floatSpots(ctx, list.get(k), contentTop + anchors.get(k), 0, innerW)) {
+                if (f.y >= from && f.y < to) return true;
+            }
+        }
+        return false;
+    }
+
+    /** [한글] 문단 첫 줄 위에 두는 간격. 간격을 절반으로 저장하는 문서가 있어 저장된 줄 위치를 넘지 않게 한다. */
+    private static double leadingSpace(RenderContext ctx, Paragraph para, LineSeg first) {
+        return Math.max(0, Math.min(ctx.paraShape(para.paraShapeId).spacingBefore, first.vertPos));
+    }
+
+    /** [한글] 이 조각의 첫 줄이 조각 위 경계와 칸 위 여백 사이에 있으면, 위 여백 아래로 내릴 양 (n112 24쪽). 아니면 0. */
+    private static double firstLineDrop(RenderContext ctx, TableControl table, ArrayList<Paragraph> list, ArrayList<DoubleList> tops,
+            double innerW, double contentTop, double from, double padTop) {
+        // 칸이 하나뿐인 표의 조각은 문단 위 간격 없이 첫 줄 위 여백에서 시작한다 (oneCellPart).
+        final boolean byLines = table.pageBreak == 2 && table.cells.size() == 1;
+        // 떠 있는 개체는 모두 이 조각 안에서 시작할 때만 글과 함께 내린다 (doc02 50쪽).
+        if (floatsReach(ctx, list, tops, innerW, contentTop, -1e18, from - 1)) return 0;
+        for (int k = 0; k < list.size(); k++) {
+            final ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+            for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                final double a = contentTop + tops.get(k).get(i);
+                if (a + segs.get(i).lineHeight <= from + 0.5) continue;
+                final double at = from + padTop + (i == 0 && !byLines ? leadingSpace(ctx, list.get(k), segs.get(0)) : 0);
+                return a >= from - 0.5 && a < at - 0.5 ? at - a : 0;
+            }
+        }
+        return 0;
+    }
+
+    /** [한글] 앞 조각에서 나뉜 칸 속 표만 이 조각에 남았으면, 칸 위 여백과 그 표의 위 바깥 여백만큼 내릴 양 (n045 7쪽). */
+    private static double nestedPartDrop(RenderContext ctx, ArrayList<Paragraph> list, ArrayList<DoubleList> tops, double innerW,
+            double contentTop, double from, double padTop) {
+        final DoubleList anchors = ParagraphRenderer.floatTops(ctx, list, innerW, tops);
+        double drop = 0;
+        for (int k = 0; k < list.size(); k++) {
+            final ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+            for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                if (contentTop + tops.get(k).get(i) + segs.get(i).lineHeight > from + 0.5) return 0;
+            }
+            for (ParagraphRenderer.FloatSpot f : ParagraphRenderer.floatSpots(ctx, list.get(k), contentTop + anchors.get(k), 0, innerW)) {
+                if (f.y + f.height <= from + 1) continue;
+                if (f.y >= from - 1 || f.control.kind() != ControlKind.TABLE) return 0;
+                final TableControl inner = (TableControl) f.control;
+                if (inner.pageBreak != 2 || headerHeight(ctx, inner) > 0) return 0;
+                drop = Math.max(drop, padTop + Math.max(0, inner.placement.outerMargin[2]));
+            }
+        }
+        return drop;
+    }
+
+    /**
+     * [한글] 가운데 정렬 칸의 첫 조각이 칸 속 표의 행 경계에서 끊겼으면, 칸 내용을 늘린 조각(room 만큼 아래까지) 가운데로 내릴 양
+     * (n088 18쪽의 한컴 2024 PDF). 아니면 0.
+     */
+    private static double nestedCentreOffset(RenderContext ctx, ArrayList<Paragraph> list, ArrayList<DoubleList> tops, double innerW,
+            double contentTop, double end, double room) {
+        if (room <= 1) return 0;
+        final DoubleList anchors = ParagraphRenderer.floatTops(ctx, list, innerW, tops);
+        boolean atEdge = false;
+        for (int k = 0; k < list.size(); k++) {
+            for (ParagraphRenderer.FloatSpot f : ParagraphRenderer.floatSpots(ctx, list.get(k), contentTop + anchors.get(k), 0, innerW)) {
+                if (f.y >= end - 1) continue;
+                if (f.control.kind() != ControlKind.TABLE) return 0;
+                final TableControl inner = (TableControl) f.control;
+                if (inner.pageBreak != 2) return 0;
+                if (f.y + f.height <= end + 1) continue;
+                final DoubleList rows = geometry(ctx, inner).rowY;
+                final double at = end - f.y;
+                boolean onRow = false;
+                for (int q = 0; q < rows.size(); q++) onRow = onRow || (rows.get(q) > 1 && Math.abs(rows.get(q) - at) <= 1);
+                if (!onRow) return 0;
+                atEdge = true;
+            }
+        }
+        return atEdge ? room / 2 : 0;
+    }
+
+    /** [한글] 이 조각의 첫 줄이 조각 위 경계보다 아래로 적혀 있는지 (oneCellPart). 그 위의 줄은 앞 조각에서 이미 그렸다. */
+    private static boolean startsAtLine(double[] carry, int cell, double from) {
+        return carry != null && cell < carry.length && carry[cell] >= from - 0.5;
+    }
+
+    /**
+     * [한글] 칸이 하나뿐인 셀 나눔 표의 조각: 한컴 2024는 마지막 줄 아래에 칸 아래 여백을 두고 끝내고(end), 다음 조각은 첫 줄 위에
+     * 칸 위 여백을 두고 시작한다(next). 떠 있는 개체가 걸리면 false 이고 그대로 둔다 (n012, n074 59~62쪽).
+     * end[0], next[0]: in/out; carry[0]: the next part's first line when the line above reaches into that part.
+     */
+    public static boolean oneCellPart(RenderContext ctx, TableControl table, double from, double[] end, double[] next, double[][] carry) {
+        final TableGeometry g = geometry(ctx, table);
+        if (table.pageBreak != 2 || table.cells.size() != 1 || end[0] >= g.rowY.back() - 1) return false;
+        final TableCell c = table.cells.get(0);
+        if (c.listIndex < 0 || c.listIndex >= table.lists.size()) return false;
+        final ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+        final int[] pad = padding(table, c);
+        final double innerW = Math.max(0.0, g.colX.back() - g.colX.get(0) - pad[0] - pad[1]);
+        final ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+        final double cut = storedCut(ctx, table, from, end[0]);
+        double last = -1;  // 이 조각의 마지막 줄 아래
+        double first = -1; // 다음 조각의 첫 줄 위
+        for (int k = 0; k < list.size() && first < 0; k++) {
+            final ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+            for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                final double a = pad[2] + tops.get(k).get(i);
+                final double b = a + segs.get(i).lineHeight;
+                if (b <= from + pad[2] + 0.5) continue;
+                if (holdsFloat(list.get(k))) return false;
+                if (b > cut + 0.5) {
+                    first = a;
+                    break;
+                }
+                last = b;
+            }
+        }
+        if (first < 0 || last < 0 || first < last - 0.5 || first - pad[2] <= from + 1) return false;
+        end[0] = last + pad[3];
+        next[0] = first - pad[2];
+        // [한글] 나뉜 채 저장한 첫 조각의 높이(표 높이) 바로 아래(아래 여백 안)에서 이어지면 그 높이부터 센다 (n052 3쪽).
+        final double stored = table.placement.height;
+        if (from <= 0 && stored > end[0] - 1 && next[0] > stored && next[0] - stored <= pad[3]) next[0] = stored;
+        // [한글] 줄 사이가 위 여백보다 좁으면 앞 조각의 마지막 줄이 다음 조각에 걸친다. 다음 조각의 첫 줄을 적어 두어 그 줄을
+        // 넘어온 줄로 보지 않게 한다 (startsAtLine, n012 2쪽).
+        carry[0] = next[0] < last - 0.5 ? new double[] {first} : new double[0];
+        return true;
+    }
+
+    /**
+     * [한글] 이 조각의 마지막 줄 아래에 칸 아래 여백이 들어갈 자리가 없고(target 은 늘리는 끝) 저장된 줄 위치가 그 줄에서
+     * 되돌아갔으면, 한컴이 그 줄부터 다음 쪽에 둔 것이므로 그 위에서 자른다. 아니면 end.
+     */
+    public static double tightCut(RenderContext ctx, TableControl table, double from, double end, double target) {
+        final TableGeometry g = geometry(ctx, table);
+        final int nCols = g.colX.size() - 1;
+        final int nRows = g.rowY.size() - 1;
+        for (TableCell c : table.cells) {
+            final double top = g.rowY.get(Math.min(c.row, nRows));
+            final double bottom = g.rowY.get(Math.min(c.row + c.rowSpan, nRows));
+            // 앞 쪽에서 넘어온 칸은 줄이 내려 그려져 저장 위치와 맞지 않으므로 보지 않는다.
+            if (!(top > from - 1 && top < end - 1 && bottom > end + 1)) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            final ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            final int[] pad = padding(table, c);
+            final int c0 = Math.min(c.col, nCols);
+            final int c1 = Math.min(c.col + c.colSpan, nCols);
+            final double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            final ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            int before = -1;
+            for (int k = 0; k < list.size(); k++) {
+                final ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    final double b = top + pad[2] + tops.get(k).get(i) + segs.get(i).lineHeight;
+                    final boolean restart = !list.get(k).lineSegs.isEmpty() && segs.get(i).vertPos < before;
+                    before = segs.get(i).vertPos;
+                    if (restart && b <= end + 0.5 && b > target - pad[3]) return storedCut(ctx, table, from, end);
+                }
+            }
+        }
+        return end;
+    }
+
+    /**
+     * [한글] 자르는 위치(at) 바로 위에 저장된 줄의 세로 위치가 되돌아간 줄이 있으면 그 줄 위로 올린 위치, 아니면 at.
+     * `at` raised to a line just above it where the stored positions start over; otherwise `at`.
+     */
+    public static double storedCut(RenderContext ctx, TableControl table, double from, double at) {
+        final TableGeometry g = geometry(ctx, table);
+        if (at >= g.rowY.back() - 1) return at;
+        final int nCols = g.colX.size() - 1;
+        final int nRows = g.rowY.size() - 1;
+        final DoubleList lineTop = new DoubleList();    // 자르는 위치에 걸친 칸들의 줄
+        final DoubleList lineBottom = new DoubleList();
+        final BoolList lineRestart = new BoolList();
+        for (TableCell c : table.cells) {
+            final double top = g.rowY.get(Math.min(c.row, nRows));
+            final double bottom = g.rowY.get(Math.min(c.row + c.rowSpan, nRows));
+            if (!(top < at - 1 && bottom > at - 1)) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            final ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            final int[] pad = padding(table, c);
+            final int c0 = Math.min(c.col, nCols);
+            final int c1 = Math.min(c.col + c.colSpan, nCols);
+            final double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            final ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            int before = -1;
+            for (int k = 0; k < list.size(); k++) {
+                final ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    final double a = top + pad[2] + tops.get(k).get(i);
+                    if (a + segs.get(i).lineHeight > at - 3000 && holdsFloat(list.get(k))) return at;
+                    lineTop.add(a);
+                    lineBottom.add(a + segs.get(i).lineHeight);
+                    lineRestart.add(!list.get(k).lineSegs.isEmpty() && segs.get(i).vertPos < before);
+                    before = segs.get(i).vertPos;
+                }
+            }
+        }
+        // [한글] 자르는 위치 바로 위(두 줄 안)에 저장된 줄의 세로 위치가 되돌아간 줄이 있으면 한컴이 그 줄부터 다음 쪽에 놓은
+        // 것이다. 그 줄 위에서 자르고, 거기에 걸치는 다른 칸의 줄도 같이 넘긴다 (n075 24쪽·30쪽).
+        double moved = at;
+        for (int q = 0; q < lineTop.size(); q++) {
+            if (lineRestart.get(q) && lineTop.get(q) < moved - 1 && lineTop.get(q) > at - 3000) moved = lineTop.get(q);
+        }
+        if (moved >= at) return at;
+        for (boolean again = true; again;) {
+            again = false;
+            for (int q = 0; q < lineTop.size(); q++) {
+                if (lineTop.get(q) < moved - 0.5 && lineBottom.get(q) > moved + 0.5) {
+                    moved = lineTop.get(q);
+                    again = true;
+                }
+            }
+        }
+        return moved > Math.max(from, headerHeight(ctx, table)) + 1 ? moved : at;
     }
 
     /**
@@ -1469,7 +1848,34 @@ public final class TableRenderer {
         // [한글] 한컴 2024 PDF 에서 늘린 조각의 아래 끝은 본문 아래보다 1pt(100)에 표의 아래 바깥 여백을 더한
         // 만큼 위에 놓인다 (바깥 여백 0·138~141·283 인 여러 문서에서 같은 규칙).
         // The filled part ends 1 pt plus the table's bottom outer margin above the body bottom.
-        final double gap = 100.0 + Math.max(0, table.placement.outerMargin[3]);
+        final double gap = partGap(table) + Math.max(0, table.placement.outerMargin[3]);
+        // [한글] 행 경계에서 끊긴 조각이 그 끝보다 아래로 내려오면(여백 안) 한컴 2024는 마지막 행을 그만큼 줄여 그 끝에 맞춘다
+        // (n074 14·15쪽, n046 55쪽). 음수를 돌려준다. 자르는 위치와 다음 조각은 그대로다.
+        // A part ending on a row edge below that end has its last row shortened to it: a negative fill.
+        if (partBottom > limit - gap + 1 && partBottom <= limit + 1) {
+            int edge = -1;
+            for (int q = 0; q < g.rowY.size(); q++) {
+                if (Math.abs(g.rowY.get(q) - sliceBottom) <= 1) {
+                    edge = q;
+                    break;
+                }
+            }
+            if (edge > 0 && g.rowY.get(edge) - g.rowY.get(edge - 1) > 1000) {
+                // [한글] 그 행의 글이 들어갈 높이보다는 줄이지 않는다. / Never below what the row's text needs.
+                final int row = edge - 1;
+                final int nCols = g.colX.size() - 1;
+                double need = 0;
+                for (TableCell c : table.cells) {
+                    if (c.row != row || c.rowSpan != 1 || c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+                    final int[] pad = padding(table, c);
+                    final int c0 = Math.min(c.col, nCols);
+                    final int c1 = Math.min(c.col + c.colSpan, nCols);
+                    final double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+                    need = Math.max(need, textHeight(ctx, c, table.lists.get(c.listIndex), innerW) + pad[2]);
+                }
+                return Math.min(0.0, Math.max(limit - gap - partBottom, g.rowY.get(edge - 1) + need - g.rowY.get(edge)));
+            }
+        }
         double fill = insideRow && limit - gap > partBottom ? limit - gap - partBottom : 0;
         // [한글] 한컴이 쪽에 나뉜 채 저장한 표는 표 높이로 첫 쪽 조각의 높이를 저장한다 (칸 높이 합보다 작음). 한컴 2024는
         // 첫 쪽 조각을 그 저장 높이까지만 늘린다. 저장 높이가 이 조각 끝보다 아래이고 표 전체보다 작을 때만 (첫 조각)
@@ -1478,7 +1884,7 @@ public final class TableRenderer {
         // filled only down to that height.
         if (fill > 0) {
             double stored = table.placement.height;
-            boolean first = stored > sliceBottom + 1 && stored < g.rowY.back() - 1 && sliceBottom + fill > stored;
+            boolean first = stored > sliceBottom - 1 && stored < g.rowY.back() - 1 && sliceBottom + fill > stored;
             if (first) fill = Math.max(0.0, stored - sliceBottom);
             // [한글] 칸이 하나뿐인 표(글 상자처럼 쓰는 표)는 저장 높이 규칙이 아니면 쪽 끝까지 늘리지 않는다.
             // A single-cell table is not filled to the page end (Hancom 2024 ends the part below its last line).
@@ -1542,7 +1948,8 @@ public final class TableRenderer {
             }
         }
         // [한글] 가운데 정렬 칸만 걸친 행은 남은 빈 자리가 줄 하나보다 크면 다음 쪽에 그대로 둔다.
-        if (centeredRestCarries(ctx, table, end, rowTop, rowBottom)) return end;
+        // 표의 마지막 행이면 다음 쪽에 빈 상자만 남으므로 두지 않는다.
+        if (rowBottom < g.rowY.back() - 1 && centeredRestCarries(ctx, table, end, rowTop, rowBottom)) return end;
         return rowBottom;
     }
 
@@ -1563,7 +1970,8 @@ public final class TableRenderer {
             double top = g.rowY.get(r0);
             double bottom = g.rowY.get(r1);
             if (!(top < end && bottom > end)) continue;
-            if (bottom > rowBottom + 1 || top < rowTop - 1 || c.vertAlign != 1) return false;
+            if (bottom > rowBottom + 1 || top < rowTop - 1) continue;
+            if (c.vertAlign != 1) continue;
             any = true;
             if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
             for (Paragraph para : table.lists.get(c.listIndex)) {
@@ -1616,8 +2024,11 @@ public final class TableRenderer {
         int at = Lists.upperBound(g.rowY, end);
         if (at >= g.rowY.size() || at == 0 || g.rowY.get(at - 1) >= end - 1) return end; // 행 경계에서 끊김
         double rowTop = g.rowY.get(at - 1);
-        double rowBottom = g.rowY.get(at);
         if (target <= rowTop + 1) return end;
+        // 이 행에 남은 것이 없으면(다음 조각이 행 아래에서 시작) 개체를 품은 칸도 막지 않는다 (doc02 72쪽).
+        // Cells holding objects do not matter when nothing of the row is left for the next part.
+        final boolean restEmpty = nextPartTop(ctx, table, end) > end + 0.5;
+        double lifted = target;
         for (TableCell c : table.cells) {
             int r0 = Math.min(c.row, nRows);
             int r1 = Math.min(c.row + c.rowSpan, nRows);
@@ -1634,19 +2045,24 @@ public final class TableRenderer {
             double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
             ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
             for (int k = 0; k < list.size(); k++) {
-                if (holdsObjectPara(list.get(k))) return end;
+                if (holdsObjectPara(list.get(k)) && !restEmpty) return end;
                 ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
                 for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
                     double b = cellTop + pad[2] + tops.get(k).get(i) + segs.get(i).lineHeight;
-                    // 이 조각에 그리는 줄(end 위에서 끝남)이 target 아래까지 내려오면 올리지 않는다.
+                    // 이 조각에 그리는 줄(end 위에서 끝남)이 target 아래까지 내려오면 올리지 않는다. 3 HU 안은 반올림
+                    // 차이로 보고 그 줄 아래 끝까지만 올린다 (n029 129쪽: 2 HU 넘는 줄을 한컴 2024가 이 쪽에 둠).
                     if (b <= end + 0.5 && b > target + 0.5) {
+                        if (b <= target + 3) {
+                            lifted = Math.max(lifted, b);
+                            continue;
+                        }
                         if (lineBelow != null) lineBelow[0] = true;
                         return end;
                     }
                 }
             }
         }
-        return target;
+        return lifted;
     }
 
     public static double filledPartTop(RenderContext ctx, TableControl table, double end, double fill) {
@@ -1655,7 +2071,9 @@ public final class TableRenderer {
 
     /** carry: the next part's carried lines (carriedLines), which also have to fit in the rest of the row. */
     public static double filledPartTop(RenderContext ctx, TableControl table, double end, double fill, double[] carry) {
-        if (fill <= 0) return end;
+        // [한글] 쪽 끝에 딱 맞게 끊겨 늘릴 것이 없어도(fill 0), 넘어가는 줄 위에 여백까지 두려고 시작을 올리는 일은 필요하다.
+        // A part that already ends at the page end (fill 0) may still need an earlier start for the padding above a moved line.
+        if (fill < 0 || (fill <= 0 && (table.pageBreak != 2 || table.cells.size() == 1 || carry == null))) return end;
         TableGeometry g = geometry(ctx, table);
         int nCols = g.colX.size() - 1;
         int nRows = g.rowY.size() - 1;
@@ -1663,6 +2081,8 @@ public final class TableRenderer {
         if (at >= g.rowY.size() || at == 0 || g.rowY.get(at - 1) >= end - 1) return end;
         double rowTop = g.rowY.get(at - 1);
         double rowBottom = g.rowY.get(at);
+        double floor = rowTop + 1; // 이 조각에 그린 줄의 가장 아래 끝: 다음 조각은 그 위에서 시작하지 않는다
+        double need = 1e18;        // 넘어가는 줄 위에 칸 위 여백까지 두려면 여기서 시작해야 한다
         double top = Math.min(end + fill, rowBottom);
         double contentBottom = rowTop; // 칸 내용(위에서부터 채운 줄 + 아래 여백)의 가장 아래
         boolean anyCarried = false; // 다 그리지 못하고 다음 조각으로 넘어가는 줄이 있는 칸이 있는가
@@ -1672,7 +2092,7 @@ public final class TableRenderer {
             double cellTop = g.rowY.get(r0);
             double cellBottom = g.rowY.get(r1);
             if (!(cellTop < end && cellBottom > end)) continue;
-            if (cellBottom > rowBottom + 1 || cellTop < rowTop - 1) return end; // 여러 행에 걸친 칸
+            final boolean spans = cellBottom > rowBottom + 1 || cellTop < rowTop - 1;
             if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
             ArrayList<Paragraph> list = table.lists.get(c.listIndex);
             int[] pad = padding(table, c);
@@ -1680,6 +2100,9 @@ public final class TableRenderer {
             int c1 = Math.min(c.col + c.colSpan, nCols);
             double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
             ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            final int ci = cellIndex(table, c);
+            final double moved = carry != null && ci < carry.length ? carry[ci] : -1;
+            double lead = 0;  // 넘어가는 첫 줄이 새 쪽 맨 위에 두는 문단 위 간격 (저장된 줄 위치)
             double firstA = -1; // 이 조각에서 다 그리지 못한 첫 줄의 위
             double cellBottomContent = cellTop; // 이 칸 내용(줄 + 아래 여백)의 아래
             for (int k = 0; k < list.size(); k++) {
@@ -1689,32 +2112,82 @@ public final class TableRenderer {
                     double a = cellTop + pad[2] + tops.get(k).get(i);
                     double b = a + segs.get(i).lineHeight;
                     if (b > end + 0.5) {
-                        // [한글] 이어지는 조각(carry 를 받음)은 시작을 넘어가는 줄 아래 끝 위로 묶지 않는다: 한컴 2024는
-                        // 늘린 끝에서 시작하고 그 줄을 다음 조각 맨 위에 내려 그린다 (carryCrossing). 첫 조각은 전처럼.
-                        // With a carry list the start is not held above the line; carryCrossing moves the line.
+                        // [한글] 이어지는 조각(carry 를 받음)은 시작을 넘어가는 줄 아래 끝 위로 묶지 않는다 (carryCrossing).
                         if (carry == null) top = Math.min(top, b - 1);
-                        if (firstA < 0 || a < firstA) firstA = a;
+                        if (firstA < 0 || a < firstA) {
+                            firstA = a;
+                            lead = i == 0 && k > 0 && !list.get(k - 1).lineSegs.isEmpty() && segs.get(i).vertPos > 0
+                                    && segs.get(i).vertPos <= 1000
+                                    && segs.get(i).vertPos < Lists.back(list.get(k - 1).lineSegs).vertPos
+                                    ? segs.get(i).vertPos : 0;
+                        }
                     }
+                    // 앞 조각에서 밀려 넘어온 줄(carry)은 이 조각에 그리지 않았으므로 세지 않는다.
+                    else if (!(moved >= 0 && a >= moved - 0.5)) floor = Math.max(floor, b);
                     cellBottomContent = Math.max(cellBottomContent, b + pad[3]);
                 }
             }
-            contentBottom = Math.max(contentBottom, cellBottomContent);
+            if (!spans) contentBottom = Math.max(contentBottom, cellBottomContent);
             // [한글] 이 조각에서 밀려 그려지지 않은 줄(carriedLines)도 다음 조각 맨 위에 그려지므로 같이 센다.
-            // A line this part did not draw (carriedLines) starts the next part as well.
-            int ci = cellIndex(table, c);
-            if (carry != null && ci < carry.length && carry[ci] >= 0 && (firstA < 0 || carry[ci] < firstA)) firstA = carry[ci];
-            if (firstA >= 0) anyCarried = true;
+            if (moved >= 0 && (firstA < 0 || moved < firstA)) firstA = moved;
+            if (firstA >= 0 && !spans) anyCarried = true;
             if (firstA >= 0) {
                 // 시작이 그 줄 위보다 아래면 그 줄은 내려 그려진다: 남은 행에 그 줄부터 내용 끝 + 위 여백이 들어가야 한다.
-                double fit = rowBottom - (cellBottomContent - firstA) - pad[2];
-                if (top > firstA && fit < top) top = Math.max(fit, Math.min(top, firstA));
+                double fit = cellBottom - (cellBottomContent - firstA) - pad[2] - lead;
+                need = Math.min(need, fit);
             }
         }
-        // [한글] 넘어가는 줄을 다음 조각 맨 위에 내려 그리는 경우(carry 를 받는 이어지는 조각)에는 fit 만 따지고,
-        // 행의 남는 자리 한도는 두지 않는다.
-        // The spare-height limit applies only when no line is moved to the next part.
+        // [한글] 넘어가는 줄을 다음 조각 맨 위에 내려 그리는 경우에는 fit 만 따지고, 행의 남는 자리 한도는 두지 않는다.
         if (!(carry != null && anyCarried)) top = Math.min(top, end + Math.max(0.0, rowBottom - contentBottom));
-        return Math.max(end, top);
+        if (need < top) top = need;
+        final double start = Math.max(Math.min(end, floor), top);
+        // [한글] 늘릴 것이 없을 때(fill 0)는 여백과 문단 간격만큼만 올린다 (한 쪽보다 긴 줄에서 제자리에 머물지 않게).
+        return fill <= 0 && end - start > 1500 ? end : start;
+    }
+
+    /**
+     * [한글] 줄과 줄 사이의 빈 자리(문단 간격 등)에서 끝난 조각 다음에는, 넘어가는 첫 줄이 새 쪽에서 칸 위 여백과 문단 위
+     * 간격만 두고 시작한다. 그 사이 남은 빈 자리는 다음 쪽에 넘기지 않는다 (doc01 5쪽). 떠 있는 개체가 끝을 가로지르면 -1.
+     * Start of the part after one that ended in the space between lines at `end`; -1 when an object crosses it.
+     */
+    public static double gapStart(RenderContext ctx, TableControl table, double end) {
+        final TableGeometry g = geometry(ctx, table);
+        final int nCols = g.colX.size() - 1;
+        final int nRows = g.rowY.size() - 1;
+        double start = 1e18;
+        for (TableCell c : table.cells) {
+            final int r0 = Math.min(c.row, nRows);
+            final int r1 = Math.min(c.row + c.rowSpan, nRows);
+            final double cellTop = g.rowY.get(r0);
+            if (!(cellTop < end && g.rowY.get(r1) > end)) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            final ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            final int[] pad = padding(table, c);
+            final int c0 = Math.min(c.col, nCols);
+            final int c1 = Math.min(c.col + c.colSpan, nCols);
+            final double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+            final ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            final DoubleList anchors = ParagraphRenderer.floatTops(ctx, list, innerW, tops);
+            for (int k = 0; k < list.size(); k++) {
+                // 떠 있는 개체가 끝을 가로지르면 빈 자리가 아니다.
+                for (ParagraphRenderer.FloatSpot sp : ParagraphRenderer.floatSpots(ctx, list.get(k), cellTop + pad[2] + anchors.get(k), 0, innerW)) {
+                    if (sp.y < end - 1 && sp.y + sp.height > end + 1) return -1;
+                }
+            }
+            for (int k = 0; k < list.size(); k++) {
+                if (tops.get(k).isEmpty()) continue;
+                boolean found = false;
+                for (int i = 0; i < tops.get(k).size() && !found; i++) {
+                    final double a = cellTop + pad[2] + tops.get(k).get(i);
+                    if (a < end - 0.5) continue;
+                    final double lead = i == 0 ? Math.max(0, ctx.paraShape(list.get(k).paraShapeId).spacingBefore) : 0;
+                    start = Math.min(start, a - pad[2] - lead);
+                    found = true;
+                }
+                if (found) break;
+            }
+        }
+        return start > end && start - end <= 2000 ? start : end;
     }
 
     /**
@@ -1723,12 +2196,13 @@ public final class TableRenderer {
      * [한글] 다음 조각 시작이 이 조각에서 다 그리지 못한 줄의 아래 끝보다 아래면, 그 줄은 다음 조각의 걸친 줄 규칙으로
      * 찾을 수 없다. 그 줄 위를 carry 에 적어 다음 조각 맨 위에 내려 그리게 한다.
      */
-    public static void carryCrossing(RenderContext ctx, TableControl table, double end, double top, double[] carry) {
-        if (top <= end + 0.5) return;
+    public static double[] carryCrossing(RenderContext ctx, TableControl table, double end, double top, double[] carry) {
+        if (top <= end + 0.5) return carry;
         TableGeometry g = geometry(ctx, table);
         int nCols = g.colX.size() - 1;
         int nRows = g.rowY.size() - 1;
-        for (int ci = 0; ci < table.cells.size() && ci < carry.length; ci++) {
+        carry = sizedCarry(carry, table.cells.size());
+        for (int ci = 0; ci < table.cells.size(); ci++) {
             if (carry[ci] >= 0) continue;
             TableCell c = table.cells.get(ci);
             int r0 = Math.min(c.row, nRows);
@@ -1758,6 +2232,150 @@ public final class TableRenderer {
                 }
             }
         }
+        return carry;
+    }
+
+    /** [한글] carry 를 칸 수만큼 늘린 배열 (새 칸은 -1). null 은 빈 것으로 본다 (C++ vector::resize 와 같음). */
+    static double[] sizedCarry(double[] carry, int n) {
+        if (carry != null && carry.length >= n) return carry;
+        double[] out = new double[n];
+        java.util.Arrays.fill(out, -1.0);
+        if (carry != null) System.arraycopy(carry, 0, out, 0, carry.length);
+        return out;
+    }
+
+    /**
+     * [한글] 나뉜 조각이 쪽 끝(본문 아래에서 아래 바깥 여백을 뺀 곳)에서 더 띄우는 만큼: 1pt(100). 자동 조정을 끈 표
+     * (noAdjust)는 띄우지 않는다. The gap a part keeps above the page end besides the bottom outer margin.
+     */
+    public static double partGap(TableControl table) { return table.noAdjust ? 0.0 : 100.0; }
+
+    /**
+     * [한글] 행 경계(end)에서 끊긴 조각을 쪽 끝까지 늘리면(fill), 그 경계를 가로지르는 걸친 칸은 늘린 자리에 온전히 들어가는
+     * 줄까지 이 쪽에 둔다 (n061 552쪽의 한컴 2024 PDF). 이 칸의 글이 끝나는 자리를 돌려주고, 다음 줄의 위를 next[0] 에 적는다.
+     */
+    public static double filledCellEnd(RenderContext ctx, TableControl table, int ci, double sliceTop, double end, double fill,
+            double[] next) {
+        if (table.pageBreak != 2 || fill <= 1 || end <= 0) return end;
+        final TableGeometry g = geometry(ctx, table);
+        boolean onRow = false;
+        for (int q = 0; q < g.rowY.size(); q++) onRow = onRow || Math.abs(g.rowY.get(q) - end) <= 1;
+        if (!onRow) return end;
+        final int nRows = g.rowY.size() - 1;
+        final int nCols = g.colX.size() - 1;
+        final TableCell c = table.cells.get(ci);
+        final double cellTop = g.rowY.get(Math.min(c.row, nRows));
+        final double cellBottom = g.rowY.get(Math.min(c.row + c.rowSpan, nRows));
+        if (cellTop < sliceTop - 1 || cellTop >= end - 1 || cellBottom <= end + 1) return end;
+        if (c.listIndex < 0 || c.listIndex >= table.lists.size()) return end;
+        final ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+        for (Paragraph p : list) if (holdsObjectPara(p)) return end;
+        final int[] pad = padding(table, c);
+        final int c0 = Math.min(c.col, nCols);
+        final int c1 = Math.min(c.col + c.colSpan, nCols);
+        final double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+        final ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+        double drawn = end;
+        double after = cellBottom; // 남은 줄이 없으면 다음 조각에는 이 칸의 글이 없다
+        for (int k = 0; k < list.size() && after >= cellBottom; k++) {
+            final ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+            for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                final double a = cellTop + pad[2] + tops.get(k).get(i);
+                final double b = a + segs.get(i).lineHeight;
+                if (b <= end + 0.5) continue;
+                if (b + pad[3] > end + fill + 0.5) {
+                    after = a;
+                    break;
+                }
+                drawn = b;
+            }
+        }
+        if (drawn > end && next != null) next[0] = after;
+        return drawn;
+    }
+
+    /** [한글] filledCellEnd 로 더 그린 칸마다 다음 조각(top 에서 시작)의 첫 줄을 carry 에 적는다. 늘린 배열을 돌려준다. */
+    public static double[] carryFilled(RenderContext ctx, TableControl table, double sliceTop, double end, double fill, double top,
+            double[] carry) {
+        for (int ci = 0; ci < table.cells.size(); ci++) {
+            double[] next = {-1};
+            filledCellEnd(ctx, table, ci, sliceTop, end, fill, next);
+            if (next[0] < 0) continue;
+            carry = sizedCarry(carry, table.cells.size());
+            carry[ci] = Math.max(next[0], top);
+        }
+        return carry;
+    }
+
+    /**
+     * [한글] 여러 행에 걸친 칸은 저장 높이가 그 행들의 높이 합을 정한다. end 에서 끝난 조각이 쪽 끝까지 늘어났거나(fill)
+     * 남은 빈 자리를 건너뛰었으면(next) 그만큼을 이미 쓴 것이므로, 걸친 마지막 행을 그만큼 줄이거나 늘려 합을 맞춘다.
+     */
+    public static void settleSpans(RenderContext ctx, TableControl table, double end, double next, double fill) {
+        geometry(ctx, table);
+        final TableGeometry g = ctx.tableGeometries.get(table);
+        final int nRows = g.rowY.size() - 1;
+        final double extra = end + fill - next;
+        if (g.taken.size() < table.cells.size()) g.taken.resize(table.cells.size(), 0.0);
+        final java.util.TreeSet<Integer> lasts = new java.util.TreeSet<>();
+        for (int i = 0; i < table.cells.size(); i++) {
+            final TableCell c = table.cells.get(i);
+            final int r0 = Math.min(c.row, nRows);
+            final int r1 = Math.min(c.row + c.rowSpan, nRows);
+            if (r1 - r0 < 2 || g.rowY.get(r0) >= end - 1 || g.rowY.get(r1) <= next + 1) continue;
+            g.taken.set(i, g.taken.get(i) + extra);
+            if (g.rowY.get(r1 - 1) >= next - 1) lasts.add(r1 - 1);
+        }
+        // 그 행을 지나는 걸친 칸 모두의 저장 높이를 지키는 만큼 바꾼다. 줄일 때는 spare 까지만 줄인다.
+        for (int r : lasts) {
+            double least = -1e18;
+            boolean ends = false;
+            boolean filledSpan = false;
+            for (int i = 0; i < table.cells.size(); i++) {
+                final TableCell c = table.cells.get(i);
+                final int r0 = Math.min(c.row, nRows);
+                final int r1 = Math.min(c.row + c.rowSpan, nRows);
+                if (r1 - r0 < 2 || r0 > r || r1 <= r) continue;
+                final double over = g.rowY.get(r1) - g.rowY.get(r0) - (c.height - g.taken.get(i));
+                least = Math.max(least, -over);
+                ends = true;
+                if (r1 == r + 1 && Math.abs(over - g.taken.get(i)) <= 2) filledSpan = true;
+            }
+            if (!ends) continue;
+            double spare = g.spare.isEmpty() ? 0 : g.spare.get(r);
+            // 행들의 합이 처음부터 걸친 칸의 저장 높이와 같으면 마지막 행이 나머지를 이미 갖고 있는 것이다 (n028 36쪽).
+            if (filledSpan) spare = Math.max(spare, g.rowY.get(r + 1) - g.rowY.get(r));
+            // [한글] 그 행만의 칸이 저장한 높이와 글이 들어갈 높이보다는 줄이지 않는다 (issue9353 문서: 뒤쪽 행의 글이 가려짐).
+            for (TableCell c : table.cells) {
+                if (spare <= 0) break;
+                if (c.row != r || c.rowSpan != 1 || c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+                final int nCols = g.colX.size() - 1;
+                final int[] pad = padding(table, c);
+                final int c0 = Math.min(c.col, nCols);
+                final int c1 = Math.min(c.col + c.colSpan, nCols);
+                final double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
+                final double own = Math.max((double) c.height, textHeight(ctx, c, table.lists.get(c.listIndex), innerW) + pad[2] + pad[3]);
+                spare = Math.min(spare, Math.max(0.0, g.rowY.get(r + 1) - g.rowY.get(r) - own));
+            }
+            final double by = Math.max(least, -spare);
+            if (Math.abs(by) <= 1) continue;
+            if (g.spare.size() < nRows) g.spare.resize(nRows, 0.0);
+            g.spare.set(r, Math.max(0.0, g.spare.get(r) + by));
+            for (int k = r + 1; k <= nRows; k++) g.rowY.set(k, g.rowY.get(k) + by);
+        }
+    }
+
+    /** [한글] end 에서 끝난 조각 뒤에 next 에서 이어질 때, 나뉜 마지막 행에서 내용 말고 더 쓴 높이 (used 에 더할 값). */
+    public static double usedRest(RenderContext ctx, TableControl table, double from, double end, double fill, double next) {
+        final TableGeometry g = geometry(ctx, table);
+        final int nRows = g.rowY.size() - 1;
+        final double total = g.rowY.back();
+        if (nRows <= 0 || end <= g.rowY.get(nRows - 1) + 1 || end >= total - 1) return 0;
+        // [한글] 나뉜 채 저장한 표는 첫 조각의 높이를 표 높이로 저장하므로 그 높이까지 쓴 것이다.
+        final double stored = table.placement.height;
+        double bottom = end + fill;
+        if (from <= 0 && stored > end + 1 && stored < total - 1) bottom = Math.max(bottom, stored);
+        return Math.max(0.0, bottom - Math.max(end, next));
     }
 
     /** Index of a cell in table.cells (by identity), or the list size when absent. */
@@ -1787,6 +2405,9 @@ public final class TableRenderer {
         int nRows = g.rowY.size() - 1;
         if (top >= g.rowY.back() - 1 || end > top + 0.5) return top;
         double result = top;
+        double grow = 0;         // 들어가지 않는 만큼 (한 행짜리 칸)
+        boolean cutText = false; // 글이 있는 줄이 행 아래 경계에서 잘린다
+        int growRow = -1;
         for (int ci = 0; ci < table.cells.size(); ci++) {
             TableCell c = table.cells.get(ci);
             int r0 = Math.min(c.row, nRows);
@@ -1803,20 +2424,40 @@ public final class TableRenderer {
             ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
             double first = carry != null && ci < carry.length && carry[ci] >= 0 && carry[ci] < top - 0.5 ? carry[ci] : -1;
             double contentEnd = -1;
+            double textEnd = -1; // 글이나 개체가 있는 문단의 마지막 줄 아래 끝
+            double lead = 0;     // 첫 줄이 문단의 첫 줄이면 그 문단 위 간격
             for (int k = 0; k < list.size(); k++) {
-                if (holdsObjectPara(list.get(k))) return top;
+                if (holdsFloat(list.get(k))) return top;
                 ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
                 for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
                     double a = cellTop + pad[2] + tops.get(k).get(i);
                     double b = a + segs.get(i).lineHeight;
                     if (first < 0 && a < top - 0.5 && b > top + 0.5) first = a;
+                    // 시작보다 아래에 있는 첫 줄도 위 여백과 문단 위 간격 아래로 내려 그린다 (firstLineDrop).
+                    if (first < 0 && b > top + 0.5 && a >= top - 0.5) {
+                        first = a;
+                        lead = i == 0 ? leadingSpace(ctx, list.get(k), segs.get(0)) : 0;
+                    }
                     contentEnd = Math.max(contentEnd, b);
+                    boolean printable = !list.get(k).controls.isEmpty();
+                    final String tx = list.get(k).text;
+                    for (int q = 0; q < tx.length() && !printable; q++) printable = tx.charAt(q) > 32 && tx.charAt(q) != 0x3000;
+                    if (printable) textEnd = Math.max(textEnd, b);
                 }
             }
             if (first < 0 || contentEnd < 0) continue;
             // 내려 그린 뒤 마지막 줄 아래 끝: contentEnd + (top + 위 여백 - first)
-            double over = contentEnd + (top + pad[2] - first) + Math.max(0, pad[3]) - cellBottom;
+            double over = contentEnd + (top + pad[2] + lead - first) + Math.max(0, pad[3]) - cellBottom;
             if (over > 0.5) result = Math.min(result, top - over);
+            final double hidden = textEnd + (top + pad[2] + lead - first) - cellBottom;
+            // (시작에 걸쳤지만 넘어온 줄이 아니면 앞 조각에서 이미 그린 줄이므로 세지 않는다. 한 쪽을 넘게 남은 행도 다음 쪽에서 다시 본다)
+            final boolean goesOn = (first >= top - 0.5 || (carry != null && ci < carry.length && carry[ci] >= 0))
+                    && cellBottom - top <= ctx.bodyHeight;
+            if (goesOn && textEnd > 0 && hidden > 0.5) cutText = true;
+            if (goesOn && over > grow && r1 - r0 == 1) {
+                grow = over;
+                growRow = r0;
+            }
         }
         if (result >= top - 0.5) return top;
         // [한글] 올린 시작과 이 조각 끝 사이에 이 조각에서 이미 그린 줄(아래 끝이 그 사이)이 있으면 다시 그려지므로 올리지 않는다.
@@ -1842,7 +2483,15 @@ public final class TableRenderer {
                     double a = cellTop + pad[2] + tops.get(k).get(i);
                     double b = a + segs.get(i).lineHeight;
                     if (carried >= 0 && a >= carried - 0.5) continue;  // 넘어온 줄은 이 조각에서 그리지 않았다
-                    if (b > result + 0.5 && b <= end + 0.5) return top;
+                    if (b > result + 0.5 && b <= end + 0.5) {
+                        // [한글] 시작을 올릴 수 없으면 그 행을 모자란 만큼 키운다. 그러지 않으면 내려 그린 칸의 마지막 줄이 행 아래
+                        // 경계에서 잘린다 (pps_design_eval 15쪽).
+                        if (cutText && growRow >= 0) {
+                            final TableGeometry own = ctx.tableGeometries.get(table);
+                            for (int r = growRow + 1; r <= nRows; r++) own.rowY.set(r, own.rowY.get(r) + grow);
+                        }
+                        return top;
+                    }
                 }
             }
         }
@@ -1880,7 +2529,7 @@ public final class TableRenderer {
             if (carry != null && ci < carry.length && carry[ci] >= 0 && carry[ci] < sliceTop - 0.5) {
                 shift = sliceTop + pad[2] - carry[ci];
             }
-            for (int k = 0; k < list.size() && shift <= 0; k++) {
+            for (int k = 0; k < list.size() && shift <= 0 && !startsAtLine(carry, ci, sliceTop); k++) {
                 ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
                 for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
                     double a = contentTop + tops.get(k).get(i);
@@ -1892,6 +2541,7 @@ public final class TableRenderer {
                     }
                 }
             }
+            if (shift <= 0 && !startsAtLine(carry, ci, sliceTop)) shift = firstLineDrop(ctx, table, list, tops, innerW, contentTop, sliceTop, pad[2]);
             if (shift <= 0.5) continue;
             boolean found = false;
             for (int k = 0; k < list.size() && !found; k++) {
@@ -1915,6 +2565,14 @@ public final class TableRenderer {
     }
 
     public static double tailBottom(RenderContext ctx, TableControl table, double from, double[] carry) {
+        return tailBottom(ctx, table, from, carry, 1e18);
+    }
+
+    /**
+     * used: how much of the row's stored height the earlier parts took beyond their content; the last part
+     * keeps the rest of the stored height. [한글] 한컴 2024는 저장 높이에서 그만큼 뺀 나머지와 남은 줄 높이 가운데 큰 쪽을 쓴다.
+     */
+    public static double tailBottom(RenderContext ctx, TableControl table, double from, double[] carry, double used) {
         // [한글] 여러 쪽으로 나뉜 마지막 행의 남은 부분 높이. 한컴은 나뉜 칸의 행 높이를 앞 쪽의 남는
         // 자리까지 더해 저장하므로, 새 쪽에서는 남은 줄이 필요한 만큼만 차지하게 줄인다.
         TableGeometry g = geometry(ctx, table);
@@ -1949,7 +2607,7 @@ public final class TableRenderer {
             int ci = cellIndex(table, c);
             boolean hasCarry = carry != null && ci < carry.length && carry[ci] >= 0;
             if (hasCarry && carry[ci] < from - 0.5) shift = from + pad[2] - carry[ci];
-            for (int k = 0; k < list.size() && shift <= 0; k++) {
+            for (int k = 0; k < list.size() && shift <= 0 && !startsAtLine(carry, ci, from); k++) {
                 if (holdsObjectPara(list.get(k))) continue;
                 ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
                 for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
@@ -1961,6 +2619,8 @@ public final class TableRenderer {
                     }
                 }
             }
+            if (shift <= 0 && !startsAtLine(carry, ci, from)) shift = firstLineDrop(ctx, table, list, tops, innerW, contentTop, from, pad[2]);
+            final double nestedDrop = nestedPartDrop(ctx, list, tops, innerW, contentTop, from, pad[2]);
             shift = Math.max(0.0, shift);
             for (int k = 0; k < list.size(); k++) {
                 ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
@@ -1976,12 +2636,12 @@ public final class TableRenderer {
                 for (ParagraphRenderer.FloatSpot sp : ParagraphRenderer.floatSpots(ctx, list.get(k), paraTop, 0,
                         innerW)) {
                     if (sp.y + sp.height > from) {
-                        bottom = Math.max(bottom, sp.y + sp.height + pad[3]);
+                        bottom = Math.max(bottom, sp.y + sp.height + Math.max(nestedDrop, shift) + pad[3]);
                     }
                 }
             }
         }
-        return Math.min(total, bottom);
+        return Math.min(total, Math.max(bottom, total - used));
     }
 
     /**
@@ -2008,6 +2668,12 @@ public final class TableRenderer {
      */
     public static void drawSlice(RenderContext ctx, Device dev, TableControl table, double x, double y,
             double sliceTop, double sliceBottom, double fillIn, double[] carry) {
+        drawSlice(ctx, dev, table, x, y, sliceTop, sliceBottom, fillIn, carry, 1e18);
+    }
+
+    /** used: see tailBottom. */
+    public static void drawSlice(RenderContext ctx, Device dev, TableControl table, double x, double y,
+            double sliceTop, double sliceBottom, double fillIn, double[] carry, double used) {
         TableGeometry g = geometry(ctx, table);
         int rows = g.rowY.size() - 1;
         double total = g.rowY.back();
@@ -2023,7 +2689,7 @@ public final class TableRenderer {
         final NestedHeader nested = nestedHeader(ctx, table, sliceTop);
         y += nested.height;
         // 마지막 조각이 마지막 행 안에서 시작하면 그 행은 남은 줄 높이만큼만 그린다 (tailBottom).
-        double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop, carry) : total;
+        double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop, carry, used) : total;
         double shrink = total - tail;
         double dy = y - sliceTop;
         double sliceH = sliceBottom - sliceTop;
@@ -2055,7 +2721,7 @@ public final class TableRenderer {
                 ch[0] -= shrink;
             }
             // 조각 아래 경계에서 나뉜 칸은 쪽 끝까지 늘린다 (배경과 테두리).
-            if (fill > 0 && g.rowY.get(r0) < sliceBottomF && g.rowY.get(r1) > sliceBottomF - 1) {
+            if (fill != 0 && g.rowY.get(r0) < sliceBottomF && g.rowY.get(r1) > sliceBottomF - 1) {
                 ch[0] = dy + sliceBottomF + fill - cy[0];
             }
         };
@@ -2154,9 +2820,15 @@ public final class TableRenderer {
             // 자르면 마지막 줄이 잘리고 다음 조각에도 없어 어느 쪽에도 보이지 않는다.
             // A cell ending at the bottom of a filled part draws its text, aligned in the filled height,
             // down to the filled end; cutting it at the part bottom would lose its last line.
-            if (fill > 0 && crossesCut) clipBottom = Math.min(clipBottom, dy + sliceBottom);
+            // 걸친 칸은 늘린 자리에 온전히 들어가는 줄까지 그린다 (filledCellEnd).
+            // A spanning cell also draws the lines that fit whole in the filled room.
+            final double textBottom = fill > 0 && crossesCut
+                    ? filledCellEnd(ctx, table, cellIndex(table, c), sliceTop, sliceBottom, fill, null) : sliceBottom;
+            if (fill > 0 && crossesCut) clipBottom = Math.min(clipBottom, dy + textBottom);
             // 반복 제목 행 띠(조각 맨 위) 안에는 앞 조각의 내용을 그리지 않는다.
             if (nested.height > 0 && sliceTop > g.rowY.get(cr0) + 1) clipTop = Math.max(clipTop, dy + sliceTop);
+            double nestedDrop = 0;   // 칸 속 표의 나머지를 내려 그리는 양 (nestedPartDrop)
+            double nestedCentre = 0; // 나뉜 칸 속 표를 조각 가운데로 내리는 양 (nestedCentreOffset)
             if (crossesCut) {
                 // (개체를 품은 문단의 줄은 개체가 줄 밖으로 나올 수 있어 전처럼 자르기 영역으로만 다룬다.)
                 ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
@@ -2164,8 +2836,10 @@ public final class TableRenderer {
                 double shift = 0;
                 // 개체를 품은 칸은 줄 사이 자르기를 하지 않는다 (개체가 줄 사이 빈 곳에 놓일 수 있음).
                 boolean anyObject = false;
+                boolean anyFloat = false;
                 for (Paragraph para : list) {
                     anyObject = anyObject || holdsObjectPara(para);
+                    anyFloat = anyFloat || holdsFloat(para);
                 }
                 if (sliceTop > g.rowY.get(cr0) + 1) {
                     // [한글] 앞 조각에서 밀려 그리지 못한 줄(carriedLines)이 있으면 그 줄부터 맨 위로 내려 그린다.
@@ -2174,7 +2848,9 @@ public final class TableRenderer {
                     if (carry != null && ci < carry.length && carry[ci] >= 0 && carry[ci] < sliceTop - 0.5) {
                         shift = sliceTop + pad[2] - carry[ci];
                     }
-                    for (int k = 0; k < list.size() && shift <= 0; k++) {
+                    double held = 0; // 칸 끝에 막혀 덜 내린 양: 첫 줄이 그만큼 위에 있다
+                    final boolean atLine = startsAtLine(carry, ci, sliceTop);
+                    for (int k = 0; k < list.size() && shift <= 0 && !atLine; k++) {
                         if (holdsObjectPara(list.get(k))) continue;
                         ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
                         for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
@@ -2187,9 +2863,32 @@ public final class TableRenderer {
                             }
                         }
                     }
-                    if (shift > 0) {
+                    if (shift <= 0 && !atLine) {
+                        shift = firstLineDrop(ctx, table, list, tops, innerW, contentTop, sliceTop, pad[2]);
+                        // [한글] 이 조각에서 끝나는 칸은 마지막 줄이 칸 아래로 나가지 않는 만큼만 내린다.
+                        final double cellEnd = g.rowY.get(cr1);
+                        if (shift > 0 && sliceBottom >= cellEnd - 1) {
+                            double lastEnd = contentTop;
+                            for (int k = 0; k < list.size(); k++) {
+                                final ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                                    lastEnd = Math.max(lastEnd, contentTop + tops.get(k).get(i) + segs.get(i).lineHeight);
+                                }
+                            }
+                            final double room = Math.max(0.0, cellEnd - lastEnd);
+                            held = Math.max(0.0, shift - room);
+                            shift = Math.min(shift, room);
+                        }
+                    }
+                    nestedDrop = nestedPartDrop(ctx, list, tops, innerW, contentTop, sliceTop, pad[2]);
+                    if (nestedDrop > 0) {
+                        top += nestedDrop;
+                        clipTop = Math.max(clipTop, dy + sliceTop + nestedDrop);
+                    } else if (shift > 0) {
                         top += shift;
-                        clipTop = Math.max(clipTop, dy + sliceTop + pad[2]);
+                        clipTop = Math.max(clipTop, dy + sliceTop + Math.max(0.0, pad[2] - held));
+                    } else if (atLine) {
+                        clipTop = Math.max(clipTop, dy + carry[ci]);
                     } else {
                         // [한글] 앞 조각에서 끝난 줄(아래가 조각 위 경계 이하)의 글자 아랫부분이 이 조각 맨 위에
                         // 찍히지 않게, 그 줄과 다음 줄 사이(줄 간격 가운데)에서 자른다. 글자는 줄 높이 밖으로
@@ -2223,14 +2922,16 @@ public final class TableRenderer {
                     }
                 }
                 if (sliceBottom < g.rowY.get(cr1) - 1) {
+                    // [한글] 칸이 하나뿐인 표는 줄 단위로 나뉘므로(oneCellPart) 글자처럼 놓인 개체의 줄도 다음 쪽 것이면 가린다.
+                    final boolean byLines = table.pageBreak == 2 && table.cells.size() == 1;
                     for (int k = 0; k < list.size(); k++) {
-                        if (holdsObjectPara(list.get(k))) continue;
+                        if (byLines ? holdsFloat(list.get(k)) : holdsObjectPara(list.get(k))) continue;
                         ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
                         for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
                             double a = contentTop + Math.max(0.0, shift) + tops.get(k).get(i);
                             double b = a + segs.get(i).lineHeight;
                             if (b - a >= sliceH) continue;
-                            if (a < sliceBottom - 0.5 && b > sliceBottom + 0.5) {
+                            if (a < textBottom - 0.5 && b > textBottom + 0.5) {
                                 clipBottom = Math.min(clipBottom, dy + a);
                             }
                         }
@@ -2249,7 +2950,7 @@ public final class TableRenderer {
                             double a = contentTop + Math.max(0.0, shift) + tops.get(k).get(i);
                             double b = a + segs.get(i).lineHeight;
                             if (b - a >= sliceH) continue;
-                            if (b > sliceBottom + 0.5 && (nextTop < 0 || a < nextTop)) {
+                            if (b > textBottom + 0.5 && (nextTop < 0 || a < nextTop)) {
                                 nextTop = a;
                                 nextHeight = b - a;
                             }
@@ -2267,7 +2968,7 @@ public final class TableRenderer {
                                 }
                             }
                         }
-                        if (!anyObject && prevBottom >= 0 && nextTop < sliceBottom + 0.5
+                        if (!anyFloat && prevBottom >= 0 && nextTop < textBottom + 0.5
                                 && nextTop - prevBottom <= nextHeight + 0.5) {
                             clipBottom = Math.min(clipBottom, dy + (prevBottom + nextTop) / 2);
                         }
@@ -2277,10 +2978,12 @@ public final class TableRenderer {
                 // 조각마다 그 조각에 든 줄들을 조각 안에서 다시 정렬한다. 조각 안 칸 영역은 칸 위(앞 조각이 있으면
                 // 조각 위)부터 칸 아래(뒤 조각이 있으면 쪽 끝까지 늘린 조각 아래)까지이고 위아래 여백을 뺀다.
                 // A centred or bottom-aligned cell split across parts aligns the lines of each part inside it.
-                if (c.vertAlign != 0 && !anyObject) {
+                // 글자처럼 놓인 개체의 줄도 글줄과 같이 정렬한다 (n080 76쪽). 떠 있는 개체가 모두 다음 조각에서 시작하면
+                // 이 조각의 글은 정렬한다 (doc02 49쪽).
+                if (c.vertAlign != 0 && !floatsReach(ctx, list, tops, innerW, contentTop, -1e18, sliceBottom)) {
                     // 이 조각에서 보이는 범위: 칸 자르기 영역과 조각(앞 조각 아래 ~ 이 조각 아래)의 겹침
                     clipTop = Math.max(clipTop, dy + sliceTop);
-                    clipBottom = Math.min(clipBottom, dy + sliceBottom);
+                    clipBottom = Math.min(clipBottom, dy + textBottom);
                     double minA = 1e18;
                     double maxB = -1e18;
                     for (int k = 0; k < list.size(); k++) {
@@ -2294,7 +2997,10 @@ public final class TableRenderer {
                             if (a < clipTop - 0.5 - slackTop || b > clipBottom + 0.5 + slackBottom) continue;
                             // [한글] 칸의 첫 줄이 이 조각에 있으면 내용 위 끝은 첫 줄 위가 아니라 칸 내용 위(첫 줄 앞
                             // 간격 포함)로 잡는다. 나뉘지 않은 칸의 정렬(내용 높이 = 첫 줄 앞 간격부터 마지막 줄까지)과 같다.
-                            minA = Math.min(minA, (k == 0 && i == 0) ? top : a);
+                            // 앞 조각에서 이어진 칸이면 이 조각의 첫 문단 위 간격도 센다 (n029 254쪽).
+                            final boolean byLines = table.pageBreak == 2 && table.cells.size() == 1; // 문단 위 간격 없이 시작
+                            final double lead = i == 0 && !byLines ? leadingSpace(ctx, list.get(k), segs.get(0)) : 0;
+                            minA = Math.min(minA, (k == 0 && i == 0) ? top : a - lead);
                             maxB = Math.max(maxB, b);
                         }
                     }
@@ -2310,6 +3016,11 @@ public final class TableRenderer {
                         }
                     }
                 }
+                if (c.vertAlign == 1 && fill > 0 && sliceTop <= g.rowY.get(cr0) + 1) {
+                    nestedCentre = nestedCentreOffset(ctx, list, tops, innerW, contentTop, sliceBottom, fill - pad[3]);
+                    top += nestedCentre;
+                    clipBottom = Math.min(clipBottom + nestedCentre, cy[0] + ch[0]);
+                }
             }
             if (clipBottom > clipTop) {
                 dev.pushClip(cx[0], clipTop, cw[0], clipBottom - clipTop);
@@ -2321,8 +3032,8 @@ public final class TableRenderer {
                 int fillsBefore = ctx.nestedFills.size();
                 if (crossesCut) {
                     boolean cutBelow = sliceBottom < g.rowY.get(cr1) - 1;
-                    ctx.sliceWinTop = sliceTop > g.rowY.get(cr0) + 1 ? dy + sliceTop : -1e18;
-                    ctx.sliceWinBottom = cutBelow ? dy + sliceBottom : 1e18;
+                    ctx.sliceWinTop = sliceTop > g.rowY.get(cr0) + 1 ? dy + sliceTop + nestedDrop : -1e18;
+                    ctx.sliceWinBottom = cutBelow ? dy + sliceBottom + nestedCentre : 1e18;
                     // 늘린 칸이면 칸 속 표가 늘어날 끝: 늘린 칸 아래 끝에서 칸 아래 안쪽 여백만큼 위.
                     ctx.sliceWinFill = cutBelow && fill > 0 ? dy + sliceBottom + fill - pad[3] : 0;
                 } else {
@@ -2348,7 +3059,7 @@ public final class TableRenderer {
             }
         }
         // [한글] 칸 속 표의 제목 행을 조각 맨 위(내용을 내린 띠)에 다시 그린다.
-        if (nested.height > 0) drawSlice(ctx, dev, nested.table, x + nested.x, y - nested.height, 0, nested.height);
+        for (NestedHeader.Title t : nested.titles) drawSlice(ctx, dev, t.table, x + t.x, y - t.height, 0, t.height);
         // [한글] 칸 테두리, 그다음 셀 영역의 테두리(영역 바깥 둘레에, 칸 테두리 위에; 안쪽 칸 경계에는 긋지 않는다).
         // The cells' borders, then the zones' borders around each zone, over the cells' own.
         ArrayList<TableCell> borderCells = new ArrayList<>();
@@ -2387,7 +3098,7 @@ public final class TableRenderer {
             // [한글] 조각 아래 경계에서 나뉜 칸은 그 경계에 아래 테두리를 그어 닫는다 (한컴과 같이).
             // A cell split at the bottom of the part is closed with its bottom border there.
             int cr1 = Math.min(c.row + c.rowSpan, rows);
-            if (sliceBottom < total && sliceBottom < g.rowY.get(cr1) + 1 && fill > 0) {
+            if (sliceBottom < total && sliceBottom < g.rowY.get(cr1) + 1 && fill != 0) {
                 ch[0] = dy + sliceBottom + fill - cy[0];
             } else if (sliceBottom < total && sliceBottom < g.rowY.get(cr1) - 1) {
                 ch[0] = dy + sliceBottom - cy[0];

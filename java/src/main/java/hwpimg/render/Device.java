@@ -399,7 +399,8 @@ public final class Device {
                 double inner = TextPainter.advance(fonts, syllable, small * scale, scaleX) / scale;
                 drawChar(fonts, syllable, x + (em - inner) / 2, baseline - size * TextPainter.BOXED_RISE, small,
                         scaleX, argb, 0);
-                sink.fillPath(TextPainter.boxPath(x, baseline, size, scaleX), Rasterizer.NONZERO, argb);
+                sink.fillPath(codePoint == hwpimg.font.FontSet.SEAL_MARK ? TextPainter.circlePath(x, baseline, size, scaleX)
+                        : TextPainter.boxPath(x, baseline, size, scaleX), Rasterizer.NONZERO, argb);
                 return em;
             }
             int[] glyph = {0};

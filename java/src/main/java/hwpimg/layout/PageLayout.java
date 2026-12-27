@@ -90,6 +90,9 @@ public final class PageLayout {
         // [한글] 앞 조각에서 밀려 그리지 못해 이 조각 맨 위에 그릴 줄의 위 (칸마다, TableRenderer.carriedLines).
         // Per cell, the top of the line carried over from the previous part (null: none).
         public double[] carry = null;
+        // [한글] 나뉜 마지막 행의 저장 높이 가운데 앞 조각들이 내용 말고 더 쓴 높이 (TableRenderer.tailBottom).
+        // Height of the split last row the earlier parts used beyond their content.
+        public double used = 0;
         // Title rows (0 to headerHeight) drawn above a continued slice.
         // Includes nestedHeader: the repeated title rows of a table inside a cell, drawn by
         // TableRenderer.drawSlice at the top of the slice itself.
@@ -107,6 +110,7 @@ public final class PageLayout {
             c.sliceTop = sliceTop;
             c.sliceBottom = sliceBottom;
             c.carry = carry == null ? null : carry.clone();
+            c.used = used;
             c.headerHeight = headerHeight;
             c.nestedHeader = nestedHeader;
             c.layer = layer;

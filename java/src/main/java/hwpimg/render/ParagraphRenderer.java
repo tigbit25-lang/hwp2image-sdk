@@ -639,6 +639,10 @@ public final class ParagraphRenderer {
             }
             if (room > 0 && Math.abs(top - room) <= 100) return 0;
         }
+        // [한글] 첫 줄이 문단 위 간격만큼만 내려와 있으면 위아래 배치 개체도 간격 앞(문단 위 끝)에서 잰다 (doc01 5쪽 그림).
+        // The paragraph's own spacing does not lower its objects.
+        final double before = ctx.paraShape(para.paraShapeId).spacingBefore;
+        if (prevEnd > 0 && before > 0 && Math.abs(top - prevEnd - before) <= 1) return prevEnd;
         return top;
     }
 
@@ -754,6 +758,39 @@ public final class ParagraphRenderer {
     }
 
     // [한글] 문단에 공백이 아닌 글자가 하나라도 있는지 (빈 줄·공백 줄은 겹쳐도 아무것도 찍히지 않는다).
+    /**
+     * [한글] 문단 위아래 간격이 저장된 줄 위치에 실제로 얼마나 들어갔는지의 비율 (1 또는 0.5). 쪽 나눔 없이 이어진 두 문단의
+     * 저장 위치 차이에서 얻는다. 알 수 없으면 0 (간격을 더하지 않는다).
+     * How much of the paragraph spaces the stored line positions hold (1 or 0.5); 0 when unknown.
+     */
+    private static double storedSpaceScale(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
+        for (int k = 1; k < paras.size(); k++) {
+            if (ctx.synthesized(paras.get(k - 1)) || ctx.synthesized(paras.get(k)) || !paras.get(k - 1).controls.isEmpty()) continue;
+            ArrayList<LineSeg> prev = ctx.lineSegs(paras.get(k - 1), width);
+            ArrayList<LineSeg> next = ctx.lineSegs(paras.get(k), width);
+            if (prev.isEmpty() || next.isEmpty()) continue;
+            final int space = Math.max(0, ctx.paraShape(paras.get(k - 1).paraShapeId).spacingAfter)
+                    + Math.max(0, ctx.paraShape(paras.get(k).paraShapeId).spacingBefore);
+            if (space <= 0) continue;
+            LineSeg pb = Lists.back(prev);
+            final int stored = next.get(0).vertPos - (pb.vertPos + pb.lineHeight + Math.max(0, pb.lineSpacing));
+            if (Math.abs(stored - space) <= 2) return 1.0;
+            if (Math.abs(stored - space / 2) <= 2) return 0.5;
+        }
+        return 0;
+    }
+
+    /**
+     * [한글] 칸 첫 문단에 붙는 단 정의는 그려지는 것이 아니므로 세지 않는다.
+     * Column definitions (kept in the first paragraph of a list) draw nothing and do not count.
+     */
+    private static boolean holdsControls(Paragraph para) {
+        for (Control c : para.controls) {
+            if (c.kind() != ControlKind.COLUMN_DEF) return true;
+        }
+        return false;
+    }
+
     private static boolean visibleText(Paragraph para) {
         for (int k = 0; k < para.text.length(); k++) {
             char c = para.text.charAt(k);
@@ -787,7 +824,9 @@ public final class ParagraphRenderer {
         int lastSegWidth = -1;
         boolean lastHadControls = false; // the previous paragraph holds controls (objects, equations, fields)
         boolean lastHadText = false; // the previous paragraph prints some text
+        final double spaceScale = storedSpaceScale(ctx, paras, width);
         double lastEnd = 0; // where the line after the previous one starts
+        int lastAfter = 0; // space after the previous paragraph
         double floatBottom = 0; // bottom of tables placed above and below text in earlier paragraphs
         double prevFlow = 0; // bottom of the previous paragraph
         int[] columns = {1};
@@ -824,9 +863,15 @@ public final class ParagraphRenderer {
                         column++;
                         base = 0;
                     } else if (seg.vertPos + 1 < lastVp) {
-                        base = Math.max(lastEnd, t.isEmpty() ? floatBottom : 0.0) - seg.vertPos;
+                        // [한글] 문단 사이에서 끊긴 저장 위치를 이을 때는 앞 문단의 아래 간격과 이 문단의 위 간격도 둔다
+                        // (doc02 64쪽: 간격이 빠지면 한컴이 다음 쪽으로 넘긴 줄이 앞 쪽에 들어간다).
+                        // A restart between paragraphs keeps the space after the one before and before this one.
+                        // 간격 값을 절반으로 쓰는 문서도 있어, 끊기지 않은 이웃 문단의 저장 위치에서 비율을 얻는다 (spaceScale).
+                        final int before = ctx.paraShape(para.paraShapeId).spacingBefore;
+                        final double gap = t.isEmpty() ? (Math.max(0, lastAfter) + Math.max(0, before)) * spaceScale : 0.0;
+                        base = Math.max(lastEnd + gap, t.isEmpty() ? floatBottom : 0.0) - seg.vertPos;
                     } else if (t.isEmpty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1
-                            && visibleText(para) && lastHadText && para.controls.isEmpty() && !lastHadControls
+                            && visibleText(para) && lastHadText && !holdsControls(para) && !lastHadControls
                             && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
                         // [한글] 글자가 있는 새 문단이 글자가 있는 앞 문단의 마지막 줄과 같은 저장 위치·폭에
                         // 있으면(저장 값이 낡음) 그대로 두면 두 줄이 겹쳐 찍힌다. 앞 줄 다음 자리로 이어
@@ -866,7 +911,8 @@ public final class ParagraphRenderer {
                         + ctx.paraShape(para.paraShapeId).spacingAfter;
             }
             prevFlow = flow;
-            lastHadControls = !para.controls.isEmpty();
+            lastAfter = segs.isEmpty() ? 0 : ctx.paraShape(para.paraShapeId).spacingAfter;
+            lastHadControls = holdsControls(para);
             lastHadText = visibleText(para);
             if (!t.isEmpty()) {
                 for (Control c : para.controls) {
@@ -918,7 +964,10 @@ public final class ParagraphRenderer {
                 }
                 ArrayList<LineSeg> segs = ctx.lineSegs(paras.get(j), width);
                 for (int i = 0; i < segs.size() && i < tops.get(j).size(); i++) {
-                    bottom = Math.max(bottom, tops.get(j).get(i) + segs.get(i).lineHeight);
+                    // [한글] 머리말·꼬리말 문단의 아래 테두리 선은 줄 간격까지 지난 자리에 놓인다 (n061 문서의 한컴 2024 PDF).
+                    // In headers and footers the bottom border lies below the line's spacing.
+                    final double spacing = ctx.listParagraphBorders ? Math.max(0, segs.get(i).lineSpacing) : 0;
+                    bottom = Math.max(bottom, tops.get(j).get(i) + segs.get(i).lineHeight + spacing);
                 }
             }
             double bx = x + ps.leftMargin - ps.borderSpacing[0];

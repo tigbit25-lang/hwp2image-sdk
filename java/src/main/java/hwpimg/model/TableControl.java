@@ -15,6 +15,12 @@ public final class TableControl extends Control {
     public int borderFillId = 0;
     // At a page boundary: 0 do not split, 1 split between rows, 2 split inside rows (between lines).
     public int pageBreak = 1;
+    /**
+     * [한글] 셀 너비 자동 조정을 끈 표 (HWP 표 속성 비트 3, HWPX noAdjust). 한컴 2024는 이런 표의 나뉜 조각을 쪽 끝에서
+     * 1pt 띄우지 않는다 (TableRenderer.partGap).
+     * Automatic adjustment is off. Hancom ends the parts of such a table without the 1 pt gap.
+     */
+    public boolean noAdjust = false;
     public boolean repeatHeader = false; // title rows (leading rows of header cells) repeat on each page
     public ArrayList<TableCell> cells = new ArrayList<>();
     public ArrayList<Zone> zones = new ArrayList<>();

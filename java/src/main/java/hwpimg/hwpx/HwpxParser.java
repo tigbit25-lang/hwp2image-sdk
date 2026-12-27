@@ -1661,6 +1661,7 @@ public final class HwpxParser {
                     || pb.equals("ROW_BREAK") ? 2 : pb.equals("NONE") ? 0 : 1;
         }
         table.borderFillId = tbl.attrInt("borderFillIDRef", 0);
+        table.noAdjust = tbl.attr("noAdjust", "").equals("1") || tbl.attr("noAdjust", "").equals("true");
         table.repeatHeader = tbl.attr("repeatHeader", "").equals("1") || tbl.attr("repeatHeader", "").equals("true");
         XmlElement m = tbl.child("inMargin");
         if (m != null) {

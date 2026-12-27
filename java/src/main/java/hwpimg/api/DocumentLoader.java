@@ -33,15 +33,32 @@ public final class DocumentLoader {
         return doc;
     }
 
+    /**
+     * [한글] 문단 모양의 "문단 앞에서 항상 쪽 나눔"(속성 19번 비트, HWPX pageBreakBefore)이 켜진 본문 문단은 쪽 나누기를
+     * 넣은 문단과 같이 새 쪽에서 시작한다. 표 칸이나 글상자 안의 문단에는 쓰지 않는다 (37787 문서의 한컴 2024 PDF).
+     * Body paragraphs whose shape asks for a page break before them start a page like a paragraph with a page break.
+     */
+    public static Document applyBreakBefore(Document doc) {
+        if (doc == null) return doc;
+        java.util.ArrayList<hwpimg.model.ParaShape> shapes = doc.docInfo.paraShapes;
+        for (hwpimg.model.Section section : doc.sections) {
+            for (hwpimg.model.Paragraph para : section.paragraphs) {
+                if (para.paraShapeId < 0 || para.paraShapeId >= shapes.size()) continue;
+                if ((shapes.get(para.paraShapeId).attr1 & (1L << 19)) != 0) para.breakType |= 4;
+            }
+        }
+        return doc;
+    }
+
     public static Document load(ByteList data, String password) {
         if (CfbReader.isCfb(data)) {
-            return rejectDamaged(HwpParser.parse(data, ""));
+            return applyBreakBefore(rejectDamaged(HwpParser.parse(data, "")));
         }
         if (HwpxParser.isHwpx(data)) {
-            return rejectDamaged(HwpxParser.parse(data, ""));
+            return applyBreakBefore(rejectDamaged(HwpxParser.parse(data, "")));
         }
         if (Hwp3Parser.isHwp3(data)) {
-            return rejectDamaged(Hwp3Parser.parse(data, ""));
+            return applyBreakBefore(rejectDamaged(Hwp3Parser.parse(data, "")));
         }
         // [한글] 어떤 형식에도 맞지 않으면, 실제로 읽은 크기와 앞 8바이트를 오류에 함께 적는다.
         // 정상 파일이 가끔 이 오류를 낸다는 보고가 있어, 그때 무엇을 읽었는지 알 수 있게 한다.

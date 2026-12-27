@@ -108,6 +108,7 @@ public final class Paginator {
 
     private final ArrayList<DrawShift> drawShifts = new ArrayList<>();
     private boolean afterSlice = false; // the last rows of a split table were just placed on this page
+    private int liftedPage = 0; // number of pages when text after a split table was moved up (liftAfterSlice)
     private Paragraph lastPara = null; // last paragraph of the document
     private Paragraph nextPara = null; // paragraph after the one being placed (same section)
     private Paragraph splitAnchor = null; // anchor of a table continuing on the next page
@@ -162,11 +163,15 @@ public final class Paginator {
         public TableControl table = null;
         public double x = 0;
         public double sliceTop = 0; // table coordinate where this page's part starts
+        public double used = 0; // see PageLayout.Block.used
         public double[] carry = null; // lines carried over from the previous part (TableRenderer.carriedLines)
         public int zOrder = 0;
         // Offset from its column's left edge, for a table that fits in one column of a page
         // of several: its rows continue in the next column. -1: at x on the next page.
         public double columnOffset = -1;
+        // [한글] 앞 표의 마지막 조각 아래에는 통째로 들어갈 때만 놓는다. 아니면 그다음 쪽에서 시작한다.
+        // Goes below another table's last part only when it fits there whole.
+        public boolean ownPage = false;
 
         /** Deep copy (C++ value semantics). */
         public Pending copy() {
@@ -174,9 +179,11 @@ public final class Paginator {
             c.table = table;
             c.x = x;
             c.sliceTop = sliceTop;
+            c.used = used;
             c.carry = carry == null ? null : carry.clone();
             c.zOrder = zOrder;
             c.columnOffset = columnOffset;
+            c.ownPage = ownPage;
             return c;
         }
     }
@@ -717,11 +724,16 @@ public final class Paginator {
             double gap = 0;
             if (!fresh) {
                 gap = p.table.placement.outerMargin[2];
+                if (p.ownPage && used + gap + g.rowY.back() > pg.bodyHeight) break;
                 if (used + gap + 1000 > pg.bodyHeight) break;
-            } else if (p.table.pageBreak == 2 && p.sliceTop > 0 && TableRenderer.headerHeight(ctx, p.table) > 0) {
+            } else if (p.table.pageBreak == 2 && p.sliceTop > 0
+                    && (TableRenderer.headerHeight(ctx, p.table) > 0
+                        || (p.table.repeatHeader && p.table.cells.size() > 1 && !Lists.binarySearch(g.rowY, p.sliceTop)))) {
                 // [한글] 칸 단위로 나뉘는 표(pageBreak 2)가 제목 행을 반복하며 새 쪽에서 이어지면, 한컴 2024는 그
                 // 조각을 본문 위에서 표의 위 바깥 여백만큼 내려 놓는다 (제목 행이 없으면 본문 맨 위).
                 // A continued part that repeats title rows starts the top outer margin below the body top.
+                // 제목 행 반복을 켜 두고 제목 칸은 없는 표도 행 안에서 이어지면 같다.
+                // So does a table with the repeat flag but no title cells when it continues inside a row.
                 gap = Math.max(0, p.table.placement.outerMargin[2]);
             }
             // Title rows repeat above the continued rows when the table asks and they leave room.
@@ -734,7 +746,21 @@ public final class Paginator {
             header += nested;
             // Footnotes carried over from the previous page keep their place at the bottom.
             double space = pg.bodyHeight - used - gap - header - notesHeight;
+            // [한글] 남은 줄은 이 쪽에 다 들어가는데 행의 남은 저장 높이가 쪽 끝을 넘으면, 표는 쪽 끝에서 끝난다 (빈 조각만
+            // 있는 쪽을 만들지 않는다).
+            // The remaining lines fit but the rest of the row's stored height does not: the table ends at the page end.
+            if (p.sliceTop > 0 && p.used < 1e17
+                    && TableRenderer.tailBottom(ctx, p.table, p.sliceTop, p.carry, p.used) > p.sliceTop + space) {
+                final double lines = TableRenderer.tailBottom(ctx, p.table, p.sliceTop, p.carry);
+                final double room = p.sliceTop + space - TableRenderer.partGap(p.table)
+                        - Math.max(0, p.table.placement.outerMargin[3]);
+                if (lines < g.rowY.back() - 1 && lines <= p.sliceTop + space) p.used = g.rowY.back() - Math.max(lines, room);
+            }
             double end = TableRenderer.cut(ctx, p.table, p.sliceTop, space, pg.bodyHeight);
+            if (p.sliceTop > 0 && end < g.rowY.back() - 1 && p.used > 0 && p.used < 1e17
+                    && TableRenderer.tailBottom(ctx, p.table, p.sliceTop, p.carry, p.used) <= p.sliceTop + space) {
+                end = g.rowY.back();
+            }
             // [한글] 이 쪽에서 자른 위치가 마지막 행의 남은 줄보다 아래이고 남은 것이 얇은 빈 띠뿐이면
             // 표는 여기서 끝난다. 저장된 행 높이의 빈 자리 때문에 빈 조각만 있는 쪽을 하나 더 만들지 않는다.
             if (end < g.rowY.back() - 1 && p.sliceTop > 0 && g.rowY.back() - end < pg.bodyHeight / 10
@@ -788,7 +814,8 @@ public final class Paginator {
             // 늘리는 끝은 partFill 과 같다: 본문 아래에서 1pt(100)와 표의 아래 바깥 여백만큼 위. 각주가 있는 쪽은 그대로.
             if (pg.notes.isEmpty() && end < g.rowY.back() - 1) {
                 double partBottom = pg.bodyY + used + gap + header + end - Math.max(0.0, p.sliceTop);
-                double filledEnd = pg.bodyY + pg.bodyHeight - 100.0 - Math.max(0, p.table.placement.outerMargin[3]);
+                double filledEnd = pg.bodyY + pg.bodyHeight - TableRenderer.partGap(p.table)
+                        - Math.max(0, p.table.placement.outerMargin[3]);
                 double target = end + filledEnd - partBottom;
                 boolean[] lineBelow = {false};
                 double pulled = TableRenderer.pulledPartEnd(ctx, p.table, p.sliceTop, end, target, lineBelow);
@@ -800,8 +827,17 @@ public final class Paginator {
                         pulled = TableRenderer.pulledPartEnd(ctx, p.table, p.sliceTop, reduced, target);
                     }
                 }
-                end = pulled;
+                // [한글] 마지막 줄 아래에 칸 아래 여백을 둘 자리도 없이 빠듯하면, 저장된 줄 위치가 거기서 되돌아갔는지 본다.
+                // When the last line leaves no room for the cell's bottom padding, the stored positions decide.
+                end = TableRenderer.tightCut(ctx, p.table, p.sliceTop, pulled, target);
             }
+            // [한글] 칸이 하나뿐인 표는 마지막 줄 아래에서 끝나고 다음 첫 줄 위에서 이어진다 (TableRenderer.oneCellPart).
+            // A one-cell table ends below its last line and goes on above the next one.
+            final double[] endHolder = {end};
+            final double[] lineTop = {0};
+            final double[][] lineCarry = {new double[0]};
+            final boolean byLines = TableRenderer.oneCellPart(ctx, p.table, p.sliceTop, endHolder, lineTop, lineCarry);
+            end = endHolder[0];
             pending.remove(0);
             tableNotes(p.table, p.sliceTop, end >= g.rowY.back() - 1 ? 1e18 : end, used + gap + end - p.sliceTop
                     + header);
@@ -815,16 +851,17 @@ public final class Paginator {
             b.sliceBottom = end;
             b.zOrder = p.zOrder;
             b.carry = p.carry;
+            b.used = p.used;
             pg.blocks.add(b.copy());
             // [한글] 이 조각에서 밀려 그려지지 않는 줄은 다음 조각 맨 위에 그린다 (TableRenderer.carriedLines).
             // Lines this part pushes below its end start the next part.
-            double[] carry = TableRenderer.carriedLines(ctx, p.table, p.sliceTop, end, p.carry);
+            double[] carry = byLines ? lineCarry[0] : TableRenderer.carriedLines(ctx, p.table, p.sliceTop, end, p.carry);
             // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
             // The next part skips the empty rest of the row this part ends in.
-            double nextTop = TableRenderer.nextPartTop(ctx, p.table, end);
+            double nextTop = byLines ? lineTop[0] : TableRenderer.nextPartTop(ctx, p.table, end);
             // [한글] 밀려서 다음 조각으로 넘어가는 줄이 있는 칸이 이 행 안에서 끝나면 남은 행을 건너뛰지 않는다 (C++ 와 같음).
             // The rest of the row is not skipped when a cell ending in it carries a line to the next part.
-            if (nextTop > end + 0.5) {
+            if (!byLines && nextTop > end + 0.5) {
                 DoubleList ry = TableRenderer.geometry(ctx, p.table).rowY;
                 int nr = ry.size() - 1;
                 for (int ci = 0; ci < p.table.cells.size() && ci < carry.length; ci++) {
@@ -837,18 +874,22 @@ public final class Paginator {
             // [한글] 이 조각을 쪽 끝까지 늘려 그렸으면(partFill), 늘린 만큼을 이 쪽에서 쓴 것으로 치고 다음 조각을
             // 시작한다 (TableRenderer.filledPartTop). 각주가 있는 쪽은 늘리는 끝이 달라 전처럼 둔다.
             // A part filled down to the page end has used that height of its row.
-            if (nextTop <= end + 0.5 && pg.notes.isEmpty()) {
+            double fillHere = 0;
+            double spanFill = 0;
+            if (!byLines && nextTop <= end + 0.5 && pg.notes.isEmpty()) {
                 double fill = TableRenderer.partFill(ctx, p.table, end, b.y + header + end - Math.max(0.0, p.sliceTop),
                         pg.bodyY + pg.bodyHeight);
+                fillHere = fill;
+                spanFill = fill;
                 nextTop = TableRenderer.filledPartTop(ctx, p.table, end, fill, carry);
                 // [한글] 늘린 끝에서 시작해 건너뛴 줄은 다음 조각 맨 위에 내려 그린다.
                 // Lines skipped by the filled start are drawn at the top of the next part.
-                TableRenderer.carryCrossing(ctx, p.table, end, nextTop, carry);
+                carry = TableRenderer.carryCrossing(ctx, p.table, end, nextTop, carry);
             }
             // [한글] 다음 조각 맨 위로 내려 그릴 줄들이 남은 행에 들어가지 않으면 다음 조각을 그만큼 위에서 시작한다
             // (TableRenderer.carryFitTop). 그러지 않으면 그 칸의 마지막 줄이 행 아래 경계에서 잘려 어느 쪽에도 없다.
             // The next part starts higher when the lines moved down to its top would not fit in their row.
-            if (nextTop > end - 0.5) nextTop = TableRenderer.carryFitTop(ctx, p.table, nextTop, end, carry);
+            if (!byLines && nextTop > end - 0.5) nextTop = TableRenderer.carryFitTop(ctx, p.table, nextTop, end, carry);
             boolean done = nextTop >= g.rowY.back() - 1;
             // [한글] 앞 쪽에 들어가지 않아 새 쪽(새 단) 맨 위로 통째로 넘어온 표는 한컴 2024가 본문 위에서 표의 위
             // 바깥 여백만큼 내려 그린다. 쪽 나눔과 뒤 내용의 자리는 그대로 둔다 (그리는 위치만 paginate 끝에서
@@ -861,10 +902,26 @@ public final class Paginator {
             columnHasContent = true;
             afterSlice = done;
             // 마지막 조각은 남은 줄이 필요한 만큼만 자리를 차지한다 (TableRenderer.tailBottom).
-            double tail = done ? TableRenderer.tailBottom(ctx, p.table, b.sliceTop, p.carry) : end;
+            double tail = done ? TableRenderer.tailBottom(ctx, p.table, b.sliceTop, p.carry, p.used) : end;
             prevBottom = used + gap + Math.min(end, tail) - b.sliceTop + header;
             prevTop = 0;
             if (!done) {
+                // [한글] 각주가 있는 쪽은 늘리는 끝을 몰라 남은 줄 높이만 쓴다.
+                // On a page with footnotes the filled end is unknown: only the remaining lines count.
+                if (!pg.notes.isEmpty()) {
+                    p.used = 1e18;
+                } else {
+                    // [한글] 칸이 하나뿐인 표는 쪽 끝까지 늘려 그리지는 않지만(partFill), 한컴은 그 자리도 이 쪽에서 쓴 것으로 친다.
+                    // A one-cell table is not drawn down to the page end, but that room counts as used.
+                    final double filledEnd = pg.bodyY + pg.bodyHeight - TableRenderer.partGap(p.table)
+                            - Math.max(0, p.table.placement.outerMargin[3]);
+                    fillHere = Math.max(fillHere, filledEnd - (b.y + header + end - Math.max(0.0, p.sliceTop)));
+                    p.used += TableRenderer.usedRest(ctx, p.table, p.sliceTop, end, fillHere, nextTop);
+                }
+                // [한글] 늘린 자리에 더 그린 걸친 칸은 다음 조각을 그다음 줄부터 시작한다.
+                // Spanning cells that drew more lines in the filled room go on at the line after them.
+                if (!byLines && spanFill > 0) carry = TableRenderer.carryFilled(ctx, p.table, p.sliceTop, end, spanFill, nextTop, carry);
+                if (!byLines) TableRenderer.settleSpans(ctx, p.table, end, nextTop, spanFill);
                 p.sliceTop = nextTop;
                 p.carry = carry;
                 pending.add(0, p.copy());
@@ -1621,6 +1678,9 @@ public final class Paginator {
         double anchorX = columnX();
         boolean controlsApplied = false;
         boolean floatsPlaced = false;
+        // [한글] 첫 줄이 다음 쪽에서 끝나는 자기 표의 나머지 아래로 간다.
+        // The first line goes below the rest of its own table on the next page.
+        final boolean[] lineAfterRest = {false};
         {
             int[] j = {0};
             for (; j[0] < segs.size(); j[0]++) {
@@ -1963,6 +2023,29 @@ public final class Paginator {
                                 break; // 첫 표만
                             }
                             double room = Lists.back(pages).bodyHeight - notesHeight;
+                            // [한글] 저장 위치가 "표 전체 높이 - 저장된 첫 조각 높이 + 위아래 바깥 여백"과 같으면, 저장할 때는 첫 조각이
+                            // 쪽 중간에서 시작해 여기보다 짧았던 것이다. 여기서 첫 조각에 더 담은 만큼 마지막 조각이 짧아졌으므로
+                            // 그만큼 끌어올린다.
+                            // The stored position is explained by a first part shorter than ours (it started lower on
+                            // its page when saved): move up by what our first part holds more.
+                            if (followsOwner && last.sliceTop > 0 && last.control.kind() == ControlKind.TABLE) {
+                                final TableControl t = (TableControl) last.control;
+                                final double total = TableRenderer.geometry(ctx, t).rowY.back();
+                                final double saved = t.placement.height; // 저장된 첫 조각 높이
+                                final double more = last.sliceTop - saved;
+                                final double margins = Math.max(0, t.placement.outerMargin[2])
+                                        + Math.max(0, t.placement.outerMargin[3]);
+                                if (saved < total - 1 && more > 1 && Math.abs(vp[0] - (total - saved + margins)) <= 3
+                                        && vp[0] - more >= prevBottom) {
+                                    shift -= more;
+                                    vp[0] -= more;
+                                    if (j[0] == 0) {
+                                        paraTop[0] = Math.min(paraTop[0], Math.max(regionTop, vp[0] - ps.spacingBefore));
+                                    }
+                                    liftedPage = pages.size();
+                                    return;
+                                }
+                            }
                             if (followsOwner && last.sliceTop > 0 && vp[0] > target + 2000 && vp[0] + need > room
                                     && target + need <= room) {
                                 shift -= vp[0] - target;
@@ -2081,30 +2164,67 @@ public final class Paginator {
                     // new page) and that holds a splittable table placed above and below text starts here
                     // when the page already has text, at least a tenth of the body is left and the table's
                     // rows past its title rows begin to fit: Hancom 2024 splits the table instead.
-                    if (j[0] == 0 && !stacked[0] && columnHasContent && !Lists.back(pages).lines.isEmpty()
-                            && vp[0] + BACKWARD_TOLERANCE < prevBottom && (para.breakType & 13) == 0) {
+                    if (j[0] == 0 && !stacked[0] && columnHasContent
+                            && (!Lists.back(pages).lines.isEmpty() || !Lists.back(pages).blocks.isEmpty())
+                            && (para.breakType & 13) == 0) {
+                        final boolean restarted = vp[0] + BACKWARD_TOLERANCE < prevBottom;
+                        final boolean textAbove = !Lists.back(pages).lines.isEmpty();
                         TableControl first = null;
+                        boolean savedHere = false;
                         for (Control c : para.controls) {
                             if (c.kind() != ControlKind.TABLE) continue;
                             TableControl t = (TableControl) c;
-                            if (t.placement.treatAsChar() || t.placement.textWrap() != 1
-                                    || t.placement.vertRelTo() != 2) {
-                                continue;
-                            }
+                            if (t.placement.treatAsChar() || t.placement.vertRelTo() != 2) continue;
+                            // [한글] 저장된 줄 위치가 표의 나머지(전체 높이 - 저장된 첫 조각 높이) 바로 아래면, 한컴이 이 쪽에서 표를
+                            // 시작해 나눴고 그 줄은 다음 쪽의 나머지 아래에 있는 것이다. 글이 옆으로 흐르는 표는 이때만 여기서
+                            // 시작하고, 위아래로 놓이는 표는 남은 자리가 적어도 여기서 시작한다.
+                            // A line stored right below the rest of a table whose first part (the stored height) was on this
+                            // page: the table starts here, also with text beside it or with little room left.
+                            final double rest = TableRenderer.geometry(ctx, t).rowY.back() - t.placement.height;
+                            // (나머지가 여러 쪽이면 쪽마다 위아래 바깥 여백과 줄 하나가 안 되는 자리를 비우고 이어진다)
+                            // (A rest of several pages leaves the outer margins and less than a line free on each.)
+                            final double margins = Math.max(0, t.placement.outerMargin[2])
+                                    + Math.max(0, t.placement.outerMargin[3]);
+                            final double pagePart = Lists.back(pages).bodyHeight - margins - TableRenderer.headerHeight(ctx, t);
+                            final int full = rest > 0 && pagePart > 0 ? (int) (rest / pagePart) : 0;
+                            final double below = seg.vertPos - (rest - full * pagePart) - Math.max(0, t.placement.outerMargin[3]);
+                            savedHere = t.pageBreak == 2 && rest > 1 && t.placement.vertOffset >= 0 && below > -1
+                                    && below <= t.placement.vertOffset + 500 + full * 3000;
+                            if (t.placement.textWrap() != 1 && !(t.placement.textWrap() == 0 && savedHere)) continue;
+                            if (!textAbove && !savedHere) continue;
                             first = t;
                             break;
                         }
                         double room = Lists.back(pages).bodyHeight - notesHeight - prevBottom - seg.lineHeight;
-                        if (first != null && first.pageBreak != 0 && room > Lists.back(pages).bodyHeight * 0.1) {
+                        // [한글] 저장 위치가 이 쪽 아래쪽이어도, 글이 옆으로 흐르는 표의 나머지 바로 아래면 그 줄은 표가 끝난 뒤의 것이다.
+                        // Even without a restart, a line stored right below the rest of a square table comes after that table.
+                        if (!restarted) {
+                            lineAfterRest[0] = first != null && savedHere && first.placement.textWrap() == 0;
+                        } else if (first != null && first.pageBreak != 0
+                                && (room > Lists.back(pages).bodyHeight * 0.1 || (savedHere && room > 1000))) {
                             TableGeometry tg = TableRenderer.geometry(ctx, first);
                             double head = TableRenderer.headerHeight(ctx, first);
                             double part = TableRenderer.cut(ctx, first, 0, room - first.placement.vertOffset,
                                     Lists.back(pages).bodyHeight);
-                            if (tg.rowY.size() > 1 && part > head + 1 && part > tg.rowY.get(1) + 1) {
+                            if (tg.rowY.size() > 1 && ((part > head + 1 && part > tg.rowY.get(1) + 1) || savedHere)) {
                                 shift += prevBottom - vp[0];
                                 vp[0] = prevBottom;
                                 paraTop[0] = vp[0];
+                                lineAfterRest[0] = savedHere;
                             }
+                        }
+                    }
+                    // [한글] 이 쪽에서 표 마지막 조각 뒤의 글을 끌어올렸으면(liftAfterSlice), 문단 가운데의 저장된 쪽 나눔은
+                    // 끌어올리기 전의 것이다. 남은 줄이 이 쪽에 다 들어가고 다음 문단이 새 쪽에서 시작하면 이 쪽에 이어 놓는다.
+                    // Text lifted on this page makes a stored page break inside a paragraph stale: the remaining
+                    // lines stay when they all fit and the next paragraph starts a new page.
+                    if (j[0] > 0 && !stacked[0] && liftedPage == pages.size() && vp[0] + BACKWARD_TOLERANCE < prevBottom
+                            && (nextPara == null || (nextPara.breakType & 5) != 0)) {
+                        final double next = prevBottom + Math.max(0, segs.get(j[0] - 1).lineSpacing);
+                        final double lastEnd = next + Lists.back(segs).vertPos - seg.vertPos + Lists.back(segs).lineHeight;
+                        if (Lists.back(segs).vertPos >= seg.vertPos && lastEnd <= Lists.back(pages).bodyHeight - notesHeight) {
+                            shift += next - vp[0];
+                            vp[0] = next;
                         }
                     }
                     int guard = 0;
@@ -2286,7 +2406,10 @@ public final class Paginator {
                     textLine = textLine && objectFirst;
                     // (이 쪽에 이 문단 표의 첫 조각이 실제로 놓였을 때만: 통째로 다음 쪽으로 밀린 표는 해당하지 않는다)
                     boolean startedHere = false;
-                    if (textLine && splitAnchor == para) {
+                    // [한글] 저장된 줄 위치가 표의 나머지 바로 아래였으면(위의 savedHere) 글이 없는 줄도 표가 끝난 뒤의 저장 위치에 둔다.
+                    // A line stored below the rest of its table goes there, also when it holds nothing but the table.
+                    if (j[0] == 0 && lineAfterRest[0]) textLine = true;
+                    if (textLine && (splitAnchor == para || lineAfterRest[0])) {
                         for (PageLayout.Block b : Lists.back(pages).blocks) {
                             boolean own = false;
                             for (Control c : para.controls) {
@@ -2305,8 +2428,9 @@ public final class Paginator {
                         objectCount += Document.isObjectKind(c.kind()) ? 1 : 0;
                     }
                     textLine = textLine && startedHere && objectCount == 1;
-                    if (splitAnchor == para && textLine && columnCount == 1 && anchorPage == pages.size() - 1
-                            && vp[0] >= splitTop && !Lists.back(pages).lines.isEmpty()) {
+                    if ((splitAnchor == para || lineAfterRest[0]) && textLine && columnCount == 1
+                            && anchorPage == pages.size() - 1
+                            && (vp[0] >= splitTop || (j[0] == 0 && lineAfterRest[0])) && !Lists.back(pages).lines.isEmpty()) {
                         PageLayout.Line moved = Lists.back(Lists.back(pages).lines);
                         Lists.back(pages).lines.remove(Lists.back(pages).lines.size() - 1);
                         int guard = 0;
@@ -2315,6 +2439,7 @@ public final class Paginator {
                         }
                         splitAnchor = null;
                         double pushed = belowFloats(0, advance, null, false);
+                        if (j[0] == 0 && lineAfterRest[0]) pushed = Math.max(pushed, (double) seg.vertPos);
                         moved.x = columnX();
                         moved.width = columnWidth();
                         moved.y = Lists.back(pages).bodyY + pushed;
@@ -2495,7 +2620,7 @@ public final class Paginator {
                 double h = pl.height;
                 if (b.control.kind() == ControlKind.TABLE) {
                     TableControl table = (TableControl) b.control;
-                    h = b.sliceBottom >= 0 ? Math.min(b.sliceBottom, TableRenderer.tailBottom(ctx, table, b.sliceTop, b.carry))
+                    h = b.sliceBottom >= 0 ? Math.min(b.sliceBottom, TableRenderer.tailBottom(ctx, table, b.sliceTop, b.carry, b.used))
                             - b.sliceTop + b.headerHeight : TableRenderer.geometry(ctx, table).rowY.back();
                 }
                 double top = b.y - page.bodyY - pl.outerMargin[2];
@@ -2750,6 +2875,7 @@ public final class Paginator {
             double bottom = page.bodyY + page.bodyHeight;
             // Objects anchored to one paragraph that may not overlap stack below each other.
             boolean stackedDown = false;
+            boolean afterSplit = false; // below a table of an earlier paragraph that continues on the next page
             boolean belowSplit = false; // stacked below an object of the paragraph that continues on the next page
             if ((wrap == 0 || wrap == 1) && pl.vertRelTo() == 2 && pl.flowWithText() && !pl.allowOverlap()) {
                 double w = pl.width;
@@ -2801,6 +2927,14 @@ public final class Paginator {
                     if (!moved) break;
                 }
                 if (!pushedByEarlier || y[0] + h + pl.outerMargin[3] <= bottom + 1) break;
+                // [한글] 앞 문단의 표가 이 쪽에서 끝나지 않고 다음 쪽으로 이어지면, 그 표와 겹쳐 놓지 않고 앞 표가 끝난 뒤에
+                // 놓는다. 앞 표가 끝난 쪽의 남은 자리에 통째로 들어가지 않으면 그다음 쪽에서 시작한다.
+                // Under an earlier paragraph's table that continues on the next page, this one follows that table's last
+                // part instead of being drawn over it, or starts on the page after when it does not fit whole there.
+                if (pushedByEarlier && belowSplit && c.kind() == ControlKind.TABLE) {
+                    afterSplit = true;
+                    break;
+                }
                 }
                 b.y = y[0];
             }
@@ -2815,6 +2949,7 @@ public final class Paginator {
                 p.x = x[0];
                 p.sliceTop = 0;
                 p.zOrder = b.zOrder;
+                p.ownPage = afterSplit;
                 if (columnCount > 1 && !parallel && pl.width <= columnWidth() + 300) {
                     p.columnOffset = x[0] - colX;
                 }
@@ -2830,18 +2965,42 @@ public final class Paginator {
                 // A table whose stored object height fits stays whole when its rows came out a little
                 // taller.
                 double fitHeight = height;
-                if (pl.height > 0 && height > pl.height && height - pl.height < 1000) {
+                // [한글] 저장된 높이가 남은 자리에서 아래 바깥 여백과 1pt를 뺀 값과 같으면 표 전체가 아니라 첫 쪽에 넣은 조각의
+                // 높이다. 한컴이 이 쪽에서 나눠 저장한 표이므로 통째로 두지 않는다.
+                // A stored height equal to the room for a first part (less the outer margin and 1 pt) is that part's
+                // height: Hancom split the table here.
+                // (행 안에서 나뉘고 다음 쪽으로 넘어갈 줄이 있을 때만; 빈 자리만 넘치면 전처럼 통째로 둔다.)
+                // (Only when the cut is inside a row and leaves a line for the next page.)
+                boolean savedPart = false;
+                final double partRoom = bottom - y[0] - Math.max(0, pl.outerMargin[3]);
+                if (table.pageBreak == 2 && pl.height < height - 1 && Math.abs(partRoom - FIRST_PART_ROW_GAP - pl.height) <= 3) {
+                    final DoubleList ry = TableRenderer.geometry(ctx, table).rowY;
+                    final double at = TableRenderer.cut(ctx, table, 0, partRoom, page.bodyHeight);
+                    boolean onRow = false;
+                    for (int k = 0; k < ry.size(); k++) {
+                        if (Math.abs(ry.get(k) - at) <= 1) onRow = true;
+                    }
+                    savedPart = !onRow && at < partRoom - FIRST_PART_ROW_GAP - 1;
+                }
+                if (pl.height > 0 && height > pl.height && height - pl.height < 1000 && !savedPart) {
                     fitHeight = pl.height;
                 }
-                if (splits && pl.vertRelTo() == 2 && y[0] + fitHeight > bottom + Math.max(1, pl.outerMargin[3])) {
+                // [한글] 표는 아래 바깥 여백까지 본문 아래로 넘쳐도 이 쪽에 둔다. 다만 나뉜 채 저장된 표(저장 높이 < 전체 높이)는
+                // 한컴이 나눈 것이므로 아래 바깥 여백까지 들어가야 통째로 둔다.
+                // A table may reach below the body by its bottom margin, but one stored split has to fit with that margin.
+                final boolean storedSplit = table.pageBreak == 2 && fitHeight == height && pl.height > 0 && pl.height < height - 1;
+                final double slack = storedSplit ? 1 - Math.max(0, pl.outerMargin[3]) : Math.max(1, pl.outerMargin[3]);
+                if (splits && pl.vertRelTo() == 2 && y[0] + fitHeight > bottom + slack) {
                     b.sliceTop = 0;
                     // [한글] 칸 안에서 나누는 표(pageBreak 2)의 첫 조각은 쪽 끝에서 아래 바깥 여백만큼 덜 쓴다.
                     // 그렇게 자른 곳이 행 안이면, 한컴 2024는 1pt(100 HU) 더 위에서 자른다 (그 1pt 안에 걸린 줄이
                     // 없을 때; 줄을 잃게 되면 그대로 둔다). 한컴이 저장한 개체 높이(첫 쪽 조각의 높이)와 맞춰 본 값.
                     // The first part of a table that splits inside cells leaves the bottom outer margin free;
                     // a cut that lands inside a row moves 1 pt (100 HU) up unless that would drop a line.
-                    double firstSpace = bottom - y[0];
+                    // 이 쪽의 각주 자리도 비운다. / Room for the page's footnotes stays free too.
+                    double firstSpace = bottom - y[0] - (table.pageBreak == 0 ? 0.0 : notesHeight);
                     if (table.pageBreak == 2) firstSpace -= Math.max(0, pl.outerMargin[3]);
+                    boolean endedInGap = false; // 저장된 조각 높이를 따라 줄 사이 빈 자리에서 끝남
                     b.sliceBottom = TableRenderer.cut(ctx, table, 0, Math.max(0.0, firstSpace), page.bodyHeight);
                     if (table.pageBreak == 2) {
                         DoubleList ry = TableRenderer.geometry(ctx, table).rowY;
@@ -2849,9 +3008,38 @@ public final class Paginator {
                         for (int k = 0; k < ry.size(); k++) {
                             if (Math.abs(ry.get(k) - b.sliceBottom) <= 1) inside = false;
                         }
-                        if (inside && firstSpace > FIRST_PART_ROW_GAP) {
+                        // [한글] 표에 저장된 높이가 남은 자리와 거의 같으면(3 이내) 한컴이 첫 조각을 거기까지 넣어 저장한 것이므로
+                        // 1pt 올리지 않는다.
+                        // A stored height equal to the room left here is the first part Hancom saved: keep the cut.
+                        final boolean savedHere = pl.height < height - 1 && Math.abs(b.sliceBottom - pl.height) <= 3;
+                        if (inside && !savedHere && !table.noAdjust && firstSpace > FIRST_PART_ROW_GAP) {
                             double lower = TableRenderer.cut(ctx, table, 0, firstSpace - FIRST_PART_ROW_GAP, page.bodyHeight);
-                            if (lower >= firstSpace - FIRST_PART_ROW_GAP - 1) b.sliceBottom = lower;
+                            if (lower >= firstSpace - FIRST_PART_ROW_GAP - 1) {
+                                b.sliceBottom = lower;
+                            } else if (Math.abs(pl.height - (firstSpace - FIRST_PART_ROW_GAP)) <= 2 && lower > 1500) {
+                                // [한글] 1pt 위에서는 줄 하나가 안 들어가도, 표에 저장된 높이가 그 자리(1pt 위)와 같으면 한컴이 그
+                                // 줄을 다음 쪽으로 넘겨 저장한 것이다.
+                                // The stored height says Hancom moved the line that does not fit 1 pt higher.
+                                b.sliceBottom = lower;
+                            }
+                        }
+                    }
+                    // [한글] 저장된 높이(첫 쪽 조각의 높이)가 자른 위치보다 조금 위이고 거기에 걸친 줄이 없으면, 한컴이 저장한 대로
+                    // 그 높이에서 끝낸다. 줄 간격이나 문단 간격의 빈 자리에서 끊긴 조각이다.
+                    // A stored first-part height a little above the cut that no line crosses is where Hancom ended the
+                    // part (inside the space between lines).
+                    if (table.pageBreak == 2 && b.sliceBottom - pl.height > 1 && b.sliceBottom - pl.height <= 2000
+                            && pl.height > 1500 && !TableRenderer.lineCrosses(ctx, table, pl.height)) {
+                        final DoubleList ry = TableRenderer.geometry(ctx, table).rowY;
+                        final double savedEnd = pl.height;
+                        final double cutEnd = b.sliceBottom;
+                        boolean sameRow = true;
+                        for (int k = 0; k < ry.size(); k++) {
+                            if (ry.get(k) >= savedEnd - 1 && ry.get(k) <= cutEnd + 1) sameRow = false;
+                        }
+                        if (sameRow && TableRenderer.gapStart(ctx, table, savedEnd) >= 0) {
+                            b.sliceBottom = savedEnd;
+                            endedInGap = true;
                         }
                     }
                     // [한글] 저장된 개체 높이가 표 전체보다 작고 행 경계와 꼭 맞으면, 한컴이 첫 쪽에 넣은 조각의
@@ -2900,33 +3088,65 @@ public final class Paginator {
                         Pending p = new Pending();
                         p.table = table;
                         p.x = x[0];
-                        p.sliceTop = b.sliceBottom;
+                        // [한글] 칸이 하나뿐인 표는 줄 단위로 끝나고 이어진다 (placePending 과 같은 규칙).
+                        // A one-cell table ends and goes on by lines, as in placePending.
+                        final double[] endHolder = {b.sliceBottom};
+                        final double[] lineTop = {0};
+                        final double[][] lineCarry = {p.carry};
+                        final boolean byLines = TableRenderer.oneCellPart(ctx, table, 0, endHolder, lineTop, lineCarry);
+                        b.sliceBottom = endHolder[0];
+                        p.carry = lineCarry[0];
+                        p.sliceTop = byLines ? lineTop[0] : b.sliceBottom;
                         // [한글] 다음 쪽으로 이어질 때, 첫 조각이 끝난 행에 남은 것이 빈 자리뿐이고 그 빈 자리가 칸의
                         // 아래 여백보다 크면 다음 조각은 그 행 아래 경계에서 시작한다 (이어지는 조각과 같은 규칙,
                         // placePending). 아래 여백 안에서 끝났거나 다음 단으로 이어지면 한컴 2024처럼 그대로 둔다.
                         // The next page skips the empty rest of the row the first part ends in, when that rest
                         // is more than the cells' bottom padding (not for a continuation in the next column).
+                        double fillHere = 0;
                         boolean nextColumn = columnCount > 1 && !parallel && pl.width <= columnWidth() + 300;
                         // [한글] 첫 조각을 쪽 끝까지 늘려 그렸으면 다음 조각은 늘린 끝에서 시작한다 (placePending 과 같은 규칙).
                         // A first part filled down to the page end has used that height of its row.
-                        if (page.notes.isEmpty()) {
+                        if (!byLines && page.notes.isEmpty()) {
                             double fill = TableRenderer.partFill(ctx, table, b.sliceBottom, y[0] + b.sliceBottom, bottom);
-                            p.sliceTop = TableRenderer.filledPartTop(ctx, table, b.sliceBottom, fill);
+                            fillHere = fill;
+                            final double[] carryIn = p.carry != null ? p.carry : new double[0];
+                            p.sliceTop = TableRenderer.filledPartTop(ctx, table, b.sliceBottom, fill, carryIn);
+                            p.carry = TableRenderer.carryCrossing(ctx, table, b.sliceBottom, p.sliceTop, carryIn);
                         }
-                        if (!nextColumn && p.sliceTop <= b.sliceBottom + 0.5) {
+                        if (!byLines && p.sliceTop <= b.sliceBottom + 0.5) {
                             double next = TableRenderer.nextPartTop(ctx, table, b.sliceBottom);
                             double padBottom = 0;
+                            boolean keepsRest = false;
                             DoubleList ry = TableRenderer.geometry(ctx, table).rowY;
                             int nr = ry.size() - 1;
                             for (TableCell tc : table.cells) {
                                 double t0 = ry.get(Math.min(tc.row, nr));
                                 double t1 = ry.get(Math.min(tc.row + tc.rowSpan, nr));
+                                // [한글] 다음 단으로 이어질 때, 그 행을 지나 아래로 걸친 칸은 남은 높이를 다음 단에서 그대로 쓴다.
+                                // 걸친 칸이 없을 때만 건너뛴다.
+                                // In the next column a cell spanning past that row keeps its rest, so nothing is skipped.
+                                if (nextColumn && t0 < b.sliceBottom && t1 > next + 1) keepsRest = true;
                                 if (t0 < b.sliceBottom && t1 > b.sliceBottom && t1 <= next + 1) {
                                     padBottom = Math.max(padBottom, TableRenderer.padding(table, tc)[3]);
                                 }
                             }
-                            if (next - b.sliceBottom > padBottom) p.sliceTop = next;
+                            if (!keepsRest && next - b.sliceBottom > padBottom) p.sliceTop = next;
                         }
+                        if (endedInGap && !byLines) {
+                            p.sliceTop = Math.max(p.sliceTop, TableRenderer.gapStart(ctx, table, b.sliceBottom));
+                        }
+                        // [한글] 이어지는 줄들이 남은 행에 들어가지 않으면 그만큼 위에서 시작한다 (placePending 과 같은 규칙).
+                        // The next part starts higher when its lines would not fit in the rest of the row, as in placePending.
+                        if (!byLines && !nextColumn && p.sliceTop > b.sliceBottom - 0.5) {
+                            p.sliceTop = TableRenderer.carryFitTop(ctx, table, p.sliceTop, b.sliceBottom, p.carry);
+                        }
+                        if (!byLines && fillHere > 0) {
+                            p.carry = TableRenderer.carryFilled(ctx, table, 0, b.sliceBottom, fillHere, p.sliceTop, p.carry);
+                        }
+                        if (!byLines) TableRenderer.settleSpans(ctx, table, b.sliceBottom, p.sliceTop, fillHere);
+                        p.used = page.notes.isEmpty()
+                                ? TableRenderer.usedRest(ctx, table, 0, b.sliceBottom, fillHere, p.sliceTop)
+                                : 1e18;
                         p.zOrder = b.zOrder;
                         if (columnCount > 1 && !parallel && pl.width <= columnWidth() + 300) {
                             p.columnOffset = x[0] - colX;
