@@ -1475,8 +1475,12 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
             if (cell.width > 0 && cell.padding[0] + cell.padding[1] >= cell.width) bad = true;
             // [한글] 저장 높이가 위아래 여백의 합과 같은 칸(내용 높이 0으로 저장, 행은 내용에 맞춰 커짐)은
             // 정상이다. 한컴 2024는 칸 자체 여백을 쓴다 (표 여백을 쓰면 내용이 오른쪽으로 밀려 잘림).
-            // A cell stored exactly as tall as its top and bottom margins is fine.
-            if (cell.height > 0 && cell.padding[2] + cell.padding[3] > cell.height) bad = true;
+            // [한글] 저장된 칸 높이가 여백보다 작아도 (다른 프로그램이 282 처럼 최소값만 적은 표) 표 안에 드는
+            // 여백이면 한컴 2024는 그 여백을 쓴다. 표보다 큰 값만 잘못된 여백으로 본다.
+            // A cell stored exactly as tall as its top and bottom margins is fine, and so is one stored
+            // with a token height: only margins taller than the whole table are garbage.
+            int32_t vertical = cell.padding[2] + cell.padding[3];
+            if (cell.height > 0 && vertical > std::max(cell.height, table.placement.height)) bad = true;
             if (bad) {
                 for (int32_t k = 0; k < 4; k++) cell.padding[k] = table.padding[k];
             } else if (ownMargins) {
