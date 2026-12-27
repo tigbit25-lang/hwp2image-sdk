@@ -3721,6 +3721,48 @@ void testContinuedTitledPartLeavesTopMargin() {
     check(ok, "a continued part with title rows starts the top outer margin below the body top");
 }
 
+void testPulledPartEndBesideSpanningCell() {
+    // [한글] 왼쪽 칸이 여러 행에 걸쳐 있어도, 그 칸의 줄이 늘리는 끝 아래까지 내려오지 않으면 빈 자리에서 끊긴 조각은
+    // 늘리는 끝에서 끝난다 (한컴 2024). 전에는 여러 행에 걸친 칸이 걸리면 늘 그대로 두었다.
+    // A spanning cell beside the cut does not keep the part end when its lines stay above the filled end.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 2;
+    t.cols = 2;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 10000;
+    auto line = [](int32_t v) {
+        model::Paragraph p;
+        p.text = u"x";
+        model::LineSeg seg;
+        seg.vertPos = v;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.lineSpacing = 300;
+        seg.segmentWidth = 4000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    model::TableCell span;
+    span.col = 0; span.row = 0; span.rowSpan = 2; span.width = 5000; span.height = 10000; span.listIndex = 0;
+    for (int32_t& v : span.padding) v = 0;
+    t.cells.push_back(span);
+    t.lists.push_back({line(0)});  // 왼쪽 칸: 맨 위 한 줄 (0~1000)
+    for (int32_t r = 0; r < 2; r++) {
+        model::TableCell c;
+        c.col = 1; c.row = r; c.width = 5000; c.height = 5000; c.listIndex = r + 1;
+        for (int32_t& v : c.padding) v = 0;
+        t.cells.push_back(c);
+        t.lists.push_back({line(0)});  // 오른쪽 칸: 행 맨 위 한 줄
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 둘째 행(5000~10000) 안 빈 자리 8000 에서 끊김, 늘리는 끝 7800: 그리는 줄은 6000 에서 끝나므로 7800 으로 올린다.
+    check(std::fabs(render::TableRenderer::pulledPartEnd(ctx, t, 0, 8000, 7800) - 7800) < 1,
+          "a part cut in empty space beside a spanning cell ends at the filled end");
+}
+
 void testPartCutNearPageEndEndsAtFilledEnd() {
     // [한글] 행 안에서 쪽 끝 바로 위(늘려 그리는 끝 아래)에서 끊긴 조각은, 이 조각에 그리는 줄이 모두 늘리는 끝
     // 위에서 끝나면 늘리는 끝에서 끝나고 다음 조각도 거기서 시작한다 (한컴 2024).
@@ -6615,6 +6657,7 @@ int main(int argc, char** argv) {
     testContinuedTitledPartLeavesTopMargin();
     testFilledPartTopUsesRowSlack();
     testCenteredRowKeepsEmptyRest();
+    testPulledPartEndBesideSpanningCell();
     testPartCutNearPageEndEndsAtFilledEnd();
     testContinuedRowKeepsFirstLineAtPageEnd();
     testNearEndRecutUsesFilledEnd();
