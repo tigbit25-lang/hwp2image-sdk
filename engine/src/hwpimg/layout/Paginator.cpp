@@ -173,6 +173,24 @@ double Paginator::columnTotal() const {
     return total;
 }
 
+// [한글] 줄을 차례로 이어 놓는 구역에서도, 글이 있는 문단이 저장된 배치에서 앞 문단 아래에 자리가 없어 새 쪽 맨 위(위치 0)로
+// 넘어간 것이면 한컴처럼 새 쪽에서 시작한다 (한 단 구역만). 줄 위치가 아예 계산되지 않은 구역은 앞 문단 위치도 0 이라 해당하지
+// 않는다.
+// In a flowed section too, a text paragraph the stored layout moved to the top of a page because it did
+// not fit below the previous one starts a page (one column only).
+bool Paginator::storedPageStart(const model::Paragraph& para) const {
+    if (!flowRestarts_ || columnCount_ != 1 || parallel_ || sectionParas_ == nullptr || sectionParas_->empty()) return false;
+    if (&para <= &sectionParas_->front() || &para > &sectionParas_->back()) return false;
+    const model::Paragraph& before = *(&para - 1);
+    if (para.lineSegs.empty() || before.lineSegs.empty() || !para.controls.empty()) return false;
+    if (para.text.find_first_not_of(u" \t\r\n") == std::u16string::npos) return false;
+    const model::LineSeg& first = para.lineSegs.front();
+    const model::LineSeg& last = before.lineSegs.back();
+    if (first.vertPos != 0 || last.vertPos <= 0) return false;
+    const double end = last.vertPos + last.lineHeight + std::max(0, last.lineSpacing);
+    return last.vertPos < pages_.back().bodyHeight && end + first.lineHeight > pages_.back().bodyHeight;
+}
+
 void Paginator::startSection(int32_t index, const model::Section& section) {
     sectionParas_ = &section.paragraphs;
     sectionIndex_ = index;
@@ -216,6 +234,7 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
             prev = &p;
         }
         flowAll_ = restarts >= 3;
+        flowRestarts_ = flowAll_;
         // A stored layout made for another paper width (the first line of a one-column
         // section much narrower or wider than the body, with nothing wrapped beside it) is
         // stale; Hancom lays such a section out again, and so is it flowed here.
@@ -1344,7 +1363,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 // Where the section hides the first empty line of a page, an empty paragraph that
                 // starts on the page stays there even when it runs past the bottom.
                 bool stays = (hideFirstEmptyLine_ && blank && vp < pages_.back().bodyHeight - notesHeight_) || spacingPushedBlank;
-                if (vp + fit > (pages_.back().bodyHeight - notesHeight_) && columnHasContent_ && !stays) {
+                if ((vp + fit > (pages_.back().bodyHeight - notesHeight_) || storedPageStart(para)) && columnHasContent_ && !stays) {
                     nextColumn();
                     overflowTop_ = true;
                     vp = regionTop_ + (synth ? ps.spacingBefore : 0);
@@ -1391,6 +1410,19 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             for (const Pending& w : pending_) {
                 for (const auto& c : para.controls) anchorOnly = anchorOnly && c.get() != w.table;
             }
+            // [한글] 위아래 배치 표를 둘 이상 품은 문단의 줄은 표들 아래에 온다 (저장된 배치도 그렇다: 줄 위치 = 앞 문단
+            // 끝 + 표들의 높이). 표가 하나면 줄은 자리를 따로 차지하지 않는다.
+            // With two or more such tables the line goes below them, as stored layouts have it;
+            // with one it takes no room of its own.
+            int32_t ownTables = 0;
+            for (const PageLayout::Block& b : pages_.back().blocks) {
+                for (const auto& c : para.controls) {
+                    if (c.get() != b.control || c->kind() != model::ControlKind::Table) continue;
+                    const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+                    if (pl != nullptr && pl->textWrap() == 1 && pl->vertRelTo() == 2) ownTables++;
+                }
+            }
+            if (ownTables > 1) anchorOnly = false;
             double pushed = anchorOnly && j == 0 && floatsPlaced ? vp : belowFloats(vp, adv);
             if (pushed > vp) vp = pushed;
             // An empty paragraph that starts on the page stays there even when it runs past the
@@ -1428,6 +1460,14 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             // Objects anchored to a paragraph are placed from the paragraph's top, above its
             // spacing before; the stored line position includes that spacing.
             if (j == 0 && ps.spacingBefore > 0) paraTop = std::max(regionTop_, vp - ps.spacingBefore);
+            // [한글] 첫 줄이 이 문단의 위아래 배치 개체 높이만큼 앞 문단 끝에서 떨어져 저장돼 있으면, 개체는
+            // 그 빈자리(앞 문단 끝)에 놓이고 줄은 개체 아래에 온다.
+            // A first line stored below the previous paragraph by the height of the paragraph's own
+            // top-and-bottom object leaves that room for the object: it goes at the previous end.
+            if (j == 0 && ps.spacingBefore > 0 && columnHasContent_ && paraTop > flow_ + 1) {
+                const double room = ownFloatRoom(para, vp - flow_);
+                if (room > 0 && vp - flow_ - room <= ps.spacingBefore + 1) paraTop = flow_;
+            }
             // Empty lines that overflow the bottom of a page are stored stacked at the same
             // position as the previous line; they stay on that page. A repeated position at the
             // very top means the previous line filled the page.
@@ -2169,6 +2209,12 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         const model::ParaShape& shape = ctx_.paraShape(para.paraShapeId);
         render::ObjectRenderer::floatPosition(ctx_, *pl, paraTop, colX, columnWidth(), x, y, shape.leftMargin,
                                               shape.rightMargin);
+        // [한글] 쪽 영역 안으로 제한한 위아래 배치 표는 세로 위치가 음수여도 문단 맨 위보다 올라가지 않는다.
+        // A top-and-bottom table kept inside the page never rises above its paragraph's top.
+        if (c->kind() == model::ControlKind::Table && pl->textWrap() == 1 && pl->vertRelTo() == 2 && pl->flowWithText() &&
+            pl->vertOffset < 0) {
+            y -= pl->vertOffset;
+        }
         double capX = 0;
         double capY = 0;
         render::ObjectRenderer::captionShift(ctx_, *c, pl->width, capX, capY);

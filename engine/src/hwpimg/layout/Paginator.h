@@ -52,6 +52,7 @@ private:
     double placePending(bool columnOnly = false);
     bool textStoredBelow(const model::TableControl& table, double top, double bodyHeight) const;
 
+    bool storedPageStart(const model::Paragraph& para) const;
     void startSection(int32_t index, const model::Section& section);
     void newPage();
     void nextColumn();
@@ -160,6 +161,7 @@ private:
     double splitTop_ = 0;  // its top on this page
     bool hideFirstEmptyLine_ = false;  // the section hides an empty line at the top of a page
     bool overflowTop_ = false;         // the column was just opened by text running past the last one
+    bool flowRestarts_ = false;  // flowed only because its stored positions keep restarting at 0
     bool flowAll_ = false;   // the section's stored positions are unusable: lines follow each other
     const model::Paragraph* flowFrom_ = nullptr;
     const std::vector<model::Paragraph>* sectionParas_ = nullptr;  // top-level paragraphs of the section  // flowing starts at this paragraph
