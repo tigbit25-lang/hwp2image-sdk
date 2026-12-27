@@ -1048,6 +1048,61 @@ void testCellZoneBorder() {
     check(darkAt(10) && darkAt(90) && !darkAt(50), "a cell zone's border runs around the zone only");
 }
 
+void testRowsWithoutHeightKeepStoredOnes() {
+    // 높이를 저장하지 않은 행 아래의 저장 높이도, 저장·내용 높이의 합이 표 높이와 같으면 지킨다.
+    // A stored row height below rows that store none is kept when stored and content heights add up to the table.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = tableOf(5, 1, 2000, 7000, {{0, 0, 1, 1, 2000, 1000}, {1, 0, 1, 1, 2000, 0}, {2, 0, 1, 1, 2000, 0},
+                                                      {3, 0, 1, 1, 2000, 3000}, {4, 0, 1, 1, 2000, 0}});
+    model::Paragraph p;
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 2000;
+    p.lineSegs.push_back(seg);
+    for (int32_t i = 0; i < 5; i++) {
+        t.lists.push_back({p});
+        t.cells[static_cast<size_t>(i)].listIndex = i;
+    }
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    check(g.rowY.size() == 6 && std::fabs(g.rowY[1] - 1000) < 1 && std::fabs(g.rowY[3] - 3000) < 1 && std::fabs(g.rowY[4] - 6000) < 1 &&
+              std::fabs(g.rowY[5] - 7000) < 1,
+          "a stored row height below rows that store none is kept");
+    // 개체가 닿는 끝에는 위아래 바깥 여백이 모두 들어간다.
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = (2 << 3) | (1LL << 21);
+    pic->placement.width = 1000;
+    pic->placement.height = 4000;
+    pic->placement.outerMargin[2] = 300;
+    pic->placement.outerMargin[3] = 200;
+    model::Paragraph q = p;
+    q.text = std::u16string(1, model::OBJECT_CHAR);
+    q.controls.push_back(pic);
+    check(std::fabs(render::ParagraphRenderer::floatExtent(ctx, {q}, 2000, true) - 4500) < 1, "an object's reach includes its top outer margin");
+}
+
+void testCellFillsMeetWithoutSeam() {
+    // 화소 중간에서 맞닿은 같은 색 칸 사이에 옅은 금이 생기지 않는다.
+    // No pale line between two cells of one colour that meet inside a pixel.
+    model::Document doc;
+    model::BorderFill gray;
+    gray.fillType = 1;
+    gray.backgroundColor = 0x808080;
+    doc.docInfo.borderFills = {gray};
+    model::TableControl t = tableOf(1, 2, 8000, 4000, {{0, 0, 1, 1, 4050, 4000}, {0, 1, 1, 1, 3950, 4000}});
+    for (model::TableCell& c : t.cells) c.borderFillId = 1;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(100, 60, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::draw(ctx, dev, t, 1000, 1000);
+    bool even = true;
+    for (int32_t x = 45; x < 56; x++) even = even && (bmp.get(x, 30) & 0xFF) == 0x80;
+    check(even, "cells of one colour meet without a pale line");
+}
+
 void testParagraphFollowsLastTablePart() {
     // 다음 쪽으로 이어진 표의 마지막 조각 뒤 문단이 옛 저장 위치에서는 자기 표가 이 쪽에 들어가지 않지만
     // 조각 바로 아래로 올리면 들어가면, 한컴 2024처럼 조각 바로 아래에 놓는다.
@@ -6777,6 +6832,8 @@ int main(int argc, char** argv) {
     testInlineTableSpanHeight();
     testFloatingTablePlaces();
     testCellZoneBorder();
+    testRowsWithoutHeightKeepStoredOnes();
+    testCellFillsMeetWithoutSeam();
     testParagraphFollowsLastTablePart();
     testParagraphWithStackedTablesFollowsPart();
     testRowSplitTableLeavesOuterMargins();
