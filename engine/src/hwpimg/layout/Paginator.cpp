@@ -1366,7 +1366,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 if ((vp + fit > (pages_.back().bodyHeight - notesHeight_) || storedPageStart(para)) && columnHasContent_ && !stays) {
                     nextColumn();
                     overflowTop_ = true;
-                    vp = regionTop_ + (synth ? ps.spacingBefore : 0);
+                    // [한글] 저장된 자리가 새 쪽 맨 위에서 문단 위 간격만큼 아래면 그 간격을 둔다 (한컴 2024).
+                    // A line stored at its spacing below the top of a page keeps that spacing.
+                    vp = regionTop_ + (synth || seg.vertPos == ps.spacingBefore ? ps.spacingBefore : 0);
                 }
                 paraTop = vp;
                 anchorPage = pages_.size() - 1;
