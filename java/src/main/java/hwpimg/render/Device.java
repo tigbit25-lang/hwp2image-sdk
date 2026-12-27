@@ -98,6 +98,31 @@ public final class Device {
         return BORDER_WIDTHS_MM[index] * HWPUNIT_PER_INCH / 25.4;
     }
 
+    /**
+     * [한글] 비트맵에 그릴 때 좌표를 가장 가까운 화소 경계로 옮긴다 (벡터 출력은 그대로).
+     * Moves a coordinate to the nearest pixel edge when drawing to a bitmap; unchanged for vector output.
+     */
+    public double snap(double v) {
+        if (sink != null || !(scale > 0)) return v;
+        return Math.round(v * scale) / scale;
+    }
+
+    /**
+     * Draws a character turned a quarter to the right: its baseline runs down from (x, y).
+     * [한글] 오른쪽으로 눕힌 글자를 그린다. 기준선은 (x, y) 에서 아래로 간다.
+     */
+    public void drawCharTurned(FontSet fonts, int codePoint, double x, double y, double size, double scaleX, int argb) {
+        if (TextPainter.isInvisible(codePoint)) return;
+        int[] glyph = {0};
+        int faceIndex = fonts.find(codePoint, glyph);
+        if (glyph[0] == 0) return;
+        FontFace face = fonts.faces().get(faceIndex);
+        Path upright = GlyphCache.glyphPath(face, glyph[0], size, scaleX, 0);
+        fillPath(upright.transformed(0, 1, -1, 0, x, y), argb, Rasterizer.NONZERO);
+        // [한글] PDF 글자 층에는 보이지 않는 글자로 넣어 찾기·복사가 되게 한다.
+        if (sink != null) sink.drawTextOnly(face, glyph[0], codePoint, x, y + size * 0.5, size, scaleX, size * 0.5);
+    }
+
     public void fillRect(double x, double y, double w, double h, int argb) {
         if (((argb >> 24) & 0xFF) == 0) return;
         if (sink != null) {

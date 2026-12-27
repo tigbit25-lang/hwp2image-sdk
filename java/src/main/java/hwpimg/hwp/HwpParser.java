@@ -1163,6 +1163,11 @@ public final class HwpParser {
                 if (r.remaining() >= 1) {
                     generic.composeFrame = r.readU8();
                 }
+                // Inner character size, then how the characters stand: 0 side by side, 1 overlapping.
+                if (r.remaining() >= 2) {
+                    r.skip(1);
+                    generic.composeSpread = r.readU8() == 0;
+                }
             } else if (kind == ControlKind.HEADER || kind == ControlKind.FOOTER) {
                 if (r.remaining() >= 4) {
                     generic.applyPage = (int) (r.readU32() & 0x3);
@@ -1437,6 +1442,24 @@ public final class HwpParser {
                     for (int k = 0; k < 4; k++) {
                         g.points.add(r.readI32());
                     }
+                    // [한글] 연결선은 뒤에 종류(0~2 직선, 3~5 꺾임, 6~8 곡선), 이어진 개체와 자리 네 값, 점 목록(x, y, 점 종류)이 온다.
+                    // A connector goes on with its kind, the two objects it joins and the points it passes.
+                    // (직선은 끝에 2바이트 속성만 있다. / A plain line ends with two bytes of flags.)
+                    if (r.remaining() >= 24) {
+                        long kind = r.readU32();
+                        for (int k = 0; k < 4; k++) r.readU32();
+                        int count = (int) Math.min(r.readU32(), (long) (r.remaining() / 10));
+                        IntList inner = new IntList();
+                        for (int k = 0; k < count; k++) {
+                            int x = r.readI32();
+                            int y = r.readI32();
+                            if (r.readU16() == 2) { // 안쪽 점 (양 끝 점은 3과 26)
+                                inner.add(x);
+                                inner.add(y);
+                            }
+                        }
+                        g.setConnector((int) (Math.min(kind, 9L) / 3), inner);
+                    }
                     break;
                 case HwpTag.SHAPE_COMPONENT_RECTANGLE:
                     g.type = ShapeGeometry.RECT;
@@ -1612,6 +1635,7 @@ public final class HwpParser {
             }
         }
         i[0]++;
+        ArrayList<DoubtfulMargins> doubtful = new ArrayList<>();
         while (i[0] < ch.size()) {
             Record rec = ch.get(i[0]);
             if (rec.tag != HwpTag.LIST_HEADER) {
@@ -1628,6 +1652,7 @@ public final class HwpParser {
             boolean ownMargins = (cellFlags & 0x1) != 0;
             cell.header = (cellFlags & 0x4) != 0;
             cell.vertAlign = (int) ((listAttr >> 21) & 0x3);
+            cell.textDirection = (int) ((listAttr >> 16) & 0x7);
             if (r.remaining() >= 26) {
                 cell.col = r.readU16();
                 cell.row = r.readU16();
@@ -1657,6 +1682,10 @@ public final class HwpParser {
                 // [한글] 저장 높이가 위아래 여백의 합과 같은 칸(내용 높이 0으로 저장, 행은 내용에 맞춰 커짐)은
                 // 정상이다. 한컴 2024는 칸 자체 여백을 쓴다.
                 if (cell.height > 0 && cell.padding[2] + cell.padding[3] > cell.height) {
+                    // 저장 높이가 282 처럼 최소값뿐인 칸일 수 있다. 표를 다 읽은 뒤 표 높이로 판단한다 (keepCountedMargins).
+                    if (!bad && ownMargins) {
+                        doubtful.add(new DoubtfulMargins(table.cells.size(), cell.padding.clone()));
+                    }
                     bad = true;
                 }
                 if (bad) {
@@ -1673,6 +1702,46 @@ public final class HwpParser {
             cell.listIndex = table.lists.size();
             table.lists.add(parseParagraphRun(ch, i, count > 0 ? count : -1));
             table.cells.add(cell);
+        }
+        keepCountedMargins(table, doubtful);
+    }
+
+    /** 저장된 칸 높이보다 큰 여백을 가진 칸과 그 여백 (left, right, top, bottom). A cell whose own margins are taller than its stored height. */
+    private static final class DoubtfulMargins {
+        final int cell;
+        final int[] padding;
+
+        DoubtfulMargins(int cell, int[] padding) {
+            this.cell = cell;
+            this.padding = padding;
+        }
+    }
+
+    /**
+     * [한글] 칸 높이를 최소값(282)으로만 적은 표가 있다. 칸마다 자기 위아래 여백과 저장된 줄 높이를 더해 행 높이를 잡았을 때
+     * 저장된 표 높이와 맞으면 그 여백은 진짜이므로 되살린다 (한컴 2024). 맞지 않으면 표 여백을 쓴 채로 둔다.
+     * Some tables store only a token cell height. When rows made of the cells' own margins and stored
+     * lines add up to the stored table height, those margins are real and are kept.
+     */
+    private static void keepCountedMargins(TableControl table, ArrayList<DoubtfulMargins> doubtful) {
+        if (doubtful.isEmpty() || doubtful.size() != table.cells.size() || table.rows <= 0) return;
+        int[] rows = new int[table.rows];
+        for (DoubtfulMargins d : doubtful) {
+            TableCell cell = table.cells.get(d.cell);
+            if (cell.rowSpan != 1 || cell.row < 0 || cell.row >= table.rows) continue;
+            int text = 0;
+            for (Paragraph p : table.lists.get(cell.listIndex)) {
+                if (!p.lineSegs.isEmpty()) text = Math.max(text, Lists.back(p.lineSegs).vertPos + Lists.back(p.lineSegs).lineHeight);
+            }
+            rows[cell.row] = Math.max(rows[cell.row], text + d.padding[2] + d.padding[3]);
+        }
+        long total = 0;
+        for (int row : rows) total += row;
+        if (Math.abs(total - table.placement.height) > table.rows) return;
+        for (DoubtfulMargins d : doubtful) {
+            TableCell cell = table.cells.get(d.cell);
+            for (int k = 0; k < 4; k++) cell.padding[k] = d.padding[k];
+            cell.ownMargins = true;
         }
     }
 }

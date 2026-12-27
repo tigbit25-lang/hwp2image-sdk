@@ -114,6 +114,7 @@ public final class Paginator {
     private double splitTop = 0; // its top on this page
     private boolean hideFirstEmptyLine = false; // the section hides an empty line at the top of a page
     private boolean overflowTop = false; // the column was just opened by text running past the last one
+    private boolean flowRestarts = false; // flowed only because its stored positions keep restarting at 0
     private boolean flowAll = false; // the section's stored positions are unusable: lines follow each other
     private Paragraph flowFrom = null;
     // top-level paragraphs of the section  // flowing starts at this paragraph
@@ -340,6 +341,31 @@ public final class Paginator {
         return total;
     }
 
+    /**
+     * [한글] 줄을 차례로 이어 놓는 구역에서도, 글이 있는 문단이 저장된 배치에서 앞 문단 아래에 자리가 없어 새 쪽 맨 위(위치 0)로
+     * 넘어간 것이면 한컴처럼 새 쪽에서 시작한다 (한 단 구역만). 줄 위치가 아예 계산되지 않은 구역은 앞 문단 위치도 0 이라 해당하지
+     * 않는다.
+     * In a flowed section too, a text paragraph the stored layout moved to the top of a page because it did
+     * not fit below the previous one starts a page (one column only).
+     */
+    private boolean storedPageStart(Paragraph para) {
+        if (!flowRestarts || columnCount != 1 || parallel || sectionParas == null || sectionParas.isEmpty()) return false;
+        if (paraIndex <= 0 || paraIndex >= sectionParas.size() || sectionParas.get(paraIndex) != para) return false;
+        Paragraph before = sectionParas.get(paraIndex - 1);
+        if (para.lineSegs.isEmpty() || before.lineSegs.isEmpty() || !para.controls.isEmpty()) return false;
+        boolean any = false;
+        for (int k = 0; k < para.text.length(); k++) {
+            char c = para.text.charAt(k);
+            if (c != ' ' && c != '\t' && c != '\r' && c != '\n') any = true;
+        }
+        if (!any) return false;
+        LineSeg first = para.lineSegs.get(0);
+        LineSeg last = Lists.back(before.lineSegs);
+        if (first.vertPos != 0 || last.vertPos <= 0) return false;
+        double end = last.vertPos + last.lineHeight + Math.max(0, last.lineSpacing);
+        return last.vertPos < Lists.back(pages).bodyHeight && end + first.lineHeight > Lists.back(pages).bodyHeight;
+    }
+
     private void startSection(int index, Section section) {
         sectionParas = section.paragraphs;
         sectionIndex = index;
@@ -391,6 +417,7 @@ public final class Paginator {
                 prev = p;
             }
             flowAll = restarts >= 3;
+            flowRestarts = flowAll;
             // A stored layout made for another paper width (the first line of a one-column
             // section much narrower or wider than the body, with nothing wrapped beside it) is
             // stale; Hancom lays such a section out again, and so is it flowed here.
@@ -1682,10 +1709,13 @@ public final class Paginator {
                         // starts on the page stays there even when it runs past the bottom.
                         boolean stays = (hideFirstEmptyLine && blank && vp[0] < Lists.back(pages).bodyHeight
                                 - notesHeight) || spacingPushedBlank;
-                        if (vp[0] + fit > Lists.back(pages).bodyHeight - notesHeight && columnHasContent && !stays) {
+                        if ((vp[0] + fit > Lists.back(pages).bodyHeight - notesHeight || storedPageStart(para))
+                                && columnHasContent && !stays) {
                             nextColumn();
                             overflowTop = true;
-                            vp[0] = regionTop + (synth ? ps.spacingBefore : 0);
+                            // [한글] 저장된 자리가 새 쪽 맨 위에서 문단 위 간격만큼 아래면 그 간격을 둔다 (한컴 2024).
+                            // A line stored at its spacing below the top of a page keeps that spacing.
+                            vp[0] = regionTop + (synth || seg.vertPos == ps.spacingBefore ? ps.spacingBefore : 0);
                         }
                         paraTop[0] = vp[0];
                         anchorPage = pages.size() - 1;
@@ -1737,6 +1767,19 @@ public final class Paginator {
                             anchorOnly = anchorOnly && c != w.table;
                         }
                     }
+                    // [한글] 위아래 배치 표를 둘 이상 품은 문단의 줄은 표들 아래에 온다 (저장된 배치도 그렇다: 줄 위치 = 앞 문단
+                    // 끝 + 표들의 높이). 표가 하나면 줄은 자리를 따로 차지하지 않는다.
+                    // With two or more such tables the line goes below them, as stored layouts have it;
+                    // with one it takes no room of its own.
+                    int ownTables = 0;
+                    for (PageLayout.Block b : Lists.back(pages).blocks) {
+                        for (Control c : para.controls) {
+                            if (c != b.control || c.kind() != ControlKind.TABLE) continue;
+                            ObjectPlacement pl = LineLayout.placementOf(c);
+                            if (pl != null && pl.textWrap() == 1 && pl.vertRelTo() == 2) ownTables++;
+                        }
+                    }
+                    if (ownTables > 1) anchorOnly = false;
                     double pushed = anchorOnly && j[0] == 0 && floatsPlaced ? vp[0] : belowFloats(vp[0], adv, null,
                             false);
                     if (pushed > vp[0]) {
@@ -1780,6 +1823,14 @@ public final class Paginator {
                     // spacing before; the stored line position includes that spacing.
                     if (j[0] == 0 && ps.spacingBefore > 0) {
                         paraTop[0] = Math.max(regionTop, vp[0] - ps.spacingBefore);
+                    }
+                    // [한글] 첫 줄이 이 문단의 위아래 배치 개체 높이만큼 앞 문단 끝에서 떨어져 저장돼 있으면, 개체는
+                    // 그 빈자리(앞 문단 끝)에 놓이고 줄은 개체 아래에 온다.
+                    // A first line stored below the previous paragraph by the height of the paragraph's own
+                    // top-and-bottom object leaves that room for the object: it goes at the previous end.
+                    if (j[0] == 0 && ps.spacingBefore > 0 && columnHasContent && paraTop[0] > flow + 1) {
+                        double room = ownFloatRoom(para, vp[0] - flow);
+                        if (room > 0 && vp[0] - flow - room <= ps.spacingBefore + 1) paraTop[0] = flow;
                     }
                     // Empty lines that overflow the bottom of a page are stored stacked at the same
                     // position as the previous line; they stay on that page. A repeated position at the
@@ -2178,6 +2229,11 @@ public final class Paginator {
                             paraTop[0] = Math.max(paraTop[0], Math.min(below, vp[0]));
                         }
                     }
+                    // [한글] 표 하나만 품은 문단의 다음 문단이 표 높이와 위아래 바깥 여백만큼만 아래에 저장돼 있으면, 한컴은 표의 세로
+                    // 위치를 쓰지 않고 문단 맨 위에 놓은 것이다 (세로 위치를 쓴 배치에서는 그만큼 더 아래에 저장된다).
+                    // When the next paragraph is stored below by just the table's height and margins, the stored
+                    // layout put the table at the paragraph's top without its vertical offset.
+                    if (!flowed && !synth) paraTop[0] -= unusedTableOffset(para);
                     placeFloats(para, anchorPage, pages.get(anchorPage).bodyY + paraTop[0], anchorX, 0);
                     // A table set in the line as a character goes below the paragraph's own object
                     // placed above and below text (the stored line may sit on top of it); when it no
@@ -2306,6 +2362,29 @@ public final class Paginator {
             }
         }
         return best;
+    }
+
+    private double unusedTableOffset(Paragraph para) {
+        if (sectionParas == null || sectionParas.isEmpty() || paraIndex < 0 || paraIndex >= sectionParas.size() - 1
+                || sectionParas.get(paraIndex) != para || para.lineSegs.size() != 1 || para.lineSegs.get(0).segmentWidth != 0
+                || !anchorOnlyPara(para)) {
+            return 0;
+        }
+        Paragraph next = sectionParas.get(paraIndex + 1);
+        if (next.lineSegs.isEmpty() || ctx.synthesized(next) || ctx.paraShape(next.paraShapeId).spacingBefore != 0) return 0;
+        ObjectPlacement table = null;
+        for (Control c : para.controls) {
+            if (!Document.isObjectKind(c.kind())) continue;
+            ObjectPlacement pl = LineLayout.placementOf(c);
+            if (table != null || pl == null || c.kind() != ControlKind.TABLE) return 0;
+            table = pl;
+        }
+        if (table == null || table.treatAsChar() || table.textWrap() != 1 || table.vertRelTo() != 2 || table.vertOffset <= 0) {
+            return 0;
+        }
+        int extent = table.height + table.outerMargin[2] + table.outerMargin[3];
+        int stored = next.lineSegs.get(0).vertPos - para.lineSegs.get(0).vertPos;
+        return Math.abs(stored - extent) <= 2 ? table.vertOffset : 0;
     }
 
     private boolean objectCoversPlacedLines(Paragraph para) {
@@ -2635,6 +2714,16 @@ public final class Paginator {
             ParaShape shape = ctx.paraShape(para.paraShapeId);
             ObjectRenderer.floatPosition(ctx, pl, paraTop, colX, columnWidth(), x, y, shape.leftMargin,
                     shape.rightMargin);
+            // [한글] 쪽(본문) 기준으로 위에 맞춘 표는 문단 기준 표처럼 위 바깥 여백만큼 내려 놓인다 (종이 기준은 그대로).
+            // A table placed from the top of the body stays its top outer margin below, as one placed from its
+            // paragraph does (not one placed from the paper's edge).
+            if (c.kind() == ControlKind.TABLE && pl.vertRelTo() == 1 && pl.vertAlign() == 0) y[0] += pl.outerMargin[2];
+            // [한글] 쪽 영역 안으로 제한한 위아래 배치 표는 세로 위치가 음수여도 문단 맨 위보다 올라가지 않는다.
+            // A top-and-bottom table kept inside the page never rises above its paragraph's top.
+            if (c.kind() == ControlKind.TABLE && pl.textWrap() == 1 && pl.vertRelTo() == 2 && pl.flowWithText()
+                    && pl.vertOffset < 0) {
+                y[0] -= pl.vertOffset;
+            }
             double[] capX = {0};
             double[] capY = {0};
             ObjectRenderer.captionShift(ctx, c, pl.width, capX, capY);

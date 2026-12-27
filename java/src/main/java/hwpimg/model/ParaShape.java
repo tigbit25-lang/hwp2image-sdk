@@ -24,6 +24,8 @@ public final class ParaShape {
     public Align align() { return Align.fromValue((int) ((attr1 >> 2) & 0x7)); }
 
     // Line break unit for Latin text: 0 word, 1 hyphenation, 2 character.
+    /** [한글] 줄 안 글자 세로 정렬: 0 글꼴 기준, 1 위, 2 가운데, 3 아래. Vertical alignment of the characters in a line. */
+    public int lineAlign() { return (int) ((attr1 >> 20) & 0x3); }
     public int latinBreakUnit() { return (int) ((attr1 >> 5) & 0x3); }
 
     // Line break unit for other text: 0 word, 1 character.
