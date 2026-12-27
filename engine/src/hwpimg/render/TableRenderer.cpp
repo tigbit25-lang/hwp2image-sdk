@@ -169,7 +169,8 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
             usable = !endingAt[e].empty();
         }
         // (끝 경계가 지금과 같을 때도: 안쪽 경계만 달라진다. / Also when the end stays where it is.)
-        if (usable && (std::fabs(least.back() - total) <= 1 || std::fabs(least.back() - b.back()) <= 1)) b = least;
+        // (저장 값의 반올림 차이로 표 크기와 0.2pt 까지는 어긋날 수 있다. / Rounding leaves up to 0.2 pt.)
+        if (usable && (std::fabs(least.back() - total) <= 20 || std::fabs(least.back() - b.back()) <= 1)) b = least;
     }
     return b;
 }
@@ -373,6 +374,11 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         if (whole && last && g.colX[static_cast<size_t>(cols) - 1] < table.placement.width) {
             g.colX.back() = table.placement.width;
         }
+    }
+    // [한글] 칸 폭을 다 더해도 표 폭에 조금(1% 이내) 모자라면 마지막 열이 표 폭까지 늘어난다 (한컴 2024).
+    // Columns that fall slightly short of the table's width: the last one reaches it.
+    if (cols > 1 && table.placement.width > g.colX.back() && table.placement.width - g.colX.back() <= table.placement.width * 0.01) {
+        g.colX.back() = table.placement.width;
     }
     std::vector<int32_t> emptyRows;
     g.rowY = solve(std::max(1, rows), rs, rsp, rh, table.placement.height, &emptyRows);
