@@ -38,6 +38,8 @@ public:
     static raster::Path markPath(int32_t mark, double x, double y, double w, double h);
     /// Square outline of a boxed syllable whose pen is at (x, baseline); `em` is the font size.
     static raster::Path boxPath(double x, double baseline, double em, double scaleX);
+    /// [한글] 도장 표시(FontSet::SEAL_MARK)의 원. / Circle outline of the seal mark.
+    static raster::Path circlePath(double x, double baseline, double em, double scaleX);
     /// [한글] 작은 검은 삼각형 도형 (dir: 0 오른쪽, 1 왼쪽, 2 위, 3 아래). 글자 칸(adv) 가운데에 놓는다.
     /// Small black triangle pointing `dir`, centred in the advance `adv`.
     static raster::Path smallTrianglePath(int32_t dir, double x, double baseline, double em, double scaleX, double adv);
