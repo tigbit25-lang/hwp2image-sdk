@@ -941,7 +941,7 @@ double ParagraphRenderer::layeredExtent(RenderContext& ctx, const std::vector<mo
             if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2) continue;
             int32_t wrap = pl->textWrap();
             if (wrap != 2 && wrap != 3) continue;
-            double top = anchors[k] + pl->vertOffset;
+            double top = anchors[k] + pl->vertOffset + pl->outerMargin[2];
             if (inCell) top = std::max(0.0, top);
             bottom = std::max(bottom, top + pl->height + pl->outerMargin[3]);
         }
