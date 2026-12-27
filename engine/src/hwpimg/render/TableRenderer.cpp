@@ -228,7 +228,7 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
             // [한글] 글 뒤·글 앞 개체는 위로 올린 만큼(음수 세로 위치) 덜 내려온다.
             double offset = pl->textWrap() >= 2 ? pl->vertOffset : std::max(0, pl->vertOffset);
             // (칸 속 개체는 칸 위 끝보다 위로 나가지 않는다: ParagraphRenderer::floatSpots 의 listTop)
-            bottom = std::max(bottom, std::max(0.0, anchors[k] + offset) + h + pl->outerMargin[3]);
+            bottom = std::max(bottom, std::max(0.0, anchors[k] + offset + pl->outerMargin[2]) + h + pl->outerMargin[3]);
         }
     }
     return bottom;
