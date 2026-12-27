@@ -258,7 +258,16 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                 // [한글] 변경 추적: 넣은 글자는 빨간 글자에 빨간 밑줄, 지운 글자는 빨간 글자에 빨간 가운데 줄.
                 int32_t change = para.trackChanges.empty() ? 0 : para.trackChangeAt(it.index);
                 int32_t color = change != 0 ? TRACK_CHANGE_COLOR : st->color;
-                dev.drawChar(*st->fonts, it.codePoint, x, base, st->size, st->scaleX * it.squeeze, color, it.width);
+                double gx = x;
+                if (it.codePoint == 0x2018 || it.codePoint == 0x201C) {
+                    // [한글] 전각 칸을 차지하는 여는 따옴표는 칸 오른쪽에 붙는다 (한컴 글꼴의 모양). 내장 글꼴의 좁은
+                    // 따옴표를 칸 왼쪽에 그리면 앞 글자에 붙고 뒤 글자와 벌어진다.
+                    // An opening quote with a full-width cell sits at the right of it, as Hancom's glyphs do.
+                    const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
+                    const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
+                    if (cell > st->size * st->scaleX * it.squeeze * 0.8 && own < cell * 0.7) gx += cell - own;
+                }
+                dev.drawChar(*st->fonts, it.codePoint, gx, base, st->size, st->scaleX * it.squeeze, color, it.width);
                 if (change == 1 && !st->underline) {
                     double uy = base + st->size * 0.12;
                     dev.drawLine(x, uy, x + it.width, uy, std::max(10.0, st->size * 0.045), color, Device::LINE_SOLID);
