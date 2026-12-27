@@ -94,6 +94,9 @@ struct ParaShape {
     int64_t attr3 = 0;
 
     Align align() const { return static_cast<Align>((attr1 >> 2) & 0x7); }
+    /// Vertical alignment of the characters in a line: 0 baseline, 1 top, 2 centre, 3 bottom.
+    /// [한글] 줄 안 글자 세로 정렬: 0 글꼴 기준, 1 위, 2 가운데, 3 아래.
+    int32_t lineAlign() const { return static_cast<int32_t>((attr1 >> 20) & 0x3); }
     // Line break unit for Latin text: 0 word, 1 hyphenation, 2 character.
     int32_t latinBreakUnit() const { return static_cast<int32_t>((attr1 >> 5) & 0x3); }
     // Line break unit for other text: 0 word, 1 character.

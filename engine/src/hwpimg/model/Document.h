@@ -282,6 +282,7 @@ struct TableCell {
     int32_t padding[4] = {0, 0, 0, 0}; // left, right, top, bottom
     int32_t borderFillId = 0;
     int32_t vertAlign = 0;             // 0 top, 1 center, 2 bottom
+    int32_t textDirection = 0;         // 0 horizontal, 1 vertical (Latin turned), 2 vertical (all upright)
     int32_t listIndex = -1;            // index into Control::lists
     bool header = false;               // title cell, repeated on each page when the table asks
     bool ownMargins = false;           // 칸 자체 여백 사용 (HWPX hasMargin="1", HWP 칸 속성 bit 0)
@@ -379,7 +380,14 @@ struct ShapeGeometry {
     int32_t fillAlpha = 0;
     int32_t roundRate = 0;  // RECT: corner radius in percent of the shorter side
     int32_t arcType = 0;    // ARC: 0 arc, 1 pie, 2 chord
-    // LINE: start and end; ARC: centre, axis 1, axis 2; POLYGON/CURVE: the points (x, y pairs).
+    /// [한글] 연결선이 지나는 안쪽 점을 시작점과 끝점 사이에 넣는다. route: 0 직선, 1 꺾임, 2 곡선.
+    /// Puts a connector's inner points between its start and end: 0 straight, 1 bent, 2 curved.
+    void setConnector(int32_t route, const std::vector<int32_t>& inner) {
+        if (route < 1 || route > 2 || points.size() != 4) return;
+        points.insert(points.begin() + 2, inner.begin(), inner.end());
+        if (route == 2) segmentTypes.assign(1, 1);
+    }
+    // LINE: start and end (a connector also has the points it passes, segmentTypes[0] = 1 when curved); ARC: centre, axis 1, axis 2; POLYGON/CURVE: the points (x, y pairs).
     std::vector<int32_t> points;
     // CURVE: per segment 0 straight, 1 curved.
     std::vector<int32_t> segmentTypes;
@@ -457,6 +465,8 @@ public:
     // (0 none, 1 circle, 2 filled circle, 3 rectangle, 4 filled rectangle, other shapes as none).
     std::u16string composeText;
     int32_t composeFrame = 0;
+    /// Compose: the characters stand side by side inside the frame instead of on top of each other.
+    bool composeSpread = false;
     // 누름틀(click-here) 필드 시작: 사용자가 아직 내용을 넣지 않아 필드 안 글자가
     // 안내문(Direction)뿐인 경우 true. 한컴은 이 안내문을 화면에만 보이고 인쇄하지 않는다.
     bool guideField = false;

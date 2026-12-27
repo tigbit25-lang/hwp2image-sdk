@@ -106,6 +106,7 @@ import java.util.Arrays;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 import java.util.function.LongFunction;
 
 /**
@@ -1002,6 +1003,227 @@ public final class EngineTest {
                     "endnote below body, gap and separator");
             check(pages.get(0).rules.size() == 1, "endnote separator rule");
         }
+    }
+
+    // [한글] 칸 자리와 크기로 표를 만든다. / A table from cell places and sizes: {row, col, rowSpan, colSpan, width, height}.
+    private static TableControl tableOf(int rows, int cols, int width, int height, int[][] cells) {
+        TableControl t = new TableControl();
+        t.rows = rows;
+        t.cols = cols;
+        t.placement.width = width;
+        t.placement.height = height;
+        for (int[] v : cells) {
+            TableCell c = new TableCell();
+            c.row = v[0]; c.col = v[1]; c.rowSpan = v[2]; c.colSpan = v[3]; c.width = v[4]; c.height = v[5];
+            t.cells.add(c);
+        }
+        return t;
+    }
+
+    private static void testTableStoredBoundaries() {
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        // 행마다 열 폭이 어긋나면 모든 칸이 저장 폭을 갖는 경계를 쓴다.
+        // Rows that disagree about the columns: every cell gets at least its stored width.
+        TableControl odd = tableOf(3, 3, 2500, 3000, new int[][] {{0, 0, 1, 1, 1000, 1000}, {0, 1, 1, 2, 1500, 1000},
+                {1, 0, 1, 2, 1000, 1000}, {1, 2, 1, 1, 500, 1000}, {2, 0, 1, 2, 2000, 1000}, {2, 2, 1, 1, 500, 1000}});
+        TableGeometry go = TableRenderer.geometry(ctx, odd);
+        check(go.colX.size() == 4 && Math.abs(go.colX.get(1) - 1000) < 1 && Math.abs(go.colX.get(2) - 2000) < 1
+                && Math.abs(go.colX.get(3) - 2500) < 1, "conflicting columns: every cell keeps its stored width");
+        // 표 폭에 1% 이내로 모자라면 마지막 열이 채운다. 더 모자라면 그대로 둔다.
+        TableControl shortBy = tableOf(1, 2, 10050, 1000, new int[][] {{0, 0, 1, 1, 4000, 1000}, {0, 1, 1, 1, 6000, 1000}});
+        check(Math.abs(TableRenderer.geometry(ctx, shortBy).colX.back() - 10050) < 1, "last column reaches the table's width");
+        TableControl farShort = tableOf(1, 2, 12000, 1000, new int[][] {{0, 0, 1, 1, 4000, 1000}, {0, 1, 1, 1, 6000, 1000}});
+        check(Math.abs(TableRenderer.geometry(ctx, farShort).colX.back() - 10000) < 1, "a much narrower table keeps its columns");
+    }
+
+    private static void testInlineTableSpanHeight() {
+        // 글자처럼 취급한 표의 높이가 행 합보다 크고, 두 행에 걸친 칸이 그만큼 더 크게 저장돼 있으면 걸친 마지막 행만 먼저 커진다.
+        // The spanning cell's last row takes the height its rows lack first; the rest is shared in proportion.
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableControl t = tableOf(2, 2, 2000, 4000, new int[][] {{0, 0, 2, 1, 1000, 3000}, {0, 1, 1, 1, 1000, 500},
+                {1, 1, 1, 1, 1000, 1500}});
+        t.placement.attr = 1;
+        Paragraph p = new Paragraph();
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 500;
+        seg.textHeight = 500;
+        seg.segmentWidth = 1000;
+        p.lineSegs.add(seg);
+        t.lists.add(new ArrayList<>(Arrays.asList(p)));
+        t.cells.get(0).listIndex = 0;
+        TableGeometry g = TableRenderer.geometry(ctx, t);
+        // 행 500 + 2500 이 된 뒤, 남은 높이는 같은 비율로 늘어난다 (3000 -> 4000).
+        check(g.rowY.size() == 3 && Math.abs(g.rowY.get(1) - 2000.0 / 3) < 1 && Math.abs(g.rowY.get(2) - 4000) < 1,
+                "a spanning cell's last row takes the missing height first");
+    }
+
+    // [한글] 글 문단, 표를 품은 문단, 글 문단을 배치한 첫 쪽. / First page of a text, a table and a text paragraph.
+    private static PageLayout pageWithTables(ArrayList<TableControl> tables, boolean stored, int nextStored) {
+        Document doc = new Document();
+        doc.sections.add(new Section());
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 10000;
+        Paragraph first = new Paragraph();
+        first.text = "a";
+        Paragraph owner = new Paragraph();
+        for (TableControl t : tables) {
+            owner.text += Document.OBJECT_CHAR;
+            owner.controls.add(t);
+        }
+        Paragraph next = new Paragraph();
+        next.text = "b";
+        if (stored) {
+            first.lineSegs.add(seg.copy());
+            seg.vertPos = 1000;
+            seg.segmentWidth = 0;
+            owner.lineSegs.add(seg.copy());
+            seg.vertPos = nextStored;
+            seg.segmentWidth = 10000;
+            next.lineSegs.add(seg.copy());
+        }
+        doc.sections.get(0).paragraphs = new ArrayList<>(Arrays.asList(first, owner, next));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        return new Paginator(ctx).paginate().get(0);
+    }
+
+    private static void testFloatingTablePlaces() {
+        TableControl t = tableOf(1, 1, 10000, 5000, new int[][] {{0, 0, 1, 1, 10000, 5000}});
+        final long belowText = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        // 다음 문단이 표 높이만큼만 아래에 저장돼 있으면 세로 위치를 쓰지 않은 배치다.
+        t.placement.attr = belowText;
+        t.placement.vertOffset = 700;
+        PageLayout unused = pageWithTables(new ArrayList<>(Arrays.asList(t)), true, 6000);
+        check(unused.blocks.size() == 1 && Math.abs(unused.blocks.get(0).y - unused.bodyY - 1000) < 1, "table offset the stored layout did not use");
+        PageLayout used = pageWithTables(new ArrayList<>(Arrays.asList(t)), true, 6700);
+        check(used.blocks.size() == 1 && Math.abs(used.blocks.get(0).y - used.bodyY - 1700) < 1, "table offset the stored layout used");
+        // 쪽 안으로 제한한 표는 문단 위로 올라가지 않는다.
+        t.placement.attr = belowText | (1L << 13);
+        t.placement.vertOffset = -600;
+        PageLayout clamped = pageWithTables(new ArrayList<>(Arrays.asList(t)), true, 6000);
+        check(clamped.blocks.size() == 1 && Math.abs(clamped.blocks.get(0).y - clamped.bodyY - 1000) < 1,
+                "a table kept in the page stays below its paragraph's top");
+        // 본문 위 기준 표는 위 바깥 여백만큼 내려간다.
+        t.placement.attr = (1L << 3) | (1L << 21);
+        t.placement.vertOffset = 2000;
+        t.placement.outerMargin[2] = 300;
+        PageLayout body = pageWithTables(new ArrayList<>(Arrays.asList(t)), true, 7000);
+        check(body.blocks.size() == 1 && Math.abs(body.blocks.get(0).y - body.bodyY - 2300) < 1, "a table placed from the body keeps its top margin");
+    }
+
+    private static void testCellZoneBorder() {
+        // 셀 영역의 테두리는 영역 둘레에만 긋고 안쪽 칸 경계에는 긋지 않는다.
+        // A cell zone's borders run around the zone, not along the cell edges inside it.
+        Document doc = new Document();
+        BorderFill none = new BorderFill();
+        BorderFill frame = new BorderFill();
+        for (BorderLine l : new BorderLine[] {frame.left, frame.right, frame.top, frame.bottom}) {
+            l.type = 1;
+            l.width = 10;
+            l.color = 0;
+        }
+        doc.docInfo.borderFills = new ArrayList<>(Arrays.asList(none, frame));
+        TableControl t = tableOf(1, 2, 8000, 4000, new int[][] {{0, 0, 1, 1, 4000, 4000}, {0, 1, 1, 1, 4000, 4000}});
+        for (TableCell c : t.cells) c.borderFillId = 1;
+        TableControl.Zone z = new TableControl.Zone();
+        z.row0 = 0; z.col0 = 0; z.row1 = 0; z.col1 = 1; z.borderFillId = 2;
+        t.zones.add(z);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(100, 60, Bitmap.argb(255, 255, 255, 255));
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        TableRenderer.draw(ctx, dev, t, 1000, 1000);
+        IntPredicate darkAt = x -> {
+            boolean dark = false;
+            for (int d = -1; d <= 1; d++) dark = dark || (bmp.get(x + d, 30) & 0xFF) < 200;
+            return dark;
+        };
+        check(darkAt.test(10) && darkAt.test(90) && !darkAt.test(50), "a cell zone's border runs around the zone only");
+    }
+
+    private static void testRowsWithoutHeightKeepStoredOnes() {
+        // 높이를 저장하지 않은 행 아래의 저장 높이도, 저장·내용 높이의 합이 표 높이와 같으면 지킨다.
+        // A stored row height below rows that store none is kept when stored and content heights add up to the table.
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableControl t = tableOf(5, 1, 2000, 7000, new int[][] {{0, 0, 1, 1, 2000, 1000}, {1, 0, 1, 1, 2000, 0},
+                {2, 0, 1, 1, 2000, 0}, {3, 0, 1, 1, 2000, 3000}, {4, 0, 1, 1, 2000, 0}});
+        Paragraph p = new Paragraph();
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 2000;
+        p.lineSegs.add(seg);
+        for (int i = 0; i < 5; i++) {
+            t.lists.add(new ArrayList<>(Arrays.asList(p.copy())));
+            t.cells.get(i).listIndex = i;
+        }
+        TableGeometry g = TableRenderer.geometry(ctx, t);
+        check(g.rowY.size() == 6 && Math.abs(g.rowY.get(1) - 1000) < 1 && Math.abs(g.rowY.get(3) - 3000) < 1
+                && Math.abs(g.rowY.get(4) - 6000) < 1 && Math.abs(g.rowY.get(5) - 7000) < 1,
+                "a stored row height below rows that store none is kept");
+        // 개체가 닿는 끝에는 위아래 바깥 여백이 모두 들어간다.
+        PictureControl pic = new PictureControl();
+        pic.placement.attr = (2 << 3) | (1L << 21);
+        pic.placement.width = 1000;
+        pic.placement.height = 4000;
+        pic.placement.outerMargin[2] = 300;
+        pic.placement.outerMargin[3] = 200;
+        Paragraph q = p.copy();
+        q.text = String.valueOf(Document.OBJECT_CHAR);
+        q.controls.add(pic);
+        check(Math.abs(ParagraphRenderer.floatExtent(ctx, new ArrayList<>(Arrays.asList(q)), 2000, true) - 4500) < 1,
+                "an object's reach includes its top outer margin");
+    }
+
+    private static void testCellFillsMeetWithoutSeam() {
+        // 화소 중간에서 맞닿은 같은 색 칸 사이에 옅은 금이 생기지 않는다.
+        // No pale line between two cells of one colour that meet inside a pixel.
+        Document doc = new Document();
+        BorderFill gray = new BorderFill();
+        gray.fillType = 1;
+        gray.backgroundColor = 0x808080;
+        doc.docInfo.borderFills = new ArrayList<>(Arrays.asList(gray));
+        TableControl t = tableOf(1, 2, 8000, 4000, new int[][] {{0, 0, 1, 1, 4050, 4000}, {0, 1, 1, 1, 3950, 4000}});
+        for (TableCell c : t.cells) c.borderFillId = 1;
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(100, 60, Bitmap.argb(255, 255, 255, 255));
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        TableRenderer.draw(ctx, dev, t, 1000, 1000);
+        boolean even = true;
+        for (int x = 45; x < 56; x++) even = even && (bmp.get(x, 30) & 0xFF) == 0x80;
+        check(even, "cells of one colour meet without a pale line");
+    }
+
+    private static void testConnectorRoutes() {
+        // 꺾인 연결선은 안쪽 점을 지나고, 곡선 연결선은 그 점을 모서리로 둥글게 돈다. 직선은 두 점뿐이다.
+        // A bent connector passes its inner points; a curved one rounds them; a straight one has none.
+        java.util.function.Supplier<ShapeGeometry> line = () -> {
+            ShapeGeometry g = new ShapeGeometry();
+            g.type = ShapeGeometry.LINE;
+            g.points = IntList.values(0, 0, 1000, 600);
+            return g;
+        };
+        ShapeGeometry bent = line.get();
+        bent.setConnector(1, IntList.values(500, 0, 500, 600));
+        check(bent.points.equals(IntList.values(0, 0, 500, 0, 500, 600, 1000, 600)) && bent.segmentTypes.isEmpty(), "bent connector points");
+        ShapeGeometry straight = line.get();
+        straight.setConnector(0, IntList.values(500, 0, 500, 600));
+        check(straight.points.size() == 4, "straight connector keeps two points");
+        ShapeGeometry curved = line.get();
+        curved.setConnector(2, IntList.values(500, 0, 500, 600));
+        Path path = ShapeRenderer.outline(curved);
+        DoubleList c = path.coords();
+        check(path.verbs().size() == 3 && c.size() == 14 && c.get(6) == 500 && c.get(7) == 300 && c.get(12) == 1000 && c.get(13) == 600,
+                "curved connector joins two quarter ellipses at the middle");
     }
 
     private static void testParagraphFollowsLastTablePart() {
@@ -2479,6 +2701,73 @@ public final class EngineTest {
         return t;
     }
 
+    private static void testPartStoredTableKeepsSpanHeight() {
+        // [한글] 쪽을 넘어가는 표는 첫 쪽 조각 높이만 표 높이로 저장한다. 그 아래에서 여러 행에 걸친 칸의 저장
+        // 높이가 걸친 행 높이 합보다 크면, 첫 조각 경계가 그대로인 한 아래 행을 늘려 그 높이를 지킨다 (C++ 시험과 같음).
+        // A table storing only its first part's height still gives spanning cells below it their stored height.
+        Document doc = new Document();
+        TableControl t = new TableControl();
+        t.rows = 3;
+        t.cols = 2;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 1000; // 첫 조각(0행)의 높이만 저장
+        int[][] cells = {{0, 0, 1, 1000}, {1, 0, 1, 1000}, {0, 1, 2, 2500}, {1, 1, 1, 1000}, {1, 2, 1, 1000}};
+        for (int[] v : cells) {
+            TableCell c = new TableCell();
+            c.col = v[0]; c.row = v[1]; c.rowSpan = v[2]; c.width = 5000; c.height = v[3]; c.listIndex = -1;
+            t.cells.add(c);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableGeometry g = TableRenderer.geometry(ctx, t);
+        boolean ok = g.rowY.size() == 4 && Math.abs(g.rowY.get(1) - 1000) < 1 && Math.abs(g.rowY.get(3) - 3500) < 1;
+        check(ok, "a table storing only its first part keeps the stored height of a spanning cell below it");
+    }
+
+    private static void testPulledPartEndBesideSpanningCell() {
+        // [한글] 왼쪽 칸이 여러 행에 걸쳐 있어도, 그 칸의 줄이 늘리는 끝 아래까지 내려오지 않으면 빈 자리에서 끊긴 조각은
+        // 늘리는 끝에서 끝난다 (C++ 시험과 같음).
+        // A spanning cell beside the cut does not keep the part end when its lines stay above the filled end.
+        Document doc = new Document();
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 2;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 10000;
+        IntFunction<Paragraph> line = v -> {
+            Paragraph p = new Paragraph();
+            p.text = "x";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = v;
+            seg.lineHeight = 1000;
+            seg.textHeight = 1000;
+            seg.lineSpacing = 300;
+            seg.segmentWidth = 4000;
+            p.lineSegs.add(seg);
+            return p;
+        };
+        TableCell span = new TableCell();
+        span.col = 0; span.row = 0; span.rowSpan = 2; span.width = 5000; span.height = 10000; span.listIndex = 0;
+        span.padding = new int[] {0, 0, 0, 0};
+        t.cells.add(span);
+        t.lists.add(new ArrayList<>(Arrays.asList(line.apply(0)))); // 왼쪽 칸: 맨 위 한 줄 (0~1000)
+        for (int r = 0; r < 2; r++) {
+            TableCell c = new TableCell();
+            c.col = 1; c.row = r; c.width = 5000; c.height = 5000; c.listIndex = r + 1;
+            c.padding = new int[] {0, 0, 0, 0};
+            t.cells.add(c);
+            t.lists.add(new ArrayList<>(Arrays.asList(line.apply(0)))); // 오른쪽 칸: 행 맨 위 한 줄
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        // 둘째 행(5000~10000) 안 빈 자리 8000 에서 끊김, 늘리는 끝 7800: 그리는 줄은 6000 에서 끝나므로 7800 으로 올린다.
+        check(Math.abs(TableRenderer.pulledPartEnd(ctx, t, 0, 8000, 7800) - 7800) < 1,
+                "a part cut in empty space beside a spanning cell ends at the filled end");
+    }
+
+
     private static void testPartCutNearPageEndEndsAtFilledEnd() {
         // [한글] 행 안에서 쪽 끝 바로 위(늘려 그리는 끝 아래)에서 끊긴 조각은 늘려 그리는 끝에서 끝난다 (C++ 시험과 같음).
         Document doc = new Document();
@@ -3152,6 +3441,85 @@ public final class EngineTest {
             best = Math.max(best, dark);
         }
         check(best > 300, "a footer paragraph draws its top border line");
+    }
+
+    private static void testVerticalCellText() {
+        // [한글] 세로쓰기 칸: 글자를 위에서 아래로 쌓고, 행은 커지지 않는다 (C++ 시험의 행 높이 부분; 글자 자리 검사는
+        // Java 판에 글자 기록 장치가 없어 C++ 시험만 한다).
+        // A cell written vertically stacks its characters down the cell and does not grow its row.
+        TableControl t = new TableControl();
+        t.rows = 1; t.cols = 1;
+        t.placement.width = 3000; t.placement.height = 8000;
+        TableCell c = new TableCell();
+        c.width = 3000; c.height = 8000; c.listIndex = 0; c.vertAlign = 1; c.textDirection = 1;
+        t.cells.add(c);
+        Paragraph p = new Paragraph();
+        p.text = "\uAC00\uB098\uB2E4";
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000; seg.textHeight = 1000; seg.baselineGap = 500; seg.segmentWidth = 8000;
+        p.lineSegs.add(seg);
+        t.lists.add(new ArrayList<>(Arrays.asList(p)));
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Bitmap bmp = new Bitmap(200, 200, Bitmap.argb(255, 255, 255, 255));
+        Device dev = new Device(bmp, fonts.glyphCache(), 72);
+        TableRenderer.drawSlice(ctx, dev, t, 1000, 1000, 0, 8000); // 그리기가 멈추지 않는지만 본다
+        check(Math.abs(TableRenderer.geometry(ctx, t).rowY.back() - 8000) < 1, "vertical cell keeps its row height");
+    }
+
+    private static void testSpreadComposeInFrame() {
+        // [한글] 네모 안에 나란히 쓰는 두 글자('10')는 전각 한 칸을 차지한다 (C++ 시험의 폭 부분).
+        // Two characters spread inside a rectangle take one full-width cell.
+        GenericControl g = new GenericControl(ControlKind.COMPOSE, 0);
+        g.composeText = "10";
+        g.composeFrame = 3;
+        g.composeSpread = true;
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        double size = ctx.style(0, Lang.LANG_HANGUL).size;
+        check(Math.abs(LineLayout.composeWidth(ctx, 0, g) - size) < 1, "spread characters take a full-width cell");
+        g.composeSpread = false;
+        check(!LineLayout.spreadInFrame(g), "overlapping characters are not spread");
+    }
+
+    private static void testFollowingFloatKeepsBelow() {
+        // [한글] 첫 문단의 표가 다음 문단까지의 빈칸을 채우면, 다음 문단의 표는 그 빈칸이 아니라 자기 줄 자리에 놓인다.
+        // The room the first paragraph's table fills is not taken for the next paragraph's table.
+        java.util.function.BiFunction<Integer, Integer, Paragraph> para = (vert, height) -> {
+            Paragraph p = new Paragraph();
+            p.text = String.valueOf(Document.OBJECT_CHAR);
+            TableControl t = new TableControl();
+            t.rows = 1; t.cols = 1;
+            t.placement.width = 5000; t.placement.height = height;
+            t.placement.attr = (1L << 21) | (2L << 3) | (2L << 8);
+            TableCell c = new TableCell();
+            c.width = 5000; c.height = height; c.listIndex = 0;
+            t.cells.add(c);
+            t.lists.add(new ArrayList<>(Arrays.asList(new Paragraph())));
+            p.controls.add(t);
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vert; seg.lineHeight = 100; seg.textHeight = 100; seg.baselineGap = 85; seg.segmentWidth = 9000;
+            p.lineSegs.add(seg);
+            return p;
+        };
+        ArrayList<Paragraph> list = new ArrayList<>(Arrays.asList(para.apply(0, 7000), para.apply(7000, 6500)));
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        DoubleList at = ParagraphRenderer.floatTops(ctx, list, 9000, ParagraphRenderer.lineTops(ctx, list, 9000, null));
+        check(at.size() == 2 && Math.abs(at.get(1) - 7000) < 1, "a table below another paragraph's table keeps its own place");
+    }
+
+    private static void testLineAlignmentBaseline() {
+        // [한글] 문단 세로 정렬은 속성 1 의 20~21 비트다. 글자 자리 검사는 Java 판에 글자 기록 장치가 없어 C++ 시험만 한다.
+        // The paragraph's line alignment comes from bits 20-21 of its first attribute.
+        ParaShape ps = new ParaShape();
+        ps.attr1 = (2L << 20) | 0xFF;
+        check(ps.lineAlign() == 2, "line alignment is read from bits 20-21");
+        ps.attr1 = 1L << 20;
+        check(ps.lineAlign() == 1, "top line alignment");
     }
 
     private static void testPageBackgroundFirstPageOnPaper() {
@@ -4518,6 +4886,39 @@ public final class EngineTest {
                 "the cell ending at the cut is drawn down to the end of the page");
     }
 
+    private static void testSavedSplitPartFillsToStoredHeight() {
+        // [한글] 쪽에 나뉜 채 저장된 표(표 높이 < 행 높이 합)의 첫 쪽 조각은 쪽 끝이 아니라 표의 저장 높이까지만 늘린다.
+        // 이어지는 조각은 전처럼 쪽 끝까지 늘린다. 칸이 하나뿐인 표는 이어지는 조각도 늘리지 않는다 (C++ 시험과 같음).
+        // The first part of a table saved split is filled down to the stored table height only.
+        Document doc = new Document();
+        IntFunction<TableControl> make = cols -> {
+            TableControl t = new TableControl();
+            t.rows = 1;
+            t.cols = cols;
+            t.pageBreak = 2;
+            t.placement.width = 10000;
+            t.placement.height = 18000; // 첫 쪽 조각 높이 (칸 높이 40000 보다 작음)
+            for (int k = 0; k < cols; k++) {
+                TableCell c = new TableCell();
+                c.col = k; c.width = 10000 / cols; c.height = 40000;
+                t.cells.add(c);
+            }
+            return t;
+        };
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableControl two = make.apply(2);
+        double first = TableRenderer.partFill(ctx, two, 15000, 15000, 20000);
+        check(Math.abs(first - 3000) < 0.5, "the first part of a table saved split is filled to its stored height");
+        double later = TableRenderer.partFill(ctx, two, 30000, 15000, 20000);
+        check(Math.abs(later - (20000 - 100 - 15000)) < 0.5, "a later part is filled down to the page end");
+        TableControl one = make.apply(1);
+        check(Math.abs(TableRenderer.partFill(ctx, one, 15000, 15000, 20000) - 3000) < 0.5,
+                "a single-cell table saved split is filled to its stored height");
+        check(TableRenderer.partFill(ctx, one, 30000, 15000, 20000) == 0, "a later part of a single-cell table is not filled");
+    }
+
+
     private static void testStaleRowsShrinkToTableHeight() {
         // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
         // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -4932,6 +5333,22 @@ public final class EngineTest {
         return outer;
     }
 
+    private static void testTopNestedTableCutBetweenLines() {
+        // [한글] 칸 맨 위에 개체 문자만 있는 문단으로 놓인 칸 속 셀 나눔 표(여러 행, 한 쪽보다 짧음)는 바깥 표를 통째로
+        // 넘기지 않고 그 표의 규칙대로 줄 사이에서 자른다 (C++ 시험과 같음).
+        // A cell-split table at the very top of a cell is cut between its own lines.
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableControl outer = nestedLabelTable(false);
+        outer.lists.get(0).remove(0); // 앞 문단을 빼 칸 속 표를 칸 맨 위에 둔다
+        outer.lists.get(0).get(0).lineSegs.get(0).vertPos = 0;
+        double at = TableRenderer.cut(ctx, outer, 0, 13400, 80000);
+        // 쪽 한계(13400)는 칸 속 표의 줄에 걸린다: 줄 사이(그 아래 경계 13000 이하)에서 잘라야 한다.
+        check(at > 5000 && at < 13300, "a nested cell-split table at the top of a cell is cut between its lines");
+    }
+
+
     private static void testNestedSliceStretchesInFilledCell() {
         // [한글] 쪽 끝까지 늘려 그린 나뉜 칸 속의 셀 나눔 표도 나뉜 행을 늘린 칸 끝(칸 아래 안쪽 여백과 칸 속 표의 아래
         // 바깥 여백만큼 위)까지 늘려 그린다 (C++ 시험과 같음).
@@ -5341,6 +5758,13 @@ public final class EngineTest {
         testMetafiles();
         testEndnotes();
         testKeepWithNextMovesWithNextLine();
+        testTableStoredBoundaries();
+        testInlineTableSpanHeight();
+        testFloatingTablePlaces();
+        testCellZoneBorder();
+        testRowsWithoutHeightKeepStoredOnes();
+        testCellFillsMeetWithoutSeam();
+        testConnectorRoutes();
         testParagraphFollowsLastTablePart();
         testParagraphWithStackedTablesFollowsPart();
         testRowSplitTableLeavesOuterMargins();
@@ -5379,6 +5803,7 @@ public final class EngineTest {
         testIndentWiderThanCellIsDropped();
         testSplitRowFillsToPageEnd();
         testSpanSplitFillsRowsAbove();
+        testSavedSplitPartFillsToStoredHeight();
         testLineGridCentersLines();
         testCutInTopPaddingMovesRowWhole();
         testEmptyRowRestIsSkipped();
@@ -5390,7 +5815,12 @@ public final class EngineTest {
         testNestedSplittableTableCutBetweenLines();
         testNestedTableCutThroughCenteredCell();
         testNestedSliceStretchesInFilledCell();
+        testTopNestedTableCutBetweenLines();
         testRowWithSpanningCellMovesWhole();
+        testVerticalCellText();
+        testSpreadComposeInFrame();
+        testFollowingFloatKeepsBelow();
+        testLineAlignmentBaseline();
         testImageAdjust();
         testObjectNumbers();
         testParaHeads();
@@ -5428,6 +5858,8 @@ public final class EngineTest {
         testOverflowingBlankMovesInColumns();
         testFilledPartCarriesSkippedLine();
         testCenteredRowKeepsEmptyRest();
+        testPulledPartEndBesideSpanningCell();
+        testPartStoredTableKeepsSpanHeight();
         testPartCutNearPageEndEndsAtFilledEnd();
         testContinuedRowKeepsFirstLineAtPageEnd();
         testNearEndRecutUsesFilledEnd();

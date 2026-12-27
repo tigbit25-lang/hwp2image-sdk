@@ -156,7 +156,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         } else if (cp == model::FIELD_CHAR) {
             if (fieldIdx < fields.size() && fields[fieldIdx]->kind() == model::ControlKind::Compose) {
                 const auto* g = static_cast<const model::GenericControl*>(fields[fieldIdx]);
-                widths[k] = LineLayout::composeWidth(ctx, para.charShapeAt(static_cast<int32_t>(k)), g->composeText);
+                widths[k] = LineLayout::composeWidth(ctx, para.charShapeAt(static_cast<int32_t>(k)), *g);
             }
             fieldIdx++;
         } else if (cp != '\n' && cp != '\r') {

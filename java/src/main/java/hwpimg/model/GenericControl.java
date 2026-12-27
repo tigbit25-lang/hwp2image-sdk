@@ -50,6 +50,8 @@ public class GenericControl extends Control {
     // (0 none, 1 circle, 2 filled circle, 3 rectangle, 4 filled rectangle, other shapes as none).
     public String composeText = "";
     public int composeFrame = 0;
+    /** Compose: the characters stand side by side inside the frame instead of on top of each other. */
+    public boolean composeSpread = false;
     // 누름틀(click-here) 필드 시작: 사용자가 아직 내용을 넣지 않아 필드 안 글자가
     // 안내문(Direction)뿐인 경우 true. 한컴은 이 안내문을 화면에만 보이고 인쇄하지 않는다.
     public boolean guideField = false;

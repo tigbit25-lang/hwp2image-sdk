@@ -203,7 +203,7 @@ public final class LineBreaker {
             } else if (cp == Document.FIELD_CHAR) {
                 if (fieldIdx < fields.size() && fields.get(fieldIdx).kind() == ControlKind.COMPOSE) {
                     GenericControl g = (GenericControl) fields.get(fieldIdx);
-                    widths.set(k, LineLayout.composeWidth(ctx, para.charShapeAt(k), g.composeText));
+                    widths.set(k, LineLayout.composeWidth(ctx, para.charShapeAt(k), g));
                 }
                 fieldIdx++;
             } else if (cp != '\n' && cp != '\r') {

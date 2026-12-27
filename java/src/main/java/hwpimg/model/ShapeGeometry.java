@@ -54,7 +54,21 @@ public final class ShapeGeometry {
     public int fillAlpha = 0;
     public int roundRate = 0; // RECT: corner radius in percent of the shorter side
     public int arcType = 0; // ARC: 0 arc, 1 pie, 2 chord
-    // LINE: start and end; ARC: centre, axis 1, axis 2; POLYGON/CURVE: the points (x, y pairs).
+    /**
+     * [한글] 연결선이 지나는 안쪽 점을 시작점과 끝점 사이에 넣는다. route: 0 직선, 1 꺾임, 2 곡선.
+     * Puts a connector's inner points between its start and end: 0 straight, 1 bent, 2 curved.
+     */
+    public void setConnector(int route, IntList inner) {
+        if (route < 1 || route > 2 || points.size() != 4) return;
+        IntList head = points.sub(0, 2);
+        IntList tail = points.sub(2, 4);
+        points.clear();
+        points.addAll(head);
+        points.addAll(inner);
+        points.addAll(tail);
+        if (route == 2) segmentTypes.assign(1, 1);
+    }
+    // LINE: start and end (a connector also has the points it passes, segmentTypes[0] = 1 when curved); ARC: centre, axis 1, axis 2; POLYGON/CURVE: the points (x, y pairs).
     public IntList points = new IntList();
     // CURVE: per segment 0 straight, 1 curved.
     public IntList segmentTypes = new IntList();

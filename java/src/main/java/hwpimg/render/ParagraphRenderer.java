@@ -5,6 +5,7 @@
 package hwpimg.render;
 
 import hwpimg.font.TextPainter;
+import hwpimg.model.Align;
 import hwpimg.model.BorderFill;
 import hwpimg.model.Caption;
 import hwpimg.model.Control;
@@ -136,7 +137,12 @@ public final class ParagraphRenderer {
         CharStyle main = it.style;
         int[] frame = {1};
         int number = LineLayout.circledNumber(it.fieldText, frame);
-        if (number >= 0) {
+        // [한글] 틀 안에 나란히 놓는 겹침 글자(펼침)도 원문자처럼 틀 안에 좁혀 한 줄로 쓴다 (한컴 2024: 네모 안 '10').
+        // Characters spread side by side inside a frame are drawn the same way.
+        GenericControl spread = it.control instanceof GenericControl ? (GenericControl) it.control : null;
+        boolean framed = number < 0 && LineLayout.spreadInFrame(spread);
+        if (framed) frame[0] = spread.composeFrame;
+        if (number >= 0 || framed) {
             // Circled number: a thin circle with the digits squeezed inside.
             CharStyle st = ctx.style(shapeId, Lang.LANG_LATIN);
             double size = st.size;
@@ -164,7 +170,7 @@ public final class ParagraphRenderer {
                 }
             }
             StringBuilder digits = new StringBuilder();
-            String chars = String.valueOf(number);
+            String chars = framed ? it.fieldText : String.valueOf(number);
             for (int k2 = 0; k2 < chars.length(); k2++) {
                 char c = chars.charAt(k2);
                 digits.append(c);
@@ -242,6 +248,21 @@ public final class ParagraphRenderer {
         }
         double baseline = lineTop + Math.max((double) seg.baselineGap, maxSize * 0.8);
         double lineHeight = seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight;
+        // [한글] 문단 세로 정렬이 위·가운데면 저장된 기준선은 정렬점이다 (위 0, 가운데 글자 높이의 절반). 한컴 2024는 글자
+        // 기준선을 위 정렬이면 그 점에서 글꼴 어센트만큼, 가운데면 글자 크기의 0.35배만큼 아래에 둔다.
+        // With top or centre line alignment the stored baseline is the alignment point; the text's
+        // baseline lies one font ascent, or 0.35 em, below it.
+        int lineAlign = ctx.paraShape(para.paraShapeId).lineAlign();
+        if ((lineAlign == 1 || lineAlign == 2) && maxSize > 0 && !ctx.synthesized(para)) {
+            boolean plain = true;
+            double ascent = 0;
+            for (LineLayout.Item it : items) {
+                if (it.kind == LineLayout.OBJECT) plain = false;
+                if (it.kind == LineLayout.CHAR && it.style != null && it.codePoint > ' ') ascent = Math.max(ascent, it.style.size * it.style.ascent);
+            }
+            if (plain && lineAlign == 2 && Math.abs(seg.baselineGap * 2 - seg.textHeight) <= 2) baseline = lineTop + seg.baselineGap + maxSize * 0.35;
+            if (plain && lineAlign == 1 && seg.baselineGap == 0 && ascent > 0) baseline = lineTop + ascent;
+        }
         // Highlighter pen and character shading first, then text and decorations.
         if (!para.highlights.isEmpty()) {
             for (LineLayout.Item it : items) {
@@ -286,7 +307,16 @@ public final class ParagraphRenderer {
                         // [한글] 변경 추적: 넣은 글자는 빨간 글자에 빨간 밑줄, 지운 글자는 빨간 글자에 빨간 가운데 줄.
                         int change = para.trackChanges.isEmpty() ? 0 : para.trackChangeAt(it.index);
                         int color = change != 0 ? TRACK_CHANGE_COLOR : st.color;
-                        dev.drawChar(st.fonts, it.codePoint, x, base, st.size, st.scaleX * it.squeeze, color,
+                        double gx = x;
+                        if (it.codePoint == 0x2018 || it.codePoint == 0x201C) {
+                            // [한글] 전각 칸을 차지하는 여는 따옴표는 칸 오른쪽에 붙는다 (한컴 글꼴의 모양). 내장 글꼴의 좁은
+                            // 따옴표를 칸 왼쪽에 그리면 앞 글자에 붙고 뒤 글자와 벌어진다.
+                            // An opening quote with a full-width cell sits at the right of it, as Hancom's glyphs do.
+                            double cell = LineLayout.advance(st, it.codePoint, st.size) * it.squeeze;
+                            double own = TextPainter.advance(st.fonts, it.codePoint, st.size, st.scaleX * it.squeeze);
+                            if (cell > st.size * st.scaleX * it.squeeze * 0.8 && own < cell * 0.7) gx += cell - own;
+                        }
+                        dev.drawChar(st.fonts, it.codePoint, gx, base, st.size, st.scaleX * it.squeeze, color,
                                 it.width);
                         if (change == 1 && !st.underline) {
                             double uy = base + st.size * 0.12;
@@ -628,6 +658,21 @@ public final class ParagraphRenderer {
                 LineSeg last = Lists.back(segs);
                 flow = tops.get(k).back() + last.lineHeight + Math.max(0, last.lineSpacing)
                         + ctx.paraShape(paras.get(k).paraShapeId).spacingAfter;
+                // [한글] 첫 줄이 자기 위아래 배치 개체와 같은 높이에 저장되고 다음 문단이 그 개체 바로 아래에서
+                // 시작하면, 그 사이 빈칸은 이 개체의 자리다. 다음 문단의 개체 자리로 보면 두 개체가 겹친다.
+                // Room between this paragraph and the next that this paragraph's own object fills is not
+                // room for the next paragraph's object.
+                if (k + 1 < paras.size() && !tops.get(k + 1).isEmpty() && !ctx.synthesized(paras.get(k))) {
+                    double below = 0;
+                    for (Control c : paras.get(k).controls) {
+                        if (!Document.isObjectKind(c.kind())) continue;
+                        ObjectPlacement pl = LineLayout.placementOf(c);
+                        if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() != 1) continue;
+                        below = Math.max(below, (double) (pl.vertOffset + pl.outerMargin[2] + pl.height + pl.outerMargin[3]));
+                    }
+                    below += out.back();
+                    if (below > flow && Math.abs(tops.get(k + 1).get(0) - below) <= 100) flow = below;
+                }
             }
         }
         return out;
@@ -963,7 +1008,7 @@ public final class ParagraphRenderer {
                 if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2) continue;
                 int wrap = pl.textWrap();
                 if (wrap != 0 && wrap != 1) continue;
-                double top = anchors.get(k) + pl.vertOffset;
+                double top = anchors.get(k) + pl.vertOffset + pl.outerMargin[2];
                 if (inCell) top = Math.max(0.0, top);
                 bottom = Math.max(bottom, top + pl.height + pl.outerMargin[3]);
             }
@@ -978,9 +1023,25 @@ public final class ParagraphRenderer {
      * [한글] 세로쓰기 목록을 그린다. 저장된 줄 하나가 세로 단 하나이고(위에서 아래로), 첫 단이 오른쪽 끝,
      * 다음 단은 그 왼쪽에 놓인다. 글자는 세워서 그린다 (글자 높이 = 글자 크기와 폭 중 큰 값).
      */
+    /** [한글] 세로쓰기에서 오른쪽으로 눕히는 기호: 괄호와 줄표. Marks turned a quarter to the right in vertical text. */
+    private static boolean turnedMark(int cp) {
+        switch (cp) {
+            case '(': case ')': case '[': case ']': case '{': case '}': case '<': case '>': case '-': case '~':
+            case 0x2013: case 0x2014: case 0x2015: case 0x2025: case 0x2026: case 0xFF08: case 0xFF09:
+                return true;
+            default:
+                return cp >= 0x3008 && cp <= 0x3011;
+        }
+    }
+
     /** [한글] 줄 하나를 세로 단 하나로 그린다 (오른쪽 끝 right, 위 끝 top 부터 아래로). */
     public static void drawLineVertical(RenderContext ctx, Device dev, Paragraph para, ArrayList<LineSeg> segs, int i,
             double right, double top, boolean ownWidth) {
+        drawLineVertical(ctx, dev, para, segs, i, right, top, ownWidth, 0, 2);
+    }
+
+    public static void drawLineVertical(RenderContext ctx, Device dev, Paragraph para, ArrayList<LineSeg> segs, int i,
+            double right, double top, boolean ownWidth, double length, int direction) {
         if (i >= segs.size()) return;
         int textLen = para.text.length();
         LineSeg seg = segs.get(i);
@@ -989,43 +1050,81 @@ public final class ParagraphRenderer {
         int start = Math.max(0, Math.min(seg.textStart, textLen));
         int end = i + 1 < segs.size() ? segs.get(i + 1).textStart : textLen;
         end = Math.max(start, Math.min(end, textLen));
+        // [한글] 단 길이(length)를 주면 문단 정렬(가운데·오른쪽)을 세로로 적용한다: 0 회차는 길이만 재고 1 회차에 그린다.
+        // With a column length the paragraph's centre or right alignment moves the text down the column:
+        // pass 0 only measures, pass 1 draws.
         double y = top + seg.columnStart;
-        for (int c = start; c < end;) {
-            char ch = para.text.charAt(c);
-            int n = (ch >= 0xD800 && ch < 0xDC00 && c + 1 < end) ? 2 : 1;
-            // 글자 하나만 담은 줄을 만들어 가로 줄처럼 그린다.
-            ArrayList<LineSeg> one = new ArrayList<>();
-            one.add(seg.copy());
-            one.add(seg.copy());
-            one.get(0).textStart = c;
-            one.get(0).columnStart = 0;
-            one.get(0).segmentWidth = (int) (colWidth * 4);
-            one.get(1).textStart = c + n;
-            ArrayList<LineLayout.Item> items = LineLayout.layout(ctx, para, one, 0, colWidth * 4);
-            double w = 0;
-            double size = 0;
-            for (LineLayout.Item it : items) {
-                if (it.kind != LineLayout.CHAR) continue;
-                w += it.width;
-                if (it.style != null) size = Math.max(size, it.style.size);
+        Align align = length > 0 ? ctx.paraShape(para.paraShapeId).align() : Align.LEFT;
+        boolean moved = align == Align.CENTER || align == Align.RIGHT;
+        double trailing = 0; // letter spacing after the last character
+        for (int pass = moved ? 0 : 1; pass < 2; pass++) {
+            for (int c = start; c < end;) {
+                char ch = para.text.charAt(c);
+                int n = (ch >= 0xD800 && ch < 0xDC00 && c + 1 < end) ? 2 : 1;
+                // 글자 하나만 담은 줄을 만들어 가로 줄처럼 그린다.
+                ArrayList<LineSeg> one = new ArrayList<>();
+                one.add(seg.copy());
+                one.add(seg.copy());
+                one.get(0).textStart = c;
+                one.get(0).columnStart = 0;
+                one.get(0).segmentWidth = (int) (colWidth * 4);
+                one.get(1).textStart = c + n;
+                ArrayList<LineLayout.Item> items = LineLayout.layout(ctx, para, one, 0, colWidth * 4);
+                double w = 0;
+                double size = 0;
+                CharStyle style = null;
+                for (LineLayout.Item it : items) {
+                    if (it.kind != LineLayout.CHAR) continue;
+                    w += it.width;
+                    style = it.style;
+                    if (it.style != null) size = Math.max(size, it.style.size);
+                }
+                if (!ownWidth && w > 0 && style != null) {
+                    // [한글] 글상자와 표 칸: 글자를 글자 크기만 한 칸 가운데에 놓고, 칸마다 자간을 더해 내려간다. 빈칸은 제 폭만큼
+                    // 내려가고, 괄호(방향 1 이면 영문·숫자도)는 오른쪽으로 눕혀 제 폭만큼 내려간다 (한컴 2024).
+                    // Text boxes and cells: every character sits centred in a cell of its own size, letter spacing
+                    // added; a space takes its own width; brackets (and Latin for direction 1) are turned.
+                    int[] units = {1};
+                    int cp = TextPainter.codePointAt(para.text, c, units);
+                    double plain = LineLayout.advance(style, cp, style.size);
+                    double middle = colLeft + colWidth / 2;
+                    boolean turned = cp != ' ' && (turnedMark(cp) || (direction == 1 && cp < 0x2E80 && cp > ' '));
+                    if (pass == 1 && turned) {
+                        dev.drawCharTurned(style.fonts, cp, middle - style.size * 0.35, y, style.size, style.scaleX, style.color);
+                    } else if (pass == 1 && cp != ' ') {
+                        one.get(0).segmentWidth = (int) (w + 1);
+                        one.get(0).baselineGap = (int) (style.size * 0.85);
+                        drawLine(ctx, dev, para, one, 0, middle - plain / 2, y, w + 1);
+                    }
+                    y += turned || cp == ' ' ? w : style.size * (1 + style.spacing);
+                    trailing = turned || cp == ' ' ? w - plain : style.size * style.spacing;
+                } else if (w > 0 && pass == 1) { // 단 길이를 넘어도 저장된 줄 배치를 따라 그린다
+                    one.get(0).segmentWidth = (int) (w + 1);
+                    drawLine(ctx, dev, para, one, 0, colLeft + (colWidth - w) / 2, y, w + 1);
+                }
+                // 본문 세로쓰기(ownWidth): 한중일 글자는 정사각 칸만큼, 빈칸과 그 밖의 글자는 제 폭만큼 내려간다.
+                if (ownWidth) y += ch < 0x2E80 ? w : Math.max(w, size);
+                c += n;
+                if (pass == 0 && c >= end) {
+                    double room = Math.max(0.0, length - (y - trailing - top));
+                    y = top + seg.columnStart + (align == Align.CENTER ? room / 2 : room);
+                }
             }
-            if (w > 0) { // 단 길이를 넘어도 저장된 줄 배치를 따라 그린다
-                one.get(0).segmentWidth = (int) (w + 1);
-                drawLine(ctx, dev, para, one, 0, colLeft + (colWidth - w) / 2, y, w + 1);
-            }
-            // 본문 세로쓰기(ownWidth): 한중일 글자는 정사각 칸만큼, 빈칸과 그 밖의 글자는 제 폭만큼 내려간다.
-            y += (ownWidth && ch < 0x2E80) ? w : Math.max(w, size);
-            c += n;
         }
     }
 
     public static void drawListVertical(RenderContext ctx, Device dev, ArrayList<Paragraph> paras, double right,
             double top, double length) {
+        drawListVertical(ctx, dev, paras, right, top, length, 2);
+    }
+
+    public static void drawListVertical(RenderContext ctx, Device dev, ArrayList<Paragraph> paras, double right,
+            double top, double length, int direction) {
         ArrayList<DoubleList> tops = lineTops(ctx, paras, length, null);
         for (int k = 0; k < paras.size() && k < tops.size(); k++) {
             ArrayList<LineSeg> segs = ctx.lineSegs(paras.get(k), length);
             for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
-                drawLineVertical(ctx, dev, paras.get(k), segs, i, right - tops.get(k).get(i), top, false);
+                drawLineVertical(ctx, dev, paras.get(k), segs, i, right - tops.get(k).get(i), top, false, length, direction);
             }
         }
     }
@@ -1052,7 +1151,7 @@ public final class ParagraphRenderer {
                 if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2) continue;
                 int wrap = pl.textWrap();
                 if (wrap != 2 && wrap != 3) continue;
-                double top = anchors.get(k) + pl.vertOffset;
+                double top = anchors.get(k) + pl.vertOffset + pl.outerMargin[2];
                 if (inCell) top = Math.max(0.0, top);
                 bottom = Math.max(bottom, top + pl.height + pl.outerMargin[3]);
             }

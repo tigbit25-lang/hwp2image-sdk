@@ -125,6 +125,7 @@ public final class HwpxParser {
     private static final String[] V_ALIGNS = {"TOP", "CENTER", "BOTTOM"};
     private static final String[] PARSE_OBJECT_ALIGNS = {"LEFT", "CENTER", "RIGHT"};
     private static final String[] PARSE_TABLE_V_ALIGNS = {"TOP", "CENTER", "BOTTOM"};
+    private static final String[] PARA_VERTICAL_ALIGNS = {"BASELINE", "TOP", "CENTER", "BOTTOM"};
 
     private ZipReader zip;
     private Document doc;
@@ -579,6 +580,9 @@ public final class HwpxParser {
                     align = indexOf(a.attr("horizontal", ""), PARSE_HEADER_ALIGNS, 6, 0);
                 }
                 ps.attr1 = (long) align << 2;
+                // [한글] 문단 세로 정렬(글꼴 기준·위·가운데·아래)도 HWP 5.0 의 비트 20-21 에 둔다.
+                // Vertical alignment of the characters in a line, at its HWP 5.0 bits.
+                if (a != null) ps.attr1 |= (long) indexOf(a.attr("vertical", ""), PARA_VERTICAL_ALIGNS, 4, 0) << 20;
                 ps.tabDefId = p.attrInt("tabPrIDRef", 0);
                 // [한글] 줄 나눔 기준과 공백 최소값을 HWP 5.0 의 속성 비트와 같은 자리에 넣는다.
                 // 같은 문서를 HWP 와 HWPX 로 저장한 쌍(공개 표본 1만여 문단)에서 확인한 대응:
@@ -900,6 +904,7 @@ public final class HwpxParser {
                         }
                     }
                     c.composeFrame = indexOf(item.attr("circleType", ""), FRAMES, 5, 0);
+                    c.composeSpread = item.attr("composeType", "").equals("SPREAD");
                     para.controls.add(c);
                     put.call(Document.FIELD_CHAR, 8);
                 } else if (item.is("secPr") || item.is("ctrl")) {
@@ -1371,6 +1376,17 @@ public final class HwpxParser {
             g.type = ShapeGeometry.LINE;
             addPoint(g, el.child("startPt"));
             addPoint(g, el.child("endPt"));
+            XmlElement passed = el.is("connectLine") ? el.child("controlPoints") : null;
+            if (passed != null) {
+                String kind = el.attr("type", "");
+                IntList inner = new IntList();
+                for (XmlElement pt : passed.childrenNamed("point")) {
+                    if (pt.attrInt("type", 0) != 2) continue; // 양 끝 점은 3과 26
+                    inner.add(pt.attrInt("x", 0));
+                    inner.add(pt.attrInt("y", 0));
+                }
+                g.setConnector(kind.startsWith("STROKE") ? 1 : (kind.startsWith("ARC") ? 2 : 0), inner);
+            }
         } else if (el.is("polygon")) {
             g.type = ShapeGeometry.POLYGON;
             for (XmlElement pt : el.childrenNamed("pt")) {
@@ -1713,6 +1729,8 @@ public final class HwpxParser {
                 XmlElement sub = tc.child("subList");
                 if (sub != null) {
                     cell.vertAlign = indexOf(sub.attr("vertAlign", ""), PARSE_TABLE_V_ALIGNS, 3, 0);
+                    String dir = sub.attr("textDirection", "");
+                    cell.textDirection = dir.equals("VERTICAL") ? 1 : dir.equals("VERTICALALL") ? 2 : 0;
                     table.lists.add(parseParagraphs(sub));
                 } else {
                     table.lists.add(new ArrayList<>());
