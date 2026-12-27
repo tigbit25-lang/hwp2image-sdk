@@ -7,6 +7,7 @@
 #include "hwpimg/metafile/SvgPlayer.h"
 #include "hwpimg/HwpException.h"
 
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include "hwpimg/api/DocumentLoader.h"
@@ -902,6 +903,149 @@ void testEndnotes() {
         check(std::fabs(l.y - pages[0].bodyY - (1000 + 1000 + 500)) < 1, "endnote below body, gap and separator");
         check(pages[0].rules.size() == 1, "endnote separator rule");
     }
+}
+
+// [한글] 칸 자리와 크기로 표를 만든다. / A table from cell places and sizes: {row, col, rowSpan, colSpan, width, height}.
+model::TableControl tableOf(int32_t rows, int32_t cols, int32_t width, int32_t height, const std::vector<std::array<int32_t, 6>>& cells) {
+    model::TableControl t;
+    t.rows = rows;
+    t.cols = cols;
+    t.placement.width = width;
+    t.placement.height = height;
+    for (const std::array<int32_t, 6>& v : cells) {
+        model::TableCell c;
+        c.row = v[0]; c.col = v[1]; c.rowSpan = v[2]; c.colSpan = v[3]; c.width = v[4]; c.height = v[5];
+        t.cells.push_back(c);
+    }
+    return t;
+}
+
+void testTableStoredBoundaries() {
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 행마다 열 폭이 어긋나면 모든 칸이 저장 폭을 갖는 경계를 쓴다.
+    // Rows that disagree about the columns: every cell gets at least its stored width.
+    model::TableControl odd = tableOf(3, 3, 2500, 3000, {{0, 0, 1, 1, 1000, 1000}, {0, 1, 1, 2, 1500, 1000}, {1, 0, 1, 2, 1000, 1000},
+                                                        {1, 2, 1, 1, 500, 1000}, {2, 0, 1, 2, 2000, 1000}, {2, 2, 1, 1, 500, 1000}});
+    const render::TableGeometry& go = render::TableRenderer::geometry(ctx, odd);
+    check(go.colX.size() == 4 && std::fabs(go.colX[1] - 1000) < 1 && std::fabs(go.colX[2] - 2000) < 1 && std::fabs(go.colX[3] - 2500) < 1,
+          "conflicting columns: every cell keeps its stored width");
+    // 표 폭에 1% 이내로 모자라면 마지막 열이 채운다. 더 모자라면 그대로 둔다.
+    model::TableControl shortBy = tableOf(1, 2, 10050, 1000, {{0, 0, 1, 1, 4000, 1000}, {0, 1, 1, 1, 6000, 1000}});
+    check(std::fabs(render::TableRenderer::geometry(ctx, shortBy).colX.back() - 10050) < 1, "last column reaches the table's width");
+    model::TableControl farShort = tableOf(1, 2, 12000, 1000, {{0, 0, 1, 1, 4000, 1000}, {0, 1, 1, 1, 6000, 1000}});
+    check(std::fabs(render::TableRenderer::geometry(ctx, farShort).colX.back() - 10000) < 1, "a much narrower table keeps its columns");
+}
+
+void testInlineTableSpanHeight() {
+    // 글자처럼 취급한 표의 높이가 행 합보다 크고, 두 행에 걸친 칸이 그만큼 더 크게 저장돼 있으면 걸친 마지막 행만 먼저 커진다.
+    // The spanning cell's last row takes the height its rows lack first; the rest is shared in proportion.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = tableOf(2, 2, 2000, 4000, {{0, 0, 2, 1, 1000, 3000}, {0, 1, 1, 1, 1000, 500}, {1, 1, 1, 1, 1000, 1500}});
+    t.placement.attr = 1;
+    model::Paragraph p;
+    model::LineSeg seg;
+    seg.lineHeight = 500;
+    seg.textHeight = 500;
+    seg.segmentWidth = 1000;
+    p.lineSegs.push_back(seg);
+    t.lists.push_back({p});
+    t.cells[0].listIndex = 0;
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    // 행 500 + 2500 이 된 뒤, 남은 높이는 같은 비율로 늘어난다 (3000 -> 4000).
+    check(g.rowY.size() == 3 && std::fabs(g.rowY[1] - 2000.0 / 3) < 1 && std::fabs(g.rowY[2] - 4000) < 1,
+          "a spanning cell's last row takes the missing height first");
+}
+
+// [한글] 글 문단, 표를 품은 문단, 글 문단을 배치한 첫 쪽. / First page of a text, a table and a text paragraph.
+layout::PageLayout pageWithTables(const std::vector<model::TableControl>& tables, bool stored, int32_t nextStored) {
+    model::Document doc;
+    doc.sections.resize(1);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10000;
+    model::Paragraph first;
+    first.text = u"a";
+    model::Paragraph owner;
+    for (const model::TableControl& t : tables) {
+        owner.text += model::OBJECT_CHAR;
+        owner.controls.push_back(std::make_shared<model::TableControl>(t));
+    }
+    model::Paragraph next;
+    next.text = u"b";
+    if (stored) {
+        first.lineSegs.push_back(seg);
+        seg.vertPos = 1000;
+        seg.segmentWidth = 0;
+        owner.lineSegs.push_back(seg);
+        seg.vertPos = nextStored;
+        seg.segmentWidth = 10000;
+        next.lineSegs.push_back(seg);
+    }
+    doc.sections[0].paragraphs = {first, owner, next};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    layout::PageLayout page = pager.paginate().front();
+    for (layout::PageLayout::Block& b : page.blocks) b.control = nullptr;  // 문서는 여기서 사라진다
+    return page;
+}
+
+void testFloatingTablePlaces() {
+    model::TableControl t = tableOf(1, 1, 10000, 5000, {{0, 0, 1, 1, 10000, 5000}});
+    const int64_t belowText = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    // 다음 문단이 표 높이만큼만 아래에 저장돼 있으면 세로 위치를 쓰지 않은 배치다.
+    t.placement.attr = belowText;
+    t.placement.vertOffset = 700;
+    layout::PageLayout unused = pageWithTables({t}, true, 6000);
+    check(unused.blocks.size() == 1 && std::fabs(unused.blocks[0].y - unused.bodyY - 1000) < 1, "table offset the stored layout did not use");
+    layout::PageLayout used = pageWithTables({t}, true, 6700);
+    check(used.blocks.size() == 1 && std::fabs(used.blocks[0].y - used.bodyY - 1700) < 1, "table offset the stored layout used");
+    // 쪽 안으로 제한한 표는 문단 위로 올라가지 않는다.
+    t.placement.attr = belowText | (1LL << 13);
+    t.placement.vertOffset = -600;
+    layout::PageLayout clamped = pageWithTables({t}, true, 6000);
+    check(clamped.blocks.size() == 1 && std::fabs(clamped.blocks[0].y - clamped.bodyY - 1000) < 1, "a table kept in the page stays below its paragraph's top");
+    // 본문 위 기준 표는 위 바깥 여백만큼 내려간다.
+    t.placement.attr = (1LL << 3) | (1LL << 21);
+    t.placement.vertOffset = 2000;
+    t.placement.outerMargin[2] = 300;
+    layout::PageLayout body = pageWithTables({t}, true, 7000);
+    check(body.blocks.size() == 1 && std::fabs(body.blocks[0].y - body.bodyY - 2300) < 1, "a table placed from the body keeps its top margin");
+}
+
+void testCellZoneBorder() {
+    // 셀 영역의 테두리는 영역 둘레에만 긋고 안쪽 칸 경계에는 긋지 않는다.
+    // A cell zone's borders run around the zone, not along the cell edges inside it.
+    model::Document doc;
+    model::BorderFill none;
+    model::BorderFill frame;
+    for (model::BorderLine* l : {&frame.left, &frame.right, &frame.top, &frame.bottom}) {
+        l->type = 1;
+        l->width = 10;
+        l->color = 0;
+    }
+    doc.docInfo.borderFills = {none, frame};
+    model::TableControl t = tableOf(1, 2, 8000, 4000, {{0, 0, 1, 1, 4000, 4000}, {0, 1, 1, 1, 4000, 4000}});
+    for (model::TableCell& c : t.cells) c.borderFillId = 1;
+    model::TableControl::Zone z;
+    z.row0 = 0; z.col0 = 0; z.row1 = 0; z.col1 = 1; z.borderFillId = 2;
+    t.zones.push_back(z);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(100, 60, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::draw(ctx, dev, t, 1000, 1000);
+    auto darkAt = [&bmp](int32_t x) {
+        bool dark = false;
+        for (int32_t d = -1; d <= 1; d++) dark = dark || (bmp.get(x + d, 30) & 0xFF) < 200;
+        return dark;
+    };
+    check(darkAt(10) && darkAt(90) && !darkAt(50), "a cell zone's border runs around the zone only");
 }
 
 void testParagraphFollowsLastTablePart() {
@@ -6618,6 +6762,10 @@ int main(int argc, char** argv) {
     testMetafiles();
     testEndnotes();
     testKeepWithNextMovesWithNextLine();
+    testTableStoredBoundaries();
+    testInlineTableSpanHeight();
+    testFloatingTablePlaces();
+    testCellZoneBorder();
     testParagraphFollowsLastTablePart();
     testParagraphWithStackedTablesFollowsPart();
     testRowSplitTableLeavesOuterMargins();
