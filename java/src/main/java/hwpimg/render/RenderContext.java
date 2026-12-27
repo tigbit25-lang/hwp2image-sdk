@@ -88,6 +88,8 @@ public final class RenderContext {
     public double bodyHeight = 84188;
     /** Solved table boundaries (see TableRenderer.geometry). */
     public Map<TableControl, TableGeometry> tableGeometries = new IdentityHashMap<>();
+    /** [한글] 본문 폭이 다른 쪽에 맞춰 줄 폭을 고친 머리말·꼬리말 문단 (머리말 → 폭 → 문단). */
+    public Map<Control, Map<Integer, ArrayList<Paragraph>>> marginLists = new IdentityHashMap<>();
     /** Nesting depth of tables/text boxes being drawn, to stop runaway recursion. */
     public int depth = 0;
     /**

@@ -126,6 +126,27 @@ public final class TextPainter {
         return p;
     }
 
+    /** [한글] 도장 표시의 원 테두리: 한컴 2024 PDF(n080 131쪽)에서 잰 크기. 지름 0.93em, 가운데는 기준선 위 0.37em. */
+    public static Path circlePath(double x, double baseline, double em, double scaleX) {
+        final double cx = x + em * scaleX / 2;
+        final double cy = baseline - em * 0.37;
+        final double k = 0.5522847498307936; // 사분원을 베지에 곡선으로 그리는 계수
+        Path p = new Path();
+        // 바깥 원과 안쪽 원은 도는 방향이 반대라 사이만 칠해진다.
+        for (int ring = 0; ring < 2; ring++) {
+            final double r = em * 0.465 - (ring == 0 ? 0.0 : Math.max(0.5, em * 0.035));
+            final double rx = r * scaleX;
+            final double s = ring == 0 ? r : -r;
+            p.moveTo(cx + rx, cy);
+            p.cubicTo(cx + rx, cy + s * k, cx + rx * k, cy + s, cx, cy + s);
+            p.cubicTo(cx - rx * k, cy + s, cx - rx, cy + s * k, cx - rx, cy);
+            p.cubicTo(cx - rx, cy - s * k, cx - rx * k, cy - s, cx, cy - s);
+            p.cubicTo(cx + rx * k, cy - s, cx + rx, cy - s * k, cx + rx, cy);
+            p.close();
+        }
+        return p;
+    }
+
     public static Path boxPath(double x, double baseline, double em, double scaleX) {
         double w = em * scaleX;
         double x0 = x + w * 0.05;
@@ -201,7 +222,8 @@ public final class TextPainter {
             double inner = advance(fonts, syllable, sizePx * BOXED_SCALE, scaleX);
             drawCodePoint(canvas, cache, fonts, syllable, x + (em - inner) / 2, baselineY - sizePx * BOXED_RISE,
                     sizePx * BOXED_SCALE, scaleX, argb);
-            canvas.fillPath(boxPath(x, baselineY, sizePx, scaleX), Rasterizer.NONZERO, argb);
+            canvas.fillPath(codePoint == FontSet.SEAL_MARK ? circlePath(x, baselineY, sizePx, scaleX) : boxPath(x, baselineY, sizePx, scaleX),
+                    Rasterizer.NONZERO, argb);
             return em;
         }
         int[] glyph = {0};

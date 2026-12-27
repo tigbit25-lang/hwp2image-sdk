@@ -80,7 +80,6 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2765, 0x2665},  // ROTATED HEAVY BLACK HEART BULLET
     {0x2763, 0x2665},  // HEAVY HEART EXCLAMATION MARK ORNAMENT
     {0xF003B, 0x2B07},  // Hancom private use: heavy down arrow
-    {0xF012B, 0x329E},  // Hancom private use: circled "in" (seal mark, ㊞)
     // [한글] 작은 검은 삼각형(▸ ◂ ▴ ▾)은 내장 글꼴에 없어서 큰 검은 삼각형으로 그린다 (표 속 글머리표).
     {0x25B8, 0x25B6},  // BLACK RIGHT-POINTING SMALL TRIANGLE -> BLACK RIGHT-POINTING TRIANGLE
     {0x25C2, 0x25C0},  // BLACK LEFT-POINTING SMALL TRIANGLE
@@ -127,6 +126,7 @@ int32_t FontSet::boxedSyllable(int32_t codePoint) {
         case 0xF00E4: return 0xC804;  // determiner
         case 0xF00E5: return 0xC811;  // affix
         case 0xF00F0: return 0xD615;  // adjective
+        case SEAL_MARK: return 0xC778;  // "in" in a circle (seal mark)
         default: return 0;
     }
 }

@@ -580,6 +580,10 @@ double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragr
         }
         if (room > 0 && std::abs(top - room) <= 100) return 0;
     }
+    // [한글] 첫 줄이 문단 위 간격만큼만 내려와 있으면 위아래 배치 개체도 간격 앞(문단 위 끝)에서 잰다 (doc01 5쪽 그림).
+    // The paragraph's own spacing does not lower its objects.
+    const double before = ctx.paraShape(para.paraShapeId).spacingBefore;
+    if (prevEnd > 0 && before > 0 && std::abs(top - prevEnd - before) <= 1) return prevEnd;
     return top;
 }
 
@@ -696,7 +700,39 @@ bool visibleText(const model::Paragraph& para) {
     }
     return false;
 }
+
+namespace {
+/// [한글] 문단 위아래 간격이 저장된 줄 위치에 실제로 얼마나 들어갔는지의 비율 (1 또는 0.5). 쪽 나눔 없이 이어진 두 문단의
+/// 저장 위치 차이에서 얻는다. 알 수 없으면 0 (간격을 더하지 않는다).
+/// How much of the paragraph spaces the stored line positions hold (1 or 0.5), read from two paragraphs
+/// stored one after the other; 0 when unknown.
+double storedSpaceScale(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
+    for (size_t k = 1; k < paras.size(); k++) {
+        if (ctx.synthesized(paras[k - 1]) || ctx.synthesized(paras[k]) || !paras[k - 1].controls.empty()) continue;
+        const std::vector<model::LineSeg>& prev = ctx.lineSegs(paras[k - 1], width);
+        const std::vector<model::LineSeg>& next = ctx.lineSegs(paras[k], width);
+        if (prev.empty() || next.empty()) continue;
+        const int32_t space = std::max(0, ctx.paraShape(paras[k - 1].paraShapeId).spacingAfter) +
+                              std::max(0, ctx.paraShape(paras[k].paraShapeId).spacingBefore);
+        if (space <= 0) continue;
+        const int32_t stored = next.front().vertPos - (prev.back().vertPos + prev.back().lineHeight + std::max(0, prev.back().lineSpacing));
+        if (std::abs(stored - space) <= 2) return 1.0;
+        if (std::abs(stored - space / 2) <= 2) return 0.5;
+    }
+    return 0;
+}
 } // namespace
+
+} // namespace
+
+// [한글] 칸 첫 문단에 붙는 단 정의는 그려지는 것이 아니므로 세지 않는다.
+// Column definitions (kept in the first paragraph of a list) draw nothing and do not count.
+static bool holdsControls(const model::Paragraph& para) {
+    for (const auto& c : para.controls) {
+        if (c->kind() != model::ControlKind::ColumnDef) return true;
+    }
+    return false;
+}
 
 // [한글] 목록의 줄마다 목록 위에서부터의 위치 (문단별). 저장된 위치를 쓰되, 작성 프로그램이 쪽에서 나눈 곳 뒤는 이어 붙이고,
 // 줄 정보가 없는 문단은 흘려서 놓는다. 다시 배치한 줄은 그 앞의 위아래 배치 표 아래로 간다.
@@ -721,7 +757,9 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
     int32_t lastSegWidth = -1;
     bool lastHadControls = false; // the previous paragraph holds controls (objects, equations, fields)
     bool lastHadText = false;     // the previous paragraph prints some text
+    const double spaceScale = storedSpaceScale(ctx, paras, width);
     double lastEnd = 0;    // where the line after the previous one starts
+    int32_t lastAfter = 0; // space after the previous paragraph
     double floatBottom = 0; // bottom of tables placed above and below text in earlier paragraphs
     double prevFlow = 0;    // bottom of the previous paragraph
     int32_t columns = 1;
@@ -752,9 +790,16 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                     column++;
                     base = 0;
                 } else if (seg.vertPos + 1 < lastVp) {
-                    base = std::max(lastEnd, t.empty() ? floatBottom : 0.0) - seg.vertPos;
+                    // [한글] 문단 사이에서 끊긴 저장 위치를 이을 때는 앞 문단의 아래 간격과 이 문단의 위 간격도 둔다
+                    // (doc02 64쪽: 간격이 빠지면 한컴이 다음 쪽으로 넘긴 줄이 앞 쪽에 들어간다).
+                    // A restart between paragraphs keeps the space after the one before and before this one.
+                    // 간격 값을 절반으로 쓰는 문서도 있어, 끊기지 않은 이웃 문단의 저장 위치에서 비율을 얻는다 (spaceScale).
+                    // Some documents use half the value; the scale comes from neighbours stored without a restart.
+                    const int32_t before = ctx.paraShape(para.paraShapeId).spacingBefore;
+                    const double gap = t.empty() ? (std::max(0, lastAfter) + std::max(0, before)) * spaceScale : 0.0;
+                    base = std::max(lastEnd + gap, t.empty() ? floatBottom : 0.0) - seg.vertPos;
                 } else if (t.empty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1 && visibleText(para) && lastHadText &&
-                           para.controls.empty() && !lastHadControls && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
+                           !holdsControls(para) && !lastHadControls && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
                     // [한글] 글자가 있는 새 문단이 글자가 있는 앞 문단의 마지막 줄과 같은 저장 위치·폭에
                     // 있으면(저장 값이 낡음) 그대로 두면 두 줄이 겹쳐 찍힌다. 앞 줄 다음 자리로 이어
                     // 놓는다. 개체가 있는 문단과 빈 줄은 저장된 대로 둔다.
@@ -790,7 +835,8 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
             flow = t.back() + last.lineHeight + std::max(0, last.lineSpacing) + ctx.paraShape(para.paraShapeId).spacingAfter;
         }
         prevFlow = flow;
-        lastHadControls = !para.controls.empty();
+        lastAfter = segs.empty() ? 0 : ctx.paraShape(para.paraShapeId).spacingAfter;
+        lastHadControls = holdsControls(para);
         lastHadText = visibleText(para);
         if (!t.empty()) {
             for (const auto& c : para.controls) {
@@ -841,7 +887,10 @@ void drawListBackgrounds(RenderContext& ctx, Device& dev, const std::vector<mode
             if (ctx.paraShape(paras[j].paraShapeId).borderFillId != ps.borderFillId || tops[j].empty()) break;
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(paras[j], width);
             for (size_t i = 0; i < segs.size() && i < tops[j].size(); i++) {
-                bottom = std::max(bottom, tops[j][i] + segs[i].lineHeight);
+                // [한글] 머리말·꼬리말 문단의 아래 테두리 선은 줄 간격까지 지난 자리에 놓인다 (n061 문서의 한컴 2024 PDF).
+                // In headers and footers the bottom border lies below the line's spacing.
+                const double spacing = ctx.listParagraphBorders ? std::max(0, segs[i].lineSpacing) : 0;
+                bottom = std::max(bottom, tops[j][i] + segs[i].lineHeight + spacing);
             }
         }
         double bx = x + ps.leftMargin - ps.borderSpacing[0];

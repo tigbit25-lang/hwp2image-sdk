@@ -14,4 +14,10 @@ import hwpimg.util.DoubleList;
 public final class TableGeometry {
     public DoubleList colX = new DoubleList(); // cols + 1 boundaries
     public DoubleList rowY = new DoubleList(); // rows + 1 boundaries
+    // [한글] 행마다, 걸친 칸의 저장 높이를 채우려고 내용보다 키운 높이 (비어 있으면 모두 0).
+    // Per row: height added only to reach a spanning cell's stored height (empty: all 0).
+    public DoubleList spare = new DoubleList();
+    // [한글] 칸마다, 앞 쪽들에서 자기 조각보다 더 쓴 높이 (TableRenderer.settleSpans).
+    // Per cell: height used on earlier pages beyond its slices there.
+    public DoubleList taken = new DoubleList();
 }

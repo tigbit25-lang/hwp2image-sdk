@@ -23,6 +23,37 @@ namespace {
 const double HWPUNIT_PER_INCH = 7200.0;
 const double NOTE_SEPARATOR_GAP = 850.0;  // 3 mm between the body and the footnote line
 
+// [한글] 머리말·꼬리말은 본문 폭이 다른 구역(가로 용지 등)에서도 이어 쓰인다. 저장된 줄은 처음 만든 구역의 폭이므로, 폭이 다르면
+// 한 줄짜리 문단의 줄 폭을 이 쪽에 맞춘다 (n029 문서의 가로 쪽: 한컴 2024는 오른쪽 정렬 머리말을 이 쪽 본문 오른쪽 끝에 둠).
+// 글이 옆으로 흐르는 개체가 있는 문단과 여러 줄 문단은 저장된 대로 둔다.
+// A header or footer is also used by later sections of another body width (landscape pages): lines stored for the
+// first section's width take this page's width when the paragraph has a single line.
+const std::vector<model::Paragraph>& marginList(RenderContext& ctx, const model::Control& c, double width) {
+    const std::vector<model::Paragraph>& list = c.lists[0];
+    auto lineWidth = [&](const model::Paragraph& para) {
+        const model::ParaShape& ps = ctx.paraShape(para.paraShapeId);
+        return width - ps.leftMargin - ps.rightMargin;
+    };
+    auto stale = [&](const model::Paragraph& para) {
+        if (para.lineSegs.size() != 1 || para.lineSegs[0].segmentWidth <= 0) return false;
+        for (const auto& ctl : para.controls) {
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*ctl);
+            if (pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 0) return false;
+        }
+        return std::fabs(para.lineSegs[0].segmentWidth - lineWidth(para)) > 300;
+    };
+    if (std::none_of(list.begin(), list.end(), stale)) return list;
+    auto made = ctx.marginLists.emplace(std::make_pair(&c, static_cast<int32_t>(width)), std::vector<model::Paragraph>());
+    std::vector<model::Paragraph>& fitted = made.first->second;
+    if (made.second) {
+        fitted = list;
+        for (model::Paragraph& para : fitted) {
+            if (stale(para)) para.lineSegs[0].segmentWidth = static_cast<int32_t>(lineWidth(para));
+        }
+    }
+    return fitted;
+}
+
 // [한글] 머리말·꼬리말 영역 안 세로 정렬(가운데·아래)로 내용을 내리는 양. 내용이 영역보다 크면 내리지 않는다.
 // How far the header/footer content is lowered by its vertical alignment in the area.
 double areaOffset(RenderContext& ctx, const model::Control& c, double areaHeight, double width) {
@@ -51,16 +82,16 @@ void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block&
         double own = b.headerHeight - b.nestedHeader;
         if (own > 0) {
             TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, 0, own);
-            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom, fill, &b.carry);
+            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom, fill, &b.carry, b.used);
         } else {
-            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, fill, &b.carry);
+            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, fill, &b.carry, b.used);
         }
         if (table.caption.list >= 0) {
             double full = TableRenderer::geometry(ctx, table).rowY.back();
             double top = std::max(0.0, b.sliceTop);
             double bottom = b.sliceBottom >= 0 ? b.sliceBottom : full;
             bool last = bottom >= full - 1;
-            if (last && top > 0) bottom = std::min(bottom, TableRenderer::tailBottom(ctx, table, top, &b.carry));
+            if (last && top > 0) bottom = std::min(bottom, TableRenderer::tailBottom(ctx, table, top, &b.carry, b.used));
             ObjectRenderer::drawCaption(ctx, dev, table, b.x, b.y, table.placement.width, bottom - top,
                                         top <= 0, last);
         }
@@ -276,7 +307,7 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
     if (page.header != nullptr && !page.header->lists.empty() && (page.hideFlags & 1) == 0) {
         ctx.floatMinY = pd.marginTop;
         ctx.listParagraphBorders = true;
-        ParagraphRenderer::drawList(ctx, dev, page.header->lists[0], page.bodyX,
+        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.header, page.bodyWidth), page.bodyX,
                                     pd.marginTop + areaOffset(ctx, *page.header, pd.marginHeader, page.bodyWidth), page.bodyWidth);
         ctx.listParagraphBorders = false;
         ctx.floatMinY = -1e18;
@@ -285,7 +316,7 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
         double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
         ctx.floatMinY = footerTop;
         ctx.listParagraphBorders = true;
-        ParagraphRenderer::drawList(ctx, dev, page.footer->lists[0], page.bodyX,
+        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.footer, page.bodyWidth), page.bodyX,
                                     footerTop + areaOffset(ctx, *page.footer, pd.marginFooter, page.bodyWidth), page.bodyWidth);
         ctx.listParagraphBorders = false;
         ctx.floatMinY = -1e18;

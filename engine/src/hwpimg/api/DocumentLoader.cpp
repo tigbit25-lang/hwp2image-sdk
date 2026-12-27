@@ -26,6 +26,21 @@ std::unique_ptr<model::Document> rejectDamaged(std::unique_ptr<model::Document> 
     if (doc && doc->damaged) throw HwpException(ErrorCode::CorruptFile, "The document is damaged");
     return doc;
 }
+
+// [한글] 문단 모양의 "문단 앞에서 항상 쪽 나눔"(속성 19번 비트, HWPX pageBreakBefore)이 켜진 본문 문단은 쪽 나누기를
+// 넣은 문단과 같이 새 쪽에서 시작한다. 표 칸이나 글상자 안의 문단에는 쓰지 않는다 (37787 문서의 한컴 2024 PDF).
+// Body paragraphs whose shape asks for a page break before them start a page like a paragraph with a page break.
+std::unique_ptr<model::Document> applyBreakBefore(std::unique_ptr<model::Document> doc) {
+    if (!doc) return doc;
+    const std::vector<model::ParaShape>& shapes = doc->docInfo.paraShapes;
+    for (model::Section& section : doc->sections) {
+        for (model::Paragraph& para : section.paragraphs) {
+            if (para.paraShapeId < 0 || para.paraShapeId >= static_cast<int32_t>(shapes.size())) continue;
+            if ((shapes[static_cast<size_t>(para.paraShapeId)].attr1 & (1LL << 19)) != 0) para.breakType |= 4;
+        }
+    }
+    return doc;
+}
 } // namespace
 
 std::unique_ptr<model::Document> DocumentLoader::load(const std::vector<uint8_t>& data, const std::string& password) {
@@ -35,13 +50,13 @@ std::unique_ptr<model::Document> DocumentLoader::load(const std::vector<uint8_t>
     (void)password;
     const std::string none;
     if (io::CfbReader::isCfb(data)) {
-        return rejectDamaged(hwp::HwpParser::parse(data, none));
+        return applyBreakBefore(rejectDamaged(hwp::HwpParser::parse(data, none)));
     }
     if (hwpx::HwpxParser::isHwpx(data)) {
-        return rejectDamaged(hwpx::HwpxParser::parse(data, none));
+        return applyBreakBefore(rejectDamaged(hwpx::HwpxParser::parse(data, none)));
     }
     if (hwp3::Hwp3Parser::isHwp3(data)) {
-        return rejectDamaged(hwp3::Hwp3Parser::parse(data, none));
+        return applyBreakBefore(rejectDamaged(hwp3::Hwp3Parser::parse(data, none)));
     }
     // [한글] 어떤 형식에도 맞지 않으면, 실제로 읽은 크기와 앞 8바이트를 오류에 함께 적는다.
     // 정상 파일이 가끔 이 오류를 낸다는 보고가 있어, 그때 무엇을 읽었는지 알 수 있게 한다.

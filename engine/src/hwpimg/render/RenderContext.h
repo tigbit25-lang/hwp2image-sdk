@@ -138,6 +138,9 @@ public:
     double bodyHeight = 84188;
     /// Solved table boundaries (see TableRenderer::geometry).
     std::map<const model::TableControl*, TableGeometry> tableGeometries;
+    /// [한글] 본문 폭이 다른 쪽에 맞춰 줄 폭을 고친 머리말·꼬리말 문단 (머리말, 폭 → 문단).
+    /// Header/footer paragraphs with their lines fitted to a page of another body width.
+    std::map<std::pair<const model::Control*, int32_t>, std::vector<model::Paragraph>> marginLists;
     /// [한글] 표 칸 안에 놓인 표인가 (처음 물을 때 문서 전체를 한 번 훑어 기억한다).
     /// Whether the table sits inside a cell of another table (the document is scanned once).
     bool nestedInCell(const model::TableControl& table);

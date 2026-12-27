@@ -2289,11 +2289,13 @@ void testInlineTableFittingPageKeepsStoredRows() {
 void testUnsplitSavedRowKeepsStoredHeight() {
     // [한글] 칸 나눔 표(글자처럼 아님)의 위쪽 정렬 행이 내용(약 12000)보다 큰 높이(14000)를 저장했어도, 칸에 저장된
     // 줄 배치에 쪽 나눔 흔적(세로 위치가 되돌아감)이 없으면 쪽 끝 빈 자리가 더해진 것이 아니므로 저장 높이를
-    // 지킨다 (한컴 2024). 흔적이 있으면 전처럼 내용 높이로 줄인다.
-    // A row saved without a page split keeps its stored height; one saved split shrinks to its content.
-    auto make = [](bool savedSplit) {
+    // 지킨다 (한컴 2024). 흔적이 있으면 전처럼 내용 높이로 줄인다. 다만 표의 마지막 행은 저장 높이를 지킨다: 마지막 조각이
+    // 앞 쪽들에서 쓴 만큼을 뺀 나머지를 쓴다 (TableRenderer::tailBottom 의 used).
+    // A row saved without a page split keeps its stored height; one saved split shrinks to its content,
+    // except the last row, whose last part takes what the earlier parts left of the stored height.
+    auto make = [](bool savedSplit, bool below) {
         auto table = std::make_shared<model::TableControl>();
-        table->rows = 1;
+        table->rows = below ? 2 : 1;
         table->cols = 1;
         table->pageBreak = 2;
         table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
@@ -2320,17 +2322,29 @@ void testUnsplitSavedRowKeepsStoredHeight() {
         }
         table->lists.push_back(lines);
         table->cells.push_back(cell);
+        if (below) {
+            cell.row = 1;
+            cell.height = 1000;
+            cell.listIndex = -1;
+            table->cells.push_back(cell);
+        }
         return table;
     };
     model::Document doc;
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
-    auto kept = make(false);
-    auto shrunk = make(true);
-    const double keptH = render::TableRenderer::geometry(ctx, *kept).rowY.back();
-    const double shrunkH = render::TableRenderer::geometry(ctx, *shrunk).rowY.back();
+    auto kept = make(false, true);
+    auto shrunk = make(true, true);
+    auto last = make(true, false);
+    const double keptH = render::TableRenderer::geometry(ctx, *kept).rowY[1];
+    const double shrunkH = render::TableRenderer::geometry(ctx, *shrunk).rowY[1];
     check(std::fabs(keptH - 14000) < 1, "a row saved without a page split keeps its stored height");
     check(shrunkH < 13000, "a row saved split across pages shrinks to its content");
+    check(std::fabs(render::TableRenderer::geometry(ctx, *last).rowY.back() - 14000) < 1, "a split last row keeps its stored height");
+    // 첫 조각이 6000 까지 그리고 1500 을 더 썼으면 마지막 조각은 14000 - 1500 까지다. 남은 줄보다 짧아지지는 않는다.
+    check(std::fabs(render::TableRenderer::tailBottom(ctx, *last, 6000, nullptr, 1500) - 12500) < 1, "the last part takes the rest of the stored height");
+    check(render::TableRenderer::tailBottom(ctx, *last, 6000, nullptr, 9000) > 11700, "the last part still holds its remaining lines");
+    check(std::fabs(render::TableRenderer::usedRest(ctx, *last, 0, 6000, 1500, 6000) - 1500) < 1, "a filled part counts the filled room as used");
 }
 
 void testRowSplitTableKeepsMergedCellWhole() {
@@ -4108,17 +4122,21 @@ void testPartCutNearPageEndEndsAtFilledEnd() {
     font::FontManager fonts2;
     auto table = std::make_shared<model::TableControl>();
     table->rows = 1;
-    table->cols = 1;
+    table->cols = 2;  // 칸이 하나뿐인 표는 규칙이 달라 빈 칸을 하나 더 둔다
     table->pageBreak = 2;
     table->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
     table->placement.width = 40000;
     table->placement.height = 180000;
     model::TableCell cell;
-    cell.width = 40000;
+    cell.width = 20000;
     cell.height = table->placement.height;
     cell.listIndex = 0;
     for (int32_t& v : cell.padding) v = 0;
     table->cells.push_back(cell);
+    model::TableCell blank = cell;
+    blank.col = 1;
+    blank.listIndex = 1;
+    table->cells.push_back(blank);
     // 줄 위치: 줄 0 은 높이 1000 + first, 줄 50 은 높이 1000 + extra, 나머지는 1000, 줄 간격은 모두 300.
     auto fillLines = [&](int32_t first, int32_t extra) {
         std::vector<model::Paragraph> lines;
@@ -4136,7 +4154,7 @@ void testPartCutNearPageEndEndsAtFilledEnd() {
             lines.push_back(p);
             v += seg.lineHeight + seg.lineSpacing;
         }
-        table->lists = {lines};
+        table->lists = {lines, {model::Paragraph()}};
     };
     model::LineSeg hostSeg;
     hostSeg.lineHeight = 1000;
@@ -4298,12 +4316,14 @@ void testContinuedRowKeepsFirstLineAtPageEnd() {
     render::RenderContext ctx(doc, fonts);
     // 둘째 행(5000~)의 한 줄 5000~6000, 한계 6100: 줄 간격(300)은 넘치지만 첫 줄이므로 남는다.
     check(render::TableRenderer::cut(ctx, t, 100, 6100, 70000) > 6000, "a row starting at the page end keeps its first line");
-    // 둘째 행에 줄을 하나 더 두면(마지막 줄 6300~7300) 한계 7400 에서 그 줄은 줄 간격 때문에 넘어간다.
+    // 둘째 행에 줄을 하나 더 두면(마지막 줄 6300~7300), 이 조각에서 시작한 행이면 줄 간격(300)이 한계 7400 을 넘쳐도 남고
+    // (n029 220쪽), 앞 쪽에서 이어진 행(5100 에서 시작한 조각)이면 다음 쪽으로 넘어간다.
     model::Paragraph second = t.lists[1][0];
     second.lineSegs[0].vertPos = 1300;
     t.lists[1].push_back(second);
     render::RenderContext ctx2(doc, fonts);
-    check(render::TableRenderer::cut(ctx2, t, 100, 7400, 70000) < 6400, "a later last line still needs its spacing in a continuation part");
+    check(render::TableRenderer::cut(ctx2, t, 100, 7300, 70000) >= 7300, "the last line of a row starting in this part stays without its spacing");
+    check(render::TableRenderer::cut(ctx2, t, 5100, 2300, 70000) < 6400, "a later last line still needs its spacing in a continuation part");
 }
 
 void testCenteredRowKeepsEmptyRest() {
@@ -4312,7 +4332,7 @@ void testCenteredRowKeepsEmptyRest() {
     // 위쪽 정렬 칸은 전처럼 건너뛴다.
     // The empty rest of a row of centred cells taller than a line stays for the next part.
     model::Document doc;
-    auto makeTable = [](int32_t vertAlign) {
+    auto makeTable = [](int32_t vertAlign, bool rowBelow) {
         model::TableControl t;
         t.rows = 1;
         t.cols = 1;
@@ -4338,19 +4358,32 @@ void testCenteredRowKeepsEmptyRest() {
             list.push_back(p);
         }
         t.lists.push_back(list);
+        if (rowBelow) {
+            t.rows = 2;
+            t.placement.height = 25000;
+            c.row = 1;
+            c.height = 5000;
+            c.listIndex = 1;
+            t.cells.push_back(c);
+            t.lists.push_back(std::vector<model::Paragraph>(1, list[0]));
+        }
         return t;
     };
     font::FontManager fonts;
-    model::TableControl centred = makeTable(1);
+    model::TableControl centred = makeTable(1, true);
     render::RenderContext ctx(doc, fonts);
     check(std::fabs(render::TableRenderer::nextPartTop(ctx, centred, 18000) - 18000) < 1,
           "the empty rest of a centred row taller than a line stays for the next part");
     check(std::fabs(render::TableRenderer::nextPartTop(ctx, centred, 19000) - 20000) < 1,
           "the empty rest of a centred row shorter than a line is skipped");
-    model::TableControl top = makeTable(0);
+    model::TableControl top = makeTable(0, true);
     render::RenderContext ctx2(doc, fonts);
     check(std::fabs(render::TableRenderer::nextPartTop(ctx2, top, 18000) - 20000) < 1,
           "the empty rest of a top-aligned row is skipped");
+    model::TableControl last = makeTable(1, false);
+    render::RenderContext ctx3(doc, fonts);
+    check(std::fabs(render::TableRenderer::nextPartTop(ctx3, last, 18000) - 20000) < 1,
+          "the empty rest of the last row does not start a part of its own");
 }
 
 void testFilledPartTopUsesRowSlack() {
@@ -4730,6 +4763,438 @@ void testSpanSplitFillsRowsAbove() {
           "the cell ending at the cut is drawn down to the end of the page");
 }
 
+/// [한글] 시험용 문단 한 줄. / A one-line paragraph for the part tests.
+model::Paragraph partTestLine(int32_t vertPos, int32_t height, int32_t spacing) {
+    model::Paragraph p;
+    p.text = u"x";
+    model::LineSeg seg;
+    seg.vertPos = vertPos;
+    seg.lineHeight = height;
+    seg.textHeight = height;
+    seg.lineSpacing = spacing;
+    seg.segmentWidth = 9000;
+    p.lineSegs.push_back(seg);
+    return p;
+}
+
+/// [한글] 행 높이가 `heights` 인 한 열짜리 셀 나눔 표. / A cell-split table of one column with these row heights.
+model::TableControl partTestTable(const std::vector<int32_t>& heights) {
+    model::TableControl t;
+    t.rows = static_cast<int32_t>(heights.size());
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    for (int32_t r = 0; r < t.rows; r++) {
+        model::TableCell c;
+        c.row = r;
+        c.width = 10000;
+        c.height = heights[static_cast<size_t>(r)];
+        c.listIndex = r;
+        for (int32_t& v : c.padding) v = 0;
+        t.cells.push_back(c);
+        t.placement.height += c.height;
+        t.lists.push_back({partTestLine(0, 1000, 300)});
+    }
+    return t;
+}
+
+void testPartEndsWithoutGapWhenNotAdjusted() {
+    // [한글] 크기를 고정한 표(noAdjust)의 조각은 쪽 끝에서 1pt 를 남기지 않는다. 행 경계에서 끊긴 조각이 그 끝보다 아래로
+    // 내려오면 마지막 행을 줄인다 (글이 들어갈 높이보다는 줄이지 않는다).
+    // A noAdjust table leaves no 1 pt gap; a part ending on a row edge below the filled end is shortened.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = partTestTable({10000, 30000});
+    t.placement.outerMargin[3] = 141;
+    check(std::fabs(render::TableRenderer::partFill(ctx, t, 20000, 15000, 20000) - (5000 - 100 - 141)) < 0.5, "a filled part leaves 1 pt");
+    t.noAdjust = true;
+    check(std::fabs(render::TableRenderer::partFill(ctx, t, 20000, 15000, 20000) - (5000 - 141)) < 0.5, "a noAdjust part leaves no gap");
+    check(std::fabs(render::TableRenderer::partFill(ctx, t, 10000, 19950, 20000) + 91) < 0.5, "a row below the filled end is shortened");
+    t.lists[0] = {partTestLine(0, 9980, 0)};
+    model::Document doc2;
+    render::RenderContext ctx2(doc2, fonts);
+    check(std::fabs(render::TableRenderer::partFill(ctx2, t, 10000, 19950, 20000) + 20) < 0.5, "a row is not shortened below its text");
+}
+
+void testOneCellTableSplitsByLines() {
+    // [한글] 칸이 하나뿐인 표의 조각은 마지막 줄 아래(칸 아래 여백까지)에서 끝나고, 다음 조각은 첫 줄 위(칸 위 여백)에서 시작한다.
+    // 저장된 줄의 세로 위치가 되돌아간 줄이 자르는 위치 바로 위에 있으면 그 줄부터 넘긴다.
+    // A one-cell table ends its padding below the last line and goes on its padding above the next one.
+    font::FontManager fonts;
+    auto table = [&](int32_t spacing, int32_t restartAt) {
+        model::TableControl t = partTestTable({60000});
+        t.cells[0].padding[2] = t.cells[0].padding[3] = 500;
+        t.lists[0].clear();
+        int32_t v = 0;
+        for (int32_t k = 0; k < 20; k++) {
+            if (k == restartAt) v = 0;
+            t.lists[0].push_back(partTestLine(v, 1000, spacing));
+            v += 1000 + spacing;
+        }
+        return t;
+    };
+    {
+        // 줄 k 는 500 + 2000k ~ 1500 + 2000k. 줄 5(10500)가 안 들어가면 끝은 줄 4 아래 + 500, 다음은 줄 5 위 - 500.
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = table(1000, -1);
+        double end = 11000, next = 0;
+        std::vector<double> carry;
+        check(render::TableRenderer::oneCellPart(ctx, t, 0, end, next, carry) && std::fabs(end - 10000) < 1 &&
+                  std::fabs(next - 10000) < 1 && carry.empty(),
+              "a one-cell part ends below its last line");
+    }
+    {
+        // 줄 사이(200)가 위 여백보다 좁으면 앞 줄이 다음 조각에 걸치므로 다음 조각의 첫 줄을 적어 둔다.
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = table(200, -1);
+        double end = 7000, next = 0;
+        std::vector<double> carry;
+        const bool split = render::TableRenderer::oneCellPart(ctx, t, 0, end, next, carry);
+        check(split && std::fabs(end - 6800) < 1 && std::fabs(next - 6000) < 1 && carry.size() == 1 && std::fabs(carry[0] - 6500) < 1,
+              "the next part notes its first line when the last one reaches into it");
+        // 걸친 앞 줄은 이 조각에서 다시 그리지 않으므로 남은 줄이 밀리지 않고, 마지막 줄까지 표 안에 든다.
+        check(std::fabs(render::TableRenderer::tailBottom(ctx, t, next, &carry) - (500 + 19 * 1200 + 1000 + 500)) < 1,
+              "the last part ends below its last line");
+    }
+    {
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = table(1000, 4);
+        double end = 11000, next = 0;
+        std::vector<double> carry;
+        check(render::TableRenderer::oneCellPart(ctx, t, 0, end, next, carry) && std::fabs(end - 8000) < 1 && std::fabs(next - 8000) < 1,
+              "a one-cell part ends where the stored positions start over");
+    }
+    {
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = partTestTable({20000, 20000});
+        double end = 11000, next = 0;
+        std::vector<double> carry;
+        check(!render::TableRenderer::oneCellPart(ctx, t, 0, end, next, carry) && end == 11000, "tables of several cells keep their cut");
+    }
+}
+
+void testNestedCutFollowsHeaderAndStoredLines() {
+    // [한글] 칸 속 표는 반복하는 제목 행이 다 들어가지 않으면 통째로 넘어가고, 저장된 줄 위치가 되돌아간 줄 위에서 나뉜다.
+    // A nested table moves whole when its repeated title does not fit, and splits where its stored lines start over.
+    font::FontManager fonts;
+    {
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = partTestTable({3000, 3000, 3000});
+        t.repeatHeader = true;
+        t.cells[0].header = true;
+        t.lists[0] = {partTestLine(0, 1000, 300), partTestLine(1300, 1000, 300)};
+        check(render::TableRenderer::nestedCut(ctx, t, 2000, 50000) <= 1, "a nested table whose title does not fit moves whole");
+        check(render::TableRenderer::nestedCut(ctx, t, 6500, 50000) >= 6000 - 1, "a nested table with room for rows splits");
+    }
+    model::Document doc;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = partTestTable({3000, 20000});
+    t.lists[1].clear();
+    for (int32_t k = 0; k < 10; k++) t.lists[1].push_back(partTestLine(k < 4 ? k * 1500 : (k - 4) * 1500, 1000, 500));
+    check(std::fabs(render::TableRenderer::nestedCut(ctx, t, 11000, 50000) - 9000) < 1, "a nested table splits where the stored lines start over");
+}
+
+void testSpanningCellKeepsStoredHeight() {
+    // [한글] 두 행에 걸친 칸의 저장 높이가 두 행보다 크면 마지막 행이 나머지를 갖고, 앞 쪽에서 더 쓴 만큼 다시 줄어든다.
+    // A spanning cell stored taller than its rows gives the rest to the last one, less what earlier pages used.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = partTestTable({10000, 5000, 5000});
+    t.cols = 2;
+    model::TableCell side = t.cells[0];
+    side.col = 1;
+    side.rowSpan = 2;
+    side.height = 18000;
+    side.listIndex = 3;
+    t.cells.push_back(side);
+    t.lists.push_back({partTestLine(0, 1000, 300)});
+    model::TableCell last = t.cells[2];
+    last.col = 1;
+    t.cells.push_back(last);
+    const std::vector<double> before = render::TableRenderer::geometry(ctx, t).rowY;
+    check(before.size() == 4 && std::fabs(before[1] - 10000) < 1 && std::fabs(before[2] - 18000) < 1 && std::fabs(before[3] - 23000) < 1,
+          "the last spanned row takes the rest of a spanning cell's stored height");
+    render::TableRenderer::settleSpans(ctx, t, 8000, 8000, 1200);
+    const std::vector<double> after = render::TableRenderer::geometry(ctx, t).rowY;
+    check(std::fabs(after[1] - 10000) < 1 && std::fabs(after[2] - 16800) < 1 && std::fabs(after[3] - 21800) < 1,
+          "a filled part's extra height comes off the last spanned row");
+    render::TableRenderer::settleSpans(ctx, t, 8000, 8000, 9000);
+    check(std::fabs(render::TableRenderer::geometry(ctx, t).rowY[2] - 15000) < 1, "the last spanned row never shrinks below its own height");
+}
+
+void testSpanningCellDrawsIntoFilledRoom() {
+    // [한글] 행 경계에서 끊겨 쪽 끝까지 늘어난 조각에서, 그 경계를 가로지르는 칸은 늘린 자리에 온전히 들어가는 줄까지 이 쪽에
+    // 두고 다음 조각은 그다음 줄에서 시작한다.
+    // A cell spanning the row edge a filled part ends on keeps the lines that fit whole in the filled room.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = partTestTable({5000, 15000});
+    t.cols = 2;
+    model::TableCell side = t.cells[0];
+    side.col = 1;
+    side.rowSpan = 2;
+    side.height = 20000;
+    side.listIndex = 2;
+    t.cells.push_back(side);
+    std::vector<model::Paragraph> lines;
+    for (int32_t k = 0; k < 10; k++) lines.push_back(partTestLine(k * 1600, 1000, 600));
+    t.lists.push_back(lines);
+    // 줄 k 는 1600k ~ 1600k + 1000. 5000 에서 끊겨 3000 늘어나면 줄 4(6400 ~ 7400)까지 들어간다.
+    double next = -1;
+    check(std::fabs(render::TableRenderer::filledCellEnd(ctx, t, 2, 0, 5000, 3000, &next) - 7400) < 1 && std::fabs(next - 8000) < 1,
+          "a spanning cell draws the lines that fit in the filled room");
+    std::vector<double> carry;
+    render::TableRenderer::carryFilled(ctx, t, 0, 5000, 3000, 5000, carry);
+    check(carry.size() == 3 && carry[0] < 0 && carry[1] < 0 && std::fabs(carry[2] - 8000) < 1, "the next part goes on at the line after them");
+    check(std::fabs(render::TableRenderer::filledCellEnd(ctx, t, 2, 0, 4000, 3000, nullptr) - 4000) < 1, "a cut inside a row keeps its lines");
+}
+
+void testRowGrownForSpanTextGivesBackFill() {
+    // [한글] 걸친 칸의 글 때문에 커진 마지막 행도, 행들의 합이 그 칸의 저장 높이와 같으면 앞 쪽에서 더 쓴 만큼 줄어든다.
+    // A last spanned row grown for the spanning cell's text also gives back what the earlier part used.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = partTestTable({10000, 5000, 5000});
+    t.cols = 2;
+    model::TableCell side = t.cells[0];
+    side.col = 1;
+    side.rowSpan = 2;
+    side.height = 18000;
+    side.listIndex = 3;
+    t.cells.push_back(side);
+    t.lists.push_back({partTestLine(0, 18000, 0)});
+    check(std::fabs(render::TableRenderer::geometry(ctx, t).rowY[2] - 18000) < 1, "the last spanned row grows for the text");
+    render::TableRenderer::settleSpans(ctx, t, 8000, 8000, 1200);
+    check(std::fabs(render::TableRenderer::geometry(ctx, t).rowY[2] - 16800) < 1, "it gives back the height the earlier part used");
+}
+
+void testTightLastLineFollowsStoredRestart() {
+    // [한글] 조각의 마지막 줄 아래에 칸 아래 여백도 들어가지 않을 때, 저장된 줄 위치가 그 줄에서 되돌아갔으면 그 줄부터 넘긴다.
+    // A last line without room for the bottom padding moves on when its stored position starts over.
+    font::FontManager fonts;
+    auto endAt = [&](bool restart, double target, double from) {
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = partTestTable({3000, 20000});
+        t.cells[1].padding[3] = 141;
+        t.lists[1].clear();
+        for (int32_t k = 0; k < 8; k++) t.lists[1].push_back(partTestLine(restart && k >= 2 ? (k - 2) * 1600 : k * 1600, 1000, 600));
+        return render::TableRenderer::tightCut(ctx, t, from, 7200, target);  // 셋째 줄은 6200 ~ 7200
+    };
+    check(std::fabs(endAt(true, 7250, 0) - 6200) < 1, "a tight last line where the stored positions start over moves on");
+    check(std::fabs(endAt(false, 7250, 0) - 7200) < 1, "without a restart the tight line stays");
+    check(std::fabs(endAt(true, 7600, 0) - 7200) < 1, "a line with room for the padding stays");
+    check(std::fabs(endAt(true, 7250, 4000) - 7200) < 1, "a cell continued from the page before is left alone");
+}
+
+void testCentredRestCarriesBesideOtherCells() {
+    // [한글] 가운데 정렬 칸이 있는 행의 빈 나머지는 위쪽 정렬 칸이 섞여 있어도 다음 조각에 둔다.
+    // The empty rest of a row with a centred cell stays for the next part beside top-aligned cells too.
+    font::FontManager fonts;
+    for (int32_t align : {1, 0}) {
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = partTestTable({10000, 5000});
+        t.cols = 2;
+        model::TableCell side = t.cells[0];
+        side.col = 1;
+        side.vertAlign = align;
+        side.listIndex = 2;
+        t.cells.push_back(side);
+        t.lists.push_back({partTestLine(0, 1000, 300)});
+        const double next = render::TableRenderer::nextPartTop(ctx, t, 6000);
+        check(std::fabs(next - (align == 1 ? 6000 : 10000)) < 1, "the empty rest is kept only beside a centred cell");
+    }
+}
+
+void testHeaderFitsPageWidth() {
+    // [한글] 본문 폭이 다른 쪽에 이어 쓰인 한 줄짜리 머리말은 그 쪽의 본문 폭으로 놓는다. 저장된 문단은 바꾸지 않는다.
+    // A one-line header used on a page of another body width takes that width; the stored paragraph is unchanged.
+    model::Document doc;
+    doc.docInfo.paraShapes.emplace_back();
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::GenericControl header(model::ControlKind::Header, model::ctrlId('h', 'e', 'a', 'd'));
+    header.lists.push_back({partTestLine(0, 1000, 300)});
+    layout::PageLayout page;
+    page.header = &header;
+    page.bodyX = 5000;
+    for (double width : {9000.0, 40000.0}) {
+        page.bodyWidth = width;
+        render::PageRenderer::render(ctx, page, 20, raster::Bitmap::argb(255, 255, 255, 255));
+        const bool fitted = ctx.marginLists.size() == 1 && ctx.marginLists.begin()->second[0].lineSegs[0].segmentWidth == 40000;
+        check(width < 10000 ? ctx.marginLists.empty() : fitted, "a header line takes the width of its page");
+    }
+    check(header.lists[0][0].lineSegs[0].segmentWidth == 9000, "the stored header line is unchanged");
+}
+
+void testNestedTableCentredInFilledPart() {
+    // [한글] 가운데 정렬 칸이 칸 속 표의 행 경계에서 끊기고 쪽 끝까지 늘어나면, 그 표의 조각도 늘린 높이 가운데에 놓인다.
+    // A nested table cut at its row edge is centred in the height the outer part is filled to.
+    font::FontManager fonts;
+    for (int32_t align : {1, 0}) {
+        model::Document doc;
+        model::BorderFill bf;
+        bf.fillType = 1;
+        bf.backgroundColor = 0x0000FF;  // 빨강
+        doc.docInfo.borderFills.push_back(bf);
+        auto inner = std::make_shared<model::TableControl>(partTestTable({5000, 5000}));
+        for (model::TableCell& c : inner->cells) c.borderFillId = 1;
+        inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        model::TableControl t = partTestTable({10000});
+        t.cells[0].vertAlign = align;
+        model::Paragraph holder = partTestLine(0, 1000, 0);
+        holder.lineSegs[0].vertPos = 10000;
+        holder.text = std::u16string(1, model::OBJECT_CHAR);
+        holder.controls.push_back(inner);
+        t.lists[0] = {holder};
+        render::RenderContext ctx(doc, fonts);
+        raster::Bitmap bmp(120, 120, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device dev(bmp, fonts.glyphCache(), 72);
+        render::TableRenderer::drawSlice(ctx, dev, t, 0, 0, 0, 5000, 2000);  // 늘린 2000 의 절반(10px)만큼 내려온다
+        check(((bmp.get(50, 5) & 0xFFFFFF) == 0xFFFFFF) == (align == 1), "a nested table's part is centred in the filled part");
+        check((bmp.get(50, 30) & 0xFFFFFF) == 0xFF0000, "the nested part is drawn");
+    }
+}
+
+void testRowGrowsForMovedLines() {
+    // [한글] 내려 그릴 줄이 남은 행에 들어가지 않는데 시작을 올리면 이미 그린 줄이 다시 나오는 경우에는 행을 키운다.
+    // When the start cannot move up without drawing a line twice, the row grows for the moved lines.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    ctx.bodyHeight = 50000;
+    model::TableControl t = partTestTable({5000, 2000});
+    t.lists[0].clear();
+    for (int32_t k = 0; k < 4; k++) t.lists[0].push_back(partTestLine(k * 1300, 1000, 300));
+    // 둘째 칸의 줄(1500 ~ 2300)은 이 조각에 그렸으므로 시작을 2300 위로 올릴 수 없다.
+    model::TableCell side = t.cells[0];
+    side.col = 1;
+    side.listIndex = 2;
+    t.cols = 2;
+    t.cells.push_back(side);
+    t.lists.push_back({partTestLine(1500, 800, 0)});
+    const double top = render::TableRenderer::carryFitTop(ctx, t, 2400, 2400, {1300, -1, -1});
+    check(std::fabs(top - 2400) < 1 && render::TableRenderer::geometry(ctx, t).rowY[1] >= 2400 + (4900 - 1300) - 1,
+          "the row grows when lines moved to the next part do not fit");
+}
+
+void testColumnDefDoesNotHideRestart() {
+    // [한글] 칸 첫 문단에 단 정의가 붙어 있어도, 같은 저장 위치의 다음 문단은 겹치지 않고 그 아래로 간다 (issue1891 28쪽).
+    // A column definition in the first paragraph does not leave the next one, stored at the same place, on top of it.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<model::Paragraph> list = {partTestLine(0, 1000, 300), partTestLine(0, 1000, 300)};
+    list[0].controls.push_back(std::make_shared<model::GenericControl>(model::ControlKind::ColumnDef, model::ctrlId('c', 'o', 'l', 'd')));
+    const std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx, list, 9000);
+    check(std::fabs(tops[1][0] - 1300) < 1, "a paragraph stored at the same place as the one before follows it");
+}
+
+void testLastLineStaysBeforeStoredRestart() {
+    // [한글] 다음 문단의 저장 위치가 처음으로 돌아가면, 줄 간격이 쪽 끝을 넘어도 문단의 끝 줄은 이 쪽에 남는다.
+    // A paragraph's last line stays on the page when the next paragraph's stored position starts over.
+    font::FontManager fonts;
+    auto cutAt = [&](bool restart) {
+        model::Document doc;
+        render::RenderContext ctx(doc, fonts);
+        model::TableControl t = partTestTable({20000});
+        t.cols = 2;
+        model::TableCell side = t.cells[0];
+        side.col = 1;
+        side.listIndex = 1;
+        t.cells.push_back(side);
+        t.lists.push_back({partTestLine(0, 1000, 300)});
+        model::Paragraph two = partTestLine(1600, 1000, 600);
+        two.text = u"xy";
+        two.lineSegs.push_back(two.lineSegs[0]);
+        two.lineSegs[1].textStart = 1;
+        two.lineSegs[1].vertPos = 3200;
+        t.lists[0] = {partTestLine(0, 1000, 600), two, partTestLine(restart ? 0 : 4800, 1000, 600), partTestLine(restart ? 1600 : 6400, 1000, 600)};
+        return render::TableRenderer::cut(ctx, t, 1300, 3200, 50000);  // 이어지는 조각, 끝 줄은 3200 ~ 4200
+    };
+    check(cutAt(true) >= 4200 - 1, "the last line before a stored restart stays on the page");
+    check(cutAt(false) < 4200 - 1, "without a restart the last line needs its spacing");
+}
+
+void testFloatFollowsContinuedTable() {
+    // [한글] 앞 문단의 표가 다음 쪽으로 이어지면 뒤 문단의 표는 그 위에 겹쳐 그려지지 않는다: 앞 표가 끝난 자리 아래에 통째로
+    // 들어가면 거기에, 아니면 그다음 쪽에 놓는다.
+    // A table under an earlier paragraph's table that continues on the next page is never drawn over it.
+    font::FontManager fonts;
+    for (int32_t h : {10000, 45000}) {
+        model::Document doc;
+        doc.sections.resize(1);
+        auto holder = [](const std::vector<int32_t>& rows, int32_t vertPos) {
+            auto t = std::make_shared<model::TableControl>(partTestTable(rows));
+            t->pageBreak = 1;
+            t->placement.attr = (2LL << 3) | (1LL << 13) | (1LL << 21);  // 문단 기준, 쪽 안으로 제한, 위아래 배치
+            model::Paragraph p = partTestLine(vertPos, 1000, 600);
+            p.text = std::u16string(1, model::OBJECT_CHAR);
+            p.controls.push_back(t);
+            return p;
+        };
+        doc.sections[0].paragraphs = {holder({30000, 30000, 30000}, 0), holder({h}, 1600)};
+        render::RenderContext ctx(doc, fonts);
+        layout::Paginator pager(ctx);
+        bool apart = true;
+        int32_t blocks = 0;
+        for (const layout::PageLayout& page : pager.paginate()) {
+            double bottom = 0;
+            for (const layout::PageLayout::Block& b : page.blocks) {
+                apart = apart && b.y >= bottom - 1;
+                bottom = b.y + (b.sliceBottom < 0 ? static_cast<double>(h) : b.sliceBottom - std::max(0.0, b.sliceTop));
+                blocks++;
+            }
+        }
+        check(apart && blocks >= 3, "a table does not cover the rest of the table before it");
+    }
+}
+
+void testBreakBeforeParagraphShape(const std::string& dir) {
+    // [한글] 문단 모양의 "문단 앞에서 항상 쪽 나눔"이 켜진 본문 문단은 새 쪽에서 시작한다.
+    // A body paragraph whose shape asks for a page break before it starts a page.
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> raw = zip.read("Contents/header.xml");
+    std::string xml(raw.begin(), raw.end());
+    const std::string off = "pageBreakBefore=\"0\"";
+    for (size_t at = xml.find(off); at != std::string::npos; at = xml.find(off, at + 1)) xml[at + off.size() - 2] = '1';
+    std::unique_ptr<model::Document> doc = api::DocumentLoader::load(hwpxWithPart(dir, "Contents/header.xml", xml));
+    bool all = !doc->sections.empty();
+    for (const model::Section& sec : doc->sections) {
+        for (const model::Paragraph& p : sec.paragraphs) all = all && (p.breakType & 4) != 0;
+    }
+    check(all, "a paragraph shape with a page break before starts a page");
+}
+
+void testRowWithInlinePictureMovesWhole() {
+    // [한글] 첫 줄도 들어가지 않는 행은 글자처럼 놓인 그림을 품었어도 통째로 다음 쪽으로 넘어간다 (doc02 71쪽).
+    // A row whose first line does not fit moves whole even when it holds an inline picture.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = partTestTable({10000, 20000});
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = 1;  // 글자처럼
+    pic->placement.width = 5000;
+    pic->placement.height = 8000;
+    model::Paragraph holder = partTestLine(1300, 8000, 300);
+    holder.text = std::u16string(1, model::OBJECT_CHAR);
+    holder.controls.push_back(pic);
+    t.lists[1] = {partTestLine(0, 1000, 300), holder};
+    check(std::fabs(render::TableRenderer::cut(ctx, t, 0, 10500, 50000) - 10000) < 1, "a row with an inline picture moves whole");
+    check(std::fabs(render::TableRenderer::cut(ctx, t, 0, 12000, 50000) - 11300) < 1, "its text line stays when it fits");
+}
+
 void testSavedSplitPartFillsToStoredHeight() {
     // [한글] 쪽에 나뉜 채 저장된 표(표 높이 < 행 높이 합)의 첫 쪽 조각은 쪽 끝이 아니라 표의 저장 높이까지만 늘린다
     // (한컴 2024). 이어지는 조각(저장 높이보다 아래에서 끊김)은 전처럼 쪽 끝까지 늘린다. 칸이 하나뿐인 표는 이어지는
@@ -4883,6 +5348,8 @@ void testBallotBoxMark() {
     check(std::abs(font::TextPainter::advance(*set, 0xF00C3, 48, 1.0) - 48) < 0.01, "a boxed mark is one em wide");
     // [한글] 한 자리 네모 숫자(U+F02B4)도 네모 안에 숫자로 그린다. 가운뎃점으로 쓰는 U+2024 는 빈칸이 아니다.
     check(ink(0xF02B4) > ink('4'), "a boxed digit shows a square and its digit");
+    // [한글] 한컴의 도장 표시(U+F012B)는 원 안에 "인"을 그린다.
+    check(font::FontSet::boxedSyllable(0xF012B) == 0xC778 && ink(0xF012B) > ink(0xC778), "the seal mark shows a circle around its syllable");
     int32_t dotGlyph = 0;
     set->find(0x2024, dotGlyph);
     check(dotGlyph != 0, "one dot leader falls back to a middle dot");
@@ -5599,9 +6066,9 @@ void testFormBoxCaption() {
 }
 
 void testCenteredOneLineRowMovesWhole() {
-    // [한글] 칸마다 한 줄뿐인 가운데 정렬 행이 쪽 끝에 걸쳐 그 줄이(정렬된 자리에서) 쪽에 다 들어가지
-    // 않으면 행을 나누지 않고 통째로 다음 쪽으로 넘긴다 (한컴 2024). 줄이 여럿인 행은 전처럼 나눈다.
-    // A row of one-line centred cells whose line does not fit above the page end moves whole.
+    // [한글] 칸마다 한 줄뿐인 가운데 정렬 행이 쪽 끝에 걸칠 때, 그 줄을 칸 맨 위에 올려도 쪽에 다 들어가지 않으면 행을 통째로
+    // 다음 쪽으로 넘기고, 들어가면 행을 쪽 끝에 맞춰 줄여 이 쪽에 둔다 (n029 의 한컴 2024 PDF).
+    // A row of one-line centred cells moves whole only when the line does not fit even at the cell's top.
     auto make = [](int32_t lines) {
         model::TableControl t;
         t.rows = 2;
@@ -5632,9 +6099,10 @@ void testCenteredOneLineRowMovesWhole() {
     model::Document doc;
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
-    // 둘째 행 3000~6000: 가운데 정렬한 한 줄은 4000~5000 이라 쪽 끝 4600 에 걸친다.
+    // 둘째 행 3000~6000: 줄을 맨 위에 두면 3000~4000 이다. 쪽 끝 3800 에는 안 들어가고 4600 에는 들어간다.
     model::TableControl one = make(1);
-    double at = render::TableRenderer::cut(ctx, one, 0, 4600, 40000);
+    check(render::TableRenderer::cut(ctx, one, 0, 4600, 40000) > 4000 - 0.5, "a centred one-line row is shortened to the page end");
+    double at = render::TableRenderer::cut(ctx, one, 0, 3800, 40000);
     check(std::fabs(at - 3000) < 0.5, "a centred one-line row crossing the page end moves whole");
     model::TableControl two = make(2);
     at = render::TableRenderer::cut(ctx, two, 0, 4600, 40000);
@@ -5643,8 +6111,8 @@ void testCenteredOneLineRowMovesWhole() {
 
 void testSpannedRowSplitsWhenFirstLineFits() {
     // [한글] 쪽 끝에 걸친 한 줄짜리 가운데 정렬 행이라도, 그 행에서 시작해 아래 행까지 합친 한 줄짜리 칸의 줄이 위에
-    // 붙여 놓았을 때 줄 간격까지 쪽 끝 위에 들어가면 행을 통째로 넘기지 않고 나눈다 (한컴 2024). 줄 간격이
-    // 쪽 끝을 넘으면 전처럼 통째로 넘긴다.
+    // 붙여 놓았을 때 쪽 끝 위에 들어가면 행을 통째로 넘기지 않고 나눈다 (한컴 2024). 줄 간격은 보지 않는다.
+    // 줄이 들어가지 않으면 통째로 넘긴다.
     // A centred one-line row with a cell spanning down splits when that cell's first line fits at the top.
     auto make = [](int32_t spacing) {
         model::TableControl t;
@@ -5683,8 +6151,9 @@ void testSpannedRowSplitsWhenFirstLineFits() {
     double at = render::TableRenderer::cut(ctx, fits, 0, 4600, 40000);
     check(at > 3000.5, "a row with a cell spanning down splits when that cell's first line fits");
     model::TableControl spaced = make(700);
-    at = render::TableRenderer::cut(ctx, spaced, 0, 4600, 40000);
-    check(std::fabs(at - 3000) < 0.5, "the row moves whole when the first line's spacing does not fit");
+    check(render::TableRenderer::cut(ctx, spaced, 0, 4600, 40000) > 3000.5, "the first line's spacing need not fit");
+    at = render::TableRenderer::cut(ctx, spaced, 0, 3800, 40000);
+    check(std::fabs(at - 3000) < 0.5, "the row moves whole when the first line does not fit");
 }
 
 void testNestedTableCutInsideSpannedCell() {
@@ -5859,7 +6328,19 @@ void testNestedTableHeaderRepeats() {
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
     render::TableRenderer::NestedHeader at = render::TableRenderer::nestedHeader(ctx, *outer, 15000);
-    check(at.table == inner.get() && std::abs(at.height - 3000) < 1, "a nested table repeats its title rows");
+    check(at.titles.size() == 1 && at.titles[0].table == inner.get() && std::abs(at.height - 3000) < 1,
+          "a nested table repeats its title rows");
+    // [한글] 나란한 두 칸에 반복 표가 하나씩 있으면 둘 다 반복한다 (n075 25쪽).
+    auto pair = std::make_shared<model::TableControl>(*outer);
+    pair->cols = 2;
+    pair->placement.width = 60000;
+    pair->cells.push_back(cell);
+    pair->cells[1].col = 1;
+    pair->cells[1].listIndex = 1;
+    pair->lists.push_back({host});
+    render::RenderContext ctxPair(doc, fonts);
+    const render::TableRenderer::NestedHeader both = render::TableRenderer::nestedHeader(ctxPair, *pair, 15000);
+    check(both.titles.size() == 2, "tables in cells side by side both repeat");
     check(render::TableRenderer::nestedHeader(ctx, *outer, 2000).height <= 0,
           "nothing repeats when the cut is inside the nested title rows");
     check(render::TableRenderer::nestedHeader(ctx, *outer, 0).height <= 0, "the first part repeats nothing");
@@ -6253,7 +6734,7 @@ void testRowWithSpanningCellMovesWhole() {
         t.cells.push_back(c);
         t.lists.push_back({line(0)});
     }
-    model::TableCell span;  // 둘째 행에서 시작해 셋째 행까지, 세 줄 가운데 정렬 (첫 줄 4500~5500)
+    model::TableCell span;  // 둘째 행에서 시작해 셋째 행까지, 세 줄 가운데 정렬 (맨 위에 두면 첫 줄 3000~4000)
     span.row = 1; span.col = 0; span.rowSpan = 2; span.width = 3000; span.height = 6000; span.listIndex = 2; span.vertAlign = 1;
     t.cells.push_back(span);
     t.lists.push_back({line(0), line(1000), line(2000)});
@@ -6266,7 +6747,7 @@ void testRowWithSpanningCellMovesWhole() {
     model::Document doc;
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
-    double at = render::TableRenderer::cut(ctx, t, 0, 4600, 40000);
+    double at = render::TableRenderer::cut(ctx, t, 0, 3800, 40000);
     check(std::fabs(at - 3000) < 0.5, "a row starting a spanning cell moves whole when no first line fits");
 }
 
@@ -7055,6 +7536,21 @@ int main(int argc, char** argv) {
     testTableWithOnlyTitleRowsFittingMoves();
     testObjectAnchoredOnLaterLineStandsAboveIt();
     testSavedSplitPartFillsToStoredHeight();
+    testPartEndsWithoutGapWhenNotAdjusted();
+    testOneCellTableSplitsByLines();
+    testNestedCutFollowsHeaderAndStoredLines();
+    testRowWithInlinePictureMovesWhole();
+    testSpanningCellDrawsIntoFilledRoom();
+    testRowGrownForSpanTextGivesBackFill();
+    testTightLastLineFollowsStoredRestart();
+    testCentredRestCarriesBesideOtherCells();
+    testHeaderFitsPageWidth();
+    testNestedTableCentredInFilledPart();
+    testSpanningCellKeepsStoredHeight();
+    testRowGrowsForMovedLines();
+    testColumnDefDoesNotHideRestart();
+    testLastLineStaysBeforeStoredRestart();
+    testFloatFollowsContinuedTable();
     testStaleRowsShrinkToTableHeight();
     testOneRowTableWithoutStoredLines();
     testDiscardedLinesKeepBreaks();
@@ -7174,6 +7670,7 @@ int main(int argc, char** argv) {
         testHwpxFormCheckBox(dir);
         testHwpxPageNumberFormatAndHyphen(dir);
         testHwpxTrackChanges(dir);
+        testBreakBeforeParagraphShape(dir);
         testEncryptedAndDamagedDocumentsAreRejected(dir);
         testSample(dir, "sample.hwp", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");   // "가나다라"
         testSample(dir, "sample.hwpx", "\xEA\xB0\x80\xEB\x82\x98\xEB\x8B\xA4\xEB\x9D\xBC");  // "가나다라"

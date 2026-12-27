@@ -44,6 +44,9 @@ public:
     /// Hangul syllable shown inside a square for Hancom's boxed part-of-speech marks in the
     /// private use area (U+F00C3 and others), or 0 when `codePoint` is not one of them.
     static int32_t boxedSyllable(int32_t codePoint);
+    /// [한글] 한컴 사용자 영역의 도장 표시. 한컴 2024는 원 안에 "인"을 그린다 (유니코드 ㊞ U+329E 는 한자 印 이다).
+    /// Hancom's seal mark: the syllable "in" inside a circle.
+    static constexpr int32_t SEAL_MARK = 0xF012B;
 
     /// True when `codePoint` is drawn as a boxed syllable because no font has its glyph.
     bool drawsBoxed(int32_t codePoint) const;

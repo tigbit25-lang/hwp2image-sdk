@@ -305,7 +305,9 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
             double inner = TextPainter::advance(fonts, syllable, small * scale_, scaleX) / scale_;
             drawChar(fonts, syllable, x + (em - inner) / 2, baseline - size * TextPainter::BOXED_RISE, small,
                      scaleX, argb);
-            sink_->fillPath(TextPainter::boxPath(x, baseline, size, scaleX), raster::Rasterizer::NONZERO, argb);
+            sink_->fillPath(codePoint == font::FontSet::SEAL_MARK ? TextPainter::circlePath(x, baseline, size, scaleX)
+                                                                  : TextPainter::boxPath(x, baseline, size, scaleX),
+                            raster::Rasterizer::NONZERO, argb);
             return em;
         }
         int32_t glyph = 0;

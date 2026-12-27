@@ -40,6 +40,44 @@ public final class PageRenderer {
 
     // [한글] 머리말·꼬리말 영역 안 세로 정렬(가운데·아래)로 내용을 내리는 양. 내용이 영역보다 크면 내리지 않는다.
     // How far the header/footer content is lowered by its vertical alignment in the area.
+    /**
+     * [한글] 머리말·꼬리말은 본문 폭이 다른 구역(가로 용지 등)에서도 이어 쓰인다. 저장된 줄은 처음 만든 구역의 폭이므로, 폭이 다르면
+     * 한 줄짜리 문단의 줄 폭을 이 쪽에 맞춘다 (n029 문서의 가로 쪽: 한컴 2024는 오른쪽 정렬 머리말을 이 쪽 본문 오른쪽 끝에 둠).
+     * 글이 옆으로 흐르는 개체가 있는 문단과 여러 줄 문단은 저장된 대로 둔다.
+     * A header or footer is also used by later sections of another body width (landscape pages): lines stored for the
+     * first section's width take this page's width when the paragraph has a single line.
+     */
+    private static ArrayList<hwpimg.model.Paragraph> marginList(RenderContext ctx, Control c, double width) {
+        ArrayList<hwpimg.model.Paragraph> list = c.lists.get(0);
+        java.util.function.ToDoubleFunction<hwpimg.model.Paragraph> lineWidth = para -> {
+            ParaShape ps = ctx.paraShape(para.paraShapeId);
+            return width - ps.leftMargin - ps.rightMargin;
+        };
+        java.util.function.Predicate<hwpimg.model.Paragraph> stale = para -> {
+            if (para.lineSegs.size() != 1 || para.lineSegs.get(0).segmentWidth <= 0) return false;
+            for (Control ctl : para.controls) {
+                hwpimg.model.ObjectPlacement pl = LineLayout.placementOf(ctl);
+                if (pl != null && !pl.treatAsChar() && pl.textWrap() == 0) return false;
+            }
+            return Math.abs(para.lineSegs.get(0).segmentWidth - lineWidth.applyAsDouble(para)) > 300;
+        };
+        boolean any = false;
+        for (hwpimg.model.Paragraph para : list) any = any || stale.test(para);
+        if (!any) return list;
+        java.util.Map<Integer, ArrayList<hwpimg.model.Paragraph>> byWidth =
+                ctx.marginLists.computeIfAbsent(c, k -> new java.util.TreeMap<>());
+        ArrayList<hwpimg.model.Paragraph> fitted = byWidth.get((int) width);
+        if (fitted == null) {
+            fitted = new ArrayList<>();
+            for (hwpimg.model.Paragraph para : list) fitted.add(para.copy());
+            for (hwpimg.model.Paragraph para : fitted) {
+                if (stale.test(para)) para.lineSegs.get(0).segmentWidth = (int) lineWidth.applyAsDouble(para);
+            }
+            byWidth.put((int) width, fitted);
+        }
+        return fitted;
+    }
+
     private static double areaOffset(RenderContext ctx, Control c, double areaHeight, double width) {
         if (c.lists.isEmpty() || !(c instanceof GenericControl)) return 0;
         GenericControl g = (GenericControl) c;
@@ -69,9 +107,9 @@ public final class PageRenderer {
             double own = b.headerHeight - b.nestedHeader;
             if (own > 0) {
                 TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, 0, own);
-                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom, fill, b.carry);
+                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom, fill, b.carry, b.used);
             } else {
-                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, fill, b.carry);
+                TableRenderer.drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, fill, b.carry, b.used);
             }
             if (table.caption.list >= 0) {
                 double full = TableRenderer.geometry(ctx, table).rowY.back();
@@ -79,7 +117,7 @@ public final class PageRenderer {
                 double bottom = b.sliceBottom >= 0 ? b.sliceBottom : full;
                 boolean last = bottom >= full - 1;
                 if (last && top > 0) {
-                    bottom = Math.min(bottom, TableRenderer.tailBottom(ctx, table, top, b.carry));
+                    bottom = Math.min(bottom, TableRenderer.tailBottom(ctx, table, top, b.carry, b.used));
                 }
                 ObjectRenderer.drawCaption(ctx, dev, table, b.x, b.y, table.placement.width, bottom - top, top <= 0,
                         last);
@@ -309,7 +347,7 @@ public final class PageRenderer {
         if (page.header != null && !page.header.lists.isEmpty() && (page.hideFlags & 1) == 0) {
             ctx.floatMinY = pd.marginTop;
             ctx.listParagraphBorders = true;
-            ParagraphRenderer.drawList(ctx, dev, page.header.lists.get(0), page.bodyX,
+            ParagraphRenderer.drawList(ctx, dev, marginList(ctx, page.header, page.bodyWidth), page.bodyX,
                     pd.marginTop + areaOffset(ctx, page.header, pd.marginHeader, page.bodyWidth), page.bodyWidth);
             ctx.listParagraphBorders = false;
             ctx.floatMinY = -1e18;
@@ -318,7 +356,7 @@ public final class PageRenderer {
             double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
             ctx.floatMinY = footerTop;
             ctx.listParagraphBorders = true;
-            ParagraphRenderer.drawList(ctx, dev, page.footer.lists.get(0), page.bodyX,
+            ParagraphRenderer.drawList(ctx, dev, marginList(ctx, page.footer, page.bodyWidth), page.bodyX,
                     footerTop + areaOffset(ctx, page.footer, pd.marginFooter, page.bodyWidth), page.bodyWidth);
             ctx.listParagraphBorders = false;
             ctx.floatMinY = -1e18;

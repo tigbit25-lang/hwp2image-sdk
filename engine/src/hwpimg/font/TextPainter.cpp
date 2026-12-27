@@ -124,6 +124,27 @@ raster::Path TextPainter::boxPath(double x, double baseline, double em, double s
     return p;
 }
 
+// [한글] 도장 표시의 원 테두리: 한컴 2024 PDF(n080 131쪽)에서 잰 크기. 지름 0.93em, 가운데는 기준선 위 0.37em.
+raster::Path TextPainter::circlePath(double x, double baseline, double em, double scaleX) {
+    const double cx = x + em * scaleX / 2;
+    const double cy = baseline - em * 0.37;
+    const double k = 0.5522847498307936;  // 사분원을 베지에 곡선으로 그리는 계수
+    raster::Path p;
+    // 바깥 원과 안쪽 원은 도는 방향이 반대라 사이만 칠해진다.
+    for (int32_t ring = 0; ring < 2; ring++) {
+        const double r = em * 0.465 - (ring == 0 ? 0.0 : std::max(0.5, em * 0.035));
+        const double rx = r * scaleX;
+        const double s = ring == 0 ? r : -r;
+        p.moveTo(cx + rx, cy);
+        p.cubicTo(cx + rx, cy + s * k, cx + rx * k, cy + s, cx, cy + s);
+        p.cubicTo(cx - rx * k, cy + s, cx - rx, cy + s * k, cx - rx, cy);
+        p.cubicTo(cx - rx, cy - s * k, cx - rx * k, cy - s, cx, cy - s);
+        p.cubicTo(cx + rx * k, cy - s, cx + rx, cy - s * k, cx + rx, cy);
+        p.close();
+    }
+    return p;
+}
+
 // [한글] markPath 를 캔버스에 채운다.
 void TextPainter::drawMark(raster::Canvas& canvas, int32_t mark, double x, double y, double w, double h,
                            int32_t argb) {
@@ -182,7 +203,8 @@ double TextPainter::drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, con
         double inner = advance(fonts, syllable, sizePx * BOXED_SCALE, scaleX);
         drawCodePoint(canvas, cache, fonts, syllable, x + (em - inner) / 2, baselineY - sizePx * BOXED_RISE,
                       sizePx * BOXED_SCALE, scaleX, argb);
-        canvas.fillPath(boxPath(x, baselineY, sizePx, scaleX), raster::Rasterizer::NONZERO, argb);
+        canvas.fillPath(codePoint == FontSet::SEAL_MARK ? circlePath(x, baselineY, sizePx, scaleX) : boxPath(x, baselineY, sizePx, scaleX),
+                        raster::Rasterizer::NONZERO, argb);
         return em;
     }
     int32_t glyph = 0;
