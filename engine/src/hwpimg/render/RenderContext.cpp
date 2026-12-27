@@ -144,6 +144,9 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
     }
     s.fonts = fonts_.resolve(face, cs.bold(), cs.italic());
     s.metrics = font::HancomMetrics::find(face, cs.bold());
+    // [한글] 한컴 2024 PDF 에서 잰 어센트: 맑은 고딕과 함초롬 글꼴은 1.07, 휴먼명조 등 한컴 글꼴은 0.86.
+    // Ascents measured in Hancom 2024 PDFs.
+    if (face.find(u"\uB9D1\uC740") == 0 || face.find(u"\uD568\uCD08\uB86C") == 0 || face == u"Malgun Gothic") s.ascent = 1.07;
     double rel = cs.relSizes[lang] > 0 ? cs.relSizes[lang] / 100.0 : 1.0;
     s.size = (cs.baseSize > 0 ? cs.baseSize : 1000) * rel;
     s.scaleX = cs.ratios[lang] > 0 ? cs.ratios[lang] / 100.0 : 1.0;

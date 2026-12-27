@@ -49,6 +49,11 @@ void Device::fillRect(double x, double y, double w, double h, int32_t argb) {
     canvas_.fillRect(x * scale_, y * scale_, w * scale_, h * scale_, argb);
 }
 
+double Device::snap(double v) const {
+    if (sink_ != nullptr || !(scale_ > 0)) return v;
+    return std::round(v * scale_) / scale_;
+}
+
 // [한글] 사각형을 그러데이션으로 채운다.
 void Device::fillGradient(double x, double y, double w, double h, const std::vector<int32_t>& colors, int32_t type,
                           int32_t angle, int32_t centerX, int32_t centerY) {
@@ -363,6 +368,19 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
         a.boxes.push_back({x0, y0, x1, y1, codePoint, hidden, cut});
     }
     return adv / scale_;
+}
+
+void Device::drawCharTurned(const font::FontSet& fonts, int32_t codePoint, double x, double y, double size,
+                            double scaleX, int32_t argb) {
+    if (font::TextPainter::isInvisible(codePoint)) return;
+    int32_t glyph = 0;
+    int32_t faceIndex = fonts.find(codePoint, glyph);
+    if (glyph == 0) return;
+    const font::FontFace& face = fonts.faces()[static_cast<size_t>(faceIndex)];
+    raster::Path upright = font::GlyphCache::glyphPath(face, glyph, size, scaleX, 0);
+    fillPath(upright.transformed(0, 1, -1, 0, x, y), argb, raster::Rasterizer::NONZERO);
+    // [한글] PDF 글자 층에는 보이지 않는 글자로 넣어 찾기·복사가 되게 한다.
+    if (sink_ != nullptr) sink_->drawTextOnly(face, glyph, codePoint, x, y + size * 0.5, size, scaleX, size * 0.5);
 }
 
 Device::GlyphAudit& Device::audit() {

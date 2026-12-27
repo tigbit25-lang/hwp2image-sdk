@@ -59,6 +59,9 @@ public:
     font::GlyphCache& glyphs() { return glyphs_; }
 
     void fillRect(double x, double y, double w, double h, int32_t argb);
+    /// [한글] 비트맵에 그릴 때 좌표를 가장 가까운 화소 경계로 옮긴다 (벡터 출력은 그대로).
+    /// Moves a coordinate to the nearest pixel edge when drawing to a bitmap; unchanged for vector output.
+    double snap(double v) const;
     /// Fills a box with a gradient. `colors` are ARGB from the centre outwards; type 1 linear
     /// (angle 0 runs upwards, 90 to the right), others radial around the centre (percent of the box).
     void fillGradient(double x, double y, double w, double h, const std::vector<int32_t>& colors, int32_t type,
@@ -69,6 +72,10 @@ public:
                           int32_t centerY, int32_t opacity);
     /// Fills a path given in HWPUNIT.
     void fillPath(const raster::Path& path, int32_t argb);
+    /// Draws a character turned a quarter to the right: its baseline runs down from (x, y).
+    /// [한글] 오른쪽으로 눕힌 글자를 그린다. 기준선은 (x, y) 에서 아래로 간다.
+    void drawCharTurned(const font::FontSet& fonts, int32_t codePoint, double x, double y, double size, double scaleX,
+                        int32_t argb);
     /// Same with a fill rule (raster::Rasterizer::NONZERO or EVEN_ODD).
     void fillPath(const raster::Path& path, int32_t argb, int32_t fillRule);
     /// Draws a line `width` HWPUNIT wide (at least one pixel) in one of the LINE_* styles.

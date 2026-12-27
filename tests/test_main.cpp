@@ -7,6 +7,7 @@
 #include "hwpimg/metafile/SvgPlayer.h"
 #include "hwpimg/HwpException.h"
 
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include "hwpimg/api/DocumentLoader.h"
@@ -902,6 +903,224 @@ void testEndnotes() {
         check(std::fabs(l.y - pages[0].bodyY - (1000 + 1000 + 500)) < 1, "endnote below body, gap and separator");
         check(pages[0].rules.size() == 1, "endnote separator rule");
     }
+}
+
+// [한글] 칸 자리와 크기로 표를 만든다. / A table from cell places and sizes: {row, col, rowSpan, colSpan, width, height}.
+model::TableControl tableOf(int32_t rows, int32_t cols, int32_t width, int32_t height, const std::vector<std::array<int32_t, 6>>& cells) {
+    model::TableControl t;
+    t.rows = rows;
+    t.cols = cols;
+    t.placement.width = width;
+    t.placement.height = height;
+    for (const std::array<int32_t, 6>& v : cells) {
+        model::TableCell c;
+        c.row = v[0]; c.col = v[1]; c.rowSpan = v[2]; c.colSpan = v[3]; c.width = v[4]; c.height = v[5];
+        t.cells.push_back(c);
+    }
+    return t;
+}
+
+void testTableStoredBoundaries() {
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    // 행마다 열 폭이 어긋나면 모든 칸이 저장 폭을 갖는 경계를 쓴다.
+    // Rows that disagree about the columns: every cell gets at least its stored width.
+    model::TableControl odd = tableOf(3, 3, 2500, 3000, {{0, 0, 1, 1, 1000, 1000}, {0, 1, 1, 2, 1500, 1000}, {1, 0, 1, 2, 1000, 1000},
+                                                        {1, 2, 1, 1, 500, 1000}, {2, 0, 1, 2, 2000, 1000}, {2, 2, 1, 1, 500, 1000}});
+    const render::TableGeometry& go = render::TableRenderer::geometry(ctx, odd);
+    check(go.colX.size() == 4 && std::fabs(go.colX[1] - 1000) < 1 && std::fabs(go.colX[2] - 2000) < 1 && std::fabs(go.colX[3] - 2500) < 1,
+          "conflicting columns: every cell keeps its stored width");
+    // 표 폭에 1% 이내로 모자라면 마지막 열이 채운다. 더 모자라면 그대로 둔다.
+    model::TableControl shortBy = tableOf(1, 2, 10050, 1000, {{0, 0, 1, 1, 4000, 1000}, {0, 1, 1, 1, 6000, 1000}});
+    check(std::fabs(render::TableRenderer::geometry(ctx, shortBy).colX.back() - 10050) < 1, "last column reaches the table's width");
+    model::TableControl farShort = tableOf(1, 2, 12000, 1000, {{0, 0, 1, 1, 4000, 1000}, {0, 1, 1, 1, 6000, 1000}});
+    check(std::fabs(render::TableRenderer::geometry(ctx, farShort).colX.back() - 10000) < 1, "a much narrower table keeps its columns");
+}
+
+void testInlineTableSpanHeight() {
+    // 글자처럼 취급한 표의 높이가 행 합보다 크고, 두 행에 걸친 칸이 그만큼 더 크게 저장돼 있으면 걸친 마지막 행만 먼저 커진다.
+    // The spanning cell's last row takes the height its rows lack first; the rest is shared in proportion.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = tableOf(2, 2, 2000, 4000, {{0, 0, 2, 1, 1000, 3000}, {0, 1, 1, 1, 1000, 500}, {1, 1, 1, 1, 1000, 1500}});
+    t.placement.attr = 1;
+    model::Paragraph p;
+    model::LineSeg seg;
+    seg.lineHeight = 500;
+    seg.textHeight = 500;
+    seg.segmentWidth = 1000;
+    p.lineSegs.push_back(seg);
+    t.lists.push_back({p});
+    t.cells[0].listIndex = 0;
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    // 행 500 + 2500 이 된 뒤, 남은 높이는 같은 비율로 늘어난다 (3000 -> 4000).
+    check(g.rowY.size() == 3 && std::fabs(g.rowY[1] - 2000.0 / 3) < 1 && std::fabs(g.rowY[2] - 4000) < 1,
+          "a spanning cell's last row takes the missing height first");
+}
+
+// [한글] 글 문단, 표를 품은 문단, 글 문단을 배치한 첫 쪽. / First page of a text, a table and a text paragraph.
+layout::PageLayout pageWithTables(const std::vector<model::TableControl>& tables, bool stored, int32_t nextStored) {
+    model::Document doc;
+    doc.sections.resize(1);
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 10000;
+    model::Paragraph first;
+    first.text = u"a";
+    model::Paragraph owner;
+    for (const model::TableControl& t : tables) {
+        owner.text += model::OBJECT_CHAR;
+        owner.controls.push_back(std::make_shared<model::TableControl>(t));
+    }
+    model::Paragraph next;
+    next.text = u"b";
+    if (stored) {
+        first.lineSegs.push_back(seg);
+        seg.vertPos = 1000;
+        seg.segmentWidth = 0;
+        owner.lineSegs.push_back(seg);
+        seg.vertPos = nextStored;
+        seg.segmentWidth = 10000;
+        next.lineSegs.push_back(seg);
+    }
+    doc.sections[0].paragraphs = {first, owner, next};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    layout::PageLayout page = pager.paginate().front();
+    for (layout::PageLayout::Block& b : page.blocks) b.control = nullptr;  // 문서는 여기서 사라진다
+    return page;
+}
+
+void testFloatingTablePlaces() {
+    model::TableControl t = tableOf(1, 1, 10000, 5000, {{0, 0, 1, 1, 10000, 5000}});
+    const int64_t belowText = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    // 다음 문단이 표 높이만큼만 아래에 저장돼 있으면 세로 위치를 쓰지 않은 배치다.
+    t.placement.attr = belowText;
+    t.placement.vertOffset = 700;
+    layout::PageLayout unused = pageWithTables({t}, true, 6000);
+    check(unused.blocks.size() == 1 && std::fabs(unused.blocks[0].y - unused.bodyY - 1000) < 1, "table offset the stored layout did not use");
+    layout::PageLayout used = pageWithTables({t}, true, 6700);
+    check(used.blocks.size() == 1 && std::fabs(used.blocks[0].y - used.bodyY - 1700) < 1, "table offset the stored layout used");
+    // 쪽 안으로 제한한 표는 문단 위로 올라가지 않는다.
+    t.placement.attr = belowText | (1LL << 13);
+    t.placement.vertOffset = -600;
+    layout::PageLayout clamped = pageWithTables({t}, true, 6000);
+    check(clamped.blocks.size() == 1 && std::fabs(clamped.blocks[0].y - clamped.bodyY - 1000) < 1, "a table kept in the page stays below its paragraph's top");
+    // 본문 위 기준 표는 위 바깥 여백만큼 내려간다.
+    t.placement.attr = (1LL << 3) | (1LL << 21);
+    t.placement.vertOffset = 2000;
+    t.placement.outerMargin[2] = 300;
+    layout::PageLayout body = pageWithTables({t}, true, 7000);
+    check(body.blocks.size() == 1 && std::fabs(body.blocks[0].y - body.bodyY - 2300) < 1, "a table placed from the body keeps its top margin");
+}
+
+void testCellZoneBorder() {
+    // 셀 영역의 테두리는 영역 둘레에만 긋고 안쪽 칸 경계에는 긋지 않는다.
+    // A cell zone's borders run around the zone, not along the cell edges inside it.
+    model::Document doc;
+    model::BorderFill none;
+    model::BorderFill frame;
+    for (model::BorderLine* l : {&frame.left, &frame.right, &frame.top, &frame.bottom}) {
+        l->type = 1;
+        l->width = 10;
+        l->color = 0;
+    }
+    doc.docInfo.borderFills = {none, frame};
+    model::TableControl t = tableOf(1, 2, 8000, 4000, {{0, 0, 1, 1, 4000, 4000}, {0, 1, 1, 1, 4000, 4000}});
+    for (model::TableCell& c : t.cells) c.borderFillId = 1;
+    model::TableControl::Zone z;
+    z.row0 = 0; z.col0 = 0; z.row1 = 0; z.col1 = 1; z.borderFillId = 2;
+    t.zones.push_back(z);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(100, 60, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::draw(ctx, dev, t, 1000, 1000);
+    auto darkAt = [&bmp](int32_t x) {
+        bool dark = false;
+        for (int32_t d = -1; d <= 1; d++) dark = dark || (bmp.get(x + d, 30) & 0xFF) < 200;
+        return dark;
+    };
+    check(darkAt(10) && darkAt(90) && !darkAt(50), "a cell zone's border runs around the zone only");
+}
+
+void testRowsWithoutHeightKeepStoredOnes() {
+    // 높이를 저장하지 않은 행 아래의 저장 높이도, 저장·내용 높이의 합이 표 높이와 같으면 지킨다.
+    // A stored row height below rows that store none is kept when stored and content heights add up to the table.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = tableOf(5, 1, 2000, 7000, {{0, 0, 1, 1, 2000, 1000}, {1, 0, 1, 1, 2000, 0}, {2, 0, 1, 1, 2000, 0},
+                                                      {3, 0, 1, 1, 2000, 3000}, {4, 0, 1, 1, 2000, 0}});
+    model::Paragraph p;
+    model::LineSeg seg;
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.segmentWidth = 2000;
+    p.lineSegs.push_back(seg);
+    for (int32_t i = 0; i < 5; i++) {
+        t.lists.push_back({p});
+        t.cells[static_cast<size_t>(i)].listIndex = i;
+    }
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    check(g.rowY.size() == 6 && std::fabs(g.rowY[1] - 1000) < 1 && std::fabs(g.rowY[3] - 3000) < 1 && std::fabs(g.rowY[4] - 6000) < 1 &&
+              std::fabs(g.rowY[5] - 7000) < 1,
+          "a stored row height below rows that store none is kept");
+    // 개체가 닿는 끝에는 위아래 바깥 여백이 모두 들어간다.
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = (2 << 3) | (1LL << 21);
+    pic->placement.width = 1000;
+    pic->placement.height = 4000;
+    pic->placement.outerMargin[2] = 300;
+    pic->placement.outerMargin[3] = 200;
+    model::Paragraph q = p;
+    q.text = std::u16string(1, model::OBJECT_CHAR);
+    q.controls.push_back(pic);
+    check(std::fabs(render::ParagraphRenderer::floatExtent(ctx, {q}, 2000, true) - 4500) < 1, "an object's reach includes its top outer margin");
+}
+
+void testCellFillsMeetWithoutSeam() {
+    // 화소 중간에서 맞닿은 같은 색 칸 사이에 옅은 금이 생기지 않는다.
+    // No pale line between two cells of one colour that meet inside a pixel.
+    model::Document doc;
+    model::BorderFill gray;
+    gray.fillType = 1;
+    gray.backgroundColor = 0x808080;
+    doc.docInfo.borderFills = {gray};
+    model::TableControl t = tableOf(1, 2, 8000, 4000, {{0, 0, 1, 1, 4050, 4000}, {0, 1, 1, 1, 3950, 4000}});
+    for (model::TableCell& c : t.cells) c.borderFillId = 1;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    raster::Bitmap bmp(100, 60, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::draw(ctx, dev, t, 1000, 1000);
+    bool even = true;
+    for (int32_t x = 45; x < 56; x++) even = even && (bmp.get(x, 30) & 0xFF) == 0x80;
+    check(even, "cells of one colour meet without a pale line");
+}
+
+void testConnectorRoutes() {
+    // 꺾인 연결선은 안쪽 점을 지나고, 곡선 연결선은 그 점을 모서리로 둥글게 돈다. 직선은 두 점뿐이다.
+    // A bent connector passes its inner points; a curved one rounds them; a straight one has none.
+    model::ShapeGeometry g;
+    g.type = model::ShapeGeometry::LINE;
+    g.points = {0, 0, 1000, 600};
+    model::ShapeGeometry bent = g;
+    bent.setConnector(1, {500, 0, 500, 600});
+    check(bent.points == std::vector<int32_t>({0, 0, 500, 0, 500, 600, 1000, 600}) && bent.segmentTypes.empty(), "bent connector points");
+    model::ShapeGeometry straight = g;
+    straight.setConnector(0, {500, 0, 500, 600});
+    check(straight.points.size() == 4, "straight connector keeps two points");
+    model::ShapeGeometry curved = g;
+    curved.setConnector(2, {500, 0, 500, 600});
+    const raster::Path path = render::ShapeRenderer::outline(curved);
+    const std::vector<double>& c = path.coords();
+    check(path.verbs().size() == 3 && c.size() == 14 && c[6] == 500 && c[7] == 300 && c[12] == 1000 && c[13] == 600,
+          "curved connector joins two quarter ellipses at the middle");
 }
 
 void testParagraphFollowsLastTablePart() {
@@ -6040,6 +6259,129 @@ void testVerticalTextBoxColumns() {
     a.boxes.clear();
 }
 
+void testVerticalCellText() {
+    // [한글] 세로쓰기 칸: 글자를 위에서 아래로 쌓고, 가운데 정렬이면 단을 칸 너비 가운데에 둔다. 행은 커지지 않는다.
+    // A cell written vertically stacks its characters, centred across the cell, and does not grow its row.
+    model::TableControl t;
+    t.rows = 1; t.cols = 1;
+    t.placement.width = 3000; t.placement.height = 8000;
+    model::TableCell c;
+    c.width = 3000; c.height = 8000; c.listIndex = 0; c.vertAlign = 1; c.textDirection = 1;
+    t.cells.push_back(c);
+    model::Paragraph p;
+    p.text = u"\uAC00\uB098\uB2E4";
+    model::LineSeg seg;
+    seg.lineHeight = 1000; seg.textHeight = 1000; seg.baselineGap = 500; seg.segmentWidth = 8000;
+    p.lineSegs.push_back(seg);
+    t.lists.push_back({p});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::drawSlice(ctx, dev, t, 1000, 1000, 0, 8000);
+    a.enabled = false;
+    bool ok = a.boxes.size() == 3;
+    for (size_t k = 0; ok && k < 3; k++) {
+        ok = std::fabs((a.boxes[k].x0 + a.boxes[k].x1) / 2 - 25) < 1.5;
+        if (k > 0) ok = ok && std::fabs(a.boxes[k].y0 - a.boxes[k - 1].y0 - 10) < 1;
+    }
+    check(ok, "vertical cell text stacks down the middle of the cell");
+    check(std::fabs(render::TableRenderer::geometry(ctx, t).rowY.back() - 8000) < 1, "vertical cell keeps its row height");
+    a.boxes.clear();
+}
+
+void testSpreadComposeInFrame() {
+    // [한글] 네모 안에 나란히 쓰는 두 글자('10')는 전각 한 칸을 차지하고 서로 겹치지 않는다.
+    // Two characters spread inside a rectangle take one full-width cell and stand side by side.
+    auto g = std::make_shared<model::GenericControl>(model::ControlKind::Compose, 0);
+    g->composeText = u"10";
+    g->composeFrame = 3;
+    g->composeSpread = true;
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double size = ctx.style(0, model::LANG_HANGUL).size;
+    check(std::fabs(render::LineLayout::composeWidth(ctx, 0, *g) - size) < 1, "spread characters take a full-width cell");
+    model::Paragraph p;
+    p.text.push_back(model::FIELD_CHAR);
+    p.controls.push_back(g);
+    model::LineSeg seg;
+    seg.lineHeight = 1000; seg.textHeight = 1000; seg.baselineGap = 850; seg.segmentWidth = 8000;
+    p.lineSegs.push_back(seg);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::ParagraphRenderer::drawList(ctx, dev, {p}, 1000, 1000, 8000);
+    a.enabled = false;
+    check(a.boxes.size() == 2 && a.boxes[1].x0 > a.boxes[0].x0 + 1, "spread characters stand side by side");
+    a.boxes.clear();
+}
+
+void testFollowingFloatKeepsBelow() {
+    // [한글] 첫 문단의 표가 다음 문단까지의 빈칸을 채우면, 다음 문단의 표는 그 빈칸이 아니라 자기 줄 자리에 놓인다.
+    // The room the first paragraph's table fills is not taken for the next paragraph's table.
+    auto para = [](int32_t vert, int32_t height) {
+        model::Paragraph p;
+        p.text.push_back(model::OBJECT_CHAR);
+        auto t = std::make_shared<model::TableControl>();
+        t->rows = 1; t->cols = 1;
+        t->placement.width = 5000; t->placement.height = height;
+        t->placement.attr = (1LL << 21) | (2LL << 3) | (2LL << 8);
+        model::TableCell c;
+        c.width = 5000; c.height = height; c.listIndex = 0;
+        t->cells.push_back(c);
+        t->lists.push_back({model::Paragraph()});
+        p.controls.push_back(t);
+        model::LineSeg seg;
+        seg.vertPos = vert; seg.lineHeight = 100; seg.textHeight = 100; seg.baselineGap = 85; seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    std::vector<model::Paragraph> list = {para(0, 7000), para(7000, 6500)};
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<double> at =
+        render::ParagraphRenderer::floatTops(ctx, list, 9000, render::ParagraphRenderer::lineTops(ctx, list, 9000));
+    check(at.size() == 2 && std::fabs(at[1] - 7000) < 1, "a table below another paragraph's table keeps its own place");
+}
+
+void testLineAlignmentBaseline() {
+    // [한글] 문단 세로 정렬이 위면 저장된 기준선 0 에서 글꼴 어센트만큼, 가운데면 절반 자리에서 0.35배만큼 아래가 기준선이다.
+    // Top and centre line alignment: the stored baseline is the alignment point, not the text baseline.
+    auto top = [](int64_t align, int32_t gap) {
+        model::Document doc;
+        doc.docInfo.paraShapes.resize(1);
+        doc.docInfo.paraShapes[0].attr1 = align << 20;
+        model::Paragraph p;
+        p.text = u"\uAC00";
+        model::LineSeg seg;
+        seg.lineHeight = 1000; seg.textHeight = 1000; seg.baselineGap = gap; seg.segmentWidth = 8000;
+        p.lineSegs.push_back(seg);
+        font::FontManager fonts;
+        render::RenderContext ctx(doc, fonts);
+        render::Device::GlyphAudit& a = render::Device::audit();
+        a.enabled = true;
+        a.boxes.clear();
+        raster::Bitmap bmp(400, 400, raster::Bitmap::argb(255, 255, 255, 255));
+        render::Device dev(bmp, fonts.glyphCache(), 720);
+        render::ParagraphRenderer::drawList(ctx, dev, {p}, 1000, 1000, 8000);
+        a.enabled = false;
+        double y = a.boxes.empty() ? -1 : a.boxes[0].y0;
+        a.boxes.clear();
+        return y;
+    };
+    const double base = top(0, 850);  // 한컴 글꼴의 기준선 0.85
+    check(std::fabs(top(2, 500) - base) < 1.0, "centre line alignment puts the baseline 0.35 em below the middle");
+    check(std::fabs(top(1, 0) - base - 1.0) < 1.5, "top line alignment puts the baseline one ascent below the top");
+}
+
 void testPageBackgroundFirstPageOnPaper() {
     // [한글] 쪽 테두리/배경: 배경은 '채울 영역'이 종이면 종이 전체에, '첫 쪽에만'이면 구역 첫 쪽에만 그린다
     // (한컴 2024). 테두리 선은 그대로 테두리 자리에 남는다.
@@ -6702,6 +7044,13 @@ int main(int argc, char** argv) {
     testMetafiles();
     testEndnotes();
     testKeepWithNextMovesWithNextLine();
+    testTableStoredBoundaries();
+    testInlineTableSpanHeight();
+    testFloatingTablePlaces();
+    testCellZoneBorder();
+    testRowsWithoutHeightKeepStoredOnes();
+    testCellFillsMeetWithoutSeam();
+    testConnectorRoutes();
     testParagraphFollowsLastTablePart();
     testParagraphWithStackedTablesFollowsPart();
     testRowSplitTableLeavesOuterMargins();
@@ -6727,6 +7076,10 @@ int main(int argc, char** argv) {
     testTopNestedTableCutBetweenLines();
     testRowWithSpanningCellMovesWhole();
     testVerticalTextBoxColumns();
+    testVerticalCellText();
+    testSpreadComposeInFrame();
+    testFollowingFloatKeepsBelow();
+    testLineAlignmentBaseline();
     testFooterBottomAlignment();
     testCellKeepsHeightForPictureBehindText();
     testNestedTableHeaderRepeats();

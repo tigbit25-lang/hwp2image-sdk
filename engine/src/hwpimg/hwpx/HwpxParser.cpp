@@ -423,6 +423,10 @@ void HwpxParser::parseHeader(const XmlElement& head) {
             int32_t align = 0;
             if (const XmlElement* a = p->child("align")) align = indexOf(a->attr("horizontal"), aligns, 6, 0);
             ps.attr1 = static_cast<int64_t>(align) << 2;
+            // [한글] 문단 세로 정렬(글꼴 기준·위·가운데·아래)도 HWP 5.0 의 비트 20-21 에 둔다.
+            // Vertical alignment of the characters in a line, at its HWP 5.0 bits.
+            static const char* vertical[4] = {"BASELINE", "TOP", "CENTER", "BOTTOM"};
+            if (const XmlElement* a = p->child("align")) ps.attr1 |= static_cast<int64_t>(indexOf(a->attr("vertical"), vertical, 4, 0)) << 20;
             ps.tabDefId = p->attrInt("tabPrIDRef", 0);
             // [한글] 줄 나눔 기준과 공백 최소값을 HWP 5.0 의 속성 비트와 같은 자리에 넣는다.
             // 같은 문서를 HWP 와 HWPX 로 저장한 쌍(공개 표본 1만여 문단)에서 확인한 대응:
@@ -696,6 +700,7 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                 static const char* frames[5] = {"CHAR", "SHAPE_CIRCLE", "SHAPE_REVERSAL_CIRCLE", "SHAPE_RECTANGLE",
                                                 "SHAPE_REVERSAL_RECTANGLE"};
                 c->composeFrame = indexOf(item.attr("circleType"), frames, 5, 0);
+                c->composeSpread = item.attr("composeType") == "SPREAD";
                 para.controls.push_back(c);
                 put(model::FIELD_CHAR, 8);
             } else if (item.is("secPr") || item.is("ctrl")) {
@@ -1125,6 +1130,17 @@ void HwpxParser::parseShape(const XmlElement& el, model::ShapeGeometry& g) {
         g.type = model::ShapeGeometry::LINE;
         addPoint(g, el.child("startPt"));
         addPoint(g, el.child("endPt"));
+        const XmlElement* passed = el.is("connectLine") ? el.child("controlPoints") : nullptr;
+        if (passed != nullptr) {
+            const std::string kind = el.attr("type");
+            std::vector<int32_t> inner;
+            for (const XmlElement* pt : passed->childrenNamed("point")) {
+                if (pt->attrInt("type", 0) != 2) continue;  // 양 끝 점은 3과 26
+                inner.push_back(pt->attrInt("x", 0));
+                inner.push_back(pt->attrInt("y", 0));
+            }
+            g.setConnector(kind.compare(0, 6, "STROKE") == 0 ? 1 : (kind.compare(0, 3, "ARC") == 0 ? 2 : 0), inner);
+        }
     } else if (el.is("polygon")) {
         g.type = model::ShapeGeometry::POLYGON;
         for (const XmlElement* pt : el.childrenNamed("pt")) addPoint(g, pt);
@@ -1436,6 +1452,8 @@ void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
             cell.listIndex = static_cast<int32_t>(table.lists.size());
             if (const XmlElement* sub = tc->child("subList")) {
                 cell.vertAlign = indexOf(sub->attr("vertAlign"), vAligns, 3, 0);
+                const std::string dir = sub->attr("textDirection");
+                cell.textDirection = dir == "VERTICAL" ? 1 : dir == "VERTICALALL" ? 2 : 0;
                 table.lists.push_back(parseParagraphs(*sub));
             } else {
                 table.lists.push_back(std::vector<model::Paragraph>());
