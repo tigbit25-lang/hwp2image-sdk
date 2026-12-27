@@ -299,6 +299,10 @@ public:
     int32_t borderFillId = 0;
     // At a page boundary: 0 do not split, 1 split between rows, 2 split inside rows (between lines).
     int32_t pageBreak = 1;
+    /// [한글] 셀 너비 자동 조정을 끈 표 (HWP 표 속성 비트 3, HWPX noAdjust). 한컴 2024는 이런 표의 나뉜 조각을 쪽 끝에서
+    /// 1pt 띄우지 않는다 (TableRenderer::partGap).
+    /// Automatic adjustment is off. Hancom ends the parts of such a table without the 1 pt gap.
+    bool noAdjust = false;
     bool repeatHeader = false;  // title rows (leading rows of header cells) repeat on each page
     std::vector<TableCell> cells;
     /// Cell zones (셀 영역): a border fill given to a block of cells, whose background is drawn

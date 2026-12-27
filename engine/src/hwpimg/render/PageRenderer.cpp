@@ -51,16 +51,16 @@ void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block&
         double own = b.headerHeight - b.nestedHeader;
         if (own > 0) {
             TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, 0, own);
-            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom, fill, &b.carry);
+            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y + own, b.sliceTop, b.sliceBottom, fill, &b.carry, b.used);
         } else {
-            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, fill, &b.carry);
+            TableRenderer::drawSlice(ctx, dev, table, b.x, b.y, b.sliceTop, b.sliceBottom, fill, &b.carry, b.used);
         }
         if (table.caption.list >= 0) {
             double full = TableRenderer::geometry(ctx, table).rowY.back();
             double top = std::max(0.0, b.sliceTop);
             double bottom = b.sliceBottom >= 0 ? b.sliceBottom : full;
             bool last = bottom >= full - 1;
-            if (last && top > 0) bottom = std::min(bottom, TableRenderer::tailBottom(ctx, table, top, &b.carry));
+            if (last && top > 0) bottom = std::min(bottom, TableRenderer::tailBottom(ctx, table, top, &b.carry, b.used));
             ObjectRenderer::drawCaption(ctx, dev, table, b.x, b.y, table.placement.width, bottom - top,
                                         top <= 0, last);
         }

@@ -1462,6 +1462,7 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
         int64_t attr = r.readU32();
         table.pageBreak = static_cast<int32_t>(attr & 0x3) == 2 ? 2 : static_cast<int32_t>(attr & 0x3) == 0 ? 0 : 1;
         table.repeatHeader = (attr & 0x4) != 0;
+        table.noAdjust = (attr & 0x8) != 0;
         table.rows = r.readU16();
         table.cols = r.readU16();
         table.cellSpacing = r.readI16();

@@ -39,6 +39,7 @@ private:
         const model::TableControl* table = nullptr;
         double x = 0;
         double sliceTop = 0;  // table coordinate where this page's part starts
+        double used = 0;            // see PageLayout::Block::used
         std::vector<double> carry;  // lines carried over from the previous part (TableRenderer::carriedLines)
         int32_t zOrder = 0;
         // Offset from its column's left edge, for a table that fits in one column of a page
@@ -156,6 +157,7 @@ private:
     struct DrawShift { size_t page; const model::Control* control; double dy; };
     std::vector<DrawShift> drawShifts_;
     bool afterSlice_ = false;  // the last rows of a split table were just placed on this page
+    size_t liftedPage_ = 0;    // number of pages when text after a split table was moved up (Paginator.cpp, liftAfterSlice)
     const model::Paragraph* lastPara_ = nullptr;     // last paragraph of the document
     const model::Paragraph* nextPara_ = nullptr;     // paragraph after the one being placed (same section)
     const model::Paragraph* splitAnchor_ = nullptr;  // anchor of a table continuing on the next page

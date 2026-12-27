@@ -1398,6 +1398,7 @@ void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
         table.pageBreak = (pb == "CELL" || pb == "CELL_BREAK" || pb == "ROW" || pb == "ROW_BREAK") ? 2 : (pb == "NONE" ? 0 : 1);
     }
     table.borderFillId = tbl.attrInt("borderFillIDRef", 0);
+    table.noAdjust = tbl.attr("noAdjust") == "1" || tbl.attr("noAdjust") == "true";
     table.repeatHeader = tbl.attr("repeatHeader") == "1" || tbl.attr("repeatHeader") == "true";
     if (const XmlElement* m = tbl.child("inMargin")) {
         table.padding[0] = m->attrInt("left", 0);
