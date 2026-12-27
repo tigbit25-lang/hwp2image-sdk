@@ -59,6 +59,9 @@ public:
     font::GlyphCache& glyphs() { return glyphs_; }
 
     void fillRect(double x, double y, double w, double h, int32_t argb);
+    /// [한글] 비트맵에 그릴 때 좌표를 가장 가까운 화소 경계로 옮긴다 (벡터 출력은 그대로).
+    /// Moves a coordinate to the nearest pixel edge when drawing to a bitmap; unchanged for vector output.
+    double snap(double v) const;
     /// Fills a box with a gradient. `colors` are ARGB from the centre outwards; type 1 linear
     /// (angle 0 runs upwards, 90 to the right), others radial around the centre (percent of the box).
     void fillGradient(double x, double y, double w, double h, const std::vector<int32_t>& colors, int32_t type,

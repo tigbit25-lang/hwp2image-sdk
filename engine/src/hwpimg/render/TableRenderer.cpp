@@ -1782,12 +1782,26 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         }
     };
 
+    // [한글] 칸 배경의 가장자리를 화소 경계에 맞춘다. 화소 중간에서 맞닿은 두 배경은 경계 화소가 둘 다 옅게 칠해져
+    // 같은 색 칸 사이에 흰 실금이 보인다.
+    // Cell backgrounds end on pixel edges: two of them meeting inside a pixel both cover it only
+    // in part, which shows as a pale hairline between cells of the same colour.
+    auto fillCell = [&](const model::BorderFill& bf, double cx, double cy, double cw, double ch) {
+        const double x0 = dev.snap(cx);
+        const double x1 = dev.snap(cx + cw);
+        const double y0 = dev.snap(cy);
+        const double y1 = dev.snap(cy + ch);
+        const bool wide = x1 > x0;  // 한 화소보다 좁은 칸은 그대로 옅게 칠한다
+        const bool tall = y1 > y0;
+        BorderPainter::fill(ctx, dev, bf, wide ? x0 : cx, tall ? y0 : cy, wide ? x1 - x0 : cw, tall ? y1 - y0 : ch);
+    };
+
     for (const model::TableCell* c : visible) {
         const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
         if (bf == nullptr) continue;
         double cx, cy, cw, ch;
         box(*c, cx, cy, cw, ch);
-        BorderPainter::fill(ctx, dev, *bf, cx, cy, cw, ch);
+        fillCell(*bf, cx, cy, cw, ch);
     }
     // Cell zones: their backgrounds cover the cells inside them.
     for (const model::TableControl::Zone& z : table.zones) {
@@ -1800,7 +1814,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             }
             double cx, cy, cw, ch;
             box(*c, cx, cy, cw, ch);
-            BorderPainter::fill(ctx, dev, *bf, cx, cy, cw, ch);
+            fillCell(*bf, cx, cy, cw, ch);
         }
     }
     for (const model::TableCell* c : visible) {

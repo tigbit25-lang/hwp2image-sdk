@@ -49,6 +49,11 @@ void Device::fillRect(double x, double y, double w, double h, int32_t argb) {
     canvas_.fillRect(x * scale_, y * scale_, w * scale_, h * scale_, argb);
 }
 
+double Device::snap(double v) const {
+    if (sink_ != nullptr || !(scale_ > 0)) return v;
+    return std::round(v * scale_) / scale_;
+}
+
 // [한글] 사각형을 그러데이션으로 채운다.
 void Device::fillGradient(double x, double y, double w, double h, const std::vector<int32_t>& colors, int32_t type,
                           int32_t angle, int32_t centerX, int32_t centerY) {
