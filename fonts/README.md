@@ -10,7 +10,7 @@
 
 ## substitute/
 
-돋움·굴림·HY견고딕·Arial처럼 배포할 수 없는 글꼴 대신 쓰는, 모양이 비슷한 글꼴입니다. [make_substitutes.py](../tools/fonts/make_substitutes.py)로 글자와 숫자만 남기고 이름을 바꿨습니다. 어떤 문서 글꼴에 쓰는지는 `FontManager.cpp`의 `LOOK_ALIKE_FACES`에 있습니다. Java 판 JAR에는 아직 들어가지 않습니다.
+돋움·굴림·HY견고딕·Arial처럼 배포할 수 없는 글꼴 대신 쓰는, 모양이 비슷한 글꼴입니다. [make_substitutes.py](../tools/fonts/make_substitutes.py)로 글자와 숫자만 남기고 이름을 바꿨습니다. 어떤 문서 글꼴에 쓰는지는 `FontManager.cpp`의 `LOOK_ALIKE_FACES`에 있습니다. Java 판 JAR에도 같은 파일이 들어갑니다. 라이선스 문서(OFL-*.txt)는 다른 글꼴의 것과 함께 이 폴더 위(`fonts/`)에 둡니다.
 
 | 파일 | 대신하는 글꼴 | 원본 (google/fonts) | 라이선스 |
 | --- | --- | --- | --- |

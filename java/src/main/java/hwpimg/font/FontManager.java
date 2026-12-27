@@ -29,12 +29,57 @@ public final class FontManager {
     // Keywords (normalized) that mark a sans-serif face. Everything else is drawn
     // with the serif font, which matches the HWP default 함초롬바탕.
     private static final String[] SANS_KEYWORDS = {"고딕", "돋움", "굴림", "헤드라인", "그래픽", "샘물", "엽서", "둥근", "맑은", "제목",
+            "울릉도", "휴먼모음", "휴먼엑스포", "휴먼옛체", "튼튼",
             "gothic", "dotum", "gulim", "sans", "arial", "helvetica", "verdana", "tahoma", "segoe", "calibri",
             "malgun", "consolas", "courier"};
 
     // Faces drawn with heavy strokes: the embedded bold font stands in for them.
     private static final String[] HEAVY_KEYWORDS = {"헤드라인", "견고딕", "견명조", "태고딕", "굵은", "black", "heavy", "extrabold",
             "bold"};
+
+    /**
+     * [한글] 글꼴 이름(공백 없는 소문자)에 이 낱말이 있으면 비슷한 내장 글꼴로 그린다. 위에서부터 처음 맞는 것을 쓴다.
+     * 한컴 2024 PDF의 글자 모양과 오픈소스 글꼴을 글자마다 견주어 가장 비슷한 것을 골랐다. 역할 -1 은 나눔 글꼴이
+     * 더 비슷한 글꼴이다. 둘째 값은 보통, 셋째 값은 굵게 속성일 때의 역할이다.
+     * The first keyword found in the normalized name decides; role -1 marks faces for which the Nanum fonts are closest.
+     */
+    private static final Object[][] LOOK_ALIKE_FACES = {
+            {"나눔", -1, -1},
+            {"nanum", -1, -1},
+            {"맑은", -1, -1},
+            {"malgun", -1, -1},
+            {"함초롬", -1, -1},
+            {"hcr", -1, -1},
+            {"엽서", -1, -1},
+            {"arialblack", EmbeddedFonts.HEADLINE, EmbeddedFonts.HEADLINE},
+            {"arial", EmbeddedFonts.ARIAL_REGULAR, EmbeddedFonts.ARIAL_BOLD},
+            {"helvetica", EmbeddedFonts.ARIAL_REGULAR, EmbeddedFonts.ARIAL_BOLD},
+            {"timesnewroman", EmbeddedFonts.TIMES_REGULAR, EmbeddedFonts.TIMES_BOLD},
+            {"calibri", EmbeddedFonts.CALIBRI_REGULAR, EmbeddedFonts.CALIBRI_BOLD},
+            {"couriernew", EmbeddedFonts.COURIER_REGULAR, EmbeddedFonts.COURIER_BOLD},
+            {"hy견고딕", EmbeddedFonts.HEADLINE, EmbeddedFonts.HEADLINE},
+            {"hygothic-extra", EmbeddedFonts.HEADLINE, EmbeddedFonts.HEADLINE},
+            {"헤드라인", EmbeddedFonts.HEADLINE, EmbeddedFonts.HEADLINE},
+            {"headline", EmbeddedFonts.HEADLINE, EmbeddedFonts.HEADLINE},
+            {"튼튼", EmbeddedFonts.HEADLINE, EmbeddedFonts.HEADLINE},
+            {"휴먼옛체", EmbeddedFonts.HEADLINE, EmbeddedFonts.HEADLINE},
+            {"휴먼엑스포", EmbeddedFonts.HEADLINE, EmbeddedFonts.HEADLINE},
+            {"견고딕", EmbeddedFonts.GOTHIC_BOLD, EmbeddedFonts.GOTHIC_BOLD},
+            {"태고딕", EmbeddedFonts.GOTHIC_BOLD, EmbeddedFonts.GOTHIC_BOLD},
+            {"울릉도", EmbeddedFonts.GOTHIC_BOLD, EmbeddedFonts.GOTHIC_BOLD},
+            {"휴먼모음", EmbeddedFonts.GOTHIC_BOLD, EmbeddedFonts.GOTHIC_BOLD},
+            {"윤고딕240", EmbeddedFonts.GOTHIC_BOLD, EmbeddedFonts.GOTHIC_BOLD},
+            {"윤고딕250", EmbeddedFonts.GOTHIC_BOLD, EmbeddedFonts.GOTHIC_BOLD},
+            {"윤고딕760", EmbeddedFonts.GOTHIC_BOLD, EmbeddedFonts.GOTHIC_BOLD},
+            {"고딕", EmbeddedFonts.GOTHIC_REGULAR, EmbeddedFonts.GOTHIC_BOLD},
+            {"돋움", EmbeddedFonts.GOTHIC_REGULAR, EmbeddedFonts.GOTHIC_BOLD},
+            {"굴림", EmbeddedFonts.GOTHIC_REGULAR, EmbeddedFonts.GOTHIC_BOLD},
+            {"그래픽", EmbeddedFonts.GOTHIC_REGULAR, EmbeddedFonts.GOTHIC_BOLD},
+            {"dotum", EmbeddedFonts.GOTHIC_REGULAR, EmbeddedFonts.GOTHIC_BOLD},
+            {"gulim", EmbeddedFonts.GOTHIC_REGULAR, EmbeddedFonts.GOTHIC_BOLD},
+            {"hygothic", EmbeddedFonts.GOTHIC_REGULAR, EmbeddedFonts.GOTHIC_BOLD},
+            {"hygraphic", EmbeddedFonts.GOTHIC_REGULAR, EmbeddedFonts.GOTHIC_BOLD},
+    };
 
     private Object lock = new Object();
     private ArrayList<Entry> entries = new ArrayList<>();
@@ -72,6 +117,18 @@ public final class FontManager {
     private static boolean contains(String s, String part) { return s.indexOf(part) != -1; }
 
     public FontManager() {
+    }
+
+    /**
+     * [한글] 이름에 맞는 비슷한 내장 글꼴의 역할 번호. 나눔 글꼴을 그대로 쓸 이름이면 -1.
+     * Embedded look-alike (EmbeddedFonts role) for a face the SDK cannot ship, or -1 when the Nanum fonts are closest.
+     */
+    public static int lookAlike(String faceName, boolean bold) {
+        String n = normalize(faceName);
+        for (Object[] l : LOOK_ALIKE_FACES) {
+            if (contains(n, (String) l[0])) return (Integer) (bold ? l[2] : l[1]);
+        }
+        return -1;
     }
 
     /** True for faces with heavy strokes (headline, black ...) that look bold without the bold attribute. */
@@ -223,6 +280,13 @@ public final class FontManager {
                 }
             }
             boolean sans = classify(faceName) == CLASS_SANS;
+            // [한글] 모양이 비슷한 오픈소스 글꼴(lookAlike)이 있으면 글자와 숫자는 그 글꼴로, 나머지는 아래 글꼴로 그린다.
+            // Letters and digits come from the look-alike, everything else from the fonts below.
+            int alike = lookAlike(faceName, bold || isHeavy(faceName));
+            if (alike >= 0) {
+                TrueTypeFont f = EmbeddedFonts.get(alike);
+                if (f != null) faces.add(new FontFace(f, embeddedId(alike), bold && !f.isBold(), italic && !f.isItalic()));
+            }
             // A heavy face (HY헤드라인M ...) uses the embedded bold font without faking more weight.
             boolean heavy = !bold && isHeavy(faceName);
             if (heavy) {
