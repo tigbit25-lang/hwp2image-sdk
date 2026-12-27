@@ -1275,7 +1275,17 @@ double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& ta
     // 만큼 위에 놓인다 (바깥 여백 0·138~141·283 인 여러 문서에서 같은 규칙).
     // The filled part ends 1 pt plus the table's bottom outer margin above the body bottom.
     const double gap = 100.0 + std::max(0, table.placement.outerMargin[3]);
-    return insideRow && limit - gap > partBottom ? limit - gap - partBottom : 0;
+    double fill = insideRow && limit - gap > partBottom ? limit - gap - partBottom : 0;
+    // [한글] 한컴이 쪽에 나뉜 채 저장한 표는 표 높이로 첫 쪽 조각의 높이를 저장한다 (칸 높이 합보다 작음). 한컴 2024는
+    // 첫 쪽 조각을 그 저장 높이까지만 늘린다 (시험 문서 F3과 n029 여러 표의 PDF: 쪽 끝보다 1.4pt 위에서 끝남).
+    // 저장 높이가 이 조각 끝보다 아래이고 표 전체보다 작을 때만 (첫 조각) 그 높이를 넘지 않게 한다.
+    // A table saved split stores its first part's height as the table height; the first part is
+    // filled only down to that height.
+    if (fill > 0) {
+        double stored = table.placement.height;
+        if (stored > sliceBottom + 1 && stored < g.rowY.back() - 1 && sliceBottom + fill > stored) fill = std::max(0.0, stored - sliceBottom);
+    }
+    return fill;
 }
 
 double TableRenderer::pulledPartEnd(RenderContext& ctx, const model::TableControl& table, double sliceTop, double end,

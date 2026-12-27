@@ -4392,6 +4392,28 @@ void testSpanSplitFillsRowsAbove() {
           "the cell ending at the cut is drawn down to the end of the page");
 }
 
+void testSavedSplitPartFillsToStoredHeight() {
+    // [한글] 쪽에 나뉜 채 저장된 표(표 높이 < 행 높이 합)의 첫 쪽 조각은 쪽 끝이 아니라 표의 저장 높이까지만 늘린다
+    // (한컴 2024). 이어지는 조각(저장 높이보다 아래에서 끊김)은 전처럼 쪽 끝까지 늘린다.
+    // The first part of a table saved split is filled down to the stored table height only.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 1;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 10000;
+    t.placement.height = 18000;  // 첫 쪽 조각 높이 (칸 높이 40000 보다 작음)
+    model::TableCell c;
+    c.width = 10000; c.height = 40000;
+    t.cells.push_back(c);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double first = render::TableRenderer::partFill(ctx, t, 15000, 15000, 20000);
+    check(std::abs(first - 3000) < 0.5, "the first part of a table saved split is filled to its stored height");
+    double later = render::TableRenderer::partFill(ctx, t, 30000, 15000, 20000);
+    check(std::abs(later - (20000 - 100 - 15000)) < 0.5, "a later part is filled down to the page end");
+}
+
 void testStaleRowsShrinkToTableHeight() {
     // [한글] 저장된 칸 높이로 정한 행 높이의 합이 표의 저장 높이를 조금 넘으면, 내용보다 큰 마지막 행을
     // 줄여 표 높이에 맞춘다 (한컴 2024). 글만 담은 행만 줄인다.
@@ -6560,6 +6582,7 @@ int main(int argc, char** argv) {
     testLineMovedByNextLineRestartGoesToNextPage();
     testTableWithOnlyTitleRowsFittingMoves();
     testObjectAnchoredOnLaterLineStandsAboveIt();
+    testSavedSplitPartFillsToStoredHeight();
     testStaleRowsShrinkToTableHeight();
     testOneRowTableWithoutStoredLines();
     testDiscardedLinesKeepBreaks();
