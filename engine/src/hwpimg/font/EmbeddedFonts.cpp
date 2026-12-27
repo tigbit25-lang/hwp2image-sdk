@@ -31,7 +31,7 @@ std::vector<bool>& attempted() {
 }
 } // namespace
 
-// [한글] 역할(명조/고딕 x 보통/굵게, 예비)별 글꼴 파일 이름.
+// [한글] 역할(명조/고딕 x 보통/굵게, 예비, 비슷한 글꼴)별 글꼴 파일 이름.
 std::string EmbeddedFonts::fileName(int32_t role) {
     switch (role) {
         case SERIF_REGULAR: return "NanumMyeongjo-Regular.ttf";
@@ -39,6 +39,17 @@ std::string EmbeddedFonts::fileName(int32_t role) {
         case SANS_REGULAR: return "NanumGothic-Regular.ttf";
         case SANS_BOLD: return "NanumGothic-Bold.ttf";
         case FALLBACK: return "NotoSerifKR-Fallback.ttf";
+        case GOTHIC_REGULAR: return "HwpSubGothic-Regular.ttf";
+        case GOTHIC_BOLD: return "HwpSubGothic-Bold.ttf";
+        case HEADLINE: return "HwpSubHeadline.ttf";
+        case ARIAL_REGULAR: return "HwpSubArial-Regular.ttf";
+        case ARIAL_BOLD: return "HwpSubArial-Bold.ttf";
+        case TIMES_REGULAR: return "HwpSubTimes-Regular.ttf";
+        case TIMES_BOLD: return "HwpSubTimes-Bold.ttf";
+        case CALIBRI_REGULAR: return "HwpSubCalibri-Regular.ttf";
+        case CALIBRI_BOLD: return "HwpSubCalibri-Bold.ttf";
+        case COURIER_REGULAR: return "HwpSubCourier-Regular.ttf";
+        case COURIER_BOLD: return "HwpSubCourier-Bold.ttf";
         default: return "";
     }
 }
