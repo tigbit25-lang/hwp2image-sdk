@@ -3969,6 +3969,47 @@ void testPartStoredTableKeepsSpanHeight() {
     check(ok, "a table storing only its first part keeps the stored height of a spanning cell below it");
 }
 
+void testCellGrowsForNestedTableInSplitTable() {
+    // [한글] 쪽을 넘는 셀 나눔 표는 첫 조각의 높이만 저장한다. 한 줄 높이로 저장된 칸 속에 위아래 배치 표가 있으면 한컴
+    // 2024처럼 행을 그 표에 맞춰 키운다. 전에는 표가 한 줄 높이로 눌려 다음 행의 글과 겹쳤다.
+    // A row stored one line tall grows to hold the table in its cell when the outer table crosses pages.
+    model::Document doc;
+    model::TableControl t;
+    t.rows = 2;
+    t.cols = 1;
+    t.pageBreak = 2;
+    t.placement.width = 20000;
+    t.placement.height = 30000;  // 첫 조각의 높이
+    auto inner = std::make_shared<model::TableControl>();
+    inner->rows = 1;
+    inner->cols = 1;
+    inner->placement.width = 15000;
+    inner->placement.height = 17000;
+    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    model::TableCell held;
+    held.width = 15000;
+    held.height = 17000;
+    held.listIndex = -1;
+    inner->cells.push_back(held);
+    model::Paragraph para;
+    para.controls.push_back(inner);
+    t.lists.push_back({para});
+    for (int32_t r = 0; r < 2; r++) {
+        model::TableCell c;
+        c.row = r;
+        c.width = 20000;
+        c.height = r == 0 ? 1383 : 60000;
+        c.listIndex = r == 0 ? 0 : -1;
+        t.cells.push_back(c);
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    ctx.bodyHeight = 45000;
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, t);
+    const bool ok = g.rowY.size() == 3 && g.rowY[1] >= 17000 && std::fabs(g.rowY[2] - g.rowY[1] - 60000) < 1;
+    check(ok, "a row of a table crossing pages grows to hold the table in its cell");
+}
+
 void testPulledPartEndBesideSpanningCell() {
     // [한글] 왼쪽 칸이 여러 행에 걸쳐 있어도, 그 칸의 줄이 늘리는 끝 아래까지 내려오지 않으면 빈 자리에서 끊긴 조각은
     // 늘리는 끝에서 끝난다 (한컴 2024). 전에는 여러 행에 걸친 칸이 걸리면 늘 그대로 두었다.
@@ -7030,6 +7071,7 @@ int main(int argc, char** argv) {
     testCenteredRowKeepsEmptyRest();
     testPulledPartEndBesideSpanningCell();
     testPartStoredTableKeepsSpanHeight();
+    testCellGrowsForNestedTableInSplitTable();
     testPartCutNearPageEndEndsAtFilledEnd();
     testContinuedRowKeepsFirstLineAtPageEnd();
     testNearEndRecutUsesFilledEnd();
