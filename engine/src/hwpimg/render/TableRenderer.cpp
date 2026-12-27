@@ -136,7 +136,14 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
     // Inconsistent stored cell heights: when pushing every boundary down far enough for each cell
     // to get its stored height gives exactly the table's stored height, use those boundaries.
     // Columns likewise, against the table's width.
-    if (total > 0 && b[static_cast<size_t>(count)] < total - 1) {
+    // [한글] 표가 쪽을 넘어가 저장 높이가 첫 쪽 조각 높이뿐인 경우(저장 높이 < 행 높이 합)도 같은 방법으로
+    // 내려 잡아 본다. 내려 잡은 뒤에도 표의 저장 높이가 어느 행 경계와 같으면(첫 조각 경계가 그대로면)
+    // 한컴 2024도 걸친 칸의 저장 높이를 지켜 그 아래 행들을 늘린 것이므로 그 경계를 쓴다. 첫 조각 안의
+    // 경계가 밀리면 원래 경계를 둔다 (첫 조각 행 높이 합이 저장 높이와 맞으므로).
+    // A table split over pages stores only its first part's height: when pushing keeps that height
+    // on a row boundary, the spanning cells below it keep their stored heights.
+    const bool partStored = total > 0 && b[static_cast<size_t>(count)] > total + 1;
+    if (total > 0 && (b[static_cast<size_t>(count)] < total - 1 || partStored)) {
         std::vector<double> pushed = b;
         for (int32_t e = 1; e <= count; e++) {
             double need = pushed[static_cast<size_t>(e)];
@@ -149,7 +156,8 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
                 for (int32_t k = e; k <= count; k++) pushed[static_cast<size_t>(k)] += d;
             }
         }
-        if (std::fabs(pushed[static_cast<size_t>(count)] - total) <= 1) b = pushed;
+        bool keepsPart = partStored && std::any_of(pushed.begin(), pushed.end(), [total](double v) { return std::fabs(v - total) <= 1; });
+        if (std::fabs(pushed[static_cast<size_t>(count)] - total) <= 1 || keepsPart) b = pushed;
     }
     return b;
 }
