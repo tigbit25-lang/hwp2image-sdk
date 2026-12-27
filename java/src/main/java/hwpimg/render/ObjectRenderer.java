@@ -248,8 +248,13 @@ public final class ObjectRenderer {
             // [한글] 세로쓰기 글상자: 단을 오른쪽에서 왼쪽으로 놓고 글자를 위에서 아래로 쌓는다.
             // A text box written vertically: columns from right to left, characters top to bottom.
             if (g.textDirection != 0) {
-                ParagraphRenderer.drawListVertical(ctx, dev, list, box[0] + box[2] - g.textMargin[1], top,
-                        Math.max(0.0, box[3] - g.textMargin[2] - g.textMargin[3]));
+                double length = Math.max(0.0, box[3] - g.textMargin[2] - g.textMargin[3]);
+                // [한글] 세로 정렬(위·가운데·아래)은 단 묶음을 상자 너비 안에서 오른쪽·가운데·왼쪽에 둔다 (한컴).
+                // The vertical alignment places the columns across the width of the box.
+                double room = Math.max(0.0, inner - ParagraphRenderer.listHeight(ctx, list, length));
+                double moved = g.textVertAlign == 1 ? room / 2 : g.textVertAlign == 2 ? room : 0;
+                ParagraphRenderer.drawListVertical(ctx, dev, list, box[0] + box[2] - g.textMargin[1] - moved, top, length,
+                        g.textDirection);
                 continue;
             }
             if (g.textVertAlign != 0) {

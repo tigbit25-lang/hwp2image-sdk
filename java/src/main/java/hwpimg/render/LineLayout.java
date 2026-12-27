@@ -186,10 +186,25 @@ public final class LineLayout {
         return -1;
     }
 
-    /** Width of the cell that overlapping characters (a Compose control) share. */
-    public static double composeWidth(RenderContext ctx, int charShapeId, String text) {
+    /**
+     * Whether a Compose control writes several characters side by side inside a circle or rectangle.
+     * [한글] 원·네모 틀 안에 글자 여럿을 나란히 쓰는 겹침 글자인지.
+     */
+    public static boolean spreadInFrame(GenericControl compose) {
+        if (compose == null || !compose.composeSpread || compose.composeText.length() < 2) return false;
+        if (compose.composeFrame != 1 && compose.composeFrame != 3) return false;
+        for (int i = 0; i < compose.composeText.length(); i++) {
+            char c = compose.composeText.charAt(i);
+            if (c < 0x21 || (c >= 0xD800 && c < 0xF900)) return false; // frame marks and private-use pieces
+        }
+        return true;
+    }
+
+    /** [한글] 겹침 글자의 폭: 원문자와 틀 안에 펼친 글자는 전각 한 칸, 그 밖은 겹친 글자 중 가장 넓은 폭. */
+    public static double composeWidth(RenderContext ctx, int charShapeId, GenericControl compose) {
+        String text = compose.composeText;
         // A circled number takes a full-width cell.
-        if (circledNumber(text, null) >= 0) return ctx.style(charShapeId, Lang.LANG_HANGUL).size;
+        if (circledNumber(text, null) >= 0 || spreadInFrame(compose)) return ctx.style(charShapeId, Lang.LANG_HANGUL).size;
         // Overlapping characters share one cell as wide as the widest of them.
         double w = 0;
         for (int k = 0; k < text.length(); ) {
@@ -284,7 +299,7 @@ public final class LineLayout {
                             || it.control.kind() == ControlKind.ENDNOTE;
                     double size = it.style.size * (note ? 0.6 : 1.0);
                     if (it.control.kind() == ControlKind.COMPOSE) {
-                        it.width = composeWidth(ctx, shapeId, it.fieldText);
+                        it.width = composeWidth(ctx, shapeId, (GenericControl) it.control);
                     } else {
                         for (int k2 = 0; k2 < it.fieldText.length(); k2++) {
                             char c = it.fieldText.charAt(k2);

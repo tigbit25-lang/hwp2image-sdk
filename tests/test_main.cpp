@@ -3992,6 +3992,13 @@ void testCellGrowsForNestedTableInSplitTable() {
     held.listIndex = -1;
     inner->cells.push_back(held);
     model::Paragraph para;
+    para.text = std::u16string(1, model::OBJECT_CHAR);
+    model::LineSeg seg;  // 칸 속 표 문단은 한 줄 높이로 저장돼 있다
+    seg.lineHeight = 1000;
+    seg.textHeight = 1000;
+    seg.baselineGap = 850;
+    seg.segmentWidth = 19000;
+    para.lineSegs.push_back(seg);
     para.controls.push_back(inner);
     t.lists.push_back({para});
     for (int32_t r = 0; r < 2; r++) {

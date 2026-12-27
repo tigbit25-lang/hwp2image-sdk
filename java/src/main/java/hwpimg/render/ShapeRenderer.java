@@ -139,6 +139,12 @@ public final class ShapeRenderer {
     }
 
     /** [한글] 개체 종류별 외곽 패스 (개체 자신의 좌표계). */
+    // [한글] 곡선 연결선의 모서리 하나: (x0,y0) 에서 모서리 (cx,cy) 를 둥글게 돌아 (x1,y1) 까지 4분의 1 타원 (C++ outline 안의 corner).
+    private static void corner(Path p, double x0, double y0, double cx, double cy, double x1, double y1) {
+        final double k = 0.5522847498;
+        p.cubicTo(x0 + (cx - x0) * k, y0 + (cy - y0) * k, x1 + (cx - x1) * k, y1 + (cy - y1) * k, x1, y1);
+    }
+
     public static Path outline(ShapeGeometry g) {
         Path p = new Path();
         double w = g.originalWidth;
@@ -165,8 +171,21 @@ public final class ShapeRenderer {
                 break;
             case ShapeGeometry.LINE:
                 if (pts.size() >= 4) {
+                    int n = pts.size() / 2;
                     p.moveTo(pts.get(0), pts.get(1));
-                    p.lineTo(pts.get(2), pts.get(3));
+                    // [한글] 곡선 연결선: 안쪽 점은 모서리다. 하나면 4분의 1 타원 하나, 둘이면 두 점의 가운데에서 이어지는 둘.
+                    // A curved connector rounds its corner points with a quarter ellipse each.
+                    boolean curved = !g.segmentTypes.isEmpty() && (n == 3 || n == 4);
+                    if (curved && n == 3) {
+                        corner(p, pts.get(0), pts.get(1), pts.get(2), pts.get(3), pts.get(4), pts.get(5));
+                    } else if (curved) {
+                        double mx = (pts.get(2) + pts.get(4)) / 2.0;
+                        double my = (pts.get(3) + pts.get(5)) / 2.0;
+                        corner(p, pts.get(0), pts.get(1), pts.get(2), pts.get(3), mx, my);
+                        corner(p, mx, my, pts.get(4), pts.get(5), pts.get(6), pts.get(7));
+                    } else {
+                        for (int i = 1; i < n; i++) p.lineTo(pts.get(2 * i), pts.get(2 * i + 1));
+                    }
                 }
                 break;
             case ShapeGeometry.ARC:
