@@ -2237,6 +2237,10 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         const model::ParaShape& shape = ctx_.paraShape(para.paraShapeId);
         render::ObjectRenderer::floatPosition(ctx_, *pl, paraTop, colX, columnWidth(), x, y, shape.leftMargin,
                                               shape.rightMargin);
+        // [한글] 쪽(본문) 기준으로 위에 맞춘 표는 문단 기준 표처럼 위 바깥 여백만큼 내려 놓인다 (종이 기준은 그대로).
+        // A table placed from the top of the body stays its top outer margin below, as one placed from its
+        // paragraph does (not one placed from the paper's edge).
+        if (c->kind() == model::ControlKind::Table && pl->vertRelTo() == 1 && pl->vertAlign() == 0) y += pl->outerMargin[2];
         // [한글] 쪽 영역 안으로 제한한 위아래 배치 표는 세로 위치가 음수여도 문단 맨 위보다 올라가지 않는다.
         // A top-and-bottom table kept inside the page never rises above its paragraph's top.
         if (c->kind() == model::ControlKind::Table && pl->textWrap() == 1 && pl->vertRelTo() == 2 && pl->flowWithText() &&
