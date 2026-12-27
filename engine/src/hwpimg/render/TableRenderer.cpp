@@ -151,6 +151,25 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
         }
         if (std::fabs(pushed[static_cast<size_t>(count)] - total) <= 1) b = pushed;
     }
+    // [한글] 안쪽 경계가 서로 어긋난 칸들도 같다: 앞에서부터 모든 칸이 자기 저장 크기를
+    // 갖도록 경계를 잡은 끝이 표 크기와 같으면 그 경계를 쓴다 (한컴 2024: 과세 서식처럼 행마다 열을 다르게 나눈 표).
+    // The same for conflicting inner boundaries: placing each boundary just far
+    // enough for every cell to get its stored size, if that ends at the table's size.
+    if (total > 0) {
+        std::vector<double> least(static_cast<size_t>(count) + 1, 0.0);
+        std::vector<std::vector<size_t>> endingAt(static_cast<size_t>(count) + 1);
+        for (size_t i = 0; i < starts.size(); i++) {
+            const int32_t e = starts[i] + spans[i];
+            if (sizes[i] > 0 && starts[i] >= 0 && spans[i] > 0 && e <= count) endingAt[static_cast<size_t>(e)].push_back(i);
+        }
+        bool usable = true;
+        for (size_t e = 1; e < least.size() && usable; e++) {
+            least[e] = least[e - 1];
+            for (size_t i : endingAt[e]) least[e] = std::max(least[e], least[static_cast<size_t>(starts[i])] + sizes[i]);
+            usable = !endingAt[e].empty();
+        }
+        if (usable && std::fabs(least.back() - total) <= 1) b = least;
+    }
     return b;
 }
 
