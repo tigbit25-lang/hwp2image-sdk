@@ -2725,6 +2725,54 @@ public final class EngineTest {
         check(ok, "a table storing only its first part keeps the stored height of a spanning cell below it");
     }
 
+    private static void testCellGrowsForNestedTableInSplitTable() {
+        // [한글] 쪽을 넘는 셀 나눔 표는 첫 조각의 높이만 저장한다. 한 줄 높이로 저장된 칸 속에 위아래 배치 표가 있으면 한컴
+        // 2024처럼 행을 그 표에 맞춰 키운다. 전에는 표가 한 줄 높이로 눌려 다음 행의 글과 겹쳤다.
+        // A row stored one line tall grows to hold the table in its cell when the outer table crosses pages.
+        Document doc = new Document();
+        TableControl t = new TableControl();
+        t.rows = 2;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.width = 20000;
+        t.placement.height = 30000; // 첫 조각의 높이
+        TableControl inner = new TableControl();
+        inner.rows = 1;
+        inner.cols = 1;
+        inner.placement.width = 15000;
+        inner.placement.height = 17000;
+        inner.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        TableCell held = new TableCell();
+        held.width = 15000;
+        held.height = 17000;
+        held.listIndex = -1;
+        inner.cells.add(held);
+        Paragraph para = new Paragraph();
+        para.text = String.valueOf(Document.OBJECT_CHAR);
+        LineSeg seg = new LineSeg(); // 칸 속 표 문단은 한 줄 높이로 저장돼 있다
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.baselineGap = 850;
+        seg.segmentWidth = 19000;
+        para.lineSegs.add(seg);
+        para.controls.add(inner);
+        t.lists.add(new ArrayList<>(Arrays.asList(para)));
+        for (int r = 0; r < 2; r++) {
+            TableCell c = new TableCell();
+            c.row = r;
+            c.width = 20000;
+            c.height = r == 0 ? 1383 : 60000;
+            c.listIndex = r == 0 ? 0 : -1;
+            t.cells.add(c);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ctx.bodyHeight = 45000;
+        TableGeometry g = TableRenderer.geometry(ctx, t);
+        boolean ok = g.rowY.size() == 3 && g.rowY.get(1) >= 17000 && Math.abs(g.rowY.get(2) - g.rowY.get(1) - 60000) < 1;
+        check(ok, "a row of a table crossing pages grows to hold the table in its cell");
+    }
+
     private static void testPulledPartEndBesideSpanningCell() {
         // [한글] 왼쪽 칸이 여러 행에 걸쳐 있어도, 그 칸의 줄이 늘리는 끝 아래까지 내려오지 않으면 빈 자리에서 끊긴 조각은
         // 늘리는 끝에서 끝난다 (C++ 시험과 같음).
@@ -5860,6 +5908,7 @@ public final class EngineTest {
         testCenteredRowKeepsEmptyRest();
         testPulledPartEndBesideSpanningCell();
         testPartStoredTableKeepsSpanHeight();
+        testCellGrowsForNestedTableInSplitTable();
         testPartCutNearPageEndEndsAtFilledEnd();
         testContinuedRowKeepsFirstLineAtPageEnd();
         testNearEndRecutUsesFilledEnd();

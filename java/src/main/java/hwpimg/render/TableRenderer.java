@@ -541,6 +541,14 @@ public final class TableRenderer {
         // 남는 높이를 다 가져가 칸 속 표가 잘리고 표가 아래로 밀린다.
         // Rows that store no height take only what the pictures leave.
         double pictureSlack = table.placement.height - g.rowY.back();
+        // [한글] 쪽을 넘는 셀 나눔 표는 첫 조각의 높이만 저장하므로 표 높이로 남는 자리를 알 수 없다. 칸 안의 위아래 배치
+        // 개체(칸 속 표 등)가 저장 높이보다 길면 한컴 2024는 그 행을 개체에 맞춰 키운다 (n075 23쪽부터).
+        // A table crossing pages stores only its first part's height, which says nothing about its rows:
+        // they grow to hold the objects placed in their cells.
+        // [한글] 저장 높이가 개체의 절반도 안 되는 칸만 키운다 (그보다 크면 저장 높이를 믿는다).
+        // Only cells storing less than half of what their objects need grow; otherwise the stored height stands.
+        final boolean firstPartOnly = table.pageBreak == 2 && ctx.bodyHeight > 0 && g.rowY.back() > ctx.bodyHeight
+                && table.placement.height <= ctx.bodyHeight && !ctx.nestedInCell(table);
         // [한글] 여러 행에 걸친 칸은 적게 걸친 칸부터 본다. 많이 걸친 칸을 먼저 키우면, 그 안의 적게 걸친 칸이 나중에
         // 다른 행을 또 키워서 표가 필요한 것보다 커진다 (한컴 2024는 겹쳐 키우지 않는다).
         // Cells spanning fewer rows come first, so that the growth they cause also serves the cells
@@ -563,6 +571,10 @@ public final class TableRenderer {
                 ArrayList<Paragraph> list = table.lists.get(c.listIndex);
                 double textNeed = textHeight(ctx, c, list, innerW) + pad[2] + pad[3];
                 double need = textNeed;
+                if (firstPartOnly) {
+                    final double held = pictureExtent(ctx, list, innerW, false) + pad[2] + pad[3];
+                    if (held > 2.0 * c.height) textNeed = need = Math.max(need, held);
+                }
                 if (pictureSlack > 1) {
                     need = Math.max(need, pictureExtent(ctx, list, innerW, false) + pad[2] + pad[3]);
                     // [한글] 높이를 저장하지 않은 칸(저장 높이가 위아래 여백뿐)은 글 뒤·글 앞 그림까지 담게 키운다
