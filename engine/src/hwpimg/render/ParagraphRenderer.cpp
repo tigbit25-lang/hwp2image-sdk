@@ -865,8 +865,10 @@ double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<mode
             if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2) continue;
             int32_t wrap = pl->textWrap();
             if (wrap != 0 && wrap != 1) continue;
+            // [한글] 개체는 위 바깥 여백만큼 내려 놓이므로(ObjectRenderer::floatPosition) 닿는 끝에도 그 여백이 들어간다.
+            // An object sits below its top outer margin.
             // (칸 속 개체는 칸 위 끝 아래에 놓인다: floatSpots 의 listTop)
-            double top = anchors[k] + pl->vertOffset;
+            double top = anchors[k] + pl->vertOffset + pl->outerMargin[2];
             if (inCell) top = std::max(0.0, top);
             bottom = std::max(bottom, top + pl->height + pl->outerMargin[3]);
         }
