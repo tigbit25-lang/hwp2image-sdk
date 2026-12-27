@@ -9,7 +9,9 @@
 // Chooses the font for a face name from the document. Fonts added from a
 // folder or from memory win when their family name matches; otherwise the
 // embedded fonts are used: Nanum Myeongjo for serif faces (바탕, 명조, 궁서,
-// Times ...) and Nanum Gothic for sans faces (돋움, 굴림, 고딕, Arial ...).
+// Times ...) and Nanum Gothic for sans faces (맑은 고딕, 함초롬돋움 ...). Faces with
+// a closer open-source look-alike (돋움, 굴림, HY견고딕, Arial, Times New Roman ...)
+// draw letters and digits with it first (see lookAlike).
 // Every set ends with the embedded fallback font for Hanja and symbols.
 #pragma once
 
@@ -51,6 +53,9 @@ public:
     static int32_t classify(const std::u16string& faceName);
     /// True for faces with heavy strokes (headline, black ...) that look bold without the bold attribute.
     static bool isHeavy(const std::u16string& faceName);
+    /// Embedded look-alike (EmbeddedFonts role) for a face the SDK cannot ship, or -1 when the
+    /// Nanum fonts are the closest match.
+    static int32_t lookAlike(const std::u16string& faceName, bool bold);
     /// Lower-case ASCII letters and drop spaces, for name comparison.
     static std::u16string normalize(const std::u16string& name);
 

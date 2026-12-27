@@ -36,6 +36,7 @@ bool contains(const std::u16string& s, const char16_t* part) {
 // [한글] 이름에 이 낱말이 있으면 고딕(산세리프) 계열로 본다.
 const char16_t* const SANS_KEYWORDS[] = {
     u"고딕", u"돋움", u"굴림", u"헤드라인", u"그래픽", u"샘물", u"엽서", u"둥근", u"맑은", u"제목",
+    u"울릉도", u"휴먼모음", u"휴먼엑스포", u"휴먼옛체", u"튼튼",
     u"gothic", u"dotum", u"gulim", u"sans", u"arial", u"helvetica", u"verdana", u"tahoma",
     u"segoe", u"calibri", u"malgun", u"consolas", u"courier",
 };
@@ -46,9 +47,67 @@ const char16_t* const HEAVY_KEYWORDS[] = {
     u"헤드라인", u"견고딕", u"견명조", u"태고딕", u"굵은", u"black", u"heavy", u"extrabold", u"bold",
 };
 
+// [한글] 글꼴 이름(공백 없는 소문자)에 이 낱말이 있으면 비슷한 내장 글꼴로 그린다. 위에서부터 처음 맞는 것을 쓴다.
+// 한컴 2024 PDF의 글자 모양과 오픈소스 글꼴을 글자마다 견주어 가장 비슷한 것을 골랐다. role -1 은 나눔 글꼴이
+// 더 비슷한 글꼴이다. boldRole 은 굵게 속성일 때 쓴다.
+// The first keyword found in the normalized name decides. Chosen by comparing glyph shapes with
+// Hancom 2024 PDFs; role -1 marks faces for which the Nanum fonts are closest.
+struct LookAlike {
+    const char16_t* keyword;
+    int32_t role;
+    int32_t boldRole;
+};
+
+const LookAlike LOOK_ALIKE_FACES[] = {
+    {u"나눔", -1, -1},
+    {u"nanum", -1, -1},
+    {u"맑은", -1, -1},
+    {u"malgun", -1, -1},
+    {u"함초롬", -1, -1},
+    {u"hcr", -1, -1},
+    {u"엽서", -1, -1},
+    {u"arialblack", EmbeddedFonts::HEADLINE, EmbeddedFonts::HEADLINE},
+    {u"arial", EmbeddedFonts::ARIAL_REGULAR, EmbeddedFonts::ARIAL_BOLD},
+    {u"helvetica", EmbeddedFonts::ARIAL_REGULAR, EmbeddedFonts::ARIAL_BOLD},
+    {u"timesnewroman", EmbeddedFonts::TIMES_REGULAR, EmbeddedFonts::TIMES_BOLD},
+    {u"calibri", EmbeddedFonts::CALIBRI_REGULAR, EmbeddedFonts::CALIBRI_BOLD},
+    {u"couriernew", EmbeddedFonts::COURIER_REGULAR, EmbeddedFonts::COURIER_BOLD},
+    {u"hy견고딕", EmbeddedFonts::HEADLINE, EmbeddedFonts::HEADLINE},
+    {u"hygothic-extra", EmbeddedFonts::HEADLINE, EmbeddedFonts::HEADLINE},
+    {u"헤드라인", EmbeddedFonts::HEADLINE, EmbeddedFonts::HEADLINE},
+    {u"headline", EmbeddedFonts::HEADLINE, EmbeddedFonts::HEADLINE},
+    {u"튼튼", EmbeddedFonts::HEADLINE, EmbeddedFonts::HEADLINE},
+    {u"휴먼옛체", EmbeddedFonts::HEADLINE, EmbeddedFonts::HEADLINE},
+    {u"휴먼엑스포", EmbeddedFonts::HEADLINE, EmbeddedFonts::HEADLINE},
+    {u"견고딕", EmbeddedFonts::GOTHIC_BOLD, EmbeddedFonts::GOTHIC_BOLD},
+    {u"태고딕", EmbeddedFonts::GOTHIC_BOLD, EmbeddedFonts::GOTHIC_BOLD},
+    {u"울릉도", EmbeddedFonts::GOTHIC_BOLD, EmbeddedFonts::GOTHIC_BOLD},
+    {u"휴먼모음", EmbeddedFonts::GOTHIC_BOLD, EmbeddedFonts::GOTHIC_BOLD},
+    {u"윤고딕240", EmbeddedFonts::GOTHIC_BOLD, EmbeddedFonts::GOTHIC_BOLD},
+    {u"윤고딕250", EmbeddedFonts::GOTHIC_BOLD, EmbeddedFonts::GOTHIC_BOLD},
+    {u"윤고딕760", EmbeddedFonts::GOTHIC_BOLD, EmbeddedFonts::GOTHIC_BOLD},
+    {u"고딕", EmbeddedFonts::GOTHIC_REGULAR, EmbeddedFonts::GOTHIC_BOLD},
+    {u"돋움", EmbeddedFonts::GOTHIC_REGULAR, EmbeddedFonts::GOTHIC_BOLD},
+    {u"굴림", EmbeddedFonts::GOTHIC_REGULAR, EmbeddedFonts::GOTHIC_BOLD},
+    {u"그래픽", EmbeddedFonts::GOTHIC_REGULAR, EmbeddedFonts::GOTHIC_BOLD},
+    {u"dotum", EmbeddedFonts::GOTHIC_REGULAR, EmbeddedFonts::GOTHIC_BOLD},
+    {u"gulim", EmbeddedFonts::GOTHIC_REGULAR, EmbeddedFonts::GOTHIC_BOLD},
+    {u"hygothic", EmbeddedFonts::GOTHIC_REGULAR, EmbeddedFonts::GOTHIC_BOLD},
+    {u"hygraphic", EmbeddedFonts::GOTHIC_REGULAR, EmbeddedFonts::GOTHIC_BOLD},
+};
+
 } // namespace
 
 FontManager::FontManager() {}
+
+// [한글] 이름에 맞는 비슷한 내장 글꼴의 역할 번호. 나눔 글꼴을 그대로 쓸 이름이면 -1.
+int32_t FontManager::lookAlike(const std::u16string& faceName, bool bold) {
+    std::u16string n = normalize(faceName);
+    for (const LookAlike& l : LOOK_ALIKE_FACES) {
+        if (contains(n, l.keyword)) return bold ? l.boldRole : l.role;
+    }
+    return -1;
+}
 
 // [한글] 굵은 계열 글꼴 이름인지.
 bool FontManager::isHeavy(const std::u16string& faceName) {
@@ -169,7 +228,7 @@ FontManager::Entry* FontManager::findAdded(const std::u16string& normalized, boo
 }
 
 // [한글] 글꼴 이름과 굵게/기울임으로 글꼴 묶음을 만든다 (캐시, 스레드 안전).
-// 순서: 같은 이름의 추가 글꼴 → 내장 글꼴(이름이 고딕 계열이면 고딕 먼저, 아니면 명조 먼저) → 예비 글꼴.
+// 순서: 같은 이름의 추가 글꼴 → 모양이 비슷한 오픈소스 글꼴(lookAlike, 글자와 숫자만) → 내장 글꼴(이름이 고딕 계열이면 고딕 먼저, 아니면 명조 먼저) → 예비 글꼴.
 // 글꼴에 굵게/기울임 모양이 없으면 가짜 굵게/기울임으로 그린다. 쓸 글꼴이 하나도 없으면 Unsupported.
 std::shared_ptr<FontSet> FontManager::resolve(const std::u16string& faceName, bool bold, bool italic) {
     std::u16string normalized = normalize(faceName);
@@ -186,6 +245,12 @@ std::shared_ptr<FontSet> FontManager::resolve(const std::u16string& faceName, bo
     }
 
     bool sans = classify(faceName) == CLASS_SANS;
+    int32_t alike = lookAlike(faceName, bold || isHeavy(faceName));
+    if (alike >= 0) {
+        // Letters and digits come from the look-alike, everything else from the fonts below.
+        std::shared_ptr<TrueTypeFont> f = EmbeddedFonts::get(alike);
+        if (f) faces.push_back(FontFace(f, embeddedId(alike), bold && !f->isBold(), italic && !f->isItalic()));
+    }
     // A heavy face (HY헤드라인M ...) uses the embedded bold font without faking more weight.
     bool heavy = !bold && isHeavy(faceName);
     if (heavy) bold = true;

@@ -53,6 +53,7 @@
 #include "hwpimg/io/ZipReader.h"
 #include "hwpimg/io/Checksum.h"
 #include "hwpimg/io/Inflate.h"
+#include "hwpimg/font/EmbeddedFonts.h"
 #include "hwpimg/font/FontManager.h"
 #include "hwpimg/font/TextPainter.h"
 #include "hwpimg/raster/Canvas.h"
@@ -337,6 +338,28 @@ void testFonts() {
     check(font::FontManager::classify(u"함초롬바탕") == font::FontManager::CLASS_SERIF, "classify 바탕 as serif");
     check(font::FontManager::classify(u"Malgun Gothic") == font::FontManager::CLASS_SANS, "classify Malgun Gothic");
     check(font::FontManager::classify(u"Times New Roman") == font::FontManager::CLASS_SERIF, "classify Times");
+    // [한글] 배포할 수 없는 글꼴 이름은 비슷한 오픈소스 글꼴로, 나눔이 더 비슷한 이름은 -1 로.
+    check(font::FontManager::lookAlike(u"돋움체", false) == font::EmbeddedFonts::GOTHIC_REGULAR, "look-alike 돋움체");
+    check(font::FontManager::lookAlike(u"한양중고딕", true) == font::EmbeddedFonts::GOTHIC_BOLD, "look-alike bold 한양중고딕");
+    check(font::FontManager::lookAlike(u"한양견고딕", false) == font::EmbeddedFonts::GOTHIC_BOLD, "look-alike 한양견고딕");
+    check(font::FontManager::lookAlike(u"HY견고딕", false) == font::EmbeddedFonts::HEADLINE, "look-alike HY견고딕");
+    check(font::FontManager::lookAlike(u"HY헤드라인M", false) == font::EmbeddedFonts::HEADLINE, "look-alike HY헤드라인M");
+    check(font::FontManager::lookAlike(u"Times New Roman", true) == font::EmbeddedFonts::TIMES_BOLD, "look-alike bold Times");
+    check(font::FontManager::lookAlike(u"맑은 고딕", false) == -1 && font::FontManager::lookAlike(u"함초롬돋움", false) == -1 &&
+              font::FontManager::lookAlike(u"휴먼명조", false) == -1, "faces the Nanum fonts match best");
+    if (font::EmbeddedFonts::get(font::EmbeddedFonts::GOTHIC_REGULAR)) {
+        font::FontManager alike;
+        std::shared_ptr<font::FontSet> dotum = alike.resolve(u"돋움", false, false);
+        int32_t glyph = 0;
+        check(dotum->find(0xAC00, glyph) == 0 && glyph != 0, "돋움 draws Hangul with the look-alike");
+        check(dotum->find(u'.', glyph) != 0 && dotum->find(u' ', glyph) != 0 && glyph != 0,
+              "punctuation and spaces stay with the Nanum fonts");
+        std::shared_ptr<font::FontSet> arial = alike.resolve(u"Arial", false, false);
+        check(arial->find(u'A', glyph) == 0 && glyph != 0 && arial->find(0xAC00, glyph) != 0, "Arial look-alike is Latin only");
+        for (int32_t role = 0; role < font::EmbeddedFonts::ROLE_COUNT; role++) {
+            check(font::EmbeddedFonts::get(role) != nullptr, font::EmbeddedFonts::fileName(role).c_str());
+        }
+    }
     check(font::TrueTypeFont::faceCount(bytes({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})) == 0, "faceCount rejects non-font");
 
     font::FontManager fonts;
