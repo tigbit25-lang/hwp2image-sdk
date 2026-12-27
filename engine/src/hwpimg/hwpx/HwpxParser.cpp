@@ -696,6 +696,7 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                 static const char* frames[5] = {"CHAR", "SHAPE_CIRCLE", "SHAPE_REVERSAL_CIRCLE", "SHAPE_RECTANGLE",
                                                 "SHAPE_REVERSAL_RECTANGLE"};
                 c->composeFrame = indexOf(item.attr("circleType"), frames, 5, 0);
+                c->composeSpread = item.attr("composeType") == "SPREAD";
                 para.controls.push_back(c);
                 put(model::FIELD_CHAR, 8);
             } else if (item.is("secPr") || item.is("ctrl")) {
@@ -1447,6 +1448,8 @@ void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
             cell.listIndex = static_cast<int32_t>(table.lists.size());
             if (const XmlElement* sub = tc->child("subList")) {
                 cell.vertAlign = indexOf(sub->attr("vertAlign"), vAligns, 3, 0);
+                const std::string dir = sub->attr("textDirection");
+                cell.textDirection = dir == "VERTICAL" ? 1 : dir == "VERTICALALL" ? 2 : 0;
                 table.lists.push_back(parseParagraphs(*sub));
             } else {
                 table.lists.push_back(std::vector<model::Paragraph>());

@@ -132,10 +132,20 @@ int32_t LineLayout::circledNumber(const std::u16string& text, int32_t* frame) {
     return -1;
 }
 
-// [한글] 겹침 글자의 폭: 원문자는 전각 한 칸, 그 밖은 겹친 글자 중 가장 넓은 폭.
-double LineLayout::composeWidth(RenderContext& ctx, int32_t charShapeId, const std::u16string& text) {
+// [한글] 겹침 글자의 폭 (composeWidth): 원문자와 틀 안에 펼친 글자는 전각 한 칸, 그 밖은 겹친 글자 중 가장 넓은 폭.
+bool LineLayout::spreadInFrame(const model::GenericControl* compose) {
+    if (compose == nullptr || !compose->composeSpread || compose->composeText.size() < 2) return false;
+    if (compose->composeFrame != 1 && compose->composeFrame != 3) return false;
+    for (char16_t c : compose->composeText) {
+        if (c < 0x21 || (c >= 0xD800 && c < 0xF900)) return false;  // frame marks and private-use pieces
+    }
+    return true;
+}
+
+double LineLayout::composeWidth(RenderContext& ctx, int32_t charShapeId, const model::GenericControl& compose) {
+    const std::u16string& text = compose.composeText;
     // A circled number takes a full-width cell.
-    if (circledNumber(text) >= 0) return ctx.style(charShapeId, model::LANG_HANGUL).size;
+    if (circledNumber(text) >= 0 || spreadInFrame(&compose)) return ctx.style(charShapeId, model::LANG_HANGUL).size;
     // Overlapping characters share one cell as wide as the widest of them.
     double w = 0;
     for (size_t k = 0; k < text.size();) {
@@ -230,7 +240,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
                             it.control->kind() == model::ControlKind::Endnote;
                 double size = it.style->size * (note ? 0.6 : 1.0);
                 if (it.control->kind() == model::ControlKind::Compose) {
-                    it.width = composeWidth(ctx, shapeId, it.fieldText);
+                    it.width = composeWidth(ctx, shapeId, static_cast<const model::GenericControl&>(*it.control));
                 } else {
                     for (char16_t c : it.fieldText) {
                         it.width += advance(*it.style, c, size);

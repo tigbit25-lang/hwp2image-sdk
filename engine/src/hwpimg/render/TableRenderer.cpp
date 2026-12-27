@@ -175,6 +175,27 @@ std::vector<double> TableRenderer::solve(int32_t count, const std::vector<int32_
     return b;
 }
 
+namespace {
+/// [한글] 글이 세로쓰기로 그려지는 칸인지 (개체를 품은 칸은 가로로 그린다).
+/// Whether a cell's text is drawn vertically (cells holding objects are drawn horizontally).
+bool verticalCell(const model::TableCell& cell, const std::vector<model::Paragraph>& list) {
+    if (cell.textDirection == 0) return false;
+    for (const model::Paragraph& p : list) {
+        for (const auto& c : p.controls) {
+            if (model::isObjectKind(c->kind())) return false;
+        }
+    }
+    return true;
+}
+
+/// [한글] 행 높이를 정할 때 쓰는 칸 글의 높이. 세로쓰기 칸은 글이 칸 높이에 맞춰 놓이므로 행을 키우지 않는다.
+/// Text height of a cell for its row: vertical text fits the cell's height and does not grow it.
+double textHeight(RenderContext& ctx, const model::TableCell& cell, const std::vector<model::Paragraph>& list,
+                  double width) {
+    return verticalCell(cell, list) ? 0 : ParagraphRenderer::listHeight(ctx, list, width);
+}
+} // namespace
+
 const int32_t* TableRenderer::padding(const model::TableControl& table, const model::TableCell& cell) {
     const int32_t* pad = cell.padding;
     // [한글] 칸 여백이 모두 0이면 표 안쪽 여백을 쓴다. 단, 칸 자체 여백을 쓴다고 표시한 칸(hasMargin="1")은
@@ -415,7 +436,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             const int32_t* pad = padding(table, c);
             double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
             const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
-            double textNeed = ParagraphRenderer::listHeight(ctx, list, innerW) + pad[2] + pad[3];
+            double textNeed = textHeight(ctx, c, list, innerW) + pad[2] + pad[3];
             double need = textNeed;
             if (pictureSlack > 1) {
                 need = std::max(need, pictureExtent(ctx, list, innerW, false) + pad[2] + pad[3]);
@@ -462,7 +483,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 int32_t c0 = std::min(c.col, nCols);
                 int32_t c1 = std::min(c.col + c.colSpan, nCols);
                 double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
-                need = std::max(need, ParagraphRenderer::listHeight(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
+                need = std::max(need, textHeight(ctx, c, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
                                           pad[2] + pad[3]);
             }
             spanNeed[i] = need;
@@ -557,7 +578,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 // [한글] 칸 속 문단 기준 개체(글 뒤·글 앞 포함)가 닿는 높이도 필요한 높이로 친다. 글 뒤 그림으로
                 // 만든 표지·순서도 칸은 저장된 높이를 지킨다 (한컴 2024).
                 // Objects behind or in front of the text count as needed height too.
-                need = std::max(need, std::max({ParagraphRenderer::listHeight(ctx, list, innerW),
+                need = std::max(need, std::max({textHeight(ctx, c, list, innerW),
                                                 ParagraphRenderer::floatExtent(ctx, list, innerW, true),
                                                 pictureExtent(ctx, list, innerW, true)}) +
                                           pad[2] + pad[3]);
@@ -606,7 +627,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 int32_t c0 = std::min(c.col, nCols);
                 int32_t c1 = std::min(c.col + c.colSpan, nCols);
                 double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
-                need = std::max(need, ParagraphRenderer::listHeight(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
+                need = std::max(need, textHeight(ctx, c, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
                                           pad[2] + pad[3]);
             }
             if (!zero || other) continue;
@@ -660,7 +681,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 for (const model::Paragraph& lp : list) {
                     for (const auto& k : lp.controls) spanned = spanned || LineLayout::placementOf(*k) != nullptr;
                 }
-                need = std::max(need, ParagraphRenderer::listHeight(ctx, list, innerW) + pad[2] + pad[3]);
+                need = std::max(need, textHeight(ctx, c, list, innerW) + pad[2] + pad[3]);
             }
             if (!any || spanned) continue;
             double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
@@ -1826,6 +1847,23 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         const int32_t* pad = padding(table, *c);
         double innerW = std::max(0.0, cw - pad[0] - pad[1]);
         double innerH = ch - pad[2] - pad[3];
+        // [한글] 세로쓰기 칸: 칸 안 높이를 단 길이로 삼아 단을 오른쪽에서 왼쪽으로 놓는다. 세로 정렬(위·가운데·아래)은
+        // 단 묶음을 칸 너비 안에서 오른쪽·가운데·왼쪽에 둔다. 쪽에서 나뉜 칸은 첫 조각에만 그린다.
+        // A cell written vertically: columns as long as the cell is high, from right to left; the cell's
+        // vertical alignment places them across its width.
+        if (verticalCell(*c, list)) {
+            const double partTop = std::max(cy, dy + sliceTop);
+            const double partBottom = std::min(cy + ch, dy + sliceBottom + fill);
+            if (cy < dy + sliceTop - 1) continue;
+            const double length = std::max(0.0, partBottom - partTop - pad[2] - pad[3]);
+            const double room = std::max(0.0, innerW - ParagraphRenderer::listHeight(ctx, list, length));
+            const double moved = c->vertAlign == 1 ? room / 2 : c->vertAlign == 2 ? room : 0;
+            dev.pushClip(cx, partTop, cw, partBottom - partTop);
+            ParagraphRenderer::drawListVertical(ctx, dev, list, cx + cw - pad[1] - moved, partTop + pad[2], length,
+                                                c->textDirection);
+            dev.popClip();
+            continue;
+        }
         // Pictures placed above and below the text count too: a cell holding one taller than
         // the cell starts it at the top.
         double contentH = std::max(ParagraphRenderer::listHeight(ctx, list, innerW),

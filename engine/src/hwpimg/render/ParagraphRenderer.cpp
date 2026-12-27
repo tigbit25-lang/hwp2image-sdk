@@ -44,7 +44,12 @@ void drawCompose(RenderContext& ctx, Device& dev, const model::Paragraph& para, 
     const CharStyle& main = *it.style;
     int32_t frame = 1;
     int32_t number = LineLayout::circledNumber(it.fieldText, &frame);
-    if (number >= 0) {
+    // [한글] 틀 안에 나란히 놓는 겹침 글자(펼침)도 원문자처럼 틀 안에 좁혀 한 줄로 쓴다 (한컴 2024: 네모 안 '10').
+    // Characters spread side by side inside a frame are drawn the same way.
+    const auto* spread = dynamic_cast<const model::GenericControl*>(it.control);
+    const bool framed = number < 0 && LineLayout::spreadInFrame(spread);
+    if (framed) frame = spread->composeFrame;
+    if (number >= 0 || framed) {
         // Circled number: a thin circle with the digits squeezed inside.
         const CharStyle& st = ctx.style(shapeId, model::LANG_LATIN);
         double size = st.size;
@@ -68,7 +73,8 @@ void drawCompose(RenderContext& ctx, Device& dev, const model::Paragraph& para, 
             }
         }
         std::u16string digits;
-        for (char c : std::to_string(number)) digits.push_back(static_cast<char16_t>(c));
+        if (framed) digits = it.fieldText;
+        else for (char c : std::to_string(number)) digits.push_back(static_cast<char16_t>(c));
         double dsize = size * (digits.size() > 2 ? 0.5 : 0.6);
         double total = 0;
         for (char16_t c : digits) total += LineLayout::advance(st, c, dsize);
@@ -117,6 +123,18 @@ void drawCompose(RenderContext& ctx, Device& dev, const model::Paragraph& para, 
 
 // [한글] 문단의 줄 하나를 그린다: LineLayout 으로 배치한 항목마다 글자(음영·밑줄·취소선 포함), 탭 채움선,
 // 문단 머리, 필드 글자, 글자처럼 취급한 개체를 기준선에 맞춰 그린다.
+
+/// [한글] 세로쓰기에서 오른쪽으로 눕히는 기호: 괄호와 줄표.
+/// Marks turned a quarter to the right in vertical text: brackets and dashes.
+static bool turnedMark(int32_t cp) {
+    switch (cp) {
+        case '(': case ')': case '[': case ']': case '{': case '}': case '<': case '>': case '-': case '~':
+        case 0x2013: case 0x2014: case 0x2015: case 0x2025: case 0x2026: case 0xFF08: case 0xFF09:
+            return true;
+        default:
+            return cp >= 0x3008 && cp <= 0x3011;
+    }
+}
 
 // [한글] 강조점을 글자 위(아래 점은 글자 아래)에 그린다. 점과 고리는 원, 나머지는 짧은 선으로 그린다.
 // Draws an emphasis mark centred over the character (below it for the dot below).
@@ -896,7 +914,7 @@ double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<mode
 // 단 안에서는 글자를 하나씩 위에서 아래로 쌓는다 (글자 높이 = 글자 크기와 폭 중 큰 값).
 void ParagraphRenderer::drawLineVertical(RenderContext& ctx, Device& dev, const model::Paragraph& para,
                                          const std::vector<model::LineSeg>& segs, size_t i, double right, double top,
-                                         bool ownWidth) {
+                                         bool ownWidth, double length, int32_t direction) {
     if (i >= segs.size()) return;
     const int32_t textLen = static_cast<int32_t>(para.text.size());
     const model::LineSeg& seg = segs[i];
@@ -905,7 +923,14 @@ void ParagraphRenderer::drawLineVertical(RenderContext& ctx, Device& dev, const 
     int32_t start = std::max(0, std::min(seg.textStart, textLen));
     int32_t end = i + 1 < segs.size() ? segs[i + 1].textStart : textLen;
     end = std::max(start, std::min(end, textLen));
+    // [한글] 단 길이(length)를 주면 문단 정렬(가운데·오른쪽)을 세로로 적용한다: 0 회차는 길이만 재고 1 회차에 그린다.
+    // With a column length the paragraph's centre or right alignment moves the text down the column:
+    // pass 0 only measures, pass 1 draws.
     double y = top + seg.columnStart;
+    const model::Align align = length > 0 ? ctx.paraShape(para.paraShapeId).align() : model::Align::Left;
+    const bool moved = align == model::Align::Center || align == model::Align::Right;
+    double trailing = 0;  // letter spacing after the last character
+    for (int32_t pass = moved ? 0 : 1; pass < 2; pass++)
     for (int32_t c = start; c < end;) {
         char16_t ch = para.text[static_cast<size_t>(c)];
         int32_t n = (ch >= 0xD800 && ch < 0xDC00 && c + 1 < end) ? 2 : 1;
@@ -917,29 +942,54 @@ void ParagraphRenderer::drawLineVertical(RenderContext& ctx, Device& dev, const 
         one[1].textStart = c + n;
         std::vector<LineLayout::Item> items = LineLayout::layout(ctx, para, one, 0, colWidth * 4);
         double w = 0, size = 0;
+        const CharStyle* style = nullptr;
         for (const LineLayout::Item& it : items) {
             if (it.kind != LineLayout::CHAR) continue;
             w += it.width;
+            style = it.style;
             if (it.style != nullptr) size = std::max(size, it.style->size);
         }
-        if (w > 0) {  // 단 길이를 넘어도 저장된 줄 배치를 따라 그린다
+        if (!ownWidth && w > 0 && style != nullptr) {
+            // [한글] 글상자와 표 칸: 글자를 글자 크기만 한 칸 가운데에 놓고, 칸마다 자간을 더해 내려간다. 빈칸은 제 폭만큼
+            // 내려가고, 괄호(방향 1 이면 영문·숫자도)는 오른쪽으로 눕혀 제 폭만큼 내려간다 (한컴 2024).
+            // Text boxes and cells: every character sits centred in a cell of its own size, letter spacing
+            // added; a space takes its own width; brackets (and Latin for direction 1) are turned.
+            int32_t units = 1;
+            const int32_t cp = font::TextPainter::codePointAt(para.text, static_cast<size_t>(c), units);
+            const double plain = LineLayout::advance(*style, cp, style->size);
+            const double middle = colLeft + colWidth / 2;
+            const bool turned = cp != ' ' && (turnedMark(cp) || (direction == 1 && cp < 0x2E80 && cp > ' '));
+            if (pass == 1 && turned) {
+                dev.drawCharTurned(*style->fonts, cp, middle - style->size * 0.35, y, style->size, style->scaleX, style->color);
+            } else if (pass == 1 && cp != ' ') {
+                one[0].segmentWidth = static_cast<int32_t>(w + 1);
+                one[0].baselineGap = static_cast<int32_t>(style->size * 0.85);
+                drawLine(ctx, dev, para, one, 0, middle - plain / 2, y, w + 1);
+            }
+            y += turned || cp == ' ' ? w : style->size * (1 + style->spacing);
+            trailing = turned || cp == ' ' ? w - plain : style->size * style->spacing;
+        } else if (w > 0 && pass == 1) {  // 단 길이를 넘어도 저장된 줄 배치를 따라 그린다
             one[0].segmentWidth = static_cast<int32_t>(w + 1);
             drawLine(ctx, dev, para, one, 0, colLeft + (colWidth - w) / 2, y, w + 1);
         }
         // 본문 세로쓰기(ownWidth): 한중일 글자는 정사각 칸(글자 크기)만큼, 빈칸과 그 밖의 글자는 제 폭만큼
         // 내려간다 (가로로 잡은 줄 나눔과 단 길이가 맞도록). 글상자는 모든 글자가 글자 크기 이상.
-        y += (ownWidth && ch < 0x2E80) ? w : std::max(w, size);
+        if (ownWidth) y += ch < 0x2E80 ? w : std::max(w, size);
         c += n;
+        if (pass == 0 && c >= end) {
+            double room = std::max(0.0, length - (y - trailing - top));
+            y = top + seg.columnStart + (align == model::Align::Center ? room / 2 : room);
+        }
     }
 }
 
 void ParagraphRenderer::drawListVertical(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
-                                         double right, double top, double length) {
+                                         double right, double top, double length, int32_t direction) {
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, length);
     for (size_t k = 0; k < paras.size() && k < tops.size(); k++) {
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(paras[k], length);
         for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
-            drawLineVertical(ctx, dev, paras[k], segs, i, right - tops[k][i], top);
+            drawLineVertical(ctx, dev, paras[k], segs, i, right - tops[k][i], top, false, length, direction);
         }
     }
 }

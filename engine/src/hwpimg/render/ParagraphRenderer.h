@@ -45,9 +45,9 @@ public:
     /// [한글] 줄 하나를 세로 단 하나로 그린다 (오른쪽 끝 right, 위 끝 top 부터 아래로).
     static void drawLineVertical(RenderContext& ctx, Device& dev, const model::Paragraph& para,
                                  const std::vector<model::LineSeg>& segs, size_t line, double right, double top,
-                                 bool ownWidth = false);
+                                 bool ownWidth = false, double length = 0, int32_t direction = 2);
     static void drawListVertical(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
-                                 double right, double top, double length);
+                                 double right, double top, double length, int32_t direction = 2);
 
     /// Height of a paragraph list's content (bottom of its last line).
     /// Top of every line of a list relative to its top, per paragraph (stored positions, run on

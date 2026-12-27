@@ -370,6 +370,19 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
     return adv / scale_;
 }
 
+void Device::drawCharTurned(const font::FontSet& fonts, int32_t codePoint, double x, double y, double size,
+                            double scaleX, int32_t argb) {
+    if (font::TextPainter::isInvisible(codePoint)) return;
+    int32_t glyph = 0;
+    int32_t faceIndex = fonts.find(codePoint, glyph);
+    if (glyph == 0) return;
+    const font::FontFace& face = fonts.faces()[static_cast<size_t>(faceIndex)];
+    raster::Path upright = font::GlyphCache::glyphPath(face, glyph, size, scaleX, 0);
+    fillPath(upright.transformed(0, 1, -1, 0, x, y), argb, raster::Rasterizer::NONZERO);
+    // [한글] PDF 글자 층에는 보이지 않는 글자로 넣어 찾기·복사가 되게 한다.
+    if (sink_ != nullptr) sink_->drawTextOnly(face, glyph, codePoint, x, y + size * 0.5, size, scaleX, size * 0.5);
+}
+
 Device::GlyphAudit& Device::audit() {
     static thread_local GlyphAudit a;
     return a;

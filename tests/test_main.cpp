@@ -6230,6 +6230,99 @@ void testVerticalTextBoxColumns() {
     a.boxes.clear();
 }
 
+void testVerticalCellText() {
+    // [한글] 세로쓰기 칸: 글자를 위에서 아래로 쌓고, 가운데 정렬이면 단을 칸 너비 가운데에 둔다. 행은 커지지 않는다.
+    // A cell written vertically stacks its characters, centred across the cell, and does not grow its row.
+    model::TableControl t;
+    t.rows = 1; t.cols = 1;
+    t.placement.width = 3000; t.placement.height = 8000;
+    model::TableCell c;
+    c.width = 3000; c.height = 8000; c.listIndex = 0; c.vertAlign = 1; c.textDirection = 1;
+    t.cells.push_back(c);
+    model::Paragraph p;
+    p.text = u"\uAC00\uB098\uB2E4";
+    model::LineSeg seg;
+    seg.lineHeight = 1000; seg.textHeight = 1000; seg.baselineGap = 500; seg.segmentWidth = 8000;
+    p.lineSegs.push_back(seg);
+    t.lists.push_back({p});
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::TableRenderer::drawSlice(ctx, dev, t, 1000, 1000, 0, 8000);
+    a.enabled = false;
+    bool ok = a.boxes.size() == 3;
+    for (size_t k = 0; ok && k < 3; k++) {
+        ok = std::fabs((a.boxes[k].x0 + a.boxes[k].x1) / 2 - 25) < 1.5;
+        if (k > 0) ok = ok && std::fabs(a.boxes[k].y0 - a.boxes[k - 1].y0 - 10) < 1;
+    }
+    check(ok, "vertical cell text stacks down the middle of the cell");
+    check(std::fabs(render::TableRenderer::geometry(ctx, t).rowY.back() - 8000) < 1, "vertical cell keeps its row height");
+    a.boxes.clear();
+}
+
+void testSpreadComposeInFrame() {
+    // [한글] 네모 안에 나란히 쓰는 두 글자('10')는 전각 한 칸을 차지하고 서로 겹치지 않는다.
+    // Two characters spread inside a rectangle take one full-width cell and stand side by side.
+    auto g = std::make_shared<model::GenericControl>(model::ControlKind::Compose, 0);
+    g->composeText = u"10";
+    g->composeFrame = 3;
+    g->composeSpread = true;
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    double size = ctx.style(0, model::LANG_HANGUL).size;
+    check(std::fabs(render::LineLayout::composeWidth(ctx, 0, *g) - size) < 1, "spread characters take a full-width cell");
+    model::Paragraph p;
+    p.text.push_back(model::FIELD_CHAR);
+    p.controls.push_back(g);
+    model::LineSeg seg;
+    seg.lineHeight = 1000; seg.textHeight = 1000; seg.baselineGap = 850; seg.segmentWidth = 8000;
+    p.lineSegs.push_back(seg);
+    render::Device::GlyphAudit& a = render::Device::audit();
+    a.enabled = true;
+    a.boxes.clear();
+    raster::Bitmap bmp(200, 200, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::ParagraphRenderer::drawList(ctx, dev, {p}, 1000, 1000, 8000);
+    a.enabled = false;
+    check(a.boxes.size() == 2 && a.boxes[1].x0 > a.boxes[0].x0 + 1, "spread characters stand side by side");
+    a.boxes.clear();
+}
+
+void testFollowingFloatKeepsBelow() {
+    // [한글] 첫 문단의 표가 다음 문단까지의 빈칸을 채우면, 다음 문단의 표는 그 빈칸이 아니라 자기 줄 자리에 놓인다.
+    // The room the first paragraph's table fills is not taken for the next paragraph's table.
+    auto para = [](int32_t vert, int32_t height) {
+        model::Paragraph p;
+        p.text.push_back(model::OBJECT_CHAR);
+        auto t = std::make_shared<model::TableControl>();
+        t->rows = 1; t->cols = 1;
+        t->placement.width = 5000; t->placement.height = height;
+        t->placement.attr = (1LL << 21) | (2LL << 3) | (2LL << 8);
+        model::TableCell c;
+        c.width = 5000; c.height = height; c.listIndex = 0;
+        t->cells.push_back(c);
+        t->lists.push_back({model::Paragraph()});
+        p.controls.push_back(t);
+        model::LineSeg seg;
+        seg.vertPos = vert; seg.lineHeight = 100; seg.textHeight = 100; seg.baselineGap = 85; seg.segmentWidth = 9000;
+        p.lineSegs.push_back(seg);
+        return p;
+    };
+    std::vector<model::Paragraph> list = {para(0, 7000), para(7000, 6500)};
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<double> at =
+        render::ParagraphRenderer::floatTops(ctx, list, 9000, render::ParagraphRenderer::lineTops(ctx, list, 9000));
+    check(at.size() == 2 && std::fabs(at[1] - 7000) < 1, "a table below another paragraph's table keeps its own place");
+}
+
 void testPageBackgroundFirstPageOnPaper() {
     // [한글] 쪽 테두리/배경: 배경은 '채울 영역'이 종이면 종이 전체에, '첫 쪽에만'이면 구역 첫 쪽에만 그린다
     // (한컴 2024). 테두리 선은 그대로 테두리 자리에 남는다.
@@ -6923,6 +7016,9 @@ int main(int argc, char** argv) {
     testTopNestedTableCutBetweenLines();
     testRowWithSpanningCellMovesWhole();
     testVerticalTextBoxColumns();
+    testVerticalCellText();
+    testSpreadComposeInFrame();
+    testFollowingFloatKeepsBelow();
     testFooterBottomAlignment();
     testCellKeepsHeightForPictureBehindText();
     testNestedTableHeaderRepeats();

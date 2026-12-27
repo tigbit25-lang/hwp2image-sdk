@@ -1015,6 +1015,11 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                 if (ch >= 32) generic->composeText.push_back(ch);
             }
             if (r.remaining() >= 1) generic->composeFrame = r.readU8();
+            // Inner character size, then how the characters stand: 0 side by side, 1 overlapping.
+            if (r.remaining() >= 2) {
+                r.skip(1);
+                generic->composeSpread = r.readU8() == 0;
+            }
         } else if (kind == ControlKind::Header || kind == ControlKind::Footer) {
             if (r.remaining() >= 4) generic->applyPage = static_cast<int32_t>(r.readU32() & 0x3);
         } else if (kind == ControlKind::AutoNumber) {
@@ -1457,6 +1462,7 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
         bool ownMargins = (cellFlags & 0x1) != 0;
         cell.header = (cellFlags & 0x4) != 0;
         cell.vertAlign = static_cast<int32_t>((listAttr >> 21) & 0x3);
+        cell.textDirection = static_cast<int32_t>((listAttr >> 16) & 0x7);
         if (r.remaining() >= 26) {
             cell.col = r.readU16();
             cell.row = r.readU16();

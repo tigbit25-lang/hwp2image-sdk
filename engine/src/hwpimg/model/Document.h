@@ -282,6 +282,7 @@ struct TableCell {
     int32_t padding[4] = {0, 0, 0, 0}; // left, right, top, bottom
     int32_t borderFillId = 0;
     int32_t vertAlign = 0;             // 0 top, 1 center, 2 bottom
+    int32_t textDirection = 0;         // 0 horizontal, 1 vertical (Latin turned), 2 vertical (all upright)
     int32_t listIndex = -1;            // index into Control::lists
     bool header = false;               // title cell, repeated on each page when the table asks
     bool ownMargins = false;           // 칸 자체 여백 사용 (HWPX hasMargin="1", HWP 칸 속성 bit 0)
@@ -464,6 +465,8 @@ public:
     // (0 none, 1 circle, 2 filled circle, 3 rectangle, 4 filled rectangle, other shapes as none).
     std::u16string composeText;
     int32_t composeFrame = 0;
+    /// Compose: the characters stand side by side inside the frame instead of on top of each other.
+    bool composeSpread = false;
     // 누름틀(click-here) 필드 시작: 사용자가 아직 내용을 넣지 않아 필드 안 글자가
     // 안내문(Direction)뿐인 경우 true. 한컴은 이 안내문을 화면에만 보이고 인쇄하지 않는다.
     bool guideField = false;

@@ -65,8 +65,12 @@ public:
     /// 1 for a circled and 3 for a boxed number.
     static int32_t circledNumber(const std::u16string& text, int32_t* frame = nullptr);
 
+    /// Whether a Compose control writes several characters side by side inside a circle or rectangle.
+    /// [한글] 원·네모 틀 안에 글자 여럿을 나란히 쓰는 겹침 글자인지.
+    static bool spreadInFrame(const model::GenericControl* compose);
+
     /// Width of the cell that overlapping characters (a Compose control) share.
-    static double composeWidth(RenderContext& ctx, int32_t charShapeId, const std::u16string& text);
+    static double composeWidth(RenderContext& ctx, int32_t charShapeId, const model::GenericControl& compose);
 
     /// Width of a character in HWPUNIT (advance plus letter spacing).
     static double charWidth(const CharStyle& style, int32_t codePoint);
