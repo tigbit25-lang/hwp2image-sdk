@@ -367,8 +367,18 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     // 남는 높이를 다 가져가 칸 속 표가 잘리고 표가 아래로 밀린다.
     // Rows that store no height take only what the pictures leave.
     double pictureSlack = table.placement.height - g.rowY.back();
+    // [한글] 여러 행에 걸친 칸은 적게 걸친 칸부터 본다. 많이 걸친 칸을 먼저 키우면, 그 안의 적게 걸친 칸이 나중에
+    // 다른 행을 또 키워서 표가 필요한 것보다 커진다 (한컴 2024는 겹쳐 키우지 않는다).
+    // Cells spanning fewer rows come first, so that the growth they cause also serves the cells
+    // spanning more rows around them.
+    std::vector<size_t> growOrder(table.cells.size());
+    for (size_t i = 0; i < growOrder.size(); i++) growOrder[i] = i;
+    std::stable_sort(growOrder.begin(), growOrder.end(), [&table](size_t a, size_t b) {
+        return table.cells[a].rowSpan < table.cells[b].rowSpan;
+    });
     for (int32_t pass = 0; pass < 2; pass++) {
-        for (const model::TableCell& c : table.cells) {
+        for (size_t cellIndex : growOrder) {
+            const model::TableCell& c = table.cells[cellIndex];
             if ((pass == 0) != (c.rowSpan == 1)) continue;
             if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
             int32_t r0 = std::min(c.row, nRows);
@@ -576,11 +586,17 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     // row, when taller than its content, shrinks until the table has its stored height.
     // 조금(표 높이의 5% 이하) 넘친 경우만, 개체 없이 글만 담은 행만 줄인다.
     // Only for a small excess (at most 5% of the height), and only rows holding text alone.
+    // [한글] 표의 저장 높이가 저장된 칸 높이의 합보다 크면, 저장할 때 이미 내용으로 커진 행까지 넣어 잰 높이다. 행이
+    // 내용으로 커진 합이 그 높이를 넘으면 한컴 2024는 마지막 행의 남는 자리에서 그만큼 줄여 저장 높이에 맞춘다.
+    // A stored height above the sum of the stored rows already counts rows grown by their text:
+    // what the grown rows add beyond it comes out of the last row's spare room.
+    const bool grownInside = storedRows < table.placement.height - 1 && table.placement.height <= ctx.bodyHeight;
     if (emptyRows.empty() && nRows > 1 && !table.placement.treatAsChar() && table.placement.height > 0 &&
-        storedRows > table.placement.height + 1 && storedRows - table.placement.height <= table.placement.height * 0.05 &&
+        ((storedRows > table.placement.height + 1 &&
+          storedRows - table.placement.height <= table.placement.height * 0.05) || grownInside) &&
         g.rowY.back() > table.placement.height + 1) {
         // 내용 때문에 커진 만큼은 그대로 두고, 저장된 칸 높이가 표 높이를 넘은 만큼만 줄인다.
-        double over = std::min(g.rowY.back(), storedRows) - table.placement.height;
+        double over = (grownInside ? g.rowY.back() : std::min(g.rowY.back(), storedRows)) - table.placement.height;
         // 마지막 행만 줄인다 (한컴 2020은 위쪽의 큰 행은 줄이지 않고 표를 나눈다).
         // Only the last row (Hancom 2020 splits the table rather than shrink a taller row above).
         for (int32_t r = nRows - 1; r >= nRows - 1 && over > 1; r--) {
