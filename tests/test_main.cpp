@@ -5807,6 +5807,22 @@ void testNestedTableCutThroughCenteredCell() {
     check(std::fabs(atCentred - atPlain) < 1, "a nested row with a centred cell is cut between lines like a plain row");
 }
 
+void testTopNestedTableCutBetweenLines() {
+    // [한글] 칸 맨 위에 개체 문자만 있는 문단으로 놓인 칸 속 셀 나눔 표(여러 행, 한 쪽보다 짧음)는 바깥 표를 통째로
+    // 넘기지 않고 그 표의 규칙대로 줄 사이에서 자른다 (한컴 2024). 전에는 그 문단의 줄로 칸 위에서 잘라 표가 통째로
+    // 다음 쪽으로 넘어갔다.
+    // A cell-split table at the very top of a cell is cut between its own lines.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl outer = nestedLabelTable(false);
+    outer.lists[0].erase(outer.lists[0].begin());  // 앞 문단을 빼 칸 속 표를 칸 맨 위에 둔다
+    outer.lists[0][0].lineSegs[0].vertPos = 0;
+    double at = render::TableRenderer::cut(ctx, outer, 0, 13400, 80000);
+    // 쪽 한계(13400)는 칸 속 표의 줄에 걸린다: 줄 사이(그 아래 경계 13000 이하)에서 잘라야 한다.
+    check(at > 5000 && at < 13300, "a nested cell-split table at the top of a cell is cut between its lines");
+}
+
 void testNestedSliceStretchesInFilledCell() {
     // [한글] 쪽 끝까지 늘려 그린 나뉜 칸(partFill) 속의 셀 나눔 표도, 한컴 2024처럼 나뉜 행을 늘린 칸 끝(칸 아래 안쪽
     // 여백과 칸 속 표의 아래 바깥 여백만큼 위)까지 늘려 그린다. 전에는 칸 자르기 영역에 막혀 조각 끝에서 끊겼다.
@@ -6601,6 +6617,7 @@ int main(int argc, char** argv) {
     testNestedSplittableTableCutBetweenLines();
     testNestedTableCutThroughCenteredCell();
     testNestedSliceStretchesInFilledCell();
+    testTopNestedTableCutBetweenLines();
     testRowWithSpanningCellMovesWhole();
     testVerticalTextBoxColumns();
     testFooterBottomAlignment();

@@ -761,6 +761,16 @@ bool holdsObjectPara(const model::Paragraph& para) {
     }
     return false;
 }
+
+/// [한글] 글 없이 개체 문자(와 공백)만 있는 문단인지 (칸 속 표를 감싸는 문단).
+bool onlyObjects(const model::Paragraph& para) {
+    bool any = false;
+    for (char16_t ch : para.text) {
+        if (ch == model::OBJECT_CHAR) any = true;
+        else if (ch != u' ' && ch != u'\t' && ch != u'\r' && ch != u'\n') return false;
+    }
+    return any;
+}
 } // namespace
 
 double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, double from, double space,
@@ -842,7 +852,26 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
         std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, list, innerW, tops);
         for (size_t k = 0; k < list.size(); k++) {
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            // [한글] 칸 맨 위에 개체 문자만 있는 문단으로 놓인 칸 속 셀 나눔 표(여러 행, 한 쪽보다 짧음)는 그 표의 규칙대로
+            // 줄 사이에서 자른다 (topNestedCut). 그 문단의 줄(개체 높이로 잡힌 줄)로는 자르지 않는다. 한컴 2024는 칸을
+            // 감싸개처럼 쓴 표 속 표를 쪽 끝에서 나눈다 (외부 표본 3개의 한컴 PDF 쪽 수와 같음).
+            // A cell-split table of several rows (shorter than a page) at the very top of the cell, in a
+            // paragraph holding only object characters, is cut between its own lines.
+            const ParagraphRenderer::FloatSpot* topNested = nullptr;
+            std::vector<ParagraphRenderer::FloatSpot> spots =
+                ParagraphRenderer::floatSpots(ctx, list[k], contentTop + anchors[k], 0, innerW);
+            if (k == 0 && table.pageBreak == 2 && onlyObjects(list[k])) {
+                for (const ParagraphRenderer::FloatSpot& s : spots) {
+                    if (s.stacked || s.control->kind() != model::ControlKind::Table) continue;
+                    const auto& inner = static_cast<const model::TableControl&>(*s.control);
+                    if (inner.pageBreak != 2 || inner.rows < 2 || (pageHeight > 0 && s.height > pageHeight)) continue;
+                    if (s.y > top + pad[2] + std::max(0, inner.placement.outerMargin[2]) + 1) continue;
+                    topNested = &s;
+                    break;
+                }
+            }
             for (size_t i = 0; i < segs.size(); i++) {
+                if (topNested != nullptr) break;
                 double a = contentTop + tops[k][i];
                 double b = a + segs[i].lineHeight;
                 // The cell keeps its bottom padding below the last line on the page, measured from
@@ -891,9 +920,16 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 }
             }
             // Floating objects that would cross the cut start the next part, unless taller than a page.
-            double paraTop = contentTop + anchors[k];
-            for (const ParagraphRenderer::FloatSpot& s :
-                 ParagraphRenderer::floatSpots(ctx, list[k], paraTop, 0, innerW)) {
+            if (topNested != nullptr) {
+                const ParagraphRenderer::FloatSpot& s = *topNested;
+                if (s.y < cutAt && s.y + s.height > cutAt) {
+                    double at = cut(ctx, static_cast<const model::TableControl&>(*s.control), 0, cutAt - s.y, pageHeight);
+                    if (at > 1 && at < cutAt - s.y + 1 && s.y + at > from + 1) cutAt = s.y + at;
+                    else if (s.y > from + 1) cutAt = s.y;
+                }
+                continue;
+            }
+            for (const ParagraphRenderer::FloatSpot& s : spots) {
                 if (!s.stacked && s.y <= top + pad[2] + 1) continue;
                 if (pageHeight > 0 && s.height > pageHeight) {
                     // A table in the cell taller than a page splits at its own row boundaries
