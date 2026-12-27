@@ -4538,24 +4538,35 @@ void testSpanSplitFillsRowsAbove() {
 
 void testSavedSplitPartFillsToStoredHeight() {
     // [한글] 쪽에 나뉜 채 저장된 표(표 높이 < 행 높이 합)의 첫 쪽 조각은 쪽 끝이 아니라 표의 저장 높이까지만 늘린다
-    // (한컴 2024). 이어지는 조각(저장 높이보다 아래에서 끊김)은 전처럼 쪽 끝까지 늘린다.
+    // (한컴 2024). 이어지는 조각(저장 높이보다 아래에서 끊김)은 전처럼 쪽 끝까지 늘린다. 칸이 하나뿐인 표는 이어지는
+    // 조각도 늘리지 않는다 (시험 문서 F1·F2).
     // The first part of a table saved split is filled down to the stored table height only.
     model::Document doc;
-    model::TableControl t;
-    t.rows = 1;
-    t.cols = 1;
-    t.pageBreak = 2;
-    t.placement.width = 10000;
-    t.placement.height = 18000;  // 첫 쪽 조각 높이 (칸 높이 40000 보다 작음)
-    model::TableCell c;
-    c.width = 10000; c.height = 40000;
-    t.cells.push_back(c);
+    auto make = [](int32_t cols) {
+        model::TableControl t;
+        t.rows = 1;
+        t.cols = cols;
+        t.pageBreak = 2;
+        t.placement.width = 10000;
+        t.placement.height = 18000;  // 첫 쪽 조각 높이 (칸 높이 40000 보다 작음)
+        for (int32_t k = 0; k < cols; k++) {
+            model::TableCell c;
+            c.col = k; c.width = 10000 / cols; c.height = 40000;
+            t.cells.push_back(c);
+        }
+        return t;
+    };
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
-    double first = render::TableRenderer::partFill(ctx, t, 15000, 15000, 20000);
+    model::TableControl two = make(2);
+    double first = render::TableRenderer::partFill(ctx, two, 15000, 15000, 20000);
     check(std::abs(first - 3000) < 0.5, "the first part of a table saved split is filled to its stored height");
-    double later = render::TableRenderer::partFill(ctx, t, 30000, 15000, 20000);
+    double later = render::TableRenderer::partFill(ctx, two, 30000, 15000, 20000);
     check(std::abs(later - (20000 - 100 - 15000)) < 0.5, "a later part is filled down to the page end");
+    model::TableControl one = make(1);
+    check(std::abs(render::TableRenderer::partFill(ctx, one, 15000, 15000, 20000) - 3000) < 0.5,
+          "a single-cell table saved split is filled to its stored height");
+    check(render::TableRenderer::partFill(ctx, one, 30000, 15000, 20000) == 0, "a later part of a single-cell table is not filled");
 }
 
 void testStaleRowsShrinkToTableHeight() {

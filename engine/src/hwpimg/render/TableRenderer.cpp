@@ -1337,7 +1337,12 @@ double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& ta
     // filled only down to that height.
     if (fill > 0) {
         double stored = table.placement.height;
-        if (stored > sliceBottom + 1 && stored < g.rowY.back() - 1 && sliceBottom + fill > stored) fill = std::max(0.0, stored - sliceBottom);
+        bool first = stored > sliceBottom + 1 && stored < g.rowY.back() - 1 && sliceBottom + fill > stored;
+        if (first) fill = std::max(0.0, stored - sliceBottom);
+        // [한글] 칸이 하나뿐인 표(글 상자처럼 쓰는 표)는 저장 높이 규칙이 아니면 쪽 끝까지 늘리지 않는다. 한컴 2024는
+        // 이런 표의 조각을 마지막 줄 아래에서 끝낸다 (시험 문서 F1·F2, 줄 정보 유무와 관계없음).
+        // A single-cell table is not filled to the page end (Hancom 2024 ends the part below its last line).
+        else if (table.cells.size() == 1) fill = 0;
     }
     return fill;
 }
