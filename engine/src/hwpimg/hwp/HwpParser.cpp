@@ -1406,6 +1406,42 @@ void HwpParser::collectLists(const std::vector<std::shared_ptr<Record>>& childre
     }
 }
 
+namespace {
+/// 저장된 칸 높이보다 큰 여백을 가진 칸과 그 여백 (left, right, top, bottom).
+/// A cell whose own margins are taller than its stored height, with those margins.
+struct DoubtfulMargins {
+    size_t cell;
+    int32_t padding[4];
+};
+
+/// [한글] 칸 높이를 최소값(282)으로만 적은 표가 있다. 칸마다 자기 위아래 여백과 저장된 줄 높이를 더해 행 높이를 잡았을 때
+/// 저장된 표 높이와 맞으면 그 여백은 진짜이므로 되살린다 (한컴 2024). 맞지 않으면 표 여백을 쓴 채로 둔다.
+/// Some tables store only a token cell height. When rows made of the cells' own margins and stored
+/// lines add up to the stored table height, those margins are real and are kept.
+void keepCountedMargins(model::TableControl& table, const std::vector<DoubtfulMargins>& doubtful) {
+    if (doubtful.empty() || doubtful.size() != table.cells.size() || table.rows <= 0) return;
+    std::vector<int32_t> rows(static_cast<size_t>(table.rows), 0);
+    for (const DoubtfulMargins& d : doubtful) {
+        const model::TableCell& cell = table.cells[d.cell];
+        if (cell.rowSpan != 1 || cell.row < 0 || cell.row >= table.rows) continue;
+        int32_t text = 0;
+        for (const model::Paragraph& p : table.lists[static_cast<size_t>(cell.listIndex)]) {
+            if (!p.lineSegs.empty()) text = std::max(text, p.lineSegs.back().vertPos + p.lineSegs.back().lineHeight);
+        }
+        int32_t& row = rows[static_cast<size_t>(cell.row)];
+        row = std::max(row, text + d.padding[2] + d.padding[3]);
+    }
+    int64_t total = 0;
+    for (int32_t row : rows) total += row;
+    if (std::llabs(total - table.placement.height) > table.rows) return;
+    for (const DoubtfulMargins& d : doubtful) {
+        model::TableCell& cell = table.cells[d.cell];
+        for (int32_t k = 0; k < 4; k++) cell.padding[k] = d.padding[k];
+        cell.ownMargins = true;
+    }
+}
+} // namespace
+
 // [한글] 표: 행/열 수, 쪽 나눔 방식, 칸 간격, 안쪽 여백, 행별 칸 수, 테두리, 칸마다 위치·병합·크기·문단 목록.
 void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
     const std::vector<std::shared_ptr<Record>>& ch = ctrl.children;
@@ -1446,6 +1482,7 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
         }
     }
     i++;
+    std::vector<DoubtfulMargins> doubtful;
     while (i < ch.size()) {
         const Record& rec = *ch[i];
         if (rec.tag != HwpTag::LIST_HEADER) {
@@ -1481,12 +1518,14 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
             if (cell.width > 0 && cell.padding[0] + cell.padding[1] >= cell.width) bad = true;
             // [한글] 저장 높이가 위아래 여백의 합과 같은 칸(내용 높이 0으로 저장, 행은 내용에 맞춰 커짐)은
             // 정상이다. 한컴 2024는 칸 자체 여백을 쓴다 (표 여백을 쓰면 내용이 오른쪽으로 밀려 잘림).
-            // [한글] 저장된 칸 높이가 여백보다 작아도 (다른 프로그램이 282 처럼 최소값만 적은 표) 표 안에 드는
-            // 여백이면 한컴 2024는 그 여백을 쓴다. 표보다 큰 값만 잘못된 여백으로 본다.
-            // A cell stored exactly as tall as its top and bottom margins is fine, and so is one stored
-            // with a token height: only margins taller than the whole table are garbage.
-            int32_t vertical = cell.padding[2] + cell.padding[3];
-            if (cell.height > 0 && vertical > std::max(cell.height, table.placement.height)) bad = true;
+            // A cell stored exactly as tall as its top and bottom margins is fine.
+            if (cell.height > 0 && cell.padding[2] + cell.padding[3] > cell.height) {
+                // 저장 높이가 282 처럼 최소값뿐인 칸일 수 있다. 표를 다 읽은 뒤 표 높이로 판단한다 (keepCountedMargins).
+                if (!bad && ownMargins) {
+                    doubtful.push_back({table.cells.size(), {cell.padding[0], cell.padding[1], cell.padding[2], cell.padding[3]}});
+                }
+                bad = true;
+            }
             if (bad) {
                 for (int32_t k = 0; k < 4; k++) cell.padding[k] = table.padding[k];
             } else if (ownMargins) {
@@ -1500,6 +1539,7 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
         table.lists.push_back(parseParagraphRun(ch, i, count > 0 ? count : -1));
         table.cells.push_back(cell);
     }
+    keepCountedMargins(table, doubtful);
 }
 
 } // namespace hwp
