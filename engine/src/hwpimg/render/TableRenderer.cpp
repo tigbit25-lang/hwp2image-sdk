@@ -1369,7 +1369,7 @@ double TableRenderer::pulledPartEnd(RenderContext& ctx, const model::TableContro
     // [한글] 셀 단위로 나뉘는 표가 행 안에서 끊길 때, 자르는 위치가 쪽 끝 바로 위(본문 아래에서 1pt + 아래 바깥
     // 여백 안쪽)에 오면 한컴 2024는 그 조각을 늘려 그리는 끝(partFill 과 같은 자리)에서 끝내고 다음 조각도 거기서
     // 시작한다. 다음 쪽으로 넘어가는 줄은 다음 조각 맨 위에 그려지므로 자리는 같고, 다음 쪽 첫 행이 그만큼 길어진다.
-    // 이 조각에 그리는 줄이 그 끝 아래까지 내려오면 줄이 잘리므로 그대로 둔다. 여러 행에 걸친 칸이나 개체를 품은
+    // 이 조각에 그리는 줄이 그 끝 아래까지 내려오면 줄이 잘리므로 그대로 둔다. 개체를 품은
     // 칸이 걸리면 그대로 둔다.
     // A part cut inside a row just above the page end ends at the filled end instead, and the next
     // part starts there, when no line drawn in this part reaches below it.
@@ -1388,7 +1388,8 @@ double TableRenderer::pulledPartEnd(RenderContext& ctx, const model::TableContro
         double cellTop = g.rowY[static_cast<size_t>(r0)];
         double cellBottom = g.rowY[static_cast<size_t>(r1)];
         if (!(cellTop < end && cellBottom > end)) continue;
-        if (cellBottom > rowBottom + 1 || cellTop < rowTop - 1) return end;  // 여러 행에 걸친 칸
+        // 여러 행에 걸친 칸도 그 칸의 줄이 이 조각에서 target 아래까지 내려오지 않으면 막지 않는다 (아래 줄 검사).
+        // 한컴 2024는 왼쪽 항목 칸이 여러 행에 걸친 표도 빈 자리에서 끊긴 조각을 늘려 그리는 끝에서 끝낸다.
         if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
         const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
         const int32_t* pad = padding(table, c);
