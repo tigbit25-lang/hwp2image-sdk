@@ -496,6 +496,22 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             if (!spanned || allowed <= 1) continue;
             for (int32_t k = r + 1; k <= nRows; k++) g.rowY[static_cast<size_t>(k)] -= allowed;
         }
+        // [한글] 높이를 저장하지 않은 행이 섞여 있으면 그 아래 행의 저장 높이를 자리로 바꾸지 못하고 고르게 나눈다. 모든 행을
+        // 저장 높이와 내용 높이 가운데 큰 값으로 잡은 합이 표의 저장 높이와 같으면 그 행 높이가 맞다 (한컴 2024).
+        // With rows that store no height, the stored heights below them are lost to an even split. When
+        // every row at the larger of its stored and its content height adds up to the table's height, use those.
+        std::vector<double> natural(static_cast<size_t>(nRows) + 1, 0.0);
+        bool everyRow = true;
+        for (int32_t r = 0; r < nRows; r++) {
+            everyRow = everyRow && ownText[static_cast<size_t>(r)] > 0;
+            natural[static_cast<size_t>(r) + 1] = natural[static_cast<size_t>(r)] + ownText[static_cast<size_t>(r)];
+        }
+        for (size_t i = 0; i < table.cells.size() && everyRow; i++) {
+            const int32_t r0 = std::min(table.cells[i].row, nRows);
+            const int32_t r1 = std::min(table.cells[i].row + table.cells[i].rowSpan, nRows);
+            everyRow = r1 <= r0 || natural[static_cast<size_t>(r1)] - natural[static_cast<size_t>(r0)] >= spanNeed[i] - 1;
+        }
+        if (everyRow && std::fabs(natural.back() - table.placement.height) <= 1) g.rowY = natural;
     }
     // [한글] 칸 안에서 쪽을 나누는 표(쪽 경계에서 셀 나눔)에서는, 옛 버전이 행을 여러 쪽에 나눠 놓을 때
     // 앞 쪽 끝에 남은 빈 자리까지 행 높이에 더해 저장한다. 한컴 2024는 이 높이를 쓰지 않고 내용으로
