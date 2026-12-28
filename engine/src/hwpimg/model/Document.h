@@ -165,6 +165,7 @@ struct ObjectPlacement {
     int32_t horzAlign() const { return static_cast<int32_t>((attr >> 10) & 0x7); }
     bool flowWithText() const { return (attr & (1LL << 13)) != 0; }  // kept inside the page body
     bool allowOverlap() const { return (attr & (1LL << 14)) != 0; }
+    bool sizeProtected() const { return (attr & (1LL << 20)) != 0; }  // 크기 고정
     /// 0 square (어울림), 1 top and bottom (자리차지), 2 behind text, 3 in front of text.
     int32_t textWrap() const { return static_cast<int32_t>((attr >> 21) & 0x7); }
 };

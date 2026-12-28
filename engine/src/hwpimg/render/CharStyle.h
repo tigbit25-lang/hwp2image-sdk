@@ -22,6 +22,7 @@ class CharStyle {
 public:
     std::shared_ptr<font::FontSet> fonts;
     double size = 1000;          // HWPUNIT (= 1/100 pt)
+    double lineSize = 1000;      // [한글] 상대 크기를 곱하기 전 크기. 줄 높이와 기준선은 이 크기로 잡힌다. Size before the relative size.
     double scaleX = 1.0;         // 장평
     double spacing = 0;          // 자간 비율 (글자 폭에 곱해 더함, -0.5..0.5)
     bool fontSpace = false;      // 글꼴에 어울리는 빈칸 (false 면 빈칸은 글자 크기의 절반 폭)

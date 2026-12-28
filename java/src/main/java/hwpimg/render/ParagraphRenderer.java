@@ -240,13 +240,17 @@ public final class ParagraphRenderer {
         double left = areaX + seg.columnStart;
         // Some writers store a baseline at half the line height (vertically centred
         // paragraphs); keep the text's ascent inside the line like Hangul does.
+        // [한글] 글자 모양의 '상대 크기'로 키운 글자는 줄 높이와 기준선에 들지 않는다. 키운 크기로 보면 문제 번호만 200%인
+        // 줄이 아래로 밀려 다음 줄과 겹친다 (수학 시험지의 한컴 2024 PDF).
+        // A size enlarged by the relative size does not move the line's baseline.
         double maxSize = 0;
+        double ascentSize = 0;
         for (LineLayout.Item it : items) {
-            if (it.kind == LineLayout.CHAR && it.style != null) {
-                maxSize = Math.max(maxSize, it.style.size);
-            }
+            if (it.kind != LineLayout.CHAR || it.style == null) continue;
+            maxSize = Math.max(maxSize, it.style.size);
+            ascentSize = Math.max(ascentSize, Math.min(it.style.size, it.style.lineSize));
         }
-        double baseline = lineTop + Math.max((double) seg.baselineGap, maxSize * 0.8);
+        double baseline = lineTop + Math.max((double) seg.baselineGap, ascentSize * 0.8);
         double lineHeight = seg.lineHeight > 0 ? seg.lineHeight : seg.textHeight;
         // [한글] 문단 세로 정렬이 위·가운데면 저장된 기준선은 정렬점이다 (위 0, 가운데 글자 높이의 절반). 한컴 2024는 글자
         // 기준선을 위 정렬이면 그 점에서 글꼴 어센트만큼, 가운데면 글자 크기의 0.35배만큼 아래에 둔다.
@@ -316,13 +320,20 @@ public final class ParagraphRenderer {
                             double own = TextPainter.advance(st.fonts, it.codePoint, st.size, st.scaleX * it.squeeze);
                             if (cell > st.size * st.scaleX * it.squeeze * 0.8 && own < cell * 0.7) gx += cell - own;
                         }
-                        if ((it.codePoint >= 0xAC00 && it.codePoint <= 0xD7A3) || it.codePoint == 0xB7) {
-                            // [한글] 한컴 글꼴의 한글과 가운뎃점은 칸(대개 1em) 가운데에 있다. 칸보다 좁은 내장 글꼴의 글자를 칸
+                        if ((it.codePoint >= 0xAC00 && it.codePoint <= 0xD7A3) || it.codePoint == 0xB7
+                                || it.codePoint == 0xD7 || it.codePoint == 0xF7) {
+                            // [한글] 한컴 글꼴의 한글과 가운뎃점, 곱하기·나누기 표는 칸(대개 1em) 가운데에 있다. 칸보다 좁은 내장 글꼴의 글자를 칸
                             // 왼쪽에 붙이면 글이 0.02~0.04em 왼쪽으로 치우친다 (한컴 2024 PDF의 글자 위치와 비교).
                             // Hangul and the middle dot sit in the middle of their cell, which is wider than the embedded glyph's own.
                             double cell = LineLayout.advance(st, it.codePoint, st.size) * it.squeeze;
                             double own = TextPainter.advance(st.fonts, it.codePoint, st.size, st.scaleX * it.squeeze);
                             gx += (cell - own) / 2;
+                        }
+                        if (it.codePoint == 0xF0854) {
+                            // [한글] 반각 여는 겹낫표: 전각 글자의 모양이 칸 오른쪽 절반에 있으므로 반 칸 왼쪽에 그린다.
+                            // The half-width opening bracket is the right half of the full-width glyph.
+                            gx += LineLayout.advance(st, it.codePoint, st.size) * it.squeeze
+                                    - TextPainter.advance(st.fonts, it.codePoint, st.size, st.scaleX * it.squeeze);
                         }
                         dev.drawChar(st.fonts, it.codePoint, gx, base, st.size, st.scaleX * it.squeeze, color,
                                 it.width);
@@ -617,6 +628,22 @@ public final class ParagraphRenderer {
         return Math.max(0.0, tallest - segs.get(line).lineHeight);
     }
 
+    /**
+     * [한글] 칸마다 쪽을 나눈 표(layout.CellPager)의 칸에서 문단 k 의 떠 있는 개체를 놓을 기준 위치. 바로 앞 문단과 같은 조각에
+     * 이어져 있으면 문단 위 간격 앞이다 (doc01 5쪽 그림).
+     * Where the floating objects of paragraph k go in a cell split by CellPager.
+     */
+    public static double cellFloatTop(RenderContext ctx, ArrayList<Paragraph> paras, ArrayList<DoubleList> tops, int k) {
+        DoubleList t = tops.get(k);
+        if (t.isEmpty()) return 0;
+        if (k == 0 || tops.get(k - 1).isEmpty() || paras.get(k - 1).lineSegs.isEmpty()) return t.get(0);
+        LineSeg last = Lists.back(paras.get(k - 1).lineSegs);
+        double prevEnd = tops.get(k - 1).back() + last.lineHeight + Math.max(0, last.lineSpacing)
+                + ctx.paraShape(paras.get(k - 1).paraShapeId).spacingAfter;
+        double before = ctx.paraShape(paras.get(k).paraShapeId).spacingBefore;
+        return before > 0 && Math.abs(t.get(0) - prevEnd - before) <= 1 ? prevEnd : t.get(0);
+    }
+
     /** floatTops() for one paragraph whose first line is at `top` and whose predecessor ends at `prevEnd`. */
     public static double floatAnchorTop(RenderContext ctx, Paragraph para, double top, double prevEnd) {
         if (ctx.synthesized(para) || para.lineSegs.isEmpty()) return top;
@@ -669,7 +696,7 @@ public final class ParagraphRenderer {
             ArrayList<DoubleList> tops) {
         DoubleList out = new DoubleList();
         if (ctx.cellTops.containsKey(paras)) {
-            for (DoubleList t : tops) out.add(t.size() == 0 ? 0.0 : t.get(0));
+            for (int k = 0; k < paras.size(); k++) out.add(k < tops.size() ? cellFloatTop(ctx, paras, tops, k) : 0.0);
             return out;
         }
         double flow = 0;
@@ -678,7 +705,8 @@ public final class ParagraphRenderer {
             out.add(segs.isEmpty() ? flow : floatAnchorTop(ctx, paras.get(k), tops.get(k).get(0), flow));
             if (!segs.isEmpty()) {
                 LineSeg last = Lists.back(segs);
-                flow = tops.get(k).back() + last.lineHeight + Math.max(0, last.lineSpacing)
+                flow = tops.get(k).back() + last.lineHeight
+                        + (ctx.synthesized(paras.get(k)) ? last.lineSpacing : Math.max(0, last.lineSpacing))
                         + ctx.paraShape(paras.get(k).paraShapeId).spacingAfter;
                 // [한글] 첫 줄이 자기 위아래 배치 개체와 같은 높이에 저장되고 다음 문단이 그 개체 바로 아래에서
                 // 시작하면, 그 사이 빈칸은 이 개체의 자리다. 다음 문단의 개체 자리로 보면 두 개체가 겹친다.
@@ -954,7 +982,7 @@ public final class ParagraphRenderer {
             double anchor = t.isEmpty() ? flow : floatAnchorTop(ctx, para, t.get(0), prevFlow);
             if (!segs.isEmpty()) {
                 LineSeg last = Lists.back(segs);
-                flow = t.back() + last.lineHeight + Math.max(0, last.lineSpacing)
+                flow = t.back() + last.lineHeight + (synth ? last.lineSpacing : Math.max(0, last.lineSpacing))
                         + ctx.paraShape(para.paraShapeId).spacingAfter;
             }
             prevFlow = flow;

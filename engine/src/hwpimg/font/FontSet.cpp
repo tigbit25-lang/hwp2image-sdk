@@ -80,8 +80,11 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x2765, 0x2665},  // ROTATED HEAVY BLACK HEART BULLET
     {0x2763, 0x2665},  // HEAVY HEART EXCLAMATION MARK ORNAMENT
     {0xF003B, 0x2B07},  // Hancom private use: heavy down arrow
+    {0xF0854, 0x300E},  // [한글] 한컴 반각 겹낫표 (폭은 HancomMetrics::width). Hancom half-width white corner brackets
+    {0xF0855, 0x300F},
     // [한글] 작은 검은 삼각형(▸ ◂ ▴ ▾)은 내장 글꼴에 없어서 큰 검은 삼각형으로 그린다 (표 속 글머리표).
     {0x25B8, 0x25B6},  // BLACK RIGHT-POINTING SMALL TRIANGLE -> BLACK RIGHT-POINTING TRIANGLE
+    {0x2023, 0x25B6},  // TRIANGULAR BULLET
     {0x25C2, 0x25C0},  // BLACK LEFT-POINTING SMALL TRIANGLE
     {0x25B4, 0x25B2},  // BLACK UP-POINTING SMALL TRIANGLE
     {0x25BE, 0x25BC},  // BLACK DOWN-POINTING SMALL TRIANGLE
@@ -167,7 +170,7 @@ int32_t FontSet::markOver(int32_t codePoint) const {
 
 // [한글] 작은 검은 삼각형은 내장 글꼴에 없어 큰 삼각형의 폭을 쓰되, 모양은 한컴 2024 처럼 작게 도형으로 그린다.
 int32_t FontSet::smallTriangle(int32_t codePoint) const {
-    int32_t dir = codePoint == 0x25B8 ? 0 : codePoint == 0x25C2 ? 1 : codePoint == 0x25B4 ? 2 : codePoint == 0x25BE ? 3 : -1;
+    int32_t dir = codePoint == 0x25B8 || codePoint == 0x2023 ? 0 : codePoint == 0x25C2 ? 1 : codePoint == 0x25B4 ? 2 : codePoint == 0x25BE ? 3 : -1;
     if (dir < 0 || hasGlyph(codePoint)) return -1;
     return dir;
 }

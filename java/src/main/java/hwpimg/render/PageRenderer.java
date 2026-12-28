@@ -36,6 +36,8 @@ public final class PageRenderer {
     private static final double HWPUNIT_PER_INCH = 7200.0;
     // [한글] 아래쪽 번호의 기준선을 꼬리말 영역 아래 끝에서 글자 크기의 이 비율만큼 올린다 (한컴 PDF에서 잼).
     private static final double PAGE_NUMBER_DESCENT = 0.16;
+    // [한글] 위쪽 번호의 기준선은 머리말 영역 위 끝에서 글자 크기의 이 비율만큼 아래다.
+    private static final double PAGE_NUMBER_ASCENT = 0.85;
     private static final double NOTE_SEPARATOR_GAP = 850.0; // 3 mm between the body and the footnote line
 
     // [한글] 머리말·꼬리말 영역 안 세로 정렬(가운데·아래)로 내용을 내리는 양. 내용이 영역보다 크면 내리지 않는다.
@@ -260,11 +262,12 @@ public final class PageRenderer {
         } else if (h == 2) {
             x = page.bodyX + page.bodyWidth - width;
         }
-        // [한글] 위쪽 번호는 머리말 영역 가운데 높이. 아래쪽 번호는 꼬리말 영역이 있으면 한컴 2024처럼
+        // [한글] 위쪽 번호는 머리말 영역이 있으면 그 맨 위에 놓인 한 줄이다 (한컴 2024 PDF에서 기준선 = 위 여백 + 0.85 x
+        // 글자 크기). 머리말 영역이 0이면 그 자리 가운데 높이. 아래쪽 번호는 꼬리말 영역이 있으면 한컴 2024처럼
         // 그 맨 아래에 글자 아래를 맞춘다 (C++ drawPageNumber 와 같음). 꼬리말 영역이 0이면 예전 자리.
         double baseline;
         if (top) {
-            baseline = pd.marginTop + pd.marginHeader / 2.0 + size * 0.35;
+            baseline = pd.marginTop + size * (pd.marginHeader > 0 ? PAGE_NUMBER_ASCENT : 0.35);
         } else if (pd.marginFooter > 0) {
             baseline = pd.paperHeight() - pd.marginBottom - size * PAGE_NUMBER_DESCENT;
         } else {

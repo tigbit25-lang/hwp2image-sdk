@@ -14,6 +14,8 @@ public final class ObjectPlacement {
     public int zOrder = 0;
     public int[] outerMargin = {0, 0, 0, 0}; // left, right, top, bottom
 
+    /** 크기 고정. / The size is protected. */
+    public boolean sizeProtected() { return (attr & (1L << 20)) != 0; }
     public boolean treatAsChar() { return (attr & 0x1) != 0; }
     public int vertRelTo() { return (int) ((attr >> 3) & 0x3); } // 0 paper,1 page,2 para
     public int vertAlign() { return (int) ((attr >> 5) & 0x7); }

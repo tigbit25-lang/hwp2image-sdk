@@ -60,6 +60,39 @@ public class HwpDocumentTest {
         return out.toByteArray();
     }
 
+    /** HWPX 의 단 나누기 문단이 단 정의를 품으면 다단 나누기, 아니면 단 나누기이고, 크기 고정(protect)도 읽습니다. */
+    @Test
+    public void hwpxColumnBreakWithColumnsStartsColumnRegion() throws Exception {
+        String raw;
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(SAMPLES.resolve("sample.hwpx").toFile())) {
+            java.io.InputStream in = z.getInputStream(z.getEntry("Contents/section0.xml"));
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            for (int n; (n = in.read(b)) > 0;) buf.write(b, 0, n);
+            raw = new String(buf.toByteArray(), StandardCharsets.UTF_8);
+        }
+        for (boolean zone : new boolean[] {false, true}) {
+            int para = raw.indexOf("<hp:p id=\"1\"");
+            int flag = raw.indexOf("columnBreak=\"0\"", para);
+            int text = raw.indexOf("<hp:t>", para);
+            assertTrue(para >= 0 && flag > para && text > flag);
+            String xml = raw.substring(0, flag) + "columnBreak=\"1\"" + raw.substring(flag + 15, text)
+                    + (zone ? "<hp:ctrl><hp:colPr id=\"\" type=\"NEWSPAPER\" layout=\"LEFT\" colCount=\"2\" sameSz=\"1\" sameGap=\"1000\"/></hp:ctrl>" : "")
+                    + "<hp:checkBtn caption=\"A\" value=\"UNCHECKED\"><hp:sz width=\"1250\" height=\"1250\" protect=\"1\"/>"
+                    + "<hp:pos treatAsChar=\"1\"/></hp:checkBtn>" + raw.substring(text);
+            hwpimg.util.ByteList data = new hwpimg.util.ByteList();
+            for (byte b : hwpxWithPart("Contents/section0.xml", xml.getBytes(StandardCharsets.UTF_8))) data.add(b);
+            hwpimg.model.Paragraph p = hwpimg.api.DocumentLoader.load(data, "").sections.get(0).paragraphs.get(1);
+            assertEquals(zone ? 0x2 : 0x8, p.breakType & 0xE);
+            boolean fixed = false;
+            for (hwpimg.model.Control c : p.controls) {
+                hwpimg.model.ObjectPlacement pl = hwpimg.render.LineLayout.placementOf(c);
+                fixed = fixed || (pl != null && pl.sizeProtected());
+            }
+            assertTrue(fixed);
+        }
+    }
+
     private static ErrorCode codeOf(byte[] data, String password) {
         try (HwpDocument doc = HwpDocument.open(data, password)) {
             return ErrorCode.OK;

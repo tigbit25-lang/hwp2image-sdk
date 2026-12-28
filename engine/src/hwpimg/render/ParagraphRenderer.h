@@ -82,6 +82,10 @@ public:
                                          double width, const std::vector<std::vector<double>>& tops);
     /// floatTops() for one paragraph whose first line is at `top` and whose predecessor ends at `prevEnd`.
     static double floatAnchorTop(RenderContext& ctx, const model::Paragraph& para, double top, double prevEnd);
+    /// [한글] 칸마다 쪽을 나눈 표의 칸에서 문단 k 의 떠 있는 개체를 놓을 기준 위치.
+    /// Where the floating objects of paragraph `k` go in a cell split by layout::CellPager.
+    static double cellFloatTop(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
+                               const std::vector<std::vector<double>>& tops, size_t k);
 
     /// Offset of the line holding `control`'s anchor from the paragraph's first line.
     static double anchorOffset(RenderContext& ctx, const model::Paragraph& para, const model::Control& control,

@@ -148,7 +148,8 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
     // Ascents measured in Hancom 2024 PDFs.
     if (face.find(u"\uB9D1\uC740") == 0 || face.find(u"\uD568\uCD08\uB86C") == 0 || face == u"Malgun Gothic") s.ascent = 1.07;
     double rel = cs.relSizes[lang] > 0 ? cs.relSizes[lang] / 100.0 : 1.0;
-    s.size = (cs.baseSize > 0 ? cs.baseSize : 1000) * rel;
+    s.lineSize = cs.baseSize > 0 ? cs.baseSize : 1000;
+    s.size = s.lineSize * rel;
     s.scaleX = cs.ratios[lang] > 0 ? cs.ratios[lang] / 100.0 : 1.0;
     // [한글] 자간은 글자 크기가 아니라 그 글자 폭에 대한 비율이다 (한컴 2024: 빈칸·영문·숫자처럼 좁은
     // 글자는 같은 자간에서도 덜 줄고 덜 늘어난다).
