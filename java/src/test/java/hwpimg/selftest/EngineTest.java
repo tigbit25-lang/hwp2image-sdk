@@ -2030,6 +2030,33 @@ public final class EngineTest {
         check(RenderContext.formatNumber(0, 0).equals("0"), "number 0 prints as 0");
     }
 
+    private static void testPageHideInsideGroupedTextBox() {
+        // [한글] 묶은 개체 속 글상자에 든 '쪽 번호 감추기'도 그 쪽에 적용된다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        GenericControl hide = new GenericControl(ControlKind.PAGE_HIDE, 0);
+        hide.hideFlags = 32;
+        Paragraph inner = linePara("t", 0, 1000, 5000);
+        inner.controls.add(hide);
+        GenericControl box = new GenericControl(ControlKind.SHAPE, 0);
+        box.lists.add(new ArrayList<>(Arrays.asList(inner)));
+        GenericControl group = new GenericControl(ControlKind.SHAPE, 0);
+        group.hasPlacement = true;
+        group.placement.attr = 1;
+        group.placement.width = 5000;
+        group.placement.height = 1000;
+        group.children.add(box);
+        Paragraph p = linePara(chars(Document.OBJECT_CHAR, 1), 0, 1000, 10000);
+        p.controls.add(group);
+        doc.sections.get(0).paragraphs.add(p);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 1 && (pages.get(0).hideFlags & 32) != 0,
+                "a page-number hide inside a grouped text box applies to its page");
+    }
+
     private static void testFullPageLinesAtSameSpotTakeTwoPages() {
         // [한글] 쪽 높이만 한 줄이 '문단 위 여백' 자리에 거듭 저장돼 있으면 쪽마다 하나씩 놓는다.
         Document doc = new Document();
@@ -2072,8 +2099,8 @@ public final class EngineTest {
         Lists.resize(doc.sections, 1, Section::new);
         final int bodyH = (int) (defaultBodyHeight(doc.sections.get(0)));
         Paragraph a = linePara(chars(Document.OBJECT_CHAR, 1) + "x", 0, 40000, 10000);
-        TableControl big = plainTable(1, 10000, bodyH - 44000, PARA_TOP_BOTTOM);
-        big.placement.vertOffset = 40500;
+        TableControl big = plainTable(1, 10000, bodyH - 46000, PARA_TOP_BOTTOM);
+        big.placement.vertOffset = 43000;
         a.controls.add(big);
         Paragraph b = linePara(chars(Document.OBJECT_CHAR, 1), 0, 1000, 10000);
         b.controls.add(plainTable(10, 10000, 2000, PARA_TOP_BOTTOM | (1L << 14)));
@@ -6802,6 +6829,7 @@ public final class EngineTest {
         testObjectNumbers();
         testNewNumberRestartsFootnotes();
         testPageNumberStartsAtZero();
+        testPageHideInsideGroupedTextBox();
         testFullPageLinesAtSameSpotTakeTwoPages();
         testOwnTablesStoredStackedDoNotOverlap();
         testRestartedTableDoesNotStartOverEarlierObject();

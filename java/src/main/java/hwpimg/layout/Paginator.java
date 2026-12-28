@@ -1205,15 +1205,26 @@ public final class Paginator {
         nextLineY = bottom;
     }
 
+    /**
+     * [한글] 개체 속 문단의 쪽 조판 부호(감추기, 새 번호 등)를 적용한다. 묶은 개체는 그 안의 글상자까지 본다
+     * (표지 제목을 묶은 글상자에 '쪽 번호 감추기'가 든 문서).
+     * Applies the page controls in an object's paragraphs, also in the text boxes of grouped shapes.
+     */
+    private void applyObjectPageControls(Control object, int depth, int level) {
+        for (ArrayList<Paragraph> list : object.lists) {
+            for (Paragraph p : list) applyPageControls(p, depth + 1);
+        }
+        if (level >= 8) return;
+        for (Control child : object.children) {
+            if (child != null) applyObjectPageControls(child, depth, level + 1);
+        }
+    }
+
     private void applyPageControls(Paragraph para, int depth) {
         for (Control c : para.controls) {
             if (depth < 2 && Document.isObjectKind(c.kind())) {
                 // Page controls placed inside table cells or text boxes still act on this page.
-                for (ArrayList<Paragraph> list : c.lists) {
-                    for (Paragraph p : list) {
-                        applyPageControls(p, depth + 1);
-                    }
-                }
+                applyObjectPageControls(c, depth, 0);
                 continue;
             }
             GenericControl g = c instanceof GenericControl ? (GenericControl) c : null;
@@ -2321,11 +2332,11 @@ public final class Paginator {
                         }
                         // [한글] 앞 문단의 위아래 배치 개체가 앞 줄보다 아래까지 차지하면 남은 자리는 그 개체 아래부터다.
                         // The room left starts below the objects of earlier paragraphs, not just below the last line.
-                        // (앞 줄과 개체 사이의 틈은 표의 첫 행이 들어갈 때만 자리로 친다)
-                        // (a gap above such an object counts only when the table's first row fits in it)
-                        final double firstRow = first != null ? TableRenderer.geometry(ctx, first).rowY.get(1) : 1.0;
+                        // (앞 줄과 개체 사이의 틈은 자리로 치지 않는다: 표가 거기서 시작하면 개체 위로 이어진다)
+                        // (the gap above such an object does not count: a table started there would run over the object)
+                        final double restOfPage = Math.max(1.0, Lists.back(pages).bodyHeight - prevBottom);
                         double room = Lists.back(pages).bodyHeight - notesHeight
-                                - belowFloats(prevBottom, firstRow, null, false) - seg.lineHeight;
+                                - belowFloats(prevBottom, restOfPage, null, false) - seg.lineHeight;
                         // [한글] 저장 위치가 이 쪽 아래쪽이어도, 글이 옆으로 흐르는 표의 나머지 바로 아래면 그 줄은 표가 끝난 뒤의 것이다.
                         // Even without a restart, a line stored right below the rest of a square table comes after that table.
                         if (!restarted) {

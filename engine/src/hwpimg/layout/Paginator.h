@@ -76,6 +76,7 @@ private:
     void addPage();
     void placeParagraph(const model::Paragraph& para);
     void applyPageControls(const model::Paragraph& para, int32_t depth);
+    void applyObjectPageControls(const model::Control& object, int32_t depth, int32_t level);
     /// Places the floating objects of `para` whose anchor is in line `line` (-1: all of them).
     /// Objects above and below text anchored after the first line go with their own line;
     /// the others go with the first.

@@ -5804,6 +5804,32 @@ void testPageNumberStartsAtZero() {
     check(render::RenderContext::formatNumber(0, 0) == u"0", "number 0 prints as 0");
 }
 
+void testPageHideInsideGroupedTextBox() {
+    // [한글] 묶은 개체 속 글상자에 든 '쪽 번호 감추기'도 그 쪽에 적용된다.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto hide = std::make_shared<model::GenericControl>(model::ControlKind::PageHide, 0);
+    hide->hideFlags = 32;
+    model::Paragraph inner = linePara(u"t", 0, 1000, 5000);
+    inner.controls.push_back(hide);
+    auto box = std::make_shared<model::GenericControl>(model::ControlKind::Shape, 0);
+    box->lists.push_back({inner});
+    auto group = std::make_shared<model::GenericControl>(model::ControlKind::Shape, 0);
+    group->hasPlacement = true;
+    group->placement.attr = 1;
+    group->placement.width = 5000;
+    group->placement.height = 1000;
+    group->children.push_back(box);
+    model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 1000, 10000);
+    p.controls.push_back(group);
+    doc.sections[0].paragraphs.push_back(p);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 1 && (pages[0].hideFlags & 32) != 0, "a page-number hide inside a grouped text box applies to its page");
+}
+
 void testFullPageLinesAtSameSpotTakeTwoPages() {
     // [한글] 쪽 높이만 한 줄이 '문단 위 여백' 자리에 거듭 저장돼 있으면 쪽마다 하나씩 놓는다.
     model::Document doc;
@@ -5846,8 +5872,8 @@ void testRestartedTableDoesNotStartOverEarlierObject() {
     doc.sections.resize(1);
     const int32_t bodyH = static_cast<int32_t>(defaultBodyHeight(doc.sections[0]));
     model::Paragraph a = linePara(std::u16string(1, model::OBJECT_CHAR) + u"x", 0, 40000, 10000);
-    auto big = plainTable(1, 10000, bodyH - 44000, PARA_TOP_BOTTOM);
-    big->placement.vertOffset = 40500;
+    auto big = plainTable(1, 10000, bodyH - 46000, PARA_TOP_BOTTOM);
+    big->placement.vertOffset = 43000;
     a.controls.push_back(big);
     model::Paragraph b = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 1000, 10000);
     b.controls.push_back(plainTable(10, 10000, 2000, PARA_TOP_BOTTOM | (1LL << 14)));
@@ -8062,6 +8088,7 @@ int main(int argc, char** argv) {
     testObjectNumbers();
     testNewNumberRestartsFootnotes();
     testPageNumberStartsAtZero();
+    testPageHideInsideGroupedTextBox();
     testFullPageLinesAtSameSpotTakeTwoPages();
     testOwnTablesStoredStackedDoNotOverlap();
     testRestartedTableDoesNotStartOverEarlierObject();
