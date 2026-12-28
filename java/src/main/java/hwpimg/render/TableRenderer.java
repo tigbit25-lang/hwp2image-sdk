@@ -626,6 +626,7 @@ public final class TableRenderer {
         // A table with a protected size keeps its stored row heights even when the text runs over.
         final boolean keepRows = table.placement.sizeProtected() && emptyRows.isEmpty() && storedRows > 0
                 && Math.abs(storedRows - table.placement.height) <= 1;
+        g.keptRows = keepRows;
         for (int i = 0; i < table.cells.size() && !keepRows; i++) growOrder.add(i);
         growOrder.sort((a, b) -> Integer.compare(table.cells.get(a).rowSpan, table.cells.get(b).rowSpan)); // 안정 정렬
         for (int pass = 0; pass < 2; pass++) {
@@ -2863,6 +2864,9 @@ public final class TableRenderer {
             // left for the next part, which draws it from below its top padding.
             double clipTop = cy[0];
             double clipBottom = cy[0] + ch[0];
+            // [한글] 크기를 고정한 표에서 넘친 글은 칸 아래에서 자르지 않고 아래 행 위에 그대로 그린다 (m068의 한컴 2024 PDF).
+            // In a table of protected size, text running over its cell is not clipped at the cell's bottom.
+            if (g.keptRows && !crossesCut) clipBottom = Math.max(clipBottom, top + contentH);
             // [한글] 늘린 칸 아래에는 글을 그리지 않는다. 다만 조각 아래 경계에서 끝나는 칸(나뉘지 않음)은 늘린 높이 안에서
             // 정렬한 글을 늘린 아래 끝까지 그린다: 한컴 2024는 그 칸 글을 늘린 칸 가운데에 온전히 그린다. 조각 아래에서
             // 자르면 마지막 줄이 잘리고 다음 조각에도 없어 어느 쪽에도 보이지 않는다.

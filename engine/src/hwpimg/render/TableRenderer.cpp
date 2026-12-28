@@ -495,6 +495,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     // A table with a protected size keeps its stored row heights even when the text runs over.
     const bool keepRows = table.placement.sizeProtected() && emptyRows.empty() && storedRows > 0 &&
                           std::fabs(storedRows - table.placement.height) <= 1;
+    g.keptRows = keepRows;
     std::vector<size_t> growOrder(keepRows ? 0 : table.cells.size());
     for (size_t i = 0; i < growOrder.size(); i++) growOrder[i] = i;
     std::stable_sort(growOrder.begin(), growOrder.end(), [&table](size_t a, size_t b) {
@@ -2576,6 +2577,9 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         // left for the next part, which draws it from below its top padding.
         double clipTop = cy;
         double clipBottom = cy + ch;
+        // [한글] 크기를 고정한 표에서 넘친 글은 칸 아래에서 자르지 않고 아래 행 위에 그대로 그린다 (m068의 한컴 2024 PDF).
+        // In a table of protected size, text running over its cell is not clipped at the cell's bottom.
+        if (g.keptRows && !crossesCut) clipBottom = std::max(clipBottom, top + contentH);
         // [한글] 늘린 칸 아래에는 글을 그리지 않는다. 다만 조각 아래 경계에서 끝나는 칸(나뉘지 않음)은 늘린 높이 안에서
         // 정렬한 글을 늘린 아래 끝까지 그린다: 한컴 2024는 그 칸 글을 늘린 칸 가운데에 온전히 그린다. 조각 아래에서
         // 자르면 마지막 줄이 잘리고 다음 조각에도 없어 어느 쪽에도 보이지 않는다.

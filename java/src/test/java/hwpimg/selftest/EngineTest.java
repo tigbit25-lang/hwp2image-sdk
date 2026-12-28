@@ -2094,6 +2094,17 @@ public final class EngineTest {
             check(fixed != 0 ? Math.abs(height - 4000) <= 1 : height > 5000,
                   fixed != 0 ? "a table of protected size keeps its rows" : "other rows grow with their text");
         }
+        // [한글] 칸(높이 20pt, 119pt 에서 끝남) 아래로 넘친 셋째 줄(131pt ~)도 잘리지 않고 그려진다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Paragraph p = linePara(chars(Document.OBJECT_CHAR, 1), 0, 2000, 10000);
+        TableControl t = plainTable(1, 10000, 2000, PARA_TOP_BOTTOM | (1L << 20));
+        t.cells.get(0).listIndex = 0;
+        t.lists.add(new ArrayList<>(Arrays.asList(linePara("a", 0, 1000, 9000), linePara("b", 1600, 1000, 9000),
+                linePara("c", 3200, 1000, 9000))));
+        p.controls.add(t);
+        doc.sections.get(0).paragraphs.add(p);
+        check(inkRows(doc, 125, 160)[0] >= 0, "text running over a protected table's cell is not clipped");
     }
 
     private static void addLines(ArrayList<Paragraph> out, int from, int count) {
