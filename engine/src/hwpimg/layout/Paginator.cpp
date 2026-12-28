@@ -4,6 +4,7 @@
 
 #include "hwpimg/layout/Paginator.h"
 
+#include "hwpimg/layout/CellPager.h"
 #include "hwpimg/render/LineLayout.h"
 #include "hwpimg/render/ObjectRenderer.h"
 #include "hwpimg/render/ParagraphRenderer.h"
@@ -514,6 +515,33 @@ double Paginator::placePending(bool columnOnly) {
             // So does a table with the repeat flag but no title cells when it continues inside a row.
             gap = std::max(0, p.table->placement.outerMargin[2]);
         }
+        // [한글] 칸마다 쪽을 나눈 표는 정해 둔 조각을 차례로 놓는다 (CellPager).
+        // A table split cell by cell places its planned parts in turn.
+        const double plannedEnd = CellPager::partEnd(ctx_, *p.table, p.sliceTop);
+        if (plannedEnd > 0) {
+            PageLayout::Block b;
+            b.control = p.table;
+            b.x = p.x;
+            b.y = pg.bodyY + used + gap;
+            b.headerHeight = render::TableRenderer::headerHeight(ctx_, *p.table);
+            b.sliceTop = p.sliceTop;
+            b.sliceBottom = plannedEnd;
+            b.zOrder = p.zOrder;
+            pg.blocks.push_back(b);
+            pending_.erase(pending_.begin());
+            columnHasContent_ = true;
+            afterSlice_ = plannedEnd >= g.rowY.back() - 1;
+            prevBottom_ = used + gap + b.headerHeight + plannedEnd - p.sliceTop;
+            prevTop_ = 0;
+            if (!afterSlice_) {
+                p.sliceTop = plannedEnd;
+                pending_.insert(pending_.begin(), p);
+                break;
+            }
+            used = prevBottom_ + p.table->placement.outerMargin[3];
+            fresh = false;
+            continue;
+        }
         // Title rows repeat above the continued rows when the table asks and they leave room.
         double header = render::TableRenderer::headerHeight(ctx_, *p.table);
         if (header > pg.bodyHeight / 2 || p.sliceTop < header) header = 0;
@@ -1009,6 +1037,16 @@ void Paginator::gatherNotes(const model::Control& object, int32_t depth, std::ve
         }
     }
     for (const auto& child : object.children) gatherNotes(*child, depth + 1, out);
+}
+
+bool Paginator::planCells(const model::TableControl& table, const PageLayout& page, double y) {
+    if (columnCount_ != 1 || &page != &pages_.back() || !page.notes.empty() || !pending_.empty()) return false;
+    const double header = render::TableRenderer::headerHeight(ctx_, table);
+    if (table.repeatHeader && header <= 0) return false;
+    const int32_t* margin = table.placement.outerMargin;
+    const double below = render::TableRenderer::partGap(table) + std::max(0, margin[3]);
+    const double gap = header > 0 ? std::max(0, margin[2]) : 0;  // placePending 의 gap 과 같다
+    return CellPager::plan(ctx_, table, page.bodyY + page.bodyHeight - y - below, page.bodyHeight - gap - header - below);
 }
 
 void Paginator::tableNotes(const model::TableControl& table, double from, double to, double contentBottom) {
@@ -2488,7 +2526,24 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
             // A table may reach below the body by its bottom margin, but one stored split has to fit with that margin.
             const bool storedSplit = table.pageBreak == 2 && fitHeight == height && pl->height > 0 && pl->height < height - 1;
             const double slack = storedSplit ? 1 - std::max(0, pl->outerMargin[3]) : std::max(1, pl->outerMargin[3]);
-            if (splits && pl->vertRelTo() == 2 && y + fitHeight > bottom + slack) {
+            const bool over = splits && pl->vertRelTo() == 2 && y + fitHeight > bottom + slack;
+            if (over && planCells(table, page, y)) {
+                // [한글] 나란한 칸이 저마다 여러 쪽짜리 표를 품으면 칸마다 따로 쪽을 나눈다 (CellPager).
+                // Side-by-side cells holding tables of several pages are split cell by cell.
+                height = render::TableRenderer::geometry(ctx_, table).rowY.back();
+                b.sliceTop = 0;
+                b.sliceBottom = CellPager::partEnd(ctx_, table, 0);
+                Pending p;
+                p.table = &table;
+                p.x = x;
+                p.sliceTop = b.sliceBottom;
+                p.zOrder = b.zOrder;
+                pending_.push_back(p);
+                if (wrap == 1) {
+                    splitTop_ = y - page.bodyY;
+                    splitAnchor_ = &para;
+                }
+            } else if (over) {
                 b.sliceTop = 0;
                 // [한글] 칸 안에서 나누는 표(pageBreak 2)의 첫 조각은 쪽 끝에서 아래 바깥 여백만큼 덜 쓴다.
                 // 그렇게 자른 곳이 행 안이면, 한컴 2024는 1pt(100 HU) 더 위에서 자른다 (그 1pt 안에 걸린 줄이

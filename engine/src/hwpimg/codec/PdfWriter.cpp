@@ -54,40 +54,44 @@ void PdfWriter::endObject() {
     out_.ascii("\nendobj\n");
 }
 
-// [한글] 쪽 하나: 이미지 XObject, 그것을 쪽 크기로 그리는 내용 스트림, 쪽 객체를 쓴다. 쪽 크기(pt) = 화소 수 x 72 / dpi.
-void PdfWriter::addPage(const raster::Bitmap& bmp) {
-    int32_t w = bmp.width();
-    int32_t h = bmp.height();
+// [한글] 쪽 그림 하나를 압축한다 (JPEG 또는 무손실 Flate). 파일에는 아직 쓰지 않는다.
+EncodedPage PdfWriter::encodePage(const raster::Bitmap& bmp) const {
+    EncodedPage page;
+    page.width = bmp.width();
+    page.height = bmp.height();
+    if (jpegQuality_ > 0) {
+        page.parts.push_back(JpegEncoder::encode(bmp, jpegQuality_, dpi_));
+    } else if (bmp.isOpaque()) {
+        page.parts.push_back(io::Deflate::deflateZlib(PngEncoder::filterRows(bmp, false), 6));
+    } else {
+        raster::Bitmap opaque(bmp.width(), bmp.height(), -1);
+        const std::vector<int32_t>& src = bmp.pixels();
+        std::vector<int32_t>& dst = opaque.pixels();
+        for (size_t i = 0; i < src.size(); i++) {  // over white paper
+            int32_t p = src[i];
+            int32_t a = (p >> 24) & 0xFF;
+            int32_t r = (((p >> 16) & 0xFF) * a + 255 * (255 - a) + 127) / 255;
+            int32_t g = (((p >> 8) & 0xFF) * a + 255 * (255 - a) + 127) / 255;
+            int32_t b = ((p & 0xFF) * a + 255 * (255 - a) + 127) / 255;
+            dst[i] = raster::Bitmap::argb(255, r, g, b);
+        }
+        page.parts.push_back(io::Deflate::deflateZlib(PngEncoder::filterRows(opaque, false), 6));
+    }
+    return page;
+}
+
+// [한글] 압축한 쪽 하나를 파일에 붙인다: 이미지 XObject, 그것을 쪽 크기로 그리는 내용 스트림, 쪽 객체를 쓴다. 쪽 크기(pt) = 화소 수 x 72 / dpi.
+void PdfWriter::append(const EncodedPage& page) {
+    int32_t w = page.width;
+    int32_t h = page.height;
     double pw = w * 72.0 / dpi_;
     double ph = h * 72.0 / dpi_;
 
     // Image XObject
-    std::vector<uint8_t> data;
-    std::string filter;
-    if (jpegQuality_ > 0) {
-        data = JpegEncoder::encode(bmp, jpegQuality_, dpi_);
-        filter = "/Filter /DCTDecode";
-    } else {
-        raster::Bitmap opaque(w, h, -1);
-        const std::vector<int32_t>& src = bmp.pixels();
-        std::vector<int32_t>& dst = opaque.pixels();
-        for (size_t i = 0; i < src.size(); i++) {
-            int32_t p = src[i];
-            int32_t a = (p >> 24) & 0xFF;
-            if (a == 0xFF) {
-                dst[i] = p;
-            } else {
-                int32_t r = (((p >> 16) & 0xFF) * a + 255 * (255 - a) + 127) / 255;
-                int32_t g = (((p >> 8) & 0xFF) * a + 255 * (255 - a) + 127) / 255;
-                int32_t b = ((p & 0xFF) * a + 255 * (255 - a) + 127) / 255;
-                dst[i] = static_cast<int32_t>(0xFF000000u | static_cast<uint32_t>(r << 16) | static_cast<uint32_t>(g << 8)
-                                              | static_cast<uint32_t>(b));
-            }
-        }
-        data = io::Deflate::deflateZlib(PngEncoder::filterRows(opaque, false), 6);
-        filter = "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns " +
-                 std::to_string(w) + " >>";
-    }
+    const std::vector<uint8_t>& data = page.parts[0];
+    std::string filter = jpegQuality_ > 0 ? "/Filter /DCTDecode"
+                                          : "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns " +
+                                                std::to_string(w) + " >>";
     int32_t imageId = beginObject();
     out_.ascii("<< /Type /XObject /Subtype /Image /Width " + std::to_string(w) + " /Height " + std::to_string(h) +
                " /ColorSpace /DeviceRGB /BitsPerComponent 8 " + filter + " /Length " +

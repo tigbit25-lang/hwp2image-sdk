@@ -513,6 +513,12 @@ public final class ParagraphRenderer {
             FloatSpot s = new FloatSpot(c, 0, 0, (double) pl.height, false);
             if (c.kind() == ControlKind.TABLE) {
                 s.height = TableRenderer.geometry(ctx, (TableControl) c).rowY.back();
+                // 조각으로 나뉜 표는 마지막 조각 아래까지. / A table in pieces reaches down to its last piece.
+                ArrayList<RenderContext.NestedPart> pieces = ctx.nestedParts.get(c);
+                if (pieces != null) {
+                    RenderContext.NestedPart last = pieces.get(pieces.size() - 1);
+                    s.height = last.y + last.to - last.from;
+                }
             }
             double shift = pl.textWrap() == 1 && pl.vertRelTo() == 2 ? anchorOffset(ctx, para, c, areaWidth) : 0.0;
             double[] ref = {s.x};
@@ -662,6 +668,10 @@ public final class ParagraphRenderer {
     public static DoubleList floatTops(RenderContext ctx, ArrayList<Paragraph> paras, double width,
             ArrayList<DoubleList> tops) {
         DoubleList out = new DoubleList();
+        if (ctx.cellTops.containsKey(paras)) {
+            for (DoubleList t : tops) out.add(t.size() == 0 ? 0.0 : t.get(0));
+            return out;
+        }
         double flow = 0;
         for (int k = 0; k < paras.size(); k++) {
             ArrayList<LineSeg> segs = ctx.lineSegs(paras.get(k), width);
@@ -813,6 +823,18 @@ public final class ParagraphRenderer {
      */
     public static ArrayList<DoubleList> lineTops(RenderContext ctx, ArrayList<Paragraph> paras, double width,
             IntList columnsOut) {
+        // [한글] 칸마다 쪽을 나눈 표의 칸은 줄 위치가 이미 정해져 있다 (layout.CellPager). 복사해 돌려준다 (C++ 의 값 복사).
+        // Cells of a table split cell by cell have their line positions fixed.
+        ArrayList<DoubleList> fixed = ctx.cellTops.get(paras);
+        if (fixed != null) {
+            if (columnsOut != null) columnsOut.clear();
+            ArrayList<DoubleList> copy = new ArrayList<>();
+            for (DoubleList t : fixed) {
+                copy.add(t.copy());
+                if (columnsOut != null) for (int i = 0; i < t.size(); i++) columnsOut.add(0);
+            }
+            return copy;
+        }
         // Lines laid out again go below the tables placed above and below text before them.
         boolean relaid = discardStaleLines(ctx, paras, width);
         // [한글] 저장된 줄 정보가 하나도 없는 목록(다른 프로그램이 만든 문서 등)은 위아래 배치 표 아래로

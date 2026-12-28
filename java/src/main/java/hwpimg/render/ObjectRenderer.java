@@ -110,7 +110,17 @@ public final class ObjectRenderer {
                     ctx.sliceWinFill = 0;
                     boolean edgeTop = y < winTop - 0.5 && y + h > winTop + 0.5;
                     boolean edgeBottom = y < winBottom - 0.5 && y + h > winBottom + 0.5;
-                    if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom)
+                    // [한글] 칸마다 쪽을 나눈 표의 칸 속 표는 이 조각에 정해 둔 행만 그린다 (layout.CellPager).
+                    // A nested table split with its cell draws the rows planned for this part.
+                    ArrayList<RenderContext.NestedPart> pieces = ctx.nestedParts.get(table);
+                    if (pieces != null) {
+                        boolean window = winTop < winBottom;
+                        for (RenderContext.NestedPart p : pieces) {
+                            if (window && (y + p.y < winTop - 1 || y + p.y >= winBottom)) continue;
+                            // 행 안의 빈 자리에서 끝나면 아래 선을 그 끝에 긋는다. / A piece ending in a row's empty rest is closed there.
+                            TableRenderer.drawSlice(ctx, dev, table, x, y + p.y, p.from, p.to, p.to < h - 1 ? 1 : 0);
+                        }
+                    } else if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom)
                             && (!edgeTop || sliceEdge(ctx, table, winTop - y))
                             && (!edgeBottom || sliceEdge(ctx, table, winBottom - y))) {
                         double sTop = Math.max(0.0, winTop - y);

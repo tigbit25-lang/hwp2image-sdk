@@ -47,6 +47,10 @@ file(GLOB_RECURSE HWPIMG_ENGINE_SOURCES CONFIGURE_DEPENDS engine/src/hwpimg/*.cp
 add_library(hwpimg_engine STATIC ${HWPIMG_ENGINE_SOURCES} ${HWPIMG_FONT_SOURCE})
 target_include_directories(hwpimg_engine PUBLIC engine/src)
 set_target_properties(hwpimg_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# std::thread (DocumentExporter) needs the platform's thread library on Linux.
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+target_link_libraries(hwpimg_engine PUBLIC Threads::Threads)
 
 # C API shared library (hwpimg.dll on Windows).
 add_library(hwpimg SHARED native/hwpimg_capi.cpp)

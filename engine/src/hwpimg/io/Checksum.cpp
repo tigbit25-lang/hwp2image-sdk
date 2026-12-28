@@ -4,6 +4,8 @@
 
 #include "hwpimg/io/Checksum.h"
 
+#include <cstring>
+
 namespace hwpimg {
 namespace io {
 
@@ -42,6 +44,25 @@ int64_t Checksum::adler32(const std::vector<uint8_t>& data, int32_t offset, int3
     int32_t i = 0;
     while (i < length) {
         int32_t end = i + NMAX < length ? i + NMAX : length;
+        // [한글] 16바이트씩 묶어 더한다: b 는 a 의 누적합이므로 묶음 안의 바이트마다 남은 개수만큼 곱해 더하면 같다.
+        // 모두 0인 묶음(빈 종이)은 a 가 그대로이므로 b 만 늘린다.
+        static const uint8_t ZEROS[16] = {0};
+        const uint8_t* bytes = data.data() + offset;
+        for (; i + 16 <= end; i += 16) {
+            if (std::memcmp(bytes + i, ZEROS, 16) == 0) {
+                b += 16 * a;
+                continue;
+            }
+            int32_t sum = 0;
+            int32_t weighted = 0;
+            for (int32_t j = 0; j < 16; j++) {
+                int32_t v = bytes[i + j] & 0xFF;
+                sum += v;
+                weighted += (16 - j) * v;
+            }
+            b += 16 * a + weighted;
+            a += sum;
+        }
         for (; i < end; i++) {
             a += data[offset + i] & 0xFF;
             b += a;

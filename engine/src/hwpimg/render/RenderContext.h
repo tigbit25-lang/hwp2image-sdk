@@ -85,6 +85,15 @@ public:
     /// [한글] 낡은 줄 정보를 버리고 다시 배치하기로 한 문단인지. 목록을 다시 잴 때도 처음과 같이
     /// "다시 배치한 목록"으로 다뤄야 표 높이 계산과 그리기가 같은 위치를 쓴다.
     bool storedLinesDiscarded(const model::Paragraph& para) const { return discarded_.count(&para) != 0; }
+    /// [한글] 문단에 쓸 수 있는 줄 정보가 저장되어 있는지 (discardStoredLines 로 버렸더라도).
+    /// Whether the paragraph has stored lines that belong to its text, even when they were discarded.
+    bool storedLinesFit(const model::Paragraph& para);
+    /// [한글] discardStoredLines 를 되돌린다: 저장된 줄을 다시 쓴다 (칸마다 쪽을 나누는 표, CellPager).
+    /// Takes discardStoredLines() back.
+    void keepStoredLines(const model::Paragraph& para) {
+        usable_[&para] = true;
+        discarded_.erase(&para);
+    }
     /// False when the stored line segments cannot belong to the paragraph's text (fewer lines
     /// than forced line breaks, or far more text on a line than its width holds): such
     /// paragraphs are broken again.
@@ -138,6 +147,17 @@ public:
     double bodyHeight = 84188;
     /// Solved table boundaries (see TableRenderer::geometry).
     std::map<const model::TableControl*, TableGeometry> tableGeometries;
+    /// [한글] 칸마다 따로 쪽을 나눈 표(layout::CellPager)의 조각 끝. / Part ends of tables split cell by cell.
+    std::map<const model::TableControl*, std::vector<double>> cellPages;
+    /// [한글] 그런 표의 칸 목록마다 정해 둔 줄 위치 (칸 내용 위 끝 기준). ParagraphRenderer::lineTops 가 그대로 돌려준다.
+    /// Line positions fixed for the cell lists of such tables, returned by ParagraphRenderer::lineTops.
+    std::map<const std::vector<model::Paragraph>*, std::vector<std::vector<double>>> cellTops;
+    /// [한글] 그런 칸 속 표의 조각: 표의 from ~ to 를, 표가 놓인 자리에서 y 만큼 아래에 그린다.
+    /// A piece of a table inside such a cell: from ~ to of the table, drawn `y` below its place.
+    struct NestedPart {
+        double y, from, to;
+    };
+    std::map<const model::TableControl*, std::vector<NestedPart>> nestedParts;
     /// [한글] 본문 폭이 다른 쪽에 맞춰 줄 폭을 고친 머리말·꼬리말 문단 (머리말, 폭 → 문단).
     /// Header/footer paragraphs with their lines fitted to a page of another body width.
     std::map<std::pair<const model::Control*, int32_t>, std::vector<model::Paragraph>> marginLists;

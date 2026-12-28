@@ -6,7 +6,7 @@
 
 #include "hwpimg/codec/ByteWriter.h"
 
-#include <cmath>
+#include <cstring>
 
 namespace hwpimg {
 namespace codec {
@@ -177,20 +177,37 @@ int32_t bitLength(int32_t v) {
     return n;
 }
 
+// [한글] 가장 가까운 정수로 (0.5는 0에서 먼 쪽). 버림 변환만 쓰므로 floor/ceil 호출보다 빠르고 값은 같다.
+int32_t roundAway(double v) {
+    return static_cast<int32_t>(v < 0 ? v - 0.5 : v + 0.5);
+}
+
+// [한글] DC 계수: 앞 블록과의 차이를 허프만 부호로 쓴다.
+void encodeDc(BitWriter& bw, int32_t value, int32_t& prevDc, const HuffTable& dc) {
+    int32_t diff = value - prevDc;
+    prevDc = value;
+    int32_t n = bitLength(diff);
+    bw.write(dc.code[n], dc.size[n]);
+    if (n > 0) bw.write(diff < 0 ? diff - 1 : diff, n);
+}
+
+// [한글] 64개 값이 모두 v 인 블록 (빈 바탕). DCT 결과가 DC 는 64v, AC 는 모두 정확히 0이므로 DCT 를 건너뛴다.
+/// A block whose samples are all `v`: its DCT is exactly 64 v followed by zeros.
+void encodeFlatBlock(BitWriter& bw, double v, const double* div, int32_t& prevDc, const HuffTable& dc,
+                     const HuffTable& ac) {
+    encodeDc(bw, roundAway(v * 64.0 * div[0]), prevDc, dc);
+    bw.write(ac.code[0], ac.size[0]);  // EOB
+}
+
 // [한글] 8x8 블록 하나: DCT → 양자화 → DC 는 앞 블록과의 차이, AC 는 0 연속 길이와 값으로 허프만 부호화 (16개 넘는 0은 ZRL, 나머지 0은 EOB).
 void encodeBlock(BitWriter& bw, double* block, const double* div, int32_t& prevDc, const HuffTable& dc,
                  const HuffTable& ac) {
     fdct(block);
     int32_t q[64];
     for (int32_t i = 0; i < 64; i++) {
-        double v = block[i] * div[i];
-        q[i] = static_cast<int32_t>(v < 0 ? std::ceil(v - 0.5) : std::floor(v + 0.5));
+        q[i] = roundAway(block[i] * div[i]);
     }
-    int32_t diff = q[0] - prevDc;
-    prevDc = q[0];
-    int32_t n = bitLength(diff);
-    bw.write(dc.code[n], dc.size[n]);
-    if (n > 0) bw.write(diff < 0 ? diff - 1 : diff, n);
+    encodeDc(bw, q[0], prevDc, dc);
 
     int32_t run = 0;
     for (int32_t k = 1; k < 64; k++) {
@@ -210,6 +227,18 @@ void encodeBlock(BitWriter& bw, double* block, const double* div, int32_t& prevD
         run = 0;
     }
     if (run > 0) bw.write(ac.code[0], ac.size[0]); // EOB
+}
+
+// [한글] (x, y) 부터 size x size 화소가 모두 그림 안에 있고 같은 색인지 (빈 바탕).
+bool uniform(const std::vector<int32_t>& px, int32_t w, int32_t h, int32_t x, int32_t y, int32_t size) {
+    if (x + size > w || y + size > h) return false;
+    const int32_t* top = px.data() + static_cast<size_t>(y) * w + x;
+    size_t bytes = static_cast<size_t>(size) * sizeof(int32_t);
+    if (std::memcmp(top, top + 1, bytes - sizeof(int32_t)) != 0) return false;
+    for (int32_t r = 1; r < size; r++) {
+        if (std::memcmp(top, top + static_cast<size_t>(r) * w, bytes) != 0) return false;
+    }
+    return true;
 }
 
 // [한글] DHT 마커로 허프만 표 하나를 쓴다.
@@ -316,6 +345,24 @@ std::vector<uint8_t> JpegEncoder::encode(const raster::Bitmap& bmp, int32_t qual
 
     for (int32_t my = 0; my < h; my += mcu) {
         for (int32_t mx = 0; mx < w; mx += mcu) {
+            int32_t first = px[static_cast<size_t>(my) * w + mx];
+            if (((first >> 24) & 0xFF) == 0xFF && uniform(px, w, h, mx, my, mcu)) {
+                int32_t r = (first >> 16) & 0xFF;
+                int32_t g = (first >> 8) & 0xFF;
+                int32_t b = first & 0xFF;
+                double cb = -0.168736 * r - 0.331264 * g + 0.5 * b;
+                double cr = 0.5 * r - 0.418688 * g - 0.081312 * b;
+                if (subsample) {  // the same rounding as averaging four samples
+                    cb = (cb + cb + cb + cb) * 0.25;
+                    cr = (cr + cr + cr + cr) * 0.25;
+                }
+                for (int32_t k = 0; k < (subsample ? 4 : 1); k++) {
+                    encodeFlatBlock(bw, 0.299 * r + 0.587 * g + 0.114 * b - 128.0, dLuma, prevY, dcL, acL);
+                }
+                encodeFlatBlock(bw, cb, dChroma, prevCb, dcC, acC);
+                encodeFlatBlock(bw, cr, dChroma, prevCr, dcC, acC);
+                continue;
+            }
             for (int32_t yy = 0; yy < mcu; yy++) {
                 int32_t sy = my + yy < h ? my + yy : h - 1; // replicate edge pixels
                 for (int32_t xx = 0; xx < mcu; xx++) {

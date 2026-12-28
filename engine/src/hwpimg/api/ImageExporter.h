@@ -11,6 +11,7 @@
 #pragma once
 
 #include "hwpimg/api/RenderOptions.h"
+#include "hwpimg/codec/EncodedPage.h"
 #include "hwpimg/raster/Bitmap.h"
 
 #include <cstdint>
@@ -34,7 +35,11 @@ public:
     static std::vector<uint8_t> encode(const raster::Bitmap& bmp, const RenderOptions& options);
 
     /// Multi-page output (TIFF or PDF only).
-    void addPage(const raster::Bitmap& bmp);
+    void addPage(const raster::Bitmap& bmp) { append(encodePage(bmp)); }
+    /// The two halves of addPage: encodePage may run on several threads at once, append adds the
+    /// pages in the order of the calls.
+    codec::EncodedPage encodePage(const raster::Bitmap& bmp) const;
+    void append(const codec::EncodedPage& page);
     std::vector<uint8_t> finish();
 
 private:

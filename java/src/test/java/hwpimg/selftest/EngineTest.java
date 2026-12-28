@@ -40,10 +40,12 @@ import hwpimg.font.TextPainter;
 import hwpimg.font.TrueTypeFont;
 import hwpimg.hwp3.Hwp3Parser;
 import hwpimg.hwp3.Johab;
+import hwpimg.io.Checksum;
 import hwpimg.io.Cp949;
 import hwpimg.io.Deflate;
 import hwpimg.io.FileUtil;
 import hwpimg.io.Inflate;
+import hwpimg.layout.CellPager;
 import hwpimg.layout.PageLayout;
 import hwpimg.layout.Paginator;
 import hwpimg.metafile.EmfPlayer;
@@ -211,6 +213,15 @@ public final class EngineTest {
         ByteList mixed = noise.sub(0, 70000);
         mixed.addRange(text, 0, 90000);
         inputs.add(mixed);
+        // Blank paper with a few marks: long runs of one value, longer than the window and a block.
+        ByteList blank = new ByteList(300000, 0);
+        for (int i = 0; i < 40; i++) {
+            blank.set(i * 7001 + 3, i + 1);
+        }
+        inputs.add(blank);
+        for (int n = 2; n < 20; n++) {
+            inputs.add(new ByteList(n, 9)); // runs ending at the end
+        }
         for (int level : new int[] {1, 6, 9}) {
             for (ByteList in : inputs) {
                 ByteList z = Deflate.deflateRaw(in, level);
@@ -220,6 +231,27 @@ public final class EngineTest {
         ByteList zl = Deflate.deflateZlib(text, 6);
         check(Inflate.inflateZlib(zl).equals(text), "zlib round trip");
         check(zl.size() < text.size() / 50, "deflate compresses repetitive text");
+        // Every cut of a short stream fails cleanly and keeps a correct start.
+        ByteList shortIn = noise.sub(0, 300);
+        shortIn.addRange(text, 0, 700);
+        ByteList whole = Deflate.deflateRaw(shortIn, 6);
+        boolean cutsOk = true;
+        for (int n = 1; n < whole.size(); n++) {
+            boolean[] done = {true};
+            ByteList got = Inflate.inflateRawSalvage(whole.sub(0, n), done);
+            cutsOk = cutsOk && !done[0] && got.size() <= shortIn.size() && shortIn.sub(0, got.size()).equals(got);
+        }
+        check(cutsOk, "a deflate stream cut anywhere keeps its decoded start");
+        // Adler-32 over all-zero, mixed and odd-length data, against the definition.
+        for (ByteList in : new ByteList[] {blank, noise, shortIn}) {
+            long a = 1;
+            long b = 0;
+            for (int i = 5; i < in.size(); i++) {
+                a = (a + in.get(i)) % 65521;
+                b = (b + a) % 65521;
+            }
+            check(Checksum.adler32(in, 5, in.size() - 5) == ((b << 16) | a), "Adler-32");
+        }
         // A damaged stream keeps the data decoded before the damage.
         ByteList z = Deflate.deflateRaw(text, 6);
         z.resize(z.size() / 2);
@@ -276,6 +308,48 @@ public final class EngineTest {
         check(ox.series.size() == 1 && ox.series.get(0).equals("A_x0041_") && ox.categories.size() == 2
                 && ox.values.get(0).get(1) == 20, "OOXML chart series, categories and values");
         check(Cp949.encode("가A").equals(Str.latin1(bytes(IntList.values(0xB0, 0xA1, 0x41)), 0, 3)), "CP949 encode");
+    }
+
+    /** 빈 바탕을 건너뛰는 빠른 길이 있는 저장기가 화소를 그대로 보존하는지: 단색 구간의 경계(16화소)와 가장자리를 섞은 그림. */
+    private static void testEncodersKeepPixels() {
+        for (int w : new int[] {1, 15, 16, 17, 33, 70}) {
+            Bitmap bmp = new Bitmap(w, 40, -1);
+            for (int y = 0; y < 40; y++) {
+                for (int x = 0; x < w; x++) {
+                    if (y >= 10 && y < 14) bmp.set(x, y, 0xFF204060); // a plain band
+                    if (y >= 20 && x % 19 == y % 7) bmp.set(x, y, Bitmap.argb(255, x * 3, y * 5, 90));
+                }
+            }
+            for (int pass = 0; pass < 2; pass++) {
+                Bitmap back = ImageDecoder.decode(PngEncoder.encode(bmp, 96));
+                boolean same = back.width() == w && back.height() == 40;
+                for (int i = 0; same && i < w * 40; i++) {
+                    same = back.pixels().get(i) == bmp.pixels().get(i);
+                }
+                check(same, "PNG keeps every pixel");
+                bmp.set(0, 30, 0x40102030); // second pass: RGBA
+            }
+        }
+        // One colour throughout: every block takes the flat path.
+        for (int quality : new int[] {75, 95}) {
+            Bitmap back = ImageDecoder.decode(JpegEncoder.encode(new Bitmap(40, 40, 0xFFC86432), quality, 96));
+            boolean close = true;
+            for (int i = 0; i < 40 * 40; i++) {
+                int p = back.pixels().get(i);
+                close = close && Math.abs(((p >> 16) & 0xFF) - 0xC8) <= 4 && Math.abs(((p >> 8) & 0xFF) - 0x64) <= 4
+                        && Math.abs((p & 0xFF) - 0x32) <= 4;
+            }
+            check(close, "JPEG keeps a plain colour");
+        }
+    }
+
+    /** 글꼴을 읽지 않고 답하는 표가 실제 글꼴 파일과 같은지. */
+    private static void testEmbeddedFontTable() {
+        for (int role = 0; role < EmbeddedFonts.ROLE_COUNT; role++) {
+            TrueTypeFont f = EmbeddedFonts.get(role);
+            check(EmbeddedFonts.available(role) == (f != null), "embedded font availability");
+            if (f != null) check(EmbeddedFonts.isBold(role) == f.isBold() && !f.isItalic(), "embedded font weight");
+        }
     }
 
     private static void testEncoders() {
@@ -5345,6 +5419,60 @@ public final class EngineTest {
         }
     }
 
+    private static TableControl sideBySideFill(TableControl t, int cell, int... rows) {
+        TableControl inner = partTestTable(rows);
+        inner.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        for (int k = 0; k < rows.length; k++) inner.lists.set(k, new ArrayList<>(Arrays.asList(partTestLine(0, rows[k], 0))));
+        Paragraph holder = partTestLine(0, 1000, 0);
+        holder.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        holder.controls.add(inner);
+        t.lists.set(cell, new ArrayList<>(Arrays.asList(holder, partTestLine(0, 1000, 600)))); // 표 다음 글은 새 쪽에서 시작
+        return inner;
+    }
+
+    private static void testSideBySideCellsSplitOnTheirOwn() {
+        // [한글] 나란한 두 칸이 저마다 여러 쪽짜리 표를 품으면 칸마다 따로 쪽을 나눈다: 칸 속 표는 행 경계에서 나뉘어 다음 쪽
+        // 맨 위에서 이어지고, 저장된 줄 위치가 되돌아간 글은 다음 쪽 맨 위에 온다 (C++ 시험과 같음).
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableControl t = partTestTable(100000);
+        t.cols = 2;
+        TableCell side = partTestCell(t.cells.get(0));
+        side.col = 1;
+        side.listIndex = 1;
+        t.cells.add(side);
+        t.lists.add(new ArrayList<>());
+        TableControl left = sideBySideFill(t, 0, 12000, 12000, 12000, 12000, 12000);
+        TableControl right = sideBySideFill(t, 1, 9000, 9000, 9000, 9000, 9000, 9000);
+        DoubleList before = TableRenderer.geometry(ctx, t).rowY.copy();
+        check(CellPager.partEnd(ctx, t, 0) < 0, "a table is not split cell by cell before it is planned");
+        check(CellPager.plan(ctx, t, 30000, 30000), "side-by-side cells with long tables are split on their own");
+        // 왼쪽은 두 행씩(24000), 오른쪽은 세 행씩(27000) 들어가고, 둘 다 다음 쪽 조각의 맨 위에서 이어진다.
+        ArrayList<RenderContext.NestedPart> l = ctx.nestedParts.get(left);
+        ArrayList<RenderContext.NestedPart> r = ctx.nestedParts.get(right);
+        check(l != null && l.size() == 3 && Math.abs(l.get(0).to - 24000) < 1 && Math.abs(l.get(1).from - 24000) < 1
+                && Math.abs(l.get(1).y - 30000) < 1 && Math.abs(l.get(2).from - 48000) < 1 && Math.abs(l.get(2).y - 60000) < 1,
+                "the left table goes on by whole rows at the top of each part");
+        check(r != null && r.size() == 2 && Math.abs(r.get(0).to - 27000) < 1 && Math.abs(r.get(1).y - 30000) < 1,
+                "the right table is split at its own rows");
+        double after0 = ParagraphRenderer.lineTops(ctx, t.lists.get(0), 5000, null).get(1).get(0);
+        double after1 = ParagraphRenderer.lineTops(ctx, t.lists.get(1), 5000, null).get(1).get(0);
+        check(Math.abs(after0 - 90000) < 1 && Math.abs(after1 - 60000) < 1, "text stored at the top goes to the next part of its cell");
+        check(Math.abs(CellPager.partEnd(ctx, t, 30000) - 60000) < 1, "every part uses the whole room");
+
+        // 한 칸에만 긴 표가 있으면 전처럼 표 전체를 한 높이에서 자른다.
+        // With a long table in one cell only the table is cut at one height as before.
+        RenderContext ctx2 = new RenderContext(doc, fonts);
+        t.lists.set(1, new ArrayList<>(Arrays.asList(partTestLine(0, 1000, 600))));
+        DoubleList again = null;
+        boolean planned = CellPager.plan(ctx2, t, 30000, 30000);
+        again = TableRenderer.geometry(ctx2, t).rowY;
+        boolean same = again.size() == before.size();
+        for (int k = 0; same && k < again.size(); k++) same = again.get(k) == before.get(k);
+        check(!planned && ctx2.cellPages.isEmpty() && same, "a long table in one cell only is left to the usual split");
+    }
+
     private static void testRowGrowsForMovedLines() {
         // [한글] 내려 그릴 줄이 남은 행에 들어가지 않는데 시작을 올리면 이미 그린 줄이 다시 나오는 경우에는 행을 키운다
         // (C++ 시험과 같음).
@@ -6324,6 +6452,8 @@ public final class EngineTest {
         testXml();
         testUtf();
         testDeflateRoundTrip();
+        testEncodersKeepPixels();
+        testEmbeddedFontTable();
         testEncoders();
         testCellMargins();
         testVtChart();
@@ -6404,6 +6534,7 @@ public final class EngineTest {
         testCentredRestCarriesBesideOtherCells();
         testHeaderFitsPageWidth();
         testNestedTableCentredInFilledPart();
+        testSideBySideCellsSplitOnTheirOwn();
         testSpanningCellKeepsStoredHeight();
         testRowGrowsForMovedLines();
         testColumnDefDoesNotHideRestart();

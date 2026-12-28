@@ -32,7 +32,7 @@ public final class Inflate {
 
     /** Canonical Huffman table: count[len] codes per length, symbols sorted by code. */
     private static class Huffman {
-        public static final int FAST_BITS = 9;
+        public static final int FAST_BITS = 10;
 
         public IntList count;
         public IntList symbol = new IntList();
@@ -91,11 +91,15 @@ public final class Inflate {
     }
 
     private static class Decoder {
+        private static final int MAX_COPY = 258;
+        private static final int FAST_MASK = (1 << Huffman.FAST_BITS) - 1;
+
         private ByteList in;
         private int pos;
         private int end;
         private ByteList out;
-        private int bitBuf;
+        private int outSize; // bytes decoded so far; out is kept larger
+        private long bitBuf;
         private int bitCnt;
         private Huffman fixedLen = new Huffman();
         private Huffman fixedDist = new Huffman();
@@ -105,6 +109,7 @@ public final class Inflate {
             pos = offset;
             end = offset + length;
             this.out = out;
+            outSize = 0;
             bitBuf = 0;
             bitCnt = 0;
         }
@@ -126,20 +131,21 @@ public final class Inflate {
             } while (last == 0);
         }
 
-        public int position() { return pos - bitCnt / 8; }
+        /** Cuts the output buffer to the bytes decoded so far (also after an error). */
+        public void finish() { out.resize(outSize); }
 
         private int bits(int need) {
-            int val = bitBuf;
             while (bitCnt < need) {
                 if (pos >= end) {
                     throw new HwpException(ErrorCode.CORRUPT_FILE, "DEFLATE stream truncated");
                 }
-                val |= (in.get(pos++) & 0xFF) << bitCnt;
+                bitBuf |= (long) in.get(pos++) << bitCnt;
                 bitCnt += 8;
             }
-            bitBuf = val >>> need; // Java: val >>> need
+            int val = (int) (bitBuf & ((1L << need) - 1));
+            bitBuf >>= need;
             bitCnt -= need;
-            return val & ((1 << need) - 1);
+            return val;
         }
 
         private void stored() {
@@ -159,21 +165,22 @@ public final class Inflate {
                 throw new HwpException(ErrorCode.CORRUPT_FILE, "DEFLATE stored block truncated");
             }
             ensureRoom(len);
-            out.addRange(in, pos, pos + len);
+            System.arraycopy(in.a, pos, out.a, outSize, len);
+            outSize += len;
             pos += len;
         }
 
         private int decode(Huffman h) {
             // Table lookup for short codes when enough bits are at hand.
             while (bitCnt < Huffman.FAST_BITS && pos < end) {
-                bitBuf |= (in.get(pos++) & 0xFF) << bitCnt;
+                bitBuf |= (long) in.get(pos++) << bitCnt;
                 bitCnt += 8;
             }
             if (!h.fast.isEmpty()) {
-                int e = h.fast.get(bitBuf & ((1 << Huffman.FAST_BITS) - 1));
+                int e = h.fast.get((int) bitBuf & FAST_MASK);
                 int len = e & 15;
                 if (len != 0 && len <= bitCnt) {
-                    bitBuf = bitBuf >>> len;
+                    bitBuf >>= len;
                     bitCnt -= len;
                     return e >> 4;
                 }
@@ -196,41 +203,80 @@ public final class Inflate {
         }
 
         private void ensureRoom(int add) {
-            if ((long) out.size() + add > Inflate.MAX_OUTPUT) {
+            long need = (long) outSize + add;
+            if (need > Inflate.MAX_OUTPUT) {
                 throw new HwpException(ErrorCode.CORRUPT_FILE, "Decompressed data too large");
+            }
+            if (need > out.size()) {
+                out.resize((int) Math.min(MAX_OUTPUT, Math.max(need, out.size() * 2L + 1024)));
             }
         }
 
         private void codes(Huffman lencode, Huffman distcode) {
+            int[] fast = lencode.fast.a;
+            byte[] input = in.a;
             for (;;) {
+                // Fast path away from the end of the input: one refill covers a whole symbol (at most
+                // 15 + 5 + 15 + 13 bits), so nothing has to check for the end of the data.
+                while (end - pos >= 8 && out.size() - outSize >= MAX_COPY) {
+                    while (bitCnt <= 48) {
+                        bitBuf |= (long) (input[pos++] & 0xFF) << bitCnt;
+                        bitCnt += 8;
+                    }
+                    int e = fast[(int) bitBuf & FAST_MASK];
+                    int sym = 0;
+                    if ((e & 15) != 0) {
+                        bitBuf >>= e & 15;
+                        bitCnt -= e & 15;
+                        sym = e >> 4;
+                    } else {
+                        sym = decode(lencode);
+                    }
+                    if (sym < 256) {
+                        out.a[outSize++] = (byte) sym;
+                    } else if (sym == 256) {
+                        return;
+                    } else {
+                        copyMatch(sym - 257, distcode);
+                    }
+                }
+                // One symbol at a time near the end of the input or of the buffer.
                 int sym = decode(lencode);
                 if (sym < 256) {
                     ensureRoom(1);
-                    out.add(sym & 0xFF);
+                    out.a[outSize++] = (byte) sym;
                 } else if (sym == 256) {
                     return;
                 } else {
-                    sym -= 257;
-                    if (sym >= 29) {
-                        throw new HwpException(ErrorCode.CORRUPT_FILE, "Invalid DEFLATE length symbol");
-                    }
-                    int len = LENGTH_BASE[sym] + bits(LENGTH_EXTRA[sym]);
-                    int dsym = decode(distcode);
-                    if (dsym >= 30) {
-                        throw new HwpException(ErrorCode.CORRUPT_FILE, "Invalid DEFLATE distance symbol");
-                    }
-                    int dist = DIST_BASE[dsym] + bits(DIST_EXTRA[dsym]);
-                    int size = out.size();
-                    if (dist > size) {
-                        throw new HwpException(ErrorCode.CORRUPT_FILE, "DEFLATE distance too far back");
-                    }
-                    ensureRoom(len);
-                    int from = size - dist;
-                    for (int i = 0; i < len; i++) {
-                        out.add(out.get(from + i));
-                    }
+                    copyMatch(sym - 257, distcode);
                 }
             }
+        }
+
+        private void copyMatch(int sym, Huffman distcode) {
+            if (sym >= 29) {
+                throw new HwpException(ErrorCode.CORRUPT_FILE, "Invalid DEFLATE length symbol");
+            }
+            int len = LENGTH_BASE[sym] + bits(LENGTH_EXTRA[sym]);
+            int dsym = decode(distcode);
+            if (dsym >= 30) {
+                throw new HwpException(ErrorCode.CORRUPT_FILE, "Invalid DEFLATE distance symbol");
+            }
+            int dist = DIST_BASE[dsym] + bits(DIST_EXTRA[dsym]);
+            if (dist > outSize) {
+                throw new HwpException(ErrorCode.CORRUPT_FILE, "DEFLATE distance too far back");
+            }
+            ensureRoom(len);
+            byte[] to = out.a;
+            int from = outSize - dist;
+            if (dist >= len) {
+                System.arraycopy(to, from, to, outSize, len);
+            } else { // overlapping: bytes just written are read again
+                for (int i = 0; i < len; i++) {
+                    to[outSize + i] = to[from + i];
+                }
+            }
+            outSize += len;
         }
 
         private void fixedBlock() {
@@ -311,9 +357,13 @@ public final class Inflate {
         if (offset < 0 || length < 0 || (long) offset + length > (long) input.size()) {
             throw new HwpException(ErrorCode.INVALID_ARGUMENT, "Inflate range out of bounds");
         }
-        ByteList out = new ByteList();
+        // The hints come from the file, so they only size the first buffer (never beyond the limit).
+        long guess = expectedSize > 0 ? (long) expectedSize + 258 : (long) length * 4;
+        guess = Math.min(guess, Math.min(MAX_OUTPUT, (long) length * 1032 + 258));
+        ByteList out = new ByteList((int) guess);
         Decoder d = new Decoder(input, offset, length, out);
         d.run();
+        d.finish();
         return out;
     }
 
@@ -335,6 +385,7 @@ public final class Inflate {
             complete[0] = false;
             return out;
         }
+        out.resize((int) Math.min(MAX_OUTPUT, (long) length * 4));
         Decoder d = new Decoder(input, offset, length, out);
         complete[0] = true;
         try {
@@ -342,6 +393,7 @@ public final class Inflate {
         } catch (RuntimeException e) {
             complete[0] = false; // keep what was decoded before the damage
         }
+        d.finish();
         return out;
     }
 

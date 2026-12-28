@@ -165,10 +165,11 @@ void Rasterizer::line(double ax, double ay, double bx, double by) {
         double d = dy * dir;
         double xa = std::max(0.0, std::min(maxX, std::min(x, xNext)));
         double xb = std::max(0.0, std::min(maxX, std::max(x, xNext)));
-        double xaFloor = std::floor(xa);
-        int32_t xai = static_cast<int32_t>(xaFloor);
-        double xbCeil = std::ceil(xb);
-        int32_t xbi = static_cast<int32_t>(xbCeil);
+        int32_t xai = static_cast<int32_t>(xa);  // xa and xb are never negative: truncation is floor
+        double xaFloor = xai;
+        int32_t xbi = static_cast<int32_t>(xb);
+        if (xbi < xb) xbi++;
+        double xbCeil = xbi;
         if (xbi <= xai + 1) {
             double xmf = 0.5 * (xa + xb) - xaFloor;
             acc_[row + xai] += static_cast<float>(d - d * xmf);

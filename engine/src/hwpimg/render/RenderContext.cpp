@@ -320,6 +320,10 @@ bool RenderContext::storedLinesDangling(const model::Paragraph& para) {
     return false;
 }
 
+bool RenderContext::storedLinesFit(const model::Paragraph& para) {
+    return !para.lineSegs.empty() && storedLinesUsable(para, doc_.docInfo) && !storedLinesDangling(para);
+}
+
 // [한글] 이 문단의 줄이 직접 나눈(합성한) 것인지. 쪽 나눔 규칙 일부가 이 구분에 따라 달라진다.
 bool RenderContext::synthesized(const model::Paragraph& para) const {
     if (para.lineSegs.empty()) return true;

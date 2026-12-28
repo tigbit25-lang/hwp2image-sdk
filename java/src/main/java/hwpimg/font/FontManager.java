@@ -284,8 +284,9 @@ public final class FontManager {
             // Letters and digits come from the look-alike, everything else from the fonts below.
             int alike = lookAlike(faceName, bold || isHeavy(faceName));
             if (alike >= 0) {
-                TrueTypeFont f = EmbeddedFonts.get(alike);
-                if (f != null) faces.add(new FontFace(f, embeddedId(alike), bold && !f.isBold(), italic && !f.isItalic()));
+                if (EmbeddedFonts.available(alike)) {
+                    faces.add(FontFace.embedded(alike, embeddedId(alike), bold && !EmbeddedFonts.isBold(alike), italic));
+                }
             }
             // A heavy face (HY헤드라인M ...) uses the embedded bold font without faking more weight.
             boolean heavy = !bold && isHeavy(faceName);
@@ -304,9 +305,8 @@ public final class FontManager {
             }
             order[3] = EmbeddedFonts.FALLBACK;
             for (int role : order) {
-                TrueTypeFont f = EmbeddedFonts.get(role);
-                if (f == null) continue;
-                faces.add(new FontFace(f, embeddedId(role), bold && !heavy && !f.isBold(), italic && !f.isItalic()));
+                if (!EmbeddedFonts.available(role)) continue;
+                faces.add(FontFace.embedded(role, embeddedId(role), bold && !heavy && !EmbeddedFonts.isBold(role), italic));
             }
             // Last resort: any added font, so text is never invisible when the library
             // was built without embedded fonts.

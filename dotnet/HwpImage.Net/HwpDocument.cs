@@ -91,6 +91,20 @@ namespace HwpImage
         }
 
         /// <summary>
+        /// Threads SavePages and SaveAll use for one document (process-wide). 0, the default, picks
+        /// up to 4 by the number of processors; 1 uses the calling thread only, which suits a server
+        /// that already converts several documents at once. The files are the same either way.
+        /// <para>SavePages 와 SaveAll 이 문서 하나에 쓸 스레드 수(프로세스 전체, 0~64). 0(기본)은 CPU 수에 맞춰
+        /// 최대 4개, 1이면 한 스레드만 씁니다. 여러 문서를 이미 동시에 변환하는 서버라면 1이 알맞습니다.
+        /// 스레드 수와 관계없이 결과 파일은 같습니다.</para>
+        /// </summary>
+        public static void SetMaxThreads(int count)
+        {
+            NativeMethods.EnsureLoaded();
+            NativeMethods.Check(NativeMethods.hwpimg_set_max_threads(count));
+        }
+
+        /// <summary>
         /// Test helper: draws text (lines separated by "\n") with the named font, size in points and
         /// style, using the same fonts as page rendering, and returns one encoded image.
         /// <para>시험용: 글꼴 이름이 실제로 어떤 글꼴로 그려지는지 확인하는 그림을 만듭니다.</para>
@@ -190,7 +204,10 @@ namespace HwpImage
         /// Saves every page as its own file in <paramref name="folder"/>: name_p1.png, name_p2.png ...
         /// (extension from the format). For TIFF and PDF this writes one multi-page file instead.
         /// Returns the paths written.
-        /// <para>쪽마다 파일 하나씩 폴더에 저장합니다(이름_p1.png ...). TIFF/PDF 는 여러 쪽 파일 하나. 저장한 경로 목록을 돌려줍니다.</para>
+        /// Faster than calling SavePage for each page: pictures are compressed on several threads
+        /// (see SetMaxThreads).
+        /// <para>쪽마다 파일 하나씩 폴더에 저장합니다(이름_p1.png ...). TIFF/PDF 는 여러 쪽 파일 하나. 저장한 경로 목록을 돌려줍니다.
+        /// 압축을 여러 스레드에서 함께 하므로 SavePage 를 쪽마다 부르는 것보다 빠릅니다.</para>
         /// </summary>
         public string[] SavePages(string folder, string baseName, RenderOptions options = null)
         {
@@ -207,11 +224,11 @@ namespace HwpImage
             }
             int count = PageCount;
             var paths = new string[count];
-            for (int i = 0; i < count; i++)
-            {
-                paths[i] = Path.Combine(folder, baseName + "_p" + (i + 1) + ExtensionOf(opts.Format));
-                SavePage(i, paths[i], opts);
-            }
+            string prefix = Path.Combine(folder, baseName + "_p");
+            string extension = ExtensionOf(opts.Format);
+            for (int i = 0; i < count; i++) paths[i] = prefix + (i + 1) + extension;
+            var o = opts.ToNative();
+            NativeMethods.Check(NativeMethods.hwpimg_save_pages(_handle, ref o, prefix, extension));
             return paths;
         }
 

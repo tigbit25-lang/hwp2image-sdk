@@ -12,6 +12,7 @@ import hwpimg.util.IntList;
 import hwpimg.util.LongList;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 
 /**
  * [한글] 여러 쪽 TIFF 저장 (LZW/PackBits 압축).
@@ -65,7 +66,10 @@ public final class TiffWriter {
         out.u32le(0);
     }
 
-    public void addPage(Bitmap bmp) {
+    public void addPage(Bitmap bmp) { append(encodePage(bmp)); }
+
+    /** Compresses a page without touching the file: may run on several threads at once. */
+    public EncodedPage encodePage(Bitmap bmp) {
         int w = bmp.width();
         int h = bmp.height();
         int rowBytes = w * 3;
@@ -77,8 +81,10 @@ public final class TiffWriter {
             rowsPerStrip = h;
         }
         IntList px = bmp.pixels();
-        LongList stripOffsets = new LongList();
-        LongList stripCounts = new LongList();
+        EncodedPage page = new EncodedPage();
+        page.width = w;
+        page.height = h;
+        page.rowsPerPart = rowsPerStrip;
         for (int y0 = 0; y0 < h; y0 += rowsPerStrip) {
             int rows = y0 + rowsPerStrip <= h ? rowsPerStrip : h - y0;
             ByteList raw = new ByteList();
@@ -119,6 +125,19 @@ public final class TiffWriter {
             } else {
                 data.swap(raw);
             }
+            page.parts.add(data);
+        }
+        return page;
+    }
+
+    /** Adds a compressed page to the file, with its IFD. */
+    public void append(EncodedPage page) {
+        int w = page.width;
+        int h = page.height;
+        int rowsPerStrip = page.rowsPerPart;
+        LongList stripOffsets = new LongList();
+        LongList stripCounts = new LongList();
+        for (ByteList data : page.parts) {
             if ((out.size() & 1) != 0) {
                 out.u8(0); // keep word alignment
             }
@@ -215,9 +234,12 @@ public final class TiffWriter {
     public static ByteList lzw(ByteList data) {
         int CLEAR = 256;
         int EOI = 257;
-        int HASH_SIZE = 9973; // prime > 4096 * 2
-        IntList hashKey = new IntList(HASH_SIZE, -1);
-        IntList hashCode = new IntList(HASH_SIZE, 0);
+        int HASH_BITS = 14; // four times the 4096 codes
+        int HASH_SIZE = 1 << HASH_BITS;
+        int[] hashKey = new int[HASH_SIZE];
+        int[] hashCode = new int[HASH_SIZE];
+        Arrays.fill(hashKey, -1);
+        byte[] bytes = data.a;
         ByteList out = new ByteList();
         long[] acc = {0};
         int[] accBits = {0};
@@ -242,19 +264,19 @@ public final class TiffWriter {
         }
         int prefix = data.get(0) & 0xFF;
         for (int i = 1; i < data.size(); i++) {
-            int c = data.get(i) & 0xFF;
+            int c = bytes[i] & 0xFF;
             int key = (prefix << 8) | c;
-            int h = (int) (((long) key * 31 + c) % HASH_SIZE);
-            while (hashKey.get(h) != -1 && hashKey.get(h) != key) {
-                h = (h + 1) % HASH_SIZE;
+            int h = (int) (((long) key * 2654435761L >> (32 - HASH_BITS)) & (HASH_SIZE - 1));
+            while (hashKey[h] != -1 && hashKey[h] != key) {
+                h = (h + 1) & (HASH_SIZE - 1);
             }
-            if (hashKey.get(h) == key) {
-                prefix = hashCode.get(h);
+            if (hashKey[h] == key) {
+                prefix = hashCode[h];
                 continue;
             }
             emit.call(prefix);
-            hashKey.set(h, key);
-            hashCode.set(h, next++);
+            hashKey[h] = key;
+            hashCode[h] = next++;
             // Same width schedule as libtiff's encoder ("early change" seen from the decoder).
             if (next == 512) {
                 width[0] = 10;
@@ -264,7 +286,7 @@ public final class TiffWriter {
                 width[0] = 12;
             } else if (next == 4094) {
                 emit.call(CLEAR);
-                hashKey.fill(-1);
+                Arrays.fill(hashKey, -1);
                 next = 258;
                 width[0] = 9;
             }

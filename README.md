@@ -137,7 +137,9 @@ try { doc = HwpDocument.Open(path); }
 catch (HwpImageException e) when (e.Code == ErrorCode.Encrypted) { doc = HwpDocument.Open(path, AskUser()); }
 ```
 
-`HwpDocument`는 여러 스레드에서 함께 써도 됩니다(문서마다 잠금). 잘못된 쪽 번호는 `HwpImageException`(`ErrorCode.PageOutOfRange`)으로 알려 줍니다.
+`SavePages`와 `SaveAll`(C API `hwpimg_save_pages`, `hwpimg_export_all`)은 쪽을 차례로 그리면서 압축을 여러 스레드에서 함께 하므로 `SavePage`를 쪽마다 부르는 것보다 빠릅니다. 스레드는 CPU 수에 맞춰 최대 4개까지 쓰고, `HwpDocument.SetMaxThreads(n)`(C API `hwpimg_set_max_threads`, API 버전 5에서 추가)로 바꿀 수 있습니다. 여러 문서를 이미 동시에 변환하는 서버라면 1이 알맞습니다. 스레드 수와 관계없이 결과 파일은 같습니다.
+
+`HwpDocument`는 여러 스레드에서 함께 써도 됩니다(문서마다 잠금, 압축은 동시에). 잘못된 쪽 번호는 `HwpImageException`(`ErrorCode.PageOutOfRange`)으로 알려 줍니다.
 
 배포 시 `HwpImage.Net.dll` 옆에 `x64\hwpimg.dll`, `x86\hwpimg.dll`을 두면 래퍼가 프로세스 비트에 맞는 DLL을 로드합니다.
 

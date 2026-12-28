@@ -6,6 +6,7 @@ package hwpimg.api;
 
 import hwpimg.ErrorCode;
 import hwpimg.HwpException;
+import hwpimg.codec.EncodedPage;
 import hwpimg.codec.JpegEncoder;
 import hwpimg.codec.PdfWriter;
 import hwpimg.codec.PngEncoder;
@@ -62,11 +63,19 @@ public final class ImageExporter {
     }
 
     /** Multi-page output (TIFF or PDF only). */
-    public void addPage(Bitmap bmp) {
+    public void addPage(Bitmap bmp) { append(encodePage(bmp)); }
+
+    /**
+     * The two halves of addPage: encodePage may run on several threads at once, append adds the
+     * pages in the order of the calls.
+     */
+    public EncodedPage encodePage(Bitmap bmp) { return tiff != null ? tiff.encodePage(bmp) : pdf.encodePage(bmp); }
+
+    public void append(EncodedPage page) {
         if (tiff != null) {
-            tiff.addPage(bmp);
+            tiff.append(page);
         } else {
-            pdf.addPage(bmp);
+            pdf.append(page);
         }
     }
 

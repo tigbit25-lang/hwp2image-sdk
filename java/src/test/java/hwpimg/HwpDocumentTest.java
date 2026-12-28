@@ -113,6 +113,44 @@ public class HwpDocumentTest {
         assertEquals(ErrorCode.CORRUPT_FILE, codeOf(brokenHeader, ""));
     }
 
+    /** 스레드 수가 달라도 저장 결과가 같고, 도중의 오류는 HwpException으로 전해집니다. */
+    @Test
+    public void threadCountDoesNotChangeTheFiles() throws Exception {
+        RenderOptions o = new RenderOptions();
+        o.dpi = 60;
+        try (HwpDocument doc = HwpDocument.open(sample("sample.hwpx"))) {
+            for (ImageFormat format : ImageFormat.values()) {
+                o.format = format;
+                HwpDocument.setMaxThreads(1);
+                String[] one = doc.savePages(folder.newFolder().getPath(), "one", o);
+                HwpDocument.setMaxThreads(3);
+                String[] many = doc.savePages(folder.newFolder().getPath(), "many", o);
+                assertEquals(one.length, many.length);
+                for (int i = 0; i < one.length; i++) {
+                    assertArrayEquals(Files.readAllBytes(Paths.get(one[i])), Files.readAllBytes(Paths.get(many[i])));
+                }
+            }
+            // 두 번째 쪽 파일 자리에 폴더가 있으면 쓸 수 없습니다.
+            o.format = ImageFormat.PNG;
+            File blocked = folder.newFolder();
+            assertTrue(new File(blocked, "x_p2.png").mkdir());
+            try {
+                doc.savePages(blocked.getPath(), "x", o);
+                fail("expected an I/O error");
+            } catch (HwpException e) {
+                assertEquals(ErrorCode.IO_ERROR, e.code());
+            }
+        } finally {
+            HwpDocument.setMaxThreads(0);
+        }
+        try {
+            HwpDocument.setMaxThreads(65);
+            fail("expected an argument error");
+        } catch (HwpException e) {
+            assertEquals(ErrorCode.INVALID_ARGUMENT, e.code());
+        }
+    }
+
     @Test
     public void readsTextAndPagesOfBothFormats() {
         for (String name : new String[] {"sample.hwp", "sample.hwpx"}) {

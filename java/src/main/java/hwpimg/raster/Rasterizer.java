@@ -209,10 +209,13 @@ public final class Rasterizer {
             double d = dy * dir;
             double xa = Math.max(0.0, Math.min(maxX, Math.min(x, xNext)));
             double xb = Math.max(0.0, Math.min(maxX, Math.max(x, xNext)));
-            double xaFloor = Math.floor(xa);
-            int xai = (int) xaFloor;
-            double xbCeil = Math.ceil(xb);
-            int xbi = (int) xbCeil;
+            int xai = (int) xa; // xa and xb are never negative: truncation is floor
+            double xaFloor = xai;
+            int xbi = (int) xb;
+            if (xbi < xb) {
+                xbi++;
+            }
+            double xbCeil = xbi;
             if (xbi <= xai + 1) {
                 double xmf = 0.5 * (xa + xb) - xaFloor;
                 acc.a[row + xai] += (float) (d - d * xmf);
