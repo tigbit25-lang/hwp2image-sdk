@@ -753,6 +753,14 @@ static bool holdsControls(const model::Paragraph& para) {
     return false;
 }
 
+// [한글] 글자처럼 취급한 표를 품은 문단인지.
+static bool holdsInlineTable(const model::Paragraph& para) {
+    for (const auto& c : para.controls) {
+        if (c->kind() == model::ControlKind::Table && static_cast<const model::TableControl&>(*c).placement.treatAsChar()) return true;
+    }
+    return false;
+}
+
 // [한글] 목록의 줄마다 목록 위에서부터의 위치 (문단별). 저장된 위치를 쓰되, 작성 프로그램이 쪽에서 나눈 곳 뒤는 이어 붙이고,
 // 줄 정보가 없는 문단은 흘려서 놓는다. 다시 배치한 줄은 그 앞의 위아래 배치 표 아래로 간다.
 std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
@@ -785,6 +793,7 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
     int32_t lastColumnStart = -1; // previous stored line's start and width
     int32_t lastSegWidth = -1;
     bool lastHadControls = false; // the previous paragraph holds controls (objects, equations, fields)
+    bool lastInlineTable = false; // the previous paragraph holds a table set like a character
     bool lastHadText = false;     // the previous paragraph prints some text
     const double spaceScale = storedSpaceScale(ctx, paras, width);
     double lastEnd = 0;    // where the line after the previous one starts
@@ -835,6 +844,14 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                     // A paragraph stored at the same position as the previous line (stale stored
                     // positions) would print on top of it: it follows that line instead.
                     base = lastEnd - seg.vertPos;
+                } else if (t.empty() && columns == 1 && seg.vertPos == lastVp && base + seg.vertPos < lastEnd - 1 &&
+                           seg.vertPos <= std::max(0, ctx.paraShape(para.paraShapeId).spacingBefore) && lastInlineTable &&
+                           holdsInlineTable(para) && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
+                    // [한글] 글자처럼 놓인 표만 한 줄인 문단이 이어지고 둘 다 쪽 맨 위 위치로 저장돼 있으면, 앞 표가 쪽을
+                    // 채워 한컴이 다음 쪽에 놓은 것이다. 저장 위치가 줄어들지 않아 끊긴 곳으로 보이지 않으므로 따로 잇는다.
+                    // Paragraphs of inline tables both stored at the top of a page: the second one was on
+                    // the next page, though its position does not go back. It follows the first.
+                    base = lastEnd - seg.vertPos;
                 } else if (!t.empty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1 &&
                            seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
                     // [한글] 한 문단 안에서 다음 줄이 앞 줄과 같은 저장 위치에 있으면(저장 값이 낡음,
@@ -866,6 +883,7 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
         prevFlow = flow;
         lastAfter = segs.empty() ? 0 : ctx.paraShape(para.paraShapeId).spacingAfter;
         lastHadControls = holdsControls(para);
+        lastInlineTable = holdsInlineTable(para);
         lastHadText = visibleText(para);
         if (!t.empty()) {
             for (const auto& c : para.controls) {

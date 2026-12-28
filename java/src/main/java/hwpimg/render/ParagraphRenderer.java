@@ -809,6 +809,14 @@ public final class ParagraphRenderer {
         return false;
     }
 
+    // [한글] 글자처럼 취급한 표를 품은 문단인지.
+    private static boolean holdsInlineTable(Paragraph para) {
+        for (Control c : para.controls) {
+            if (c.kind() == ControlKind.TABLE && ((TableControl) c).placement.treatAsChar()) return true;
+        }
+        return false;
+    }
+
     private static boolean visibleText(Paragraph para) {
         for (int k = 0; k < para.text.length(); k++) {
             char c = para.text.charAt(k);
@@ -853,6 +861,7 @@ public final class ParagraphRenderer {
         int lastColumnStart = -1; // previous stored line's start and width
         int lastSegWidth = -1;
         boolean lastHadControls = false; // the previous paragraph holds controls (objects, equations, fields)
+        boolean lastInlineTable = false; // the previous paragraph holds a table set like a character
         boolean lastHadText = false; // the previous paragraph prints some text
         final double spaceScale = storedSpaceScale(ctx, paras, width);
         double lastEnd = 0; // where the line after the previous one starts
@@ -909,6 +918,14 @@ public final class ParagraphRenderer {
                         // A paragraph stored at the same position as the previous line (stale stored
                         // positions) would print on top of it: it follows that line instead.
                         base = lastEnd - seg.vertPos;
+                    } else if (t.isEmpty() && columns[0] == 1 && seg.vertPos == lastVp && base + seg.vertPos < lastEnd - 1
+                            && seg.vertPos <= Math.max(0, ctx.paraShape(para.paraShapeId).spacingBefore) && lastInlineTable
+                            && holdsInlineTable(para) && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
+                        // [한글] 글자처럼 놓인 표만 한 줄인 문단이 이어지고 둘 다 쪽 맨 위 위치로 저장돼 있으면, 앞 표가 쪽을
+                        // 채워 한컴이 다음 쪽에 놓은 것이다. 저장 위치가 줄어들지 않아 끊긴 곳으로 보이지 않으므로 따로 잇는다.
+                        // Paragraphs of inline tables both stored at the top of a page: the second one was on
+                        // the next page, though its position does not go back. It follows the first.
+                        base = lastEnd - seg.vertPos;
                     } else if (!t.isEmpty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1
                             && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
                         // [한글] 한 문단 안에서 다음 줄이 앞 줄과 같은 저장 위치에 있으면(저장 값이 낡음,
@@ -943,6 +960,7 @@ public final class ParagraphRenderer {
             prevFlow = flow;
             lastAfter = segs.isEmpty() ? 0 : ctx.paraShape(para.paraShapeId).spacingAfter;
             lastHadControls = holdsControls(para);
+            lastInlineTable = holdsInlineTable(para);
             lastHadText = visibleText(para);
             if (!t.isEmpty()) {
                 for (Control c : para.controls) {

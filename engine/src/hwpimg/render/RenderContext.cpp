@@ -478,6 +478,7 @@ char16_t RenderContext::bulletChar(char16_t c) {
 // 원 안 글자, 일이삼, 한자 등. 범위를 벗어나면 아라비아 숫자로 쓴다.
 std::u16string RenderContext::formatNumber(int32_t value, int32_t format) {
     std::u16string out;
+    if (value == 0 && format == 0) return u"0";  // [한글] 0쪽부터 세는 문서
     if (value < 1) value = 1;
     if (format == 1 && value <= 20) {
         out.push_back(static_cast<char16_t>(0x2460 + value - 1));  // circled digits

@@ -17,6 +17,7 @@
 #include "hwpimg/render/RenderContext.h"
 
 #include <cstdint>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -61,6 +62,7 @@ private:
     void startSection(int32_t index, const model::Section& section);
     void newPage();
     void nextColumn();
+    bool nextColumnCovered(const model::Paragraph& para) const;
     bool objectCoversPlacedLines(const model::Paragraph& para) const;
     double ownFloatRoom(const model::Paragraph& para, double room) const;
     void enterPage(int32_t keepColumn);
@@ -74,6 +76,7 @@ private:
     void addPage();
     void placeParagraph(const model::Paragraph& para);
     void applyPageControls(const model::Paragraph& para, int32_t depth);
+    void applyObjectPageControls(const model::Control& object, int32_t depth, int32_t level);
     /// Places the floating objects of `para` whose anchor is in line `line` (-1: all of them).
     /// Objects above and below text anchored after the first line go with their own line;
     /// the others go with the first.
@@ -109,6 +112,9 @@ private:
     // until a section defines its own).
     const std::vector<model::Paragraph>* masterPages_[3] = {nullptr, nullptr, nullptr};  // footnotes continued on the next page
     void addNote(const model::Control* c);
+    void findNoteRestarts(const std::vector<model::Paragraph>& paras, int32_t* waiting, int32_t depth);
+    bool ownTablesStoredStacked(const model::Paragraph& para, double paraTop) const;
+    int32_t nextNoteNumber(const model::Control* c);
     void addCarriedNote(const PageLayout::Note& note);  // a footnote numbered on an earlier page
     /// Height of a footnote's text, or of the part from `from` on.
     double noteHeight(const model::Control& c, double from);
@@ -199,6 +205,7 @@ private:
     int32_t nextPageNumber_ = 1;
     int32_t footnoteCount_ = 0;
     int32_t endnoteCount_ = 0;
+    std::map<const model::Control*, int32_t> noteRestarts_;  // notes numbered anew by a new-number control
     std::vector<std::pair<const model::Control*, int32_t>> endnotes_;  // waiting endnotes and their numbers
 };
 

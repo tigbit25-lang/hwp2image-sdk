@@ -704,6 +704,7 @@ public final class RenderContext {
     /** Text of a number in an HWP number format (0 digits, 1 circled, 2/3 roman, 4/5 latin letters ...). */
     public static String formatNumber(int value, int format) {
         StringBuilder out = new StringBuilder();
+        if (value == 0 && format == 0) return "0"; // [한글] 0쪽부터 세는 문서
         if (value < 1) {
             value = 1;
         }

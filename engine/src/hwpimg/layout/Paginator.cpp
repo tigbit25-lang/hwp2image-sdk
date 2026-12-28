@@ -37,6 +37,8 @@ Paginator::Paginator(render::RenderContext& ctx) : ctx_(ctx) {}
 
 std::vector<PageLayout> Paginator::paginate() {
     const model::Document& doc = ctx_.document();
+    int32_t waiting[2] = {-1, -1};  // footnotes, endnotes
+    for (const model::Section& sec : doc.sections) findNoteRestarts(sec.paragraphs, waiting, 0);
     for (size_t s = 0; s < doc.sections.size(); s++) {
         startSection(static_cast<int32_t>(s), doc.sections[s]);
         if (s + 1 == doc.sections.size() && !doc.sections[s].paragraphs.empty()) lastPara_ = &doc.sections[s].paragraphs.back();
@@ -803,6 +805,27 @@ void Paginator::newPage() {
     }
 }
 
+// [한글] 단보다 넓은 표가 이 쪽의 다음 단까지 덮고 있고, 이 문단도 단보다 넓은 위아래·어울림 배치 표를 품고 있으면 참.
+// 다음 단에는 놓을 자리가 없으므로 새 쪽 첫 단에서 시작한다 (m069 1쪽의 한컴 2024 PDF).
+// True when a table wider than the column already covers the next column of this page and the paragraph
+// holds one that wide too: it has no room there and starts on a new page.
+bool Paginator::nextColumnCovered(const model::Paragraph& para) const {
+    if (parallel_ || columnCount_ < 2 || column_ + 1 >= columnCount_) return false;
+    const double reach = columnWidth() + columnGap_;
+    auto wide = [&](const model::Control* c) {
+        if (c == nullptr || c->kind() != model::ControlKind::Table) return false;
+        const model::ObjectPlacement& pl = static_cast<const model::TableControl*>(c)->placement;
+        return !pl.treatAsChar() && pl.vertRelTo() == 2 && pl.textWrap() <= 1 && pl.width > reach;
+    };
+    bool own = false;
+    for (const auto& c : para.controls) own = own || wide(c.get());
+    if (!own) return false;
+    for (const PageLayout::Block& b : pages_.back().blocks) {
+        if (wide(b.control)) return true;
+    }
+    return false;
+}
+
 void Paginator::nextColumn() {
     if (parallel_) {
         newPage();  // a parallel column runs on down its own pages
@@ -932,13 +955,24 @@ void Paginator::flushParked() {
     nextLineY_ = bottom;
 }
 
+// [한글] 개체 속 문단의 쪽 조판 부호(감추기, 새 번호 등)를 적용한다. 묶은 개체는 그 안의 글상자까지 본다
+// (표지 제목을 묶은 글상자에 '쪽 번호 감추기'가 든 문서).
+// Applies the page controls in an object's paragraphs, also in the text boxes of grouped shapes.
+void Paginator::applyObjectPageControls(const model::Control& object, int32_t depth, int32_t level) {
+    for (const auto& list : object.lists) {
+        for (const model::Paragraph& p : list) applyPageControls(p, depth + 1);
+    }
+    if (level >= 8) return;
+    for (const auto& child : object.children) {
+        if (child != nullptr) applyObjectPageControls(*child, depth, level + 1);
+    }
+}
+
 void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
     for (const auto& c : para.controls) {
         if (depth < 2 && model::isObjectKind(c->kind())) {
             // Page controls placed inside table cells or text boxes still act on this page.
-            for (const auto& list : c->lists) {
-                for (const model::Paragraph& p : list) applyPageControls(p, depth + 1);
-            }
+            applyObjectPageControls(*c, depth, 0);
             continue;
         }
         const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
@@ -973,7 +1007,9 @@ void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
                 break;
             case model::ControlKind::NewNumber:
                 if (g->numberType == 0) {
-                    page.pageNumber = std::max(1, g->newNumber);
+                    // [한글] 새 쪽 번호 0 은 그대로 0 이다 (표지를 0쪽으로 두고 다음 쪽을 1쪽으로 하는 문서, 한컴 2024).
+                    // A new page number of 0 stays 0, so that the page after a cover is page 1.
+                    page.pageNumber = std::max(0, g->newNumber);
                     nextPageNumber_ = page.pageNumber + 1;
                 }
                 break;
@@ -995,9 +1031,42 @@ void Paginator::addCarriedNote(const PageLayout::Note& note) {
     pages_.back().notes.push_back(note);
 }
 
+// [한글] '새 번호로 시작'(각주·미주)이 걸린 주를 문서 순서로 한 번 찾아 둔다. 새 번호는 그 뒤에 처음 나오는 같은 종류의 주에
+// 적용된다 (별표 각주 다음의 본문 각주를 다시 1부터 세는 논문 등).
+// Finds, in document order, the notes that a preceding new-number control restarts.
+void Paginator::findNoteRestarts(const std::vector<model::Paragraph>& paras, int32_t* waiting, int32_t depth) {
+    if (depth > 8) return;
+    for (const model::Paragraph& para : paras) {
+        for (const auto& c : para.controls) {
+            if (c->kind() == model::ControlKind::NewNumber) {
+                const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+                if (g != nullptr && (g->numberType == 1 || g->numberType == 2)) waiting[g->numberType - 1] = std::max(0, g->newNumber);
+                continue;
+            }
+            if (c->kind() == model::ControlKind::Footnote || c->kind() == model::ControlKind::Endnote) {
+                int32_t& next = waiting[c->kind() == model::ControlKind::Footnote ? 0 : 1];
+                if (next >= 0) noteRestarts_[c.get()] = next;
+                next = -1;
+                continue;
+            }
+            for (const auto& list : c->lists) findNoteRestarts(list, waiting, depth + 1);
+            for (const auto& child : c->children) {
+                for (const auto& list : child->lists) findNoteRestarts(list, waiting, depth + 1);
+            }
+        }
+    }
+}
+
+int32_t Paginator::nextNoteNumber(const model::Control* c) {
+    int32_t& count = c->kind() == model::ControlKind::Footnote ? footnoteCount_ : endnoteCount_;
+    auto it = noteRestarts_.find(c);
+    count = it != noteRestarts_.end() ? it->second : count + 1;
+    return count;
+}
+
 void Paginator::addNote(const model::Control* c) {
     if (c->kind() == model::ControlKind::Footnote) {
-        int32_t num = ++footnoteCount_;
+        int32_t num = nextNoteNumber(c);
         ctx_.noteNumbers[c] = num;
         PageLayout::Note note;
         note.control = c;
@@ -1008,7 +1077,7 @@ void Paginator::addNote(const model::Control* c) {
         if (!c->lists.empty()) notesHeight_ += render::ParagraphRenderer::listHeight(ctx_, c->lists[0], pages_.back().bodyWidth);
         pages_.back().notes.push_back(note);
     } else if (c->kind() == model::ControlKind::Endnote) {
-        ctx_.noteNumbers[c] = ++endnoteCount_;
+        ctx_.noteNumbers[c] = nextNoteNumber(c);
         endnotes_.emplace_back(c, endnoteCount_);
     }
 }
@@ -1121,7 +1190,7 @@ void Paginator::placeNote(const model::Control* c, double contentBottom) {
         // Numbered here, printed on the next page after the ones already waiting.
         PageLayout::Note n;
         n.control = c;
-        n.number = ctx_.noteNumbers[c] = ++footnoteCount_;
+        n.number = ctx_.noteNumbers[c] = nextNoteNumber(c);
         carriedNotes_.push_back(n);
         return;
     }
@@ -1163,7 +1232,11 @@ void Paginator::placeNote(const model::Control* c, double contentBottom) {
         notesHeight_ += cut;
         pages_.back().notes.push_back(n);
         carriedNotes_.push_back(rest);
-    } else if (full < pages_.back().bodyHeight / 4) {
+    } else if (full < pages_.back().bodyHeight / 4 || (count > 0 && full <= pages_.back().bodyHeight)) {
+        // [한글] 앞 각주가 이미 있는 쪽에 긴 각주의 첫 줄도 들어가지 않으면 각주 전체를 다음 쪽으로 보낸다. 그대로 두면
+        // 각주가 본문 글과 겹친다 (m047 24쪽의 한컴 2024 PDF).
+        // A long note with no room for its first line below the notes already here moves to the next page
+        // as a whole; keeping it would print it over the body text.
         carriedNotes_.push_back(n);
     } else {
         // Nothing of a long note fits: it stays whole here, as before.
@@ -1587,6 +1660,15 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
             bool blankPara = para.controls.empty();
             for (char16_t c : para.text) blankPara = blankPara && c <= 32;
+            // [한글] 글이나 개체가 있는 문단의 저장 위치가 앞 줄과 같아도, 그 값이 '문단 위 여백'과 같으면(쪽 맨 위) 앞 줄이 쪽을
+            // 채워 한컴이 다음 쪽 맨 위에 둔 것이다 (쪽 높이만 한 표를 글자처럼 놓은 문단이 이어질 때). 두 줄이 이 쪽에
+            // 함께 들어가지 않을 때만 다음 쪽으로 넘긴다.
+            // A paragraph with content stored at the same position as the previous line, right at its
+            // spacing before (the top of a page), is on the next page when both do not fit here.
+            if (stacked && j == 0 && !blankPara && seg.vertPos == ps.spacingBefore && shift_ == 0 &&
+                prevBottom_ + seg.lineHeight > pages_.back().bodyHeight - notesHeight_) {
+                stacked = false;
+            }
             // An empty line stored overlapping a line already past the bottom of the body,
             // itself still at the very bottom, stays on that page
             // (it prints nothing), instead of opening a page of its own.
@@ -1808,7 +1890,12 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     first = &t;
                     break;
                 }
-                double room = pages_.back().bodyHeight - notesHeight_ - prevBottom_ - seg.lineHeight;
+                // [한글] 앞 문단의 위아래 배치 개체가 앞 줄보다 아래까지 차지하면 남은 자리는 그 개체 아래부터다.
+                // The room left starts below the objects of earlier paragraphs, not just below the last line.
+                // (앞 줄과 개체 사이의 틈은 자리로 치지 않는다: 표가 거기서 시작하면 개체 위로 이어진다)
+                // (the gap above such an object does not count: a table started there would run over the object)
+                const double restOfPage = std::max(1.0, pages_.back().bodyHeight - prevBottom_);
+                double room = pages_.back().bodyHeight - notesHeight_ - belowFloats(prevBottom_, restOfPage) - seg.lineHeight;
                 // [한글] 저장 위치가 이 쪽 아래쪽이어도, 글이 옆으로 흐르는 표의 나머지 바로 아래면 그 줄은 표가 끝난 뒤의 것이다.
                 // Even without a restart, a line stored right below the rest of a square table comes after that table.
                 if (!restarted) lineAfterRest = first != nullptr && savedHere && first->placement.textWrap() == 0;
@@ -1841,7 +1928,8 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             int32_t guard = 0;
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
-                nextColumn();
+                if (j == 0 && nextColumnCovered(para)) newPage();
+                else nextColumn();
                 vp = seg.vertPos + regionTop_;
                 if (besideSquareSlices()) stacked = true;
                 ownTablesMove();
@@ -2307,6 +2395,25 @@ void Paginator::placeEndnotes(const model::NoteShape& shape) {
     flow_ = y;
 }
 
+// [한글] 한 문단에 붙은 위아래 배치 표가 둘 이상이고, 저장된 첫 줄이 문단 맨 위에서 그 표들의 높이와 바깥 여백을 모두 더한
+// 만큼 아래에 있으면 한컴은 표를 차례로 쌓아 놓은 것이다. '서로 겹침 허용'이 켜져 있어도 겹치지 않는다.
+// Two or more top-and-bottom tables of one paragraph whose stored first line sits below all their
+// heights and margins were stacked by Hancom, even when they are allowed to overlap.
+bool Paginator::ownTablesStoredStacked(const model::Paragraph& para, double paraTop) const {
+    if (para.lineSegs.empty() || ctx_.synthesized(para)) return false;
+    int32_t count = 0;
+    double sum = 0;
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+        if (pl == nullptr || pl->treatAsChar() || pl->textWrap() != 1 || pl->vertRelTo() != 2) continue;
+        if (c->kind() != model::ControlKind::Table) return false;
+        count++;
+        sum += pl->height + pl->outerMargin[2] + pl->outerMargin[3];
+    }
+    return count > 1 && para.lineSegs.front().vertPos + shift_ - paraTop >= sum - 2;
+}
+
 double Paginator::blockHeight(const model::Control& c, const model::ObjectPlacement& pl) {
     if (c.kind() == model::ControlKind::Table) {
         return render::TableRenderer::geometry(ctx_, static_cast<const model::TableControl&>(c)).rowY.back();
@@ -2366,6 +2473,7 @@ double Paginator::turnedPictureTop(const model::Paragraph& para, const model::Co
 void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, double paraTop, double colX,
                             int32_t line) {
     size_t firstOwn = pages_[pageIndex].blocks.size();
+    const bool storedStack = ownTablesStoredStacked(para, paraTop - pages_[pageIndex].bodyY);
     for (const auto& c : para.controls) {
         if (!model::isObjectKind(c->kind())) continue;
         const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
@@ -2421,7 +2529,8 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         bool stackedDown = false;
         bool afterSplit = false;  // below a table of an earlier paragraph that continues on the next page
         bool belowSplit = false;  // stacked below an object of the paragraph that continues on the next page
-        if ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap()) {
+        const bool ownStack = storedStack && wrap == 1 && pl->vertRelTo() == 2;
+        if (ownStack || ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap())) {
             double w = pl->width;
             double h = blockHeight(*c, *pl);
             const double startY = y;
@@ -2441,7 +2550,8 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     const PageLayout::Block& o = page.blocks[bi];
                     if (o.control == nullptr) continue;
                     const model::ObjectPlacement* op = render::LineLayout::placementOf(*o.control);
-                    if (op == nullptr || op->allowOverlap() || !op->flowWithText() || op->vertRelTo() != 2) continue;
+                    if (op == nullptr || op->vertRelTo() != 2) continue;
+                    if ((op->allowOverlap() || !op->flowWithText()) && !(ownStack && bi >= firstOwn)) continue;
                     int32_t ow = op->textWrap();
                     if (ow != 0 && ow != 1) continue;
                     double oh = o.sliceBottom >= 0 ? o.sliceBottom - o.sliceTop + o.headerHeight
