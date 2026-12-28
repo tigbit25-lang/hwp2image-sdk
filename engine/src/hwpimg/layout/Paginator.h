@@ -17,6 +17,7 @@
 #include "hwpimg/render/RenderContext.h"
 
 #include <cstdint>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -109,6 +110,8 @@ private:
     // until a section defines its own).
     const std::vector<model::Paragraph>* masterPages_[3] = {nullptr, nullptr, nullptr};  // footnotes continued on the next page
     void addNote(const model::Control* c);
+    void findNoteRestarts(const std::vector<model::Paragraph>& paras, int32_t* waiting, int32_t depth);
+    int32_t nextNoteNumber(const model::Control* c);
     void addCarriedNote(const PageLayout::Note& note);  // a footnote numbered on an earlier page
     /// Height of a footnote's text, or of the part from `from` on.
     double noteHeight(const model::Control& c, double from);
@@ -199,6 +202,7 @@ private:
     int32_t nextPageNumber_ = 1;
     int32_t footnoteCount_ = 0;
     int32_t endnoteCount_ = 0;
+    std::map<const model::Control*, int32_t> noteRestarts_;  // notes numbered anew by a new-number control
     std::vector<std::pair<const model::Control*, int32_t>> endnotes_;  // waiting endnotes and their numbers
 };
 

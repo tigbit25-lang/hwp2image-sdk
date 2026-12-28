@@ -37,6 +37,8 @@ Paginator::Paginator(render::RenderContext& ctx) : ctx_(ctx) {}
 
 std::vector<PageLayout> Paginator::paginate() {
     const model::Document& doc = ctx_.document();
+    int32_t waiting[2] = {-1, -1};  // footnotes, endnotes
+    for (const model::Section& sec : doc.sections) findNoteRestarts(sec.paragraphs, waiting, 0);
     for (size_t s = 0; s < doc.sections.size(); s++) {
         startSection(static_cast<int32_t>(s), doc.sections[s]);
         if (s + 1 == doc.sections.size() && !doc.sections[s].paragraphs.empty()) lastPara_ = &doc.sections[s].paragraphs.back();
@@ -973,7 +975,9 @@ void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
                 break;
             case model::ControlKind::NewNumber:
                 if (g->numberType == 0) {
-                    page.pageNumber = std::max(1, g->newNumber);
+                    // [한글] 새 쪽 번호 0 은 그대로 0 이다 (표지를 0쪽으로 두고 다음 쪽을 1쪽으로 하는 문서, 한컴 2024).
+                    // A new page number of 0 stays 0, so that the page after a cover is page 1.
+                    page.pageNumber = std::max(0, g->newNumber);
                     nextPageNumber_ = page.pageNumber + 1;
                 }
                 break;
@@ -995,9 +999,42 @@ void Paginator::addCarriedNote(const PageLayout::Note& note) {
     pages_.back().notes.push_back(note);
 }
 
+// [한글] '새 번호로 시작'(각주·미주)이 걸린 주를 문서 순서로 한 번 찾아 둔다. 새 번호는 그 뒤에 처음 나오는 같은 종류의 주에
+// 적용된다 (별표 각주 다음의 본문 각주를 다시 1부터 세는 논문 등).
+// Finds, in document order, the notes that a preceding new-number control restarts.
+void Paginator::findNoteRestarts(const std::vector<model::Paragraph>& paras, int32_t* waiting, int32_t depth) {
+    if (depth > 8) return;
+    for (const model::Paragraph& para : paras) {
+        for (const auto& c : para.controls) {
+            if (c->kind() == model::ControlKind::NewNumber) {
+                const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+                if (g != nullptr && (g->numberType == 1 || g->numberType == 2)) waiting[g->numberType - 1] = std::max(0, g->newNumber);
+                continue;
+            }
+            if (c->kind() == model::ControlKind::Footnote || c->kind() == model::ControlKind::Endnote) {
+                int32_t& next = waiting[c->kind() == model::ControlKind::Footnote ? 0 : 1];
+                if (next >= 0) noteRestarts_[c.get()] = next;
+                next = -1;
+                continue;
+            }
+            for (const auto& list : c->lists) findNoteRestarts(list, waiting, depth + 1);
+            for (const auto& child : c->children) {
+                for (const auto& list : child->lists) findNoteRestarts(list, waiting, depth + 1);
+            }
+        }
+    }
+}
+
+int32_t Paginator::nextNoteNumber(const model::Control* c) {
+    int32_t& count = c->kind() == model::ControlKind::Footnote ? footnoteCount_ : endnoteCount_;
+    auto it = noteRestarts_.find(c);
+    count = it != noteRestarts_.end() ? it->second : count + 1;
+    return count;
+}
+
 void Paginator::addNote(const model::Control* c) {
     if (c->kind() == model::ControlKind::Footnote) {
-        int32_t num = ++footnoteCount_;
+        int32_t num = nextNoteNumber(c);
         ctx_.noteNumbers[c] = num;
         PageLayout::Note note;
         note.control = c;
@@ -1008,7 +1045,7 @@ void Paginator::addNote(const model::Control* c) {
         if (!c->lists.empty()) notesHeight_ += render::ParagraphRenderer::listHeight(ctx_, c->lists[0], pages_.back().bodyWidth);
         pages_.back().notes.push_back(note);
     } else if (c->kind() == model::ControlKind::Endnote) {
-        ctx_.noteNumbers[c] = ++endnoteCount_;
+        ctx_.noteNumbers[c] = nextNoteNumber(c);
         endnotes_.emplace_back(c, endnoteCount_);
     }
 }
@@ -1121,7 +1158,7 @@ void Paginator::placeNote(const model::Control* c, double contentBottom) {
         // Numbered here, printed on the next page after the ones already waiting.
         PageLayout::Note n;
         n.control = c;
-        n.number = ctx_.noteNumbers[c] = ++footnoteCount_;
+        n.number = ctx_.noteNumbers[c] = nextNoteNumber(c);
         carriedNotes_.push_back(n);
         return;
     }
@@ -1587,6 +1624,15 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
             bool blankPara = para.controls.empty();
             for (char16_t c : para.text) blankPara = blankPara && c <= 32;
+            // [한글] 글이나 개체가 있는 문단의 저장 위치가 앞 줄과 같아도, 그 값이 '문단 위 여백'과 같으면(쪽 맨 위) 앞 줄이 쪽을
+            // 채워 한컴이 다음 쪽 맨 위에 둔 것이다 (쪽 높이만 한 표를 글자처럼 놓은 문단이 이어질 때). 두 줄이 이 쪽에
+            // 함께 들어가지 않을 때만 다음 쪽으로 넘긴다.
+            // A paragraph with content stored at the same position as the previous line, right at its
+            // spacing before (the top of a page), is on the next page when both do not fit here.
+            if (stacked && j == 0 && !blankPara && seg.vertPos == ps.spacingBefore && shift_ == 0 &&
+                prevBottom_ + seg.lineHeight > pages_.back().bodyHeight - notesHeight_) {
+                stacked = false;
+            }
             // An empty line stored overlapping a line already past the bottom of the body,
             // itself still at the very bottom, stays on that page
             // (it prints nothing), instead of opening a page of its own.
