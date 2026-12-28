@@ -42,6 +42,7 @@ import hwpimg.util.Maps;
 import hwpimg.util.Str;
 
 import java.util.ArrayList;
+import hwpimg.util.DoubleList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -90,6 +91,26 @@ public final class RenderContext {
     public Map<TableControl, TableGeometry> tableGeometries = new IdentityHashMap<>();
     /** [한글] 본문 폭이 다른 쪽에 맞춰 줄 폭을 고친 머리말·꼬리말 문단 (머리말 → 폭 → 문단). */
     public Map<Control, Map<Integer, ArrayList<Paragraph>>> marginLists = new IdentityHashMap<>();
+    /** [한글] 칸마다 따로 쪽을 나눈 표(layout.CellPager)의 조각 끝. / Part ends of tables split cell by cell. */
+    public Map<hwpimg.model.TableControl, DoubleList> cellPages = new IdentityHashMap<>();
+    /**
+     * [한글] 그런 표의 칸 목록마다 정해 둔 줄 위치 (칸 내용 위 끝 기준). ParagraphRenderer.lineTops 가 그대로 돌려준다.
+     * 목록의 주소로 찾는다 (C++ 와 같음). / Line positions fixed for the cell lists of such tables, found by list identity.
+     */
+    public Map<ArrayList<Paragraph>, ArrayList<DoubleList>> cellTops = new IdentityHashMap<>();
+
+    /** [한글] 그런 칸 속 표의 조각: 표의 from ~ to 를, 표가 놓인 자리에서 y 만큼 아래에 그린다. */
+    public static final class NestedPart {
+        public final double y, from, to;
+
+        public NestedPart(double y, double from, double to) {
+            this.y = y;
+            this.from = from;
+            this.to = to;
+        }
+    }
+
+    public Map<hwpimg.model.TableControl, ArrayList<NestedPart>> nestedParts = new IdentityHashMap<>();
     /** Nesting depth of tables/text boxes being drawn, to stop runaway recursion. */
     public int depth = 0;
     /**
@@ -196,6 +217,20 @@ public final class RenderContext {
      */
     public boolean storedLinesDiscarded(Paragraph para) {
         return (discarded.contains(para) ? 1 : 0) != 0;
+    }
+
+    /**
+     * [한글] 문단에 쓸 수 있는 줄 정보가 저장되어 있는지 (discardStoredLines 로 버렸더라도).
+     * Whether the paragraph has stored lines that belong to its text, even when they were discarded.
+     */
+    public boolean storedLinesFit(Paragraph para) {
+        return !para.lineSegs.isEmpty() && storedLinesUsable(para, doc.docInfo) && !storedLinesDangling(para);
+    }
+
+    /** [한글] discardStoredLines 를 되돌린다: 저장된 줄을 다시 쓴다 (칸마다 쪽을 나누는 표, CellPager). */
+    public void keepStoredLines(Paragraph para) {
+        usable.put(para, true);
+        discarded.remove(para);
     }
 
     /**

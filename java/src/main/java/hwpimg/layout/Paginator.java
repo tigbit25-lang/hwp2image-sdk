@@ -736,6 +736,33 @@ public final class Paginator {
                 // So does a table with the repeat flag but no title cells when it continues inside a row.
                 gap = Math.max(0, p.table.placement.outerMargin[2]);
             }
+            // [한글] 칸마다 쪽을 나눈 표는 정해 둔 조각을 차례로 놓는다 (CellPager).
+            // A table split cell by cell places its planned parts in turn.
+            final double plannedEnd = CellPager.partEnd(ctx, p.table, p.sliceTop);
+            if (plannedEnd > 0) {
+                PageLayout.Block b = new PageLayout.Block();
+                b.control = p.table;
+                b.x = p.x;
+                b.y = pg.bodyY + used + gap;
+                b.headerHeight = TableRenderer.headerHeight(ctx, p.table);
+                b.sliceTop = p.sliceTop;
+                b.sliceBottom = plannedEnd;
+                b.zOrder = p.zOrder;
+                pg.blocks.add(b);
+                pending.remove(0);
+                columnHasContent = true;
+                afterSlice = plannedEnd >= g.rowY.back() - 1;
+                prevBottom = used + gap + b.headerHeight + plannedEnd - p.sliceTop;
+                prevTop = 0;
+                if (!afterSlice) {
+                    p.sliceTop = plannedEnd;
+                    pending.add(0, p.copy());
+                    break;
+                }
+                used = prevBottom + p.table.placement.outerMargin[3];
+                fresh = false;
+                continue;
+            }
             // Title rows repeat above the continued rows when the table asks and they leave room.
             double header = TableRenderer.headerHeight(ctx, p.table);
             if (header > pg.bodyHeight / 2 || p.sliceTop < header) {
@@ -1281,6 +1308,20 @@ public final class Paginator {
      * do not fit below `contentBottom` (body-relative) continue on the next page, as Hancom
      * prints them.
      */
+    /**
+     * [한글] y 에서 시작하는 표를 칸마다 따로 나눌 표이면 나눈다 (CellPager.plan).
+     * Splits the table starting at `y` cell by cell when it is of that kind.
+     */
+    private boolean planCells(TableControl table, PageLayout page, double y) {
+        if (columnCount != 1 || page != Lists.back(pages) || !page.notes.isEmpty() || !pending.isEmpty()) return false;
+        final double header = TableRenderer.headerHeight(ctx, table);
+        if (table.repeatHeader && header <= 0) return false;
+        final int[] margin = table.placement.outerMargin;
+        final double below = TableRenderer.partGap(table) + Math.max(0, margin[3]);
+        final double gap = header > 0 ? Math.max(0, margin[2]) : 0; // placePending 의 gap 과 같다
+        return CellPager.plan(ctx, table, page.bodyY + page.bodyHeight - y - below, page.bodyHeight - gap - header - below);
+    }
+
     private void tableNotes(TableControl table, double from, double to, double contentBottom) {
         TableGeometry g = TableRenderer.geometry(ctx, table);
         int rows = g.rowY.size() - 1;
@@ -2990,7 +3031,24 @@ public final class Paginator {
                 // A table may reach below the body by its bottom margin, but one stored split has to fit with that margin.
                 final boolean storedSplit = table.pageBreak == 2 && fitHeight == height && pl.height > 0 && pl.height < height - 1;
                 final double slack = storedSplit ? 1 - Math.max(0, pl.outerMargin[3]) : Math.max(1, pl.outerMargin[3]);
-                if (splits && pl.vertRelTo() == 2 && y[0] + fitHeight > bottom + slack) {
+                final boolean over = splits && pl.vertRelTo() == 2 && y[0] + fitHeight > bottom + slack;
+                if (over && planCells(table, page, y[0])) {
+                    // [한글] 나란한 칸이 저마다 여러 쪽짜리 표를 품으면 칸마다 따로 쪽을 나눈다 (CellPager).
+                    // Side-by-side cells holding tables of several pages are split cell by cell.
+                    height = TableRenderer.geometry(ctx, table).rowY.back();
+                    b.sliceTop = 0;
+                    b.sliceBottom = CellPager.partEnd(ctx, table, 0);
+                    Pending p = new Pending();
+                    p.table = table;
+                    p.x = x[0];
+                    p.sliceTop = b.sliceBottom;
+                    p.zOrder = b.zOrder;
+                    pending.add(p);
+                    if (wrap == 1) {
+                        splitTop = y[0] - page.bodyY;
+                        splitAnchor = para;
+                    }
+                } else if (over) {
                     b.sliceTop = 0;
                     // [한글] 칸 안에서 나누는 표(pageBreak 2)의 첫 조각은 쪽 끝에서 아래 바깥 여백만큼 덜 쓴다.
                     // 그렇게 자른 곳이 행 안이면, 한컴 2024는 1pt(100 HU) 더 위에서 자른다 (그 1pt 안에 걸린 줄이

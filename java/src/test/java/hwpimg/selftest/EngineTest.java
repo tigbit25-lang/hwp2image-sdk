@@ -45,6 +45,7 @@ import hwpimg.io.Cp949;
 import hwpimg.io.Deflate;
 import hwpimg.io.FileUtil;
 import hwpimg.io.Inflate;
+import hwpimg.layout.CellPager;
 import hwpimg.layout.PageLayout;
 import hwpimg.layout.Paginator;
 import hwpimg.metafile.EmfPlayer;
@@ -5418,6 +5419,60 @@ public final class EngineTest {
         }
     }
 
+    private static TableControl sideBySideFill(TableControl t, int cell, int... rows) {
+        TableControl inner = partTestTable(rows);
+        inner.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        for (int k = 0; k < rows.length; k++) inner.lists.set(k, new ArrayList<>(Arrays.asList(partTestLine(0, rows[k], 0))));
+        Paragraph holder = partTestLine(0, 1000, 0);
+        holder.text = Str.repeat(Document.OBJECT_CHAR, 1);
+        holder.controls.add(inner);
+        t.lists.set(cell, new ArrayList<>(Arrays.asList(holder, partTestLine(0, 1000, 600)))); // 표 다음 글은 새 쪽에서 시작
+        return inner;
+    }
+
+    private static void testSideBySideCellsSplitOnTheirOwn() {
+        // [한글] 나란한 두 칸이 저마다 여러 쪽짜리 표를 품으면 칸마다 따로 쪽을 나눈다: 칸 속 표는 행 경계에서 나뉘어 다음 쪽
+        // 맨 위에서 이어지고, 저장된 줄 위치가 되돌아간 글은 다음 쪽 맨 위에 온다 (C++ 시험과 같음).
+        Document doc = new Document();
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        TableControl t = partTestTable(100000);
+        t.cols = 2;
+        TableCell side = partTestCell(t.cells.get(0));
+        side.col = 1;
+        side.listIndex = 1;
+        t.cells.add(side);
+        t.lists.add(new ArrayList<>());
+        TableControl left = sideBySideFill(t, 0, 12000, 12000, 12000, 12000, 12000);
+        TableControl right = sideBySideFill(t, 1, 9000, 9000, 9000, 9000, 9000, 9000);
+        DoubleList before = TableRenderer.geometry(ctx, t).rowY.copy();
+        check(CellPager.partEnd(ctx, t, 0) < 0, "a table is not split cell by cell before it is planned");
+        check(CellPager.plan(ctx, t, 30000, 30000), "side-by-side cells with long tables are split on their own");
+        // 왼쪽은 두 행씩(24000), 오른쪽은 세 행씩(27000) 들어가고, 둘 다 다음 쪽 조각의 맨 위에서 이어진다.
+        ArrayList<RenderContext.NestedPart> l = ctx.nestedParts.get(left);
+        ArrayList<RenderContext.NestedPart> r = ctx.nestedParts.get(right);
+        check(l != null && l.size() == 3 && Math.abs(l.get(0).to - 24000) < 1 && Math.abs(l.get(1).from - 24000) < 1
+                && Math.abs(l.get(1).y - 30000) < 1 && Math.abs(l.get(2).from - 48000) < 1 && Math.abs(l.get(2).y - 60000) < 1,
+                "the left table goes on by whole rows at the top of each part");
+        check(r != null && r.size() == 2 && Math.abs(r.get(0).to - 27000) < 1 && Math.abs(r.get(1).y - 30000) < 1,
+                "the right table is split at its own rows");
+        double after0 = ParagraphRenderer.lineTops(ctx, t.lists.get(0), 5000, null).get(1).get(0);
+        double after1 = ParagraphRenderer.lineTops(ctx, t.lists.get(1), 5000, null).get(1).get(0);
+        check(Math.abs(after0 - 90000) < 1 && Math.abs(after1 - 60000) < 1, "text stored at the top goes to the next part of its cell");
+        check(Math.abs(CellPager.partEnd(ctx, t, 30000) - 60000) < 1, "every part uses the whole room");
+
+        // 한 칸에만 긴 표가 있으면 전처럼 표 전체를 한 높이에서 자른다.
+        // With a long table in one cell only the table is cut at one height as before.
+        RenderContext ctx2 = new RenderContext(doc, fonts);
+        t.lists.set(1, new ArrayList<>(Arrays.asList(partTestLine(0, 1000, 600))));
+        DoubleList again = null;
+        boolean planned = CellPager.plan(ctx2, t, 30000, 30000);
+        again = TableRenderer.geometry(ctx2, t).rowY;
+        boolean same = again.size() == before.size();
+        for (int k = 0; same && k < again.size(); k++) same = again.get(k) == before.get(k);
+        check(!planned && ctx2.cellPages.isEmpty() && same, "a long table in one cell only is left to the usual split");
+    }
+
     private static void testRowGrowsForMovedLines() {
         // [한글] 내려 그릴 줄이 남은 행에 들어가지 않는데 시작을 올리면 이미 그린 줄이 다시 나오는 경우에는 행을 키운다
         // (C++ 시험과 같음).
@@ -6479,6 +6534,7 @@ public final class EngineTest {
         testCentredRestCarriesBesideOtherCells();
         testHeaderFitsPageWidth();
         testNestedTableCentredInFilledPart();
+        testSideBySideCellsSplitOnTheirOwn();
         testSpanningCellKeepsStoredHeight();
         testRowGrowsForMovedLines();
         testColumnDefDoesNotHideRestart();
