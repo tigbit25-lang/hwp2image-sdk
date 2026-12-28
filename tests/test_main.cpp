@@ -5757,6 +5757,297 @@ model::Paragraph linePara(const std::u16string& text, int32_t vertPos, int32_t l
 
 const int64_t PARA_TOP_BOTTOM = (2LL << 3) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
 
+// --- new100 의 나머지 오류 (수식 문제집, HWP 3.x, 반각 겹낫표, 표 배경, 다단, 칸마다 나눈 표) / the rest of those faults ---
+
+/// 쪽을 72dpi 로 그려 y0 ~ y1 (pt) 에서 어두운 화소가 있는 첫 줄과 마지막 줄. / First and last dark rows of a page.
+std::pair<int, int> inkRows(const model::Document& doc, int y0, int y1) {
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    raster::Bitmap bmp = render::PageRenderer::render(ctx, pages[0], 72, raster::Bitmap::argb(255, 255, 255, 255));
+    std::pair<int, int> rows(-1, -1);
+    for (int y = std::max(0, y0); y < std::min(bmp.height(), y1); y++) {
+        for (int x = 0; x < bmp.width(); x++) {
+            if ((bmp.get(x, y) & 0xFF) >= 128) continue;
+            if (rows.first < 0) rows.first = y;
+            rows.second = y;
+        }
+    }
+    return rows;
+}
+
+void testRelativeSizeKeepsBaseline() {
+    // [한글] 상대 크기 200% 인 문제 번호가 저장된 기준선을 아래로 밀지 않는다.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::CharShape cs;
+    cs.baseSize = 900;
+    for (int32_t& v : cs.relSizes) v = 200;
+    doc.docInfo.charShapes.push_back(cs);
+    model::Paragraph p = linePara(u"12", 0, 900, 20000);
+    p.lineSegs[0].baselineGap = 765;
+    doc.sections[0].paragraphs.push_back(p);
+    // 본문 위 끝 99.2pt + 7.65pt = 106.9pt 가 기준선이다.
+    const std::pair<int, int> rows = inkRows(doc, 60, 200);
+    check(rows.second >= 104 && rows.second <= 108, "a larger relative size keeps the stored baseline");
+}
+
+void testMultiplicationSignAndHalfBrackets() {
+    check(font::HancomMetrics::width(17, 0xD7) == 620 && font::HancomMetrics::width(17, 0xF7) == 620,
+          "the multiplication sign is 0.62 em wide in HumanMyeongjo");
+    check(font::HancomMetrics::width(-1, 0xF0854) == 500 && font::HancomMetrics::width(17, 0xF0855) == 500,
+          "Hancom's half-width white corner brackets take half an em");
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    const render::CharStyle& st = ctx.style(0, model::LANG_HANGUL);
+    check(st.fonts->hasGlyph(0x300E) && st.fonts->hasGlyph(0x300F), "the fonts have the corner brackets");
+    int32_t half[2] = {0, 0};
+    int32_t full[2] = {0, 0};
+    st.fonts->find(0xF0854, half[0]);
+    st.fonts->find(0xF0855, half[1]);
+    st.fonts->find(0x300E, full[0]);
+    st.fonts->find(0x300F, full[1]);
+    check(half[0] == full[0] && half[1] == full[1], "the half-width brackets use the corner bracket glyphs");
+    check(st.fonts->hasGlyph(0x2023) || st.fonts->smallTriangle(0x2023) == 0, "the triangular bullet is drawn as a small triangle");
+}
+
+void testTightLineSpacingOverlapsLines() {
+    // [한글] 줄 정보가 없는 문단의 100% 미만 줄 간격은 다음 문단을 그만큼 위로 당긴다.
+    model::Document doc;
+    model::ParaShape shape;
+    shape.lineSpacingType = model::LineSpacingType::Percent;
+    shape.lineSpacing = 80;
+    doc.docInfo.paraShapes.push_back(shape);
+    doc.docInfo.charShapes.push_back(model::CharShape());
+    std::vector<model::Paragraph> list(2);
+    list[0].text = u"a";
+    list[1].text = u"b";
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx, list, 10000);
+    const double step = tops[1][0] - tops[0][0];
+    check(std::fabs(step - 800) <= 10, "line spacing below 100% pulls the next paragraph up");
+}
+
+void testTableOwnBackground() {
+    // [한글] 칸에 배경이 없으면 표 자체의 배경이 보인다.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::BorderFill bf;
+    bf.fillType = 1;
+    bf.backgroundColor = 0x000000;
+    doc.docInfo.borderFills.push_back(bf);
+    model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 5000, 10000);
+    auto t = plainTable(1, 10000, 5000, 1);
+    t->borderFillId = 1;
+    p.controls.push_back(t);
+    doc.sections[0].paragraphs.push_back(p);
+    const std::pair<int, int> rows = inkRows(doc, 60, 200);
+    check(rows.first >= 98 && rows.first <= 100 && rows.second >= 147 && rows.second <= 150, "a table's own background is painted");
+}
+
+void testTopPageNumberAtTopOfHeader() {
+    // [한글] 위쪽 쪽 번호는 머리말 영역 맨 위에 놓인 한 줄이다 (기준선 = 위 여백 56.7pt + 8.5pt).
+    model::Document doc;
+    doc.sections.resize(1);
+    auto pn = std::make_shared<model::GenericControl>(model::ControlKind::PageNumberPos, 0);
+    pn->pageNumberPosition = 7;
+    model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 1000, 10000);
+    p.controls.push_back(pn);
+    doc.sections[0].paragraphs.push_back(p);
+    const std::pair<int, int> rows = inkRows(doc, 40, 98);
+    check(rows.first >= 56 && rows.second >= 63 && rows.second <= 66, "a top page number is a line at the top of the header area");
+}
+
+void testProtectedTableKeepsRows() {
+    // [한글] '크기 고정'한 표는 글이 넘쳐도 저장된 행 높이를 지킨다.
+    for (int32_t fixed = 0; fixed < 2; fixed++) {
+        model::Document doc;
+        doc.sections.resize(1);
+        auto t = plainTable(2, 10000, 2000, PARA_TOP_BOTTOM | (fixed != 0 ? 1LL << 20 : 0));
+        t->cells[0].listIndex = 0;
+        t->lists.push_back({linePara(u"a", 0, 1000, 9000), linePara(u"b", 1600, 1000, 9000), linePara(u"c", 3200, 1000, 9000)});
+        font::FontManager fonts;
+        render::RenderContext ctx(doc, fonts);
+        const double height = render::TableRenderer::geometry(ctx, *t).rowY.back();
+        check(fixed != 0 ? std::fabs(height - 4000) <= 1 : height > 5000,
+              fixed != 0 ? "a table of protected size keeps its rows" : "other rows grow with their text");
+    }
+}
+
+void testTableSplitCellByCell() {
+    // [한글] 저장된 줄 위치가 칸마다 다른 곳에서 되돌아간 표는 칸마다 그 줄부터 다음 쪽에 놓는다. 다음 행이 들어가지 않으면
+    // 앞 행이 쪽 끝까지 늘어나고, 가운데 정렬한 칸은 조각마다 그 안에서 가운데에 놓인다.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto t = plainTable(2, 20000, 0, PARA_TOP_BOTTOM);
+    t->cols = 2;
+    t->cells.clear();
+    auto lines = [](int32_t from, int32_t count, std::vector<model::Paragraph>& out) {
+        for (int32_t i = 0; i < count; i++) out.push_back(linePara(u"x", from + i * 1600, 1000, 9000));
+    };
+    std::vector<model::Paragraph> a, b, c, d;
+    lines(0, 40, a);
+    lines(300, 5, a);
+    lines(0, 39, b);
+    lines(0, 10, b);
+    lines(0, 35, c);
+    lines(0, 1, d);
+    t->lists = {a, b, c, d};
+    for (int32_t k = 0; k < 4; k++) {
+        model::TableCell cell;
+        cell.row = k / 2;
+        cell.col = k % 2;
+        cell.width = 10000;
+        cell.height = k < 2 ? 82000 : 56000;
+        cell.vertAlign = 1;
+        cell.listIndex = k;
+        t->cells.push_back(cell);
+    }
+    t->placement.height = 138000;
+    model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 1000, 20000);
+    p.controls.push_back(t);
+    doc.sections[0].paragraphs.push_back(p);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    auto ends = ctx.cellPages.find(t.get());
+    check(ends != ctx.cellPages.end() && ends->second.size() == 3, "a table stored split cell by cell is planned in three parts");
+    if (ends == ctx.cellPages.end() || ends->second.size() != 3) return;
+    const std::vector<double>& rowY = render::TableRenderer::geometry(ctx, *t).rowY;
+    check(std::fabs(rowY[1] - ends->second[1]) <= 1, "the row before one that does not fit reaches the page end");
+    const std::vector<std::vector<double>>& left = ctx.cellTops[&t->lists[0]];
+    const std::vector<std::vector<double>>& right = ctx.cellTops[&t->lists[1]];
+    const double cut = ends->second[0];
+    check(left[39][0] < cut && left[40][0] >= cut && right[38][0] < cut && right[39][0] >= cut,
+          "each cell goes on at its own stored restart");
+    // 둘째 조각의 가운데: 왼쪽 5줄(300 ~ 7700)과 오른쪽 10줄(0 ~ 15400)의 가운데가 같다 (저장된 위 간격 300 은 내용에 든다).
+    const double leftMiddle = (left[40][0] - 300 + left[44][0] + 1000) / 2;
+    const double rightMiddle = (right[39][0] + right[48][0] + 1000) / 2;
+    check(std::fabs(leftMiddle - rightMiddle) <= 1 && right[39][0] > cut + 1000, "each part of a centred cell is centred in it");
+}
+
+void testHwpxColumnBreakWithColumns(const std::string& dir) {
+    // [한글] 단 나누기 문단이 단 정의를 품으면 다단 나누기, 아니면 단 나누기다. 크기 고정(protect)도 읽는다.
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> raw = zip.read("Contents/section0.xml");
+    for (int32_t zone = 0; zone < 2; zone++) {
+        std::string xml(raw.begin(), raw.end());
+        const size_t para = xml.find("<hp:p id=\"1\"");
+        const size_t flag = xml.find("columnBreak=\"0\"", para);
+        const size_t text = xml.find("<hp:t>", para);
+        bool ok = para != std::string::npos && flag != std::string::npos && text != std::string::npos;
+        if (ok) {
+            xml.insert(text, "<hp:checkBtn caption=\"A\" value=\"UNCHECKED\"><hp:sz width=\"1250\" height=\"1250\" protect=\"1\"/>"
+                             "<hp:pos treatAsChar=\"1\"/></hp:checkBtn>");
+            if (zone != 0) xml.insert(text, "<hp:ctrl><hp:colPr id=\"\" type=\"NEWSPAPER\" layout=\"LEFT\" colCount=\"2\" sameSz=\"1\" sameGap=\"1000\"/></hp:ctrl>");
+            xml.replace(flag, 15, "columnBreak=\"1\"");
+            std::unique_ptr<model::Document> doc = api::DocumentLoader::load(hwpxWithSection(dir, xml));
+            const model::Paragraph& p = doc->sections[0].paragraphs[1];
+            ok = (p.breakType & 0xE) == (zone != 0 ? 0x2 : 0x8);
+            bool fixed = false;
+            for (const auto& c : p.controls) {
+                const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+                fixed = fixed || (pl != nullptr && pl->sizeProtected());
+            }
+            check(fixed, "a protected HWPX object size is read");
+        }
+        check(ok, zone != 0 ? "an HWPX column break with its own columns starts a column region" : "a plain HWPX column break stays one");
+    }
+}
+
+/// [한글] 문단 하나(그리기 글상자 하나와 글 두 줄)짜리 HWP 3.x 문서를 만든다. 둘째 줄은 개체 옆에서 좁아졌다.
+/// An HWP 3.x document of one paragraph: a drawing with a text box, and two lines, the second narrowed.
+std::vector<uint8_t> smallHwp3() {
+    auto u16 = [](std::vector<uint8_t>& v, uint32_t x) { v.push_back(x & 0xFF); v.push_back((x >> 8) & 0xFF); };
+    auto u32 = [&](std::vector<uint8_t>& v, uint32_t x) { u16(v, x & 0xFFFF); u16(v, x >> 16); };
+    auto zeros = [](std::vector<uint8_t>& v, size_t n) { v.insert(v.end(), n, 0); };
+    auto listEnd = [&](std::vector<uint8_t>& v) { zeros(v, 43); };
+    auto paraHead = [&](std::vector<uint8_t>& v, uint32_t chars, uint32_t lines) {
+        v.push_back(0);
+        u16(v, chars);
+        u16(v, lines);
+        zeros(v, 7);
+        u16(v, 250);  // 글자 크기 10pt
+        zeros(v, 29);
+        zeros(v, 187);  // 문단 모양
+    };
+    std::vector<uint8_t> boxText;
+    paraHead(boxText, 2, 0);
+    u16(boxText, 'B');
+    u16(boxText, 13);
+    listEnd(boxText);
+
+    std::vector<uint8_t> drawing;
+    u32(drawing, 24);
+    zeros(drawing, 24);
+    std::vector<uint8_t> head(88, 0);
+    head[0] = 2;            // 사각형
+    head[13] = 4;           // 폭 1024
+    head[17] = 2;           // 높이 512
+    head[84 + 2] = 1 << 3;  // 비트 19: 글상자
+    u32(head, 0);
+    u32(head, static_cast<uint32_t>(boxText.size()));
+    head.insert(head.end(), boxText.begin(), boxText.end());
+    u32(drawing, static_cast<uint32_t>(head.size()));
+    drawing.insert(drawing.end(), head.begin(), head.end());
+    u32(drawing, 0);
+    u32(drawing, 0);
+
+    std::string sig = "HWP Document File V3.00 \x1a\x01\x02\x03\x04\x05";
+    std::vector<uint8_t> out(sig.begin(), sig.end());
+    std::vector<uint8_t> di;
+    zeros(di, 6);
+    u16(di, 21047);  // 용지 높이, 폭
+    u16(di, 14882);
+    u16(di, 1000);
+    u16(di, 1000);
+    u16(di, 2000);  // 왼쪽, 오른쪽 여백: 단 폭 10882
+    u16(di, 2000);
+    di.resize(128, 0);
+    out.insert(out.end(), di.begin(), di.end());
+    zeros(out, 1008);
+    zeros(out, 7 * 2 + 2);  // 글꼴 이름과 스타일 없음
+    paraHead(out, 4 + 4 + 1, 2);
+    const uint32_t lines[2][7] = {{0, 0, 250, 0, 0, 0, 10881}, {6, 0, 250, 400, 0, 0, 7000}};
+    for (const auto& l : lines) {
+        for (uint32_t v : l) u16(out, v);
+    }
+    u16(out, 11);  // 그림 개체
+    u32(out, 0);
+    u16(out, 11);
+    std::vector<uint8_t> info(348, 0);
+    info[0] = drawing.size() & 0xFF;
+    info[1] = static_cast<uint8_t>(drawing.size() >> 8);
+    info[74] = 3;
+    out.insert(out.end(), info.begin(), info.end());
+    out.insert(out.end(), drawing.begin(), drawing.end());
+    listEnd(out);  // 캡션
+    for (char c : std::string("abcd")) u16(out, static_cast<uint32_t>(c));
+    u16(out, 13);
+    listEnd(out);
+    return out;
+}
+
+void testHwp3LineEdgeAndInnerTextBox() {
+    std::unique_ptr<model::Document> doc = hwp3::Hwp3Parser::parse(smallHwp3());
+    const std::vector<model::Paragraph>& paras = doc->sections[0].paragraphs;
+    check(paras.size() == 1 && paras[0].lineSegs.size() == 2, "the small HWP 3.x document has one paragraph of two lines");
+    if (paras.size() != 1 || paras[0].lineSegs.size() != 2) return;
+    check(paras[0].lineSegs[0].segmentWidth >= 10881 * 4 && paras[0].lineSegs[1].segmentWidth == 7000 * 4,
+          "an HWP 3.x line beside an object ends at its stored right edge");
+    bool text = false;
+    for (const auto& c : paras[0].controls) {
+        for (const auto& child : c->children) {
+            text = text || (child->lists.size() == 1 && child->lists[0].size() == 1 && child->lists[0][0].text == u"B");
+        }
+    }
+    check(text, "an HWP 3.x text box stored inside the object header keeps its text");
+}
+
 void testNewNumberRestartsFootnotes() {
     // [한글] 각주 '새 번호로 시작'은 그 뒤 첫 각주부터 적용된다.
     model::Document doc;
@@ -8086,6 +8377,14 @@ int main(int argc, char** argv) {
     testVideoPlayMark();
     testImageAdjust();
     testObjectNumbers();
+    testRelativeSizeKeepsBaseline();
+    testMultiplicationSignAndHalfBrackets();
+    testTightLineSpacingOverlapsLines();
+    testTableOwnBackground();
+    testTopPageNumberAtTopOfHeader();
+    testProtectedTableKeepsRows();
+    testTableSplitCellByCell();
+    testHwp3LineEdgeAndInnerTextBox();
     testNewNumberRestartsFootnotes();
     testPageNumberStartsAtZero();
     testPageHideInsideGroupedTextBox();
@@ -8111,7 +8410,8 @@ int main(int argc, char** argv) {
         std::string dir = argv[1];
         testVectorPdfSample(dir);
         testExportThreads(dir);
-        testHwpxFormCheckBox(dir);
+        testHwpxColumnBreakWithColumns(dir);
+    testHwpxFormCheckBox(dir);
         testHwpxPageNumberFormatAndHyphen(dir);
         testHwpxTrackChanges(dir);
         testBreakBeforeParagraphShape(dir);

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "hwpimg/render/LineLayout.h"
 #include "hwpimg/render/ParagraphRenderer.h"
@@ -20,6 +21,12 @@ const int32_t MAX_PARTS = 2000;
 // 칸 속 표 다음 글의 저장 위치가 표 끝보다 이만큼 위여도 같은 쪽으로 본다 (행 높이 차이).
 // The text after a nested table may be stored this much above the table's end on the same page.
 const double AFTER_TABLE_SLACK = 1500;
+// 저장된 줄이 되돌아간 자리는 쪽 끝에서 다음 줄 높이와 이만큼 안에 있어야 한다. 아니면 옛 배치가 남은 줄이다.
+// A stored restart must lie this near the part's end (besides the next line); otherwise it is stale.
+const double RESTART_SLACK = 4000;
+// 내용이 다 들어간 행이 저장 높이 때문에 쪽 끝을 이만큼 이내로 넘으면 쪽 끝에 맞춰 줄인다.
+// A row whose content fits but whose stored height passes the part's end by no more than this ends there.
+const double ROW_OVERHANG = 1500;
 
 /// [한글] 위아래로 배치한, 셀 단위로 나뉘는 칸 속 표. / A nested table above and below text that splits inside.
 const model::TableControl* splittable(const model::Control& c) {
@@ -35,6 +42,25 @@ const model::TableControl* splittableIn(const model::Paragraph& para) {
         if (t != nullptr) return t;
     }
     return nullptr;
+}
+
+/// [한글] from 에서 시작하는(또는 from 이 든) 행의 한 행짜리 칸에 저장된 줄 위치가 되돌아간 곳이 있는가.
+/// Whether a cell of the row starting at (or holding) `from` has stored lines that start over.
+bool splitInRow(const model::TableControl& table, const std::vector<double>& rowY, double from) {
+    size_t row = 0;
+    while (row + 2 < rowY.size() && rowY[row + 1] <= from + 1) row++;
+    for (const model::TableCell& c : table.cells) {
+        if (static_cast<size_t>(c.row) != row || c.rowSpan != 1) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        int32_t last = -1;
+        for (const model::Paragraph& p : table.lists[static_cast<size_t>(c.listIndex)]) {
+            for (const model::LineSeg& s : p.lineSegs) {
+                if (s.vertPos < last) return true;
+                last = s.vertPos;
+            }
+        }
+    }
+    return false;
 }
 
 bool holdsNote(const std::vector<model::Paragraph>& list) {
@@ -88,14 +114,38 @@ bool CellPager::applies(render::RenderContext& ctx, const model::TableControl& t
     return true;
 }
 
-std::vector<double> CellPager::storedRows(const model::TableControl& table) {
+// [한글] 한컴이 칸마다 나눠 저장한 표인가: 셀 단위로 나뉘는 표가 한 쪽보다 길고, 어느 칸의 줄 위치가 처음으로 되돌아간다.
+// 모든 문단이 저장된 줄을 갖고 각주·세로쓰기가 없어야 한다.
+// Whether the stored lines show that Hancom split this table cell by cell.
+bool CellPager::savedByCells(render::RenderContext& ctx, const model::TableControl& table, double laterRoom) {
+    if (table.pageBreak != 2 || laterRoom <= 0 || render::TableRenderer::headerHeight(ctx, table) > 0) return false;
+    if (render::TableRenderer::geometry(ctx, table).rowY.back() <= laterRoom) return false;
+    int32_t restarts = 0;
+    for (const model::TableCell& c : table.cells) {
+        const std::vector<model::Paragraph>* list = listOf(table, c);
+        if (list == nullptr || c.textDirection != 0 || holdsNote(*list)) return false;
+        int32_t last = -1;
+        int32_t lastStart = -1;
+        for (const model::Paragraph& p : *list) {
+            if (!ctx.storedLinesFit(p)) return false;
+            for (const model::LineSeg& s : p.lineSegs) {
+                if (s.vertPos <= last && !(s.vertPos == last && s.columnStart != lastStart)) restarts++;
+                last = s.vertPos;
+                lastStart = s.columnStart;
+            }
+        }
+    }
+    return restarts > 0;
+}
+
+std::vector<double> CellPager::storedRows(const model::TableControl& table, bool withSpans) {
     int32_t rows = table.rows;
     for (const model::TableCell& c : table.cells) rows = std::max(rows, c.row + c.rowSpan);
     std::vector<double> heights(static_cast<size_t>(rows), 0.0);
     std::vector<const model::TableCell*> spans;
     for (const model::TableCell& c : table.cells) {
         if (c.rowSpan == 1) heights[static_cast<size_t>(c.row)] = std::max(heights[static_cast<size_t>(c.row)], static_cast<double>(c.height));
-        else spans.push_back(&c);
+        else if (withSpans) spans.push_back(&c);
     }
     std::stable_sort(spans.begin(), spans.end(), [](const model::TableCell* a, const model::TableCell* b) {
         return a->row + a->rowSpan < b->row + b->rowSpan;
@@ -138,6 +188,14 @@ bool CellPager::layInner(render::RenderContext& ctx, double top, double partTop,
                 if (y <= to + 1) next = std::max(next, y);
             }
             to = next;
+            // [한글] 저장된 줄이 행 안에서 되돌아간 칸 속 표는 한컴이 그 행의 줄 사이에서 나눈 표다 (m008 5·6쪽, m045 77쪽).
+            // A nested table whose stored lines start over inside the row was split between those lines.
+            if (at.byLines && splitInRow(t, rowY, to)) {
+                const double limit = room - padBottom - std::max(0, t.placement.outerMargin[3]);
+                const double cut = render::TableRenderer::cut(ctx, t, at.innerFrom, limit - at.innerFrom, ctx.bodyHeight);
+                const double line = render::TableRenderer::storedCut(ctx, t, at.innerFrom, cut);
+                if (line > to + 1 && line <= limit + 1) to = next = line;
+            }
         }
         if (to <= at.innerFrom + 1) return false;
     }
@@ -169,7 +227,7 @@ bool CellPager::layPage(render::RenderContext& ctx, const std::vector<model::Par
             // 같은 높이에 나란히 저장된 조각(개체를 피해 나뉜 한 줄)은 되돌아간 줄이 아니다.
             // Pieces of one line beside an object share a position and are not a restart.
             const bool piece = at.line > 0 && seg.vertPos == last && seg.columnStart != lastStart;
-            if (seg.vertPos <= last && !piece) return true;
+            if (seg.vertPos <= last && !piece) return !at.byLines || partEnd - padBottom - at.bottom <= seg.lineHeight + RESTART_SLACK;
             const double y = partTop + seg.vertPos;
             if (y + seg.lineHeight > partEnd + 1) return false;
             at.tops[at.para].push_back(y);
@@ -178,15 +236,27 @@ bool CellPager::layPage(render::RenderContext& ctx, const std::vector<model::Par
             lastStart = seg.columnStart;
         }
         const model::TableControl* t = splittableIn(para);
+        // [한글] 위아래로 배치한 그림·표가 이 조각을 넘으면 칸마다 나누지 않는다 (doc01 5쪽: 그림이 잘림).
+        // An object above and below the text that passes this part's end is left to the usual split.
+        if (at.byLines && !para.controls.empty() && !at.tops[at.para].empty()) {
+            for (const render::ParagraphRenderer::FloatSpot& f :
+                 render::ParagraphRenderer::floatSpots(ctx, para, render::ParagraphRenderer::cellFloatTop(ctx, list, at.tops, at.para), 0, width, cellTop)) {
+                const model::ObjectPlacement* pl = render::LineLayout::placementOf(*f.control);
+                if (f.control == t || pl == nullptr || pl->textWrap() > 1) continue;
+                if (f.y + f.height > partEnd + 1) return false;
+                at.bottom = std::max(at.bottom, f.y + f.height);
+            }
+        }
         if (t == nullptr) continue;
         for (const render::ParagraphRenderer::FloatSpot& f :
-             render::ParagraphRenderer::floatSpots(ctx, para, at.tops[at.para][0], 0, width, cellTop)) {
+             render::ParagraphRenderer::floatSpots(ctx, para, render::ParagraphRenderer::cellFloatTop(ctx, list, at.tops, at.para), 0, width, cellTop)) {
             if (f.control != t) continue;
             at.inner = t;
             at.innerFrom = 0;
             at.innerY = f.y;
             parts.erase(t);
-            if (!layInner(ctx, std::max(f.y, partTop), partTop, partEnd, padBottom, at, parts, last)) return false;
+            if (!layInner(ctx, std::max(f.y, partTop), partTop, partEnd, padBottom, at, parts, last) && !at.byLines) return false;
+            // (한 행도 들어가지 않은 표는 통째로 다음 조각 맨 위로 간다.)
             if (at.inner != nullptr) {
                 at.para++;
                 at.line = 0;
@@ -197,11 +267,84 @@ bool CellPager::layPage(render::RenderContext& ctx, const std::vector<model::Par
     return true;
 }
 
+// [한글] 가운데·아래로 정렬한 칸의 줄을 조각마다 그 조각 안에서 정렬한다: 내용의 아래 끝은 그 조각의 마지막 줄(또는 떠 있는
+// 개체, 나뉜 칸 속 표 조각)의 아래다. 칸 속 표 조각도 자기 조각의 줄과 함께 내린다.
+// Centres (or drops) the lines and the nested pieces of an aligned cell inside each of its parts.
+void CellPager::alignParts(render::RenderContext& ctx, const model::TableControl& table, const std::vector<double>& rowY,
+                           const std::vector<double>& ends, std::vector<Progress>& state, PartMap& parts) {
+    auto partOf = [&ends](double y) {
+        size_t n = 0;
+        while (n + 1 < ends.size() && y >= ends[n] - 0.5) n++;
+        return n;
+    };
+    for (size_t i = 0; i < table.cells.size(); i++) {
+        const model::TableCell& c = table.cells[i];
+        const std::vector<model::Paragraph>& list = *listOf(table, c);
+        if (c.vertAlign == 0) continue;
+        const int32_t* pad = render::TableRenderer::padding(table, c);
+        const double cellTop = rowY[static_cast<size_t>(c.row)];
+        const double cellBottom = rowY[static_cast<size_t>(c.row + c.rowSpan)];
+        // 나뉘지 않은 칸은 보통 표처럼 그릴 때 정렬한다 (TableRenderer::drawSlice).
+        // A cell inside one part is aligned when it is drawn, as in any other table.
+        if (std::none_of(ends.begin(), ends.end(), [&](double e) { return e > cellTop + 1 && e < cellBottom - 1; })) continue;
+        const std::vector<double>& colX = render::TableRenderer::geometry(ctx, table).colX;
+        const int32_t cols = static_cast<int32_t>(colX.size()) - 1;
+        const double width = std::max(0.0, colX[static_cast<size_t>(std::min(c.col + c.colSpan, cols))] -
+                                               colX[static_cast<size_t>(std::min(c.col, cols))] - pad[0] - pad[1]);
+        std::vector<double> content(ends.size(), -1.0);  // 조각마다 내용의 아래 끝
+        auto reach = [&](double y, double bottom) {
+            double& v = content[partOf(y)];
+            v = std::max(v, bottom);
+        };
+        std::vector<std::pair<const model::TableControl*, double>> inner;  // 나뉜 칸 속 표와 그 자리
+        std::vector<size_t> anchor;                                         // 그 표의 문단이 시작하는 조각
+        for (size_t k = 0; k < list.size() && k < state[i].tops.size(); k++) {
+            const std::vector<double>& t = state[i].tops[k];
+            if (t.empty()) continue;
+            for (size_t l = 0; l < t.size(); l++) {
+                reach(t[l], t[l] + list[k].lineSegs[l].lineHeight);
+            }
+            const model::TableControl* split = splittableIn(list[k]);
+            for (const render::ParagraphRenderer::FloatSpot& f : render::ParagraphRenderer::floatSpots(
+                     ctx, list[k], render::ParagraphRenderer::cellFloatTop(ctx, list, state[i].tops, k), 0, width, cellTop)) {
+                auto pieces = f.control == split ? parts.find(split) : parts.end();
+                if (pieces == parts.end()) {
+                    reach(t[0], f.y + f.height);
+                    continue;
+                }
+                inner.emplace_back(split, f.y);
+                anchor.push_back(partOf(t[0]));
+                for (const render::RenderContext::NestedPart& p : pieces->second) reach(f.y + p.y, f.y + p.y + p.to - p.from);
+            }
+        }
+        std::vector<double> shift(ends.size(), 0.0);
+        for (size_t n = 0; n < ends.size(); n++) {
+            const double spare = std::min(ends[n], cellBottom) - pad[3] - content[n];
+            if (content[n] >= 0 && spare > 1) shift[n] = c.vertAlign == 1 ? spare / 2 : spare;
+        }
+        for (std::vector<double>& t : state[i].tops) {
+            for (double& y : t) y += shift[partOf(y)];
+        }
+        // 조각의 자리는 표가 놓인 자리(문단과 함께 내려간다)에서 잰 값이다.
+        // A piece is placed from the table's own place, which moves with its paragraph.
+        for (size_t n = 0; n < inner.size(); n++) {
+            for (render::RenderContext::NestedPart& p : parts[inner[n].first]) {
+                p.y += shift[partOf(inner[n].second + p.y)] - shift[anchor[n]];
+            }
+        }
+    }
+}
+
 bool CellPager::plan(render::RenderContext& ctx, const model::TableControl& table, double firstRoom, double laterRoom) {
     if (ctx.cellPages.count(&table) != 0) return true;
-    if (!applies(ctx, table, laterRoom)) return false;
+    const bool byLines = !applies(ctx, table, laterRoom);
+    if (byLines && !savedByCells(ctx, table, laterRoom)) return false;
+    // [한글] 이런 표에 저장된 높이는 첫 쪽 조각의 높이다. 남은 자리보다 조금 작으면 그 높이에서 끊는다 (doc01 4쪽).
+    // The stored height of such a table is its first part's: a little less than the room, it ends the part.
+    const double saved = table.placement.height;
+    if (byLines && saved > 0 && saved < firstRoom && firstRoom - saved <= ROW_OVERHANG) firstRoom = saved;
     const render::TableGeometry& g = render::TableRenderer::geometry(ctx, table);
-    std::vector<double> heights = storedRows(table);
+    std::vector<double> heights = storedRows(table, !byLines);
     const size_t rows = heights.size();
     if (g.rowY.size() != rows + 1) return false;
     const int32_t cols = static_cast<int32_t>(g.colX.size()) - 1;
@@ -237,15 +380,18 @@ bool CellPager::plan(render::RenderContext& ctx, const model::TableControl& tabl
                 if (static_cast<size_t>(table.cells[i].row) >= nextRow || finished(*listOf(table, table.cells[i]), state[i])) continue;
                 if (!lay(i, state[i])) return false;
             }
+            double unused = 0;  // 다음 행이 들어가지 않아 남은 자리 / room the next row does not fit
             for (; nextRow < rows && rowY[nextRow] < end - 1; nextRow++) {
                 bool fits = true;
                 for (size_t i = 0; i < table.cells.size() && fits; i++) {
                     if (static_cast<size_t>(table.cells[i].row) != nextRow) continue;
                     state[i] = Progress();
+                    state[i].byLines = byLines;
                     fits = lay(i, state[i]);
                 }
                 if (fits) continue;
                 if (rowY[nextRow] <= from + 1) return false;  // 빈 쪽에도 들어가지 않는다
+                unused = end - rowY[nextRow];
                 end = rowY[nextRow];
                 break;
             }
@@ -257,10 +403,33 @@ bool CellPager::plan(render::RenderContext& ctx, const model::TableControl& tabl
                 const double bottom = rowY[static_cast<size_t>(c.row + c.rowSpan)];
                 const int32_t* pad = render::TableRenderer::padding(table, c);
                 double need = state[i].bottom + pad[3];
-                if (!finished(*listOf(table, c), state[i])) need = std::max(need, end + pad[2] + pad[3] + 1000);
+                if (!finished(*listOf(table, c), state[i])) need = std::max(need, byLines ? end + unused + 2 : end + pad[2] + pad[3] + 1000);
                 if (need <= bottom + 1) continue;
                 heights[static_cast<size_t>(c.row + c.rowSpan - 1)] += need - bottom;
                 settled = false;
+            }
+            // 다음 행이 들어가지 않아 남은 자리는 앞 행이 쪽 끝까지 늘어나 채운다.
+            // The row before the one that does not fit reaches the part's end.
+            if (byLines && settled && unused > 1) {
+                heights[nextRow - 1] += unused;
+                settled = false;
+            }
+            // 이 조각에서 내용이 끝난 행이 저장 높이 때문에 쪽 끝을 조금 넘으면 쪽 끝에 맞춘다.
+            // A row done in this part whose stored height passes the end by a little ends there.
+            if (byLines && settled && nextRow > 0) {
+                const size_t r = nextRow - 1;
+                const double over = rowY[r + 1] - end;
+                bool done = over > 1 && over <= ROW_OVERHANG && heights[r] > over;
+                for (size_t i = 0; i < table.cells.size() && done; i++) {
+                    const model::TableCell& c = table.cells[i];
+                    if (static_cast<size_t>(c.row) > r || static_cast<size_t>(c.row + c.rowSpan) <= r) continue;
+                    done = finished(*listOf(table, c), state[i]) &&
+                           state[i].bottom + render::TableRenderer::padding(table, c)[3] <= end + 1;
+                }
+                if (done) {
+                    heights[r] -= over;
+                    settled = false;
+                }
             }
             end = std::min(end, rowY.back());
             ends.push_back(end);
@@ -268,6 +437,7 @@ bool CellPager::plan(render::RenderContext& ctx, const model::TableControl& tabl
         }
     }
     if (!settled || ends.size() < 2) return false;
+    if (byLines) alignParts(ctx, table, rowY, ends, state, parts);
 
     for (size_t i = 0; i < table.cells.size(); i++) {
         const model::TableCell& c = table.cells[i];

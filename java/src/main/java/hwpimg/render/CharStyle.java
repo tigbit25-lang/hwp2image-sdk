@@ -15,6 +15,7 @@ import hwpimg.font.FontSet;
 public final class CharStyle {
     public FontSet fonts;
     public double size = 1000; // HWPUNIT (= 1/100 pt)
+    public double lineSize = 1000; // [한글] 상대 크기를 곱하기 전 크기. 줄 높이와 기준선은 이 크기로 잡힌다. Size before the relative size.
     public double scaleX = 1.0; // 장평
     public double spacing = 0; // 자간 비율 (글자 폭에 곱해 더함, -0.5..0.5)
     public boolean fontSpace = false; // 글꼴에 어울리는 빈칸 (false 면 빈칸은 글자 크기의 절반 폭)

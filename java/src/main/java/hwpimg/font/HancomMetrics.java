@@ -51,11 +51,19 @@ public final class HancomMetrics {
         return font >= 0 && font < HancomMetricsData.FONT_COUNT && HancomMetricsData.FONT_NAMES[font].equals("HFT");
     }
 
+    private static final int HUMAN_MYEONGJO = 17; // 폭 표(HancomMetricsData)에서 휴먼명조의 번호
+
     // Advance of the code point in 1/1000 em, or -1 when the table has none.
     public static int width(int font, int codePoint) {
+        // [한글] 한컴 사용자 영역의 반각 겹낫표(『 』)는 글꼴과 관계없이 반 칸이다.
+        // Hancom's private-use half-width white corner brackets take half an em.
+        if (codePoint == 0xF0854 || codePoint == 0xF0855) return 500;
         if (font < 0 || font >= HancomMetricsData.FONT_COUNT) return -1;
         // [한글] 옛 한컴 HFT 글꼴의 가운뎃점(U+00B7)은 한컴 2024 PDF에서 0.45 em 이다.
         if (codePoint == 0xB7 && oldHancomFont(font)) return 450;
+        // [한글] 곱하기·나누기 표(× ÷)는 옛 한컴 글꼴과 휴먼명조 글에서 0.62 em 이다 (한컴 2024 PDF에서 잼).
+        // Multiplication and division signs are 0.62 em wide in the old faces and HumanMyeongjo.
+        if ((codePoint == 0xD7 || codePoint == 0xF7) && (oldHancomFont(font) || font == HUMAN_MYEONGJO)) return 620;
         int lo = HancomMetricsData.OFFSETS[font];
         int hi = HancomMetricsData.OFFSETS[font + 1] - 1;
         while (lo <= hi) {

@@ -28,8 +28,10 @@ public final class FontSet {
             {0x27B5, 0x2192}, {0x27B8, 0x2192}, {0x27BA, 0x2192}, {0x27BB, 0x2192}, {0x27BC, 0x2192},
             {0x27BD, 0x2192}, {0x27BE, 0x21E8}, {0x2B05, 0x2190}, {0x2B06, 0x2191}, {0x2B07, 0x2193},
             {0x2764, 0x2665}, {0x2765, 0x2665}, {0x2763, 0x2665}, {0xF003B, 0x2B07},
+            // 한컴 반각 겹낫표 (폭은 HancomMetrics.width) / Hancom half-width white corner brackets
+            {0xF0854, 0x300E}, {0xF0855, 0x300F},
             // 작은 검은 삼각형(▸ ◂ ▴ ▾)은 내장 글꼴에 없어서 큰 검은 삼각형으로 그린다
-            {0x25B8, 0x25B6}, {0x25C2, 0x25C0}, {0x25B4, 0x25B2}, {0x25BE, 0x25BC}};
+            {0x25B8, 0x25B6}, {0x2023, 0x25B6}, {0x25C2, 0x25C0}, {0x25B4, 0x25B2}, {0x25BE, 0x25BC}};
 
     private ArrayList<FontFace> faces;
 
@@ -133,7 +135,7 @@ public final class FontSet {
      * 그 밖에는 -1. 큰 삼각형의 폭을 쓰되 모양은 한컴 2024 처럼 작게 그린다.
      */
     public int smallTriangle(int codePoint) {
-        int dir = codePoint == 0x25B8 ? 0 : codePoint == 0x25C2 ? 1 : codePoint == 0x25B4 ? 2 : codePoint == 0x25BE ? 3 : -1;
+        int dir = codePoint == 0x25B8 || codePoint == 0x2023 ? 0 : codePoint == 0x25C2 ? 1 : codePoint == 0x25B4 ? 2 : codePoint == 0x25BE ? 3 : -1;
         if (dir < 0 || hasGlyph(codePoint)) return -1;
         return dir;
     }

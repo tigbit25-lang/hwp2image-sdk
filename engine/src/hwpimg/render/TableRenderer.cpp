@@ -491,7 +491,11 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     // 다른 행을 또 키워서 표가 필요한 것보다 커진다 (한컴 2024는 겹쳐 키우지 않는다).
     // Cells spanning fewer rows come first, so that the growth they cause also serves the cells
     // spanning more rows around them.
-    std::vector<size_t> growOrder(table.cells.size());
+    // [한글] '크기 고정'한 표는 저장된 행 높이를 지킨다: 글이 넘쳐도 행을 키우지 않는다 (m068의 한컴 2024 PDF).
+    // A table with a protected size keeps its stored row heights even when the text runs over.
+    const bool keepRows = table.placement.sizeProtected() && emptyRows.empty() && storedRows > 0 &&
+                          std::fabs(storedRows - table.placement.height) <= 1;
+    std::vector<size_t> growOrder(keepRows ? 0 : table.cells.size());
     for (size_t i = 0; i < growOrder.size(); i++) growOrder[i] = i;
     std::stable_sort(growOrder.begin(), growOrder.end(), [&table](size_t a, size_t b) {
         return table.cells[a].rowSpan < table.cells[b].rowSpan;
@@ -636,7 +640,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         const bool crossesPages = table.pageBreak == 2 && natural.back() > ctx.bodyHeight && ctx.bodyHeight > 0 &&
                                   table.placement.height <= ctx.bodyHeight &&
                                   std::any_of(table.cells.begin(), table.cells.end(), [](const model::TableCell& c) { return c.height <= 0; });
-        if (everyRow && (crossesPages || std::fabs(natural.back() - table.placement.height) <= 1)) g.rowY = natural;
+        if (!keepRows && everyRow && (crossesPages || std::fabs(natural.back() - table.placement.height) <= 1)) g.rowY = natural;
     }
     // [한글] 칸 안에서 쪽을 나누는 표(쪽 경계에서 셀 나눔)에서는, 옛 버전이 행을 여러 쪽에 나눠 놓을 때
     // 앞 쪽 끝에 남은 빈 자리까지 행 높이에 더해 저장한다. 한컴 2024는 이 높이를 쓰지 않고 내용으로
@@ -2484,6 +2488,13 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         BorderPainter::fill(ctx, dev, bf, wide ? x0 : cx, tall ? y0 : cy, wide ? x1 - x0 : cw, tall ? y1 - y0 : ch);
     };
 
+    // [한글] 표 자체의 배경은 칸 배경보다 먼저 표 전체(이 조각)에 칠한다. 칸에 배경이 없는 표가 뒤의 그림을 가린다.
+    // The table's own background lies under those of its cells.
+    if (const model::BorderFill* bf = ctx.borderFill(table.borderFillId)) {
+        const double top = dy + sliceTop;
+        const double bottom = sliceBottom < total ? dy + sliceBottom + fill : dy + sliceBottom - shrink;
+        if (bottom > top) fillCell(*bf, x, top, width, bottom - top);
+    }
     for (const model::TableCell* c : visible) {
         const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
         if (bf == nullptr) continue;

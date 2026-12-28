@@ -812,7 +812,14 @@ public final class Hwp3Parser {
                     int l = li * 7;
                     seg.columnStart = lines.get(l + 5) > 0 ? lines.get(l + 5) * 4 : ps.leftMargin;
                     seg.segmentWidth = width > 0 ? Math.max(0, width - seg.columnStart - ps.rightMargin) : 0;
-                    seg.flags = lines.get(l + 6);
+                    // [한글] 일곱째 값은 단 왼쪽에서 잰 줄의 오른쪽 끝(hunit)이다. 개체 옆에서 좁아진 줄은 그만큼만 쓴다
+                    // (단 전체 폭으로 보면 양쪽 맞춤 글이 옆 그림 위로 퍼짐). 0 이나 0x8000 비트(쪽 첫 줄 표시)는 폭이 아니다.
+                    // The seventh value is the line's right edge from the column's left; it is narrower beside an object.
+                    final int edge = lines.get(l + 6);
+                    if (edge > 0 && edge < 0x8000 && edge * 4 > seg.columnStart && edge * 4 - seg.columnStart < seg.segmentWidth) {
+                        seg.segmentWidth = edge * 4 - seg.columnStart;
+                    }
+                    seg.flags = edge;
                 }
             }
             // A page or column break flag ends the page after this paragraph.
@@ -1378,7 +1385,16 @@ public final class Hwp3Parser {
             // A shape made into a text box stores its paragraph list first, laid out like the
             // details of a text box (two lengths, the list in the second).
             ByteList boxText = new ByteList();
-            if ((options & (1L << 19)) != 0) {
+            // [한글] 글상자 내용이 개체 머리 안에 들어 있는 문서도 있다: 기본 88바이트 뒤, 그러데이션(비트 16) 28바이트와
+            // 그림 무늬(비트 17) 32바이트 다음에 두 길이와 문단 목록이 온다. 머리 길이가 그만큼 될 때만 거기서 읽는다.
+            // Some writers keep the text list inside the object header, after the optional gradient and picture parts.
+            int inside = 88 + ((options & (1L << 17)) != 0 ? 32 : 0) + ((options & (1L << 16)) != 0 ? 28 : 0);
+            boolean boxed = (options & (1L << 19)) != 0;
+            if (boxed && h.size() > inside + 8 && u32At(h, inside) + u32At(h, inside + 4) + inside + 8 <= h.size()) {
+                int from = inside + 8 + (int) u32At(h, inside);
+                int length2 = (int) u32At(h, inside + 4);
+                for (int k = 0; k < length2; k++) boxText.add(h.a[from + k]);
+            } else if (boxed) {
                 r.skip((int) Math.min(r.readU32(), r.remaining()));
                 boxText = r.readBytes((int) Math.min(r.readU32(), r.remaining()));
             }

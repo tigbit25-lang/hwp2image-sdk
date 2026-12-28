@@ -101,7 +101,8 @@ public final class RenderContext {
 
     /** [한글] 그런 칸 속 표의 조각: 표의 from ~ to 를, 표가 놓인 자리에서 y 만큼 아래에 그린다. */
     public static final class NestedPart {
-        public final double y, from, to;
+        public double y;
+        public final double from, to;
 
         public NestedPart(double y, double from, double to) {
             this.y = y;
@@ -356,7 +357,8 @@ public final class RenderContext {
         // Ascents measured in Hancom 2024 PDFs.
         if (face.startsWith("\uB9D1\uC740") || face.startsWith("\uD568\uCD08\uB86C") || face.equals("Malgun Gothic")) s.ascent = 1.07;
         double rel = cs.relSizes[lang] > 0 ? cs.relSizes[lang] / 100.0 : 1.0;
-        s.size = (cs.baseSize > 0 ? cs.baseSize : 1000) * rel;
+        s.lineSize = cs.baseSize > 0 ? cs.baseSize : 1000;
+        s.size = s.lineSize * rel;
         s.scaleX = cs.ratios[lang] > 0 ? cs.ratios[lang] / 100.0 : 1.0;
         // [한글] 자간은 글자 크기가 아니라 그 글자 폭에 대한 비율이다 (한컴 2024, C++ 와 같음).
         s.spacing = cs.spacings[lang] / 100.0;

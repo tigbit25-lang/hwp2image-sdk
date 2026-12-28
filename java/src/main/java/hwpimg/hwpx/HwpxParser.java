@@ -1014,6 +1014,14 @@ public final class HwpxParser {
                 para.lineSegs.add(ls);
             }
         }
+        // [한글] HWPX에는 '다단 나누기' 표시가 따로 없어, 단 나누기 문단이 자기 단 정의를 품으면 다단 나누기다
+        // (지금까지의 내용 아래에서 새 단 구역을 시작, m068의 한컴 2024 PDF).
+        // HWPX has no mark of its own for a column-region break: a column break whose paragraph defines columns is one.
+        if ((para.breakType & 0xC) == 0x8) {
+            for (Control c : para.controls) {
+                if (c.kind() == ControlKind.COLUMN_DEF) para.breakType = (para.breakType & ~0x8) | 0x2;
+            }
+        }
         return para;
     }
 
@@ -1415,6 +1423,7 @@ public final class HwpxParser {
         if (sz != null) {
             p.width = sz.attrInt("width", 0);
             p.height = sz.attrInt("height", 0);
+            if (sz.attr("protect", "").equals("1")) attr |= 1L << 20; // 크기 고정
         }
         XmlElement pos = el.child("pos");
         if (pos != null) {

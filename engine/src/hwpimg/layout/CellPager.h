@@ -14,6 +14,11 @@
 //   - 칸 속 표는 행 경계에서 나뉘고, 남은 행은 다음 쪽 조각 맨 위에서 이어진다.
 //   - 행의 첫 쪽 내용이 남은 자리에 들어가지 않으면 그 행은 다음 쪽에서 시작한다.
 //
+// 칸 속 표가 없어도, 칸에 저장된 줄 위치가 칸마다 다른 곳에서 처음으로 되돌아가는 표는 한컴이 칸마다 나눠 저장한 표다
+// (savedByCells, m008의 한컴 2024 PDF 3~23쪽). 이런 표는
+//   - 다음 행의 첫 쪽 내용이 남은 자리에 들어가지 않으면 앞 행이 쪽 끝까지 늘어난다.
+//   - 가운데·아래로 정렬한 칸은 조각마다 그 조각 안에서 정렬한다.
+//
 // Splits a table whose side-by-side cells each hold a table several pages long, cell by cell: every cell
 // starts its next lines, or its nested table's next rows, at the top of the next part. The stored line
 // positions say where each cell went on to the next page.
@@ -49,11 +54,15 @@ private:
         double innerY = 0;                           // 그 표가 그려질 위치 (표 좌표)
         double bottom = 0;                           // 놓은 내용의 아래 끝 (표 좌표)
         std::vector<std::vector<double>> tops;       // 놓은 줄의 위 (표 좌표)
+        bool byLines = false;                        // 저장된 줄이 되돌아간 곳에서 나누는 표 (savedByCells)
     };
     typedef std::map<const model::TableControl*, std::vector<render::RenderContext::NestedPart>> PartMap;
 
+    static bool savedByCells(render::RenderContext& ctx, const model::TableControl& table, double laterRoom);
+    static void alignParts(render::RenderContext& ctx, const model::TableControl& table, const std::vector<double>& rowY,
+                           const std::vector<double>& ends, std::vector<Progress>& state, PartMap& parts);
     static bool applies(render::RenderContext& ctx, const model::TableControl& table, double laterRoom);
-    static std::vector<double> storedRows(const model::TableControl& table);
+    static std::vector<double> storedRows(const model::TableControl& table, bool withSpans);
     static bool layPage(render::RenderContext& ctx, const std::vector<model::Paragraph>& list, double width, double cellTop,
                         double partTop, double partEnd, double padBottom, Progress& at, PartMap& parts);
     static bool layInner(render::RenderContext& ctx, double top, double partTop, double partEnd, double padBottom, Progress& at,

@@ -58,6 +58,7 @@ import hwpimg.model.ControlKind;
 import hwpimg.model.CharShape;
 import hwpimg.model.FaceName;
 import hwpimg.metafile.SvgPlayer;
+import hwpimg.model.Control;
 import hwpimg.model.Document;
 import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
@@ -1982,6 +1983,266 @@ public final class EngineTest {
     }
 
     private static final long PARA_TOP_BOTTOM = (2L << 3) | (1L << 13) | (1L << 21);  // 문단 기준, 위아래 배치
+
+    // --- new100 의 나머지 오류 (수식 문제집, HWP 3.x, 반각 겹낫표, 표 배경, 칸마다 나눈 표) / the rest of those faults ---
+
+    // 첫 쪽을 72dpi 로 그려 y0 ~ y1 (pt) 에서 어두운 화소가 있는 첫 줄과 마지막 줄. / First and last dark rows of a page.
+    private static int[] inkRows(Document doc, int y0, int y1) {
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        Bitmap bmp = PageRenderer.render(ctx, pages.get(0), 72, Bitmap.argb(255, 255, 255, 255));
+        int[] rows = {-1, -1};
+        for (int y = Math.max(0, y0); y < Math.min(bmp.height(), y1); y++) {
+            for (int x = 0; x < bmp.width(); x++) {
+                if ((bmp.get(x, y) & 0xFF) >= 128) continue;
+                if (rows[0] < 0) rows[0] = y;
+                rows[1] = y;
+            }
+        }
+        return rows;
+    }
+
+    private static void testRelativeSizeKeepsBaseline() {
+        // [한글] 상대 크기 200% 인 문제 번호가 저장된 기준선을 아래로 밀지 않는다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        CharShape cs = new CharShape();
+        cs.baseSize = 900;
+        Arrays.fill(cs.relSizes, 200);
+        doc.docInfo.charShapes.add(cs);
+        Paragraph p = linePara("12", 0, 900, 20000);
+        p.lineSegs.get(0).baselineGap = 765;
+        doc.sections.get(0).paragraphs.add(p);
+        // 본문 위 끝 99.2pt + 7.65pt = 106.9pt 가 기준선이다.
+        int[] rows = inkRows(doc, 60, 200);
+        check(rows[1] >= 104 && rows[1] <= 108, "a larger relative size keeps the stored baseline");
+    }
+
+    private static void testMultiplicationSignAndHalfBrackets() {
+        check(HancomMetrics.width(17, 0xD7) == 620 && HancomMetrics.width(17, 0xF7) == 620,
+              "the multiplication sign is 0.62 em wide in HumanMyeongjo");
+        check(HancomMetrics.width(-1, 0xF0854) == 500 && HancomMetrics.width(17, 0xF0855) == 500,
+              "Hancom's half-width white corner brackets take half an em");
+        RenderContext ctx = new RenderContext(new Document(), new FontManager());
+        CharStyle st = ctx.style(0, Lang.LANG_HANGUL);
+        int[][] glyph = new int[4][1];
+        st.fonts.find(0xF0854, glyph[0]);
+        st.fonts.find(0x300E, glyph[1]);
+        st.fonts.find(0xF0855, glyph[2]);
+        st.fonts.find(0x300F, glyph[3]);
+        check(glyph[0][0] == glyph[1][0] && glyph[2][0] == glyph[3][0], "the half-width brackets use the corner bracket glyphs");
+        check(st.fonts.hasGlyph(0x2023) || st.fonts.smallTriangle(0x2023) == 0, "the triangular bullet is drawn as a small triangle");
+    }
+
+    private static void testTightLineSpacingOverlapsLines() {
+        // [한글] 줄 정보가 없는 문단의 100% 미만 줄 간격은 다음 문단을 그만큼 위로 당긴다.
+        Document doc = new Document();
+        ParaShape shape = new ParaShape();
+        shape.lineSpacing = 80;
+        doc.docInfo.paraShapes.add(shape);
+        doc.docInfo.charShapes.add(new CharShape());
+        ArrayList<Paragraph> list = new ArrayList<>(Arrays.asList(new Paragraph(), new Paragraph()));
+        list.get(0).text = "a";
+        list.get(1).text = "b";
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, 10000, null);
+        double step = tops.get(1).get(0) - tops.get(0).get(0);
+        check(Math.abs(step - 800) <= 10, "line spacing below 100% pulls the next paragraph up");
+    }
+
+    private static void testTableOwnBackground() {
+        // [한글] 칸에 배경이 없으면 표 자체의 배경이 보인다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        BorderFill bf = new BorderFill();
+        bf.fillType = 1;
+        bf.backgroundColor = 0x000000;
+        doc.docInfo.borderFills.add(bf);
+        Paragraph p = linePara(chars(Document.OBJECT_CHAR, 1), 0, 5000, 10000);
+        TableControl t = plainTable(1, 10000, 5000, 1);
+        t.borderFillId = 1;
+        p.controls.add(t);
+        doc.sections.get(0).paragraphs.add(p);
+        int[] rows = inkRows(doc, 60, 200);
+        check(rows[0] >= 98 && rows[0] <= 100 && rows[1] >= 147 && rows[1] <= 150, "a table's own background is painted");
+    }
+
+    private static void testTopPageNumberAtTopOfHeader() {
+        // [한글] 위쪽 쪽 번호는 머리말 영역 맨 위에 놓인 한 줄이다 (기준선 = 위 여백 56.7pt + 8.5pt).
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        GenericControl pn = new GenericControl(ControlKind.PAGE_NUMBER_POS, 0);
+        pn.pageNumberPosition = 7;
+        Paragraph p = linePara(chars(Document.OBJECT_CHAR, 1), 0, 1000, 10000);
+        p.controls.add(pn);
+        doc.sections.get(0).paragraphs.add(p);
+        int[] rows = inkRows(doc, 40, 98);
+        check(rows[0] >= 56 && rows[1] >= 63 && rows[1] <= 66, "a top page number is a line at the top of the header area");
+    }
+
+    private static void testProtectedTableKeepsRows() {
+        // [한글] '크기 고정'한 표는 글이 넘쳐도 저장된 행 높이를 지킨다.
+        for (int fixed = 0; fixed < 2; fixed++) {
+            Document doc = new Document();
+            Lists.resize(doc.sections, 1, Section::new);
+            TableControl t = plainTable(2, 10000, 2000, PARA_TOP_BOTTOM | (fixed != 0 ? 1L << 20 : 0));
+            t.cells.get(0).listIndex = 0;
+            t.lists.add(new ArrayList<>(Arrays.asList(linePara("a", 0, 1000, 9000), linePara("b", 1600, 1000, 9000),
+                    linePara("c", 3200, 1000, 9000))));
+            RenderContext ctx = new RenderContext(doc, new FontManager());
+            double height = TableRenderer.geometry(ctx, t).rowY.back();
+            check(fixed != 0 ? Math.abs(height - 4000) <= 1 : height > 5000,
+                  fixed != 0 ? "a table of protected size keeps its rows" : "other rows grow with their text");
+        }
+    }
+
+    private static void addLines(ArrayList<Paragraph> out, int from, int count) {
+        for (int i = 0; i < count; i++) out.add(linePara("x", from + i * 1600, 1000, 9000));
+    }
+
+    private static void testTableSplitCellByCell() {
+        // [한글] 저장된 줄 위치가 칸마다 다른 곳에서 되돌아간 표는 칸마다 그 줄부터 다음 쪽에 놓는다. 다음 행이 들어가지 않으면
+        // 앞 행이 쪽 끝까지 늘어나고, 가운데 정렬한 칸은 조각마다 그 안에서 가운데에 놓인다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl t = plainTable(2, 20000, 0, PARA_TOP_BOTTOM);
+        t.cols = 2;
+        t.cells.clear();
+        for (int k = 0; k < 4; k++) {
+            t.lists.add(new ArrayList<>());
+            TableCell cell = new TableCell();
+            cell.row = k / 2;
+            cell.col = k % 2;
+            cell.width = 10000;
+            cell.height = k < 2 ? 82000 : 56000;
+            cell.vertAlign = 1;
+            cell.listIndex = k;
+            t.cells.add(cell);
+        }
+        addLines(t.lists.get(0), 0, 40);
+        addLines(t.lists.get(0), 300, 5);
+        addLines(t.lists.get(1), 0, 39);
+        addLines(t.lists.get(1), 0, 10);
+        addLines(t.lists.get(2), 0, 35);
+        addLines(t.lists.get(3), 0, 1);
+        t.placement.height = 138000;
+        Paragraph p = linePara(chars(Document.OBJECT_CHAR, 1), 0, 1000, 20000);
+        p.controls.add(t);
+        doc.sections.get(0).paragraphs.add(p);
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        new Paginator(ctx).paginate();
+        DoubleList ends = ctx.cellPages.get(t);
+        check(ends != null && ends.size() == 3, "a table stored split cell by cell is planned in three parts");
+        if (ends == null || ends.size() != 3) return;
+        DoubleList rowY = TableRenderer.geometry(ctx, t).rowY;
+        check(Math.abs(rowY.get(1) - ends.get(1)) <= 1, "the row before one that does not fit reaches the page end");
+        ArrayList<DoubleList> left = ctx.cellTops.get(t.lists.get(0));
+        ArrayList<DoubleList> right = ctx.cellTops.get(t.lists.get(1));
+        double cut = ends.get(0);
+        check(left.get(39).get(0) < cut && left.get(40).get(0) >= cut && right.get(38).get(0) < cut && right.get(39).get(0) >= cut,
+              "each cell goes on at its own stored restart");
+        // 둘째 조각의 가운데: 왼쪽 5줄(300 ~ 7700)과 오른쪽 10줄(0 ~ 15400)의 가운데가 같다 (저장된 위 간격 300 은 내용에 든다).
+        double leftMiddle = (left.get(40).get(0) - 300 + left.get(44).get(0) + 1000) / 2;
+        double rightMiddle = (right.get(39).get(0) + right.get(48).get(0) + 1000) / 2;
+        check(Math.abs(leftMiddle - rightMiddle) <= 1 && right.get(39).get(0) > cut + 1000,
+              "each part of a centred cell is centred in it");
+    }
+
+    private static void u16(ByteList v, int x) {
+        v.add(x & 0xFF);
+        v.add((x >> 8) & 0xFF);
+    }
+
+    private static void u32(ByteList v, int x) {
+        u16(v, x & 0xFFFF);
+        u16(v, x >>> 16);
+    }
+
+    private static void zeros(ByteList v, int n) {
+        for (int i = 0; i < n; i++) v.add(0);
+    }
+
+    private static void append(ByteList v, ByteList more) {
+        for (int i = 0; i < more.size(); i++) v.add(more.get(i));
+    }
+
+    private static void hwp3ParaHead(ByteList v, int chars, int lines) {
+        v.add(0);
+        u16(v, chars);
+        u16(v, lines);
+        zeros(v, 7);
+        u16(v, 250); // 글자 크기 10pt
+        zeros(v, 29);
+        zeros(v, 187); // 문단 모양
+    }
+
+    // 문단 하나(그리기 글상자 하나와 글 두 줄)짜리 HWP 3.x 문서를 만든다. 둘째 줄은 개체 옆에서 좁아졌다.
+    // An HWP 3.x document of one paragraph: a drawing with a text box, and two lines, the second narrowed.
+    private static ByteList smallHwp3() {
+        ByteList boxText = new ByteList();
+        hwp3ParaHead(boxText, 2, 0);
+        u16(boxText, 'B');
+        u16(boxText, 13);
+        zeros(boxText, 43);
+
+        ByteList head = new ByteList(88, 0);
+        head.set(0, 2);           // 사각형
+        head.set(13, 4);          // 폭 1024
+        head.set(17, 2);          // 높이 512
+        head.set(84 + 2, 1 << 3); // 비트 19: 글상자
+        u32(head, 0);
+        u32(head, boxText.size());
+        append(head, boxText);
+        ByteList drawing = new ByteList();
+        u32(drawing, 24);
+        zeros(drawing, 24);
+        u32(drawing, head.size());
+        append(drawing, head);
+        u32(drawing, 0);
+        u32(drawing, 0);
+
+        ByteList out = new ByteList();
+        for (char c : "HWP Document File V3.00 \u001a\u0001\u0002\u0003\u0004\u0005".toCharArray()) out.add(c);
+        zeros(out, 6);
+        // 용지 높이·폭, 위·아래 여백, 왼쪽·오른쪽 여백: 단 폭 10882
+        for (int v : new int[] {21047, 14882, 1000, 1000, 2000, 2000}) u16(out, v);
+        zeros(out, 128 - 18);
+        zeros(out, 1008);
+        zeros(out, 7 * 2 + 2); // 글꼴 이름과 스타일 없음
+        hwp3ParaHead(out, 4 + 4 + 1, 2);
+        for (int v : new int[] {0, 0, 250, 0, 0, 0, 10881, 6, 0, 250, 400, 0, 0, 7000}) u16(out, v);
+        u16(out, 11); // 그림 개체
+        u32(out, 0);
+        u16(out, 11);
+        ByteList info = new ByteList(348, 0);
+        info.set(0, drawing.size() & 0xFF);
+        info.set(1, drawing.size() >> 8);
+        info.set(74, 3);
+        append(out, info);
+        append(out, drawing);
+        zeros(out, 43); // 캡션
+        for (char c : "abcd".toCharArray()) u16(out, c);
+        u16(out, 13);
+        zeros(out, 43);
+        return out;
+    }
+
+    private static void testHwp3LineEdgeAndInnerTextBox() {
+        Document doc = Hwp3Parser.parse(smallHwp3(), "");
+        ArrayList<Paragraph> paras = doc.sections.get(0).paragraphs;
+        boolean two = paras.size() == 1 && paras.get(0).lineSegs.size() == 2;
+        check(two, "the small HWP 3.x document has one paragraph of two lines");
+        if (!two) return;
+        check(paras.get(0).lineSegs.get(0).segmentWidth >= 10881 * 4 && paras.get(0).lineSegs.get(1).segmentWidth == 7000 * 4,
+              "an HWP 3.x line beside an object ends at its stored right edge");
+        boolean text = false;
+        for (Control c : paras.get(0).controls) {
+            for (Control child : c.children) {
+                text = text || (child.lists.size() == 1 && child.lists.get(0).size() == 1 && child.lists.get(0).get(0).text.equals("B"));
+            }
+        }
+        check(text, "an HWP 3.x text box stored inside the object header keeps its text");
+    }
 
     private static void testNewNumberRestartsFootnotes() {
         // [한글] 각주 '새 번호로 시작'은 그 뒤 첫 각주부터 적용된다.
@@ -6827,6 +7088,14 @@ public final class EngineTest {
         testLineAlignmentBaseline();
         testImageAdjust();
         testObjectNumbers();
+        testRelativeSizeKeepsBaseline();
+        testMultiplicationSignAndHalfBrackets();
+        testTightLineSpacingOverlapsLines();
+        testTableOwnBackground();
+        testTopPageNumberAtTopOfHeader();
+        testProtectedTableKeepsRows();
+        testTableSplitCellByCell();
+        testHwp3LineEdgeAndInnerTextBox();
         testNewNumberRestartsFootnotes();
         testPageNumberStartsAtZero();
         testPageHideInsideGroupedTextBox();

@@ -1111,8 +1111,10 @@ void Paginator::gatherNotes(const model::Control& object, int32_t depth, std::ve
 bool Paginator::planCells(const model::TableControl& table, const PageLayout& page, double y) {
     if (columnCount_ != 1 || &page != &pages_.back() || !page.notes.empty() || !pending_.empty()) return false;
     const double header = render::TableRenderer::headerHeight(ctx_, table);
-    if (table.repeatHeader && header <= 0) return false;
     const int32_t* margin = table.placement.outerMargin;
+    // 제목 칸이 없는데 반복을 켠 표는 이어지는 조각을 위 바깥 여백만큼 내려 놓을 수 있다 (placePending).
+    // A repeat flag without title cells may lower the continued parts by the top outer margin.
+    if (table.repeatHeader && header <= 0 && margin[2] > 0) return false;
     const double below = render::TableRenderer::partGap(table) + std::max(0, margin[3]);
     const double gap = header > 0 ? std::max(0, margin[2]) : 0;  // placePending 의 gap 과 같다
     return CellPager::plan(ctx_, table, page.bodyY + page.bodyHeight - y - below, page.bodyHeight - gap - header - below);

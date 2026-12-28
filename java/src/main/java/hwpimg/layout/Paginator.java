@@ -1396,8 +1396,10 @@ public final class Paginator {
     private boolean planCells(TableControl table, PageLayout page, double y) {
         if (columnCount != 1 || page != Lists.back(pages) || !page.notes.isEmpty() || !pending.isEmpty()) return false;
         final double header = TableRenderer.headerHeight(ctx, table);
-        if (table.repeatHeader && header <= 0) return false;
         final int[] margin = table.placement.outerMargin;
+        // 제목 칸이 없는데 반복을 켠 표는 이어지는 조각을 위 바깥 여백만큼 내려 놓을 수 있다 (placePending).
+        // A repeat flag without title cells may lower the continued parts by the top outer margin.
+        if (table.repeatHeader && header <= 0 && margin[2] > 0) return false;
         final double below = TableRenderer.partGap(table) + Math.max(0, margin[3]);
         final double gap = header > 0 ? Math.max(0, margin[2]) : 0; // placePending 의 gap 과 같다
         return CellPager.plan(ctx, table, page.bodyY + page.bodyHeight - y - below, page.bodyHeight - gap - header - below);

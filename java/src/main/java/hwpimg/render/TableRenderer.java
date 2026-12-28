@@ -622,7 +622,11 @@ public final class TableRenderer {
         // Cells spanning fewer rows come first, so that the growth they cause also serves the cells
         // spanning more rows around them.
         final ArrayList<Integer> growOrder = new ArrayList<>();
-        for (int i = 0; i < table.cells.size(); i++) growOrder.add(i);
+        // [한글] '크기 고정'한 표는 저장된 행 높이를 지킨다: 글이 넘쳐도 행을 키우지 않는다 (m068의 한컴 2024 PDF).
+        // A table with a protected size keeps its stored row heights even when the text runs over.
+        final boolean keepRows = table.placement.sizeProtected() && emptyRows.isEmpty() && storedRows > 0
+                && Math.abs(storedRows - table.placement.height) <= 1;
+        for (int i = 0; i < table.cells.size() && !keepRows; i++) growOrder.add(i);
         growOrder.sort((a, b) -> Integer.compare(table.cells.get(a).rowSpan, table.cells.get(b).rowSpan)); // 안정 정렬
         for (int pass = 0; pass < 2; pass++) {
             for (int cellIndex : growOrder) {
@@ -770,7 +774,7 @@ public final class TableRenderer {
             for (TableCell c : table.cells) anyZero = anyZero || c.height <= 0;
             final boolean crossesPages = table.pageBreak == 2 && natural.back() > ctx.bodyHeight && ctx.bodyHeight > 0
                     && table.placement.height <= ctx.bodyHeight && anyZero;
-            if (everyRow && (crossesPages || Math.abs(natural.back() - table.placement.height) <= 1)) g.rowY = natural;
+            if (!keepRows && everyRow && (crossesPages || Math.abs(natural.back() - table.placement.height) <= 1)) g.rowY = natural;
         }
         // [한글] 칸 안에서 쪽을 나누는 표(쪽 경계에서 셀 나눔)에서는, 옛 버전이 행을 여러 쪽에 나눠 놓을 때
         // 앞 쪽 끝에 남은 빈 자리까지 행 높이에 더해 저장한다. 한컴 2024는 이 높이를 쓰지 않고 내용으로
@@ -2761,6 +2765,14 @@ public final class TableRenderer {
                 ch[0] = dy + sliceBottomF + fill - cy[0];
             }
         };
+        // [한글] 표 자체의 배경은 칸 배경보다 먼저 표 전체(이 조각)에 칠한다. 칸에 배경이 없는 표가 뒤의 그림을 가린다.
+        // The table's own background lies under those of its cells.
+        BorderFill tableFill = ctx.borderFill(table.borderFillId);
+        if (tableFill != null) {
+            double fillTop = dy + sliceTop;
+            double fillBottom = sliceBottom < total ? dy + sliceBottom + fill : dy + sliceBottom - shrink;
+            if (fillBottom > fillTop) fillCell(ctx, dev, tableFill, x, fillTop, width, fillBottom - fillTop);
+        }
         for (TableCell c : visible) {
             BorderFill bf = ctx.borderFill(c.borderFillId);
             if (bf == null) continue;
