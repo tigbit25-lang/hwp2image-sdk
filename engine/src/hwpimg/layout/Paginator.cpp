@@ -1854,7 +1854,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     first = &t;
                     break;
                 }
-                double room = pages_.back().bodyHeight - notesHeight_ - prevBottom_ - seg.lineHeight;
+                // [한글] 앞 문단의 위아래 배치 개체가 앞 줄보다 아래까지 차지하면 남은 자리는 그 개체 아래부터다.
+                // The room left starts below the objects of earlier paragraphs, not just below the last line.
+                double room = pages_.back().bodyHeight - notesHeight_ - belowFloats(prevBottom_, 1) - seg.lineHeight;
                 // [한글] 저장 위치가 이 쪽 아래쪽이어도, 글이 옆으로 흐르는 표의 나머지 바로 아래면 그 줄은 표가 끝난 뒤의 것이다.
                 // Even without a restart, a line stored right below the rest of a square table comes after that table.
                 if (!restarted) lineAfterRest = first != nullptr && savedHere && first->placement.textWrap() == 0;
@@ -2353,6 +2355,25 @@ void Paginator::placeEndnotes(const model::NoteShape& shape) {
     flow_ = y;
 }
 
+// [한글] 한 문단에 붙은 위아래 배치 표가 둘 이상이고, 저장된 첫 줄이 문단 맨 위에서 그 표들의 높이와 바깥 여백을 모두 더한
+// 만큼 아래에 있으면 한컴은 표를 차례로 쌓아 놓은 것이다. '서로 겹침 허용'이 켜져 있어도 겹치지 않는다.
+// Two or more top-and-bottom tables of one paragraph whose stored first line sits below all their
+// heights and margins were stacked by Hancom, even when they are allowed to overlap.
+bool Paginator::ownTablesStoredStacked(const model::Paragraph& para, double paraTop) const {
+    if (para.lineSegs.empty() || ctx_.synthesized(para)) return false;
+    int32_t count = 0;
+    double sum = 0;
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+        if (pl == nullptr || pl->treatAsChar() || pl->textWrap() != 1 || pl->vertRelTo() != 2) continue;
+        if (c->kind() != model::ControlKind::Table) return false;
+        count++;
+        sum += pl->height + pl->outerMargin[2] + pl->outerMargin[3];
+    }
+    return count > 1 && para.lineSegs.front().vertPos + shift_ - paraTop >= sum - 2;
+}
+
 double Paginator::blockHeight(const model::Control& c, const model::ObjectPlacement& pl) {
     if (c.kind() == model::ControlKind::Table) {
         return render::TableRenderer::geometry(ctx_, static_cast<const model::TableControl&>(c)).rowY.back();
@@ -2412,6 +2433,7 @@ double Paginator::turnedPictureTop(const model::Paragraph& para, const model::Co
 void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, double paraTop, double colX,
                             int32_t line) {
     size_t firstOwn = pages_[pageIndex].blocks.size();
+    const bool storedStack = ownTablesStoredStacked(para, paraTop - pages_[pageIndex].bodyY);
     for (const auto& c : para.controls) {
         if (!model::isObjectKind(c->kind())) continue;
         const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
@@ -2467,7 +2489,8 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         bool stackedDown = false;
         bool afterSplit = false;  // below a table of an earlier paragraph that continues on the next page
         bool belowSplit = false;  // stacked below an object of the paragraph that continues on the next page
-        if ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap()) {
+        const bool ownStack = storedStack && wrap == 1 && pl->vertRelTo() == 2;
+        if (ownStack || ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap())) {
             double w = pl->width;
             double h = blockHeight(*c, *pl);
             const double startY = y;
@@ -2487,7 +2510,8 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     const PageLayout::Block& o = page.blocks[bi];
                     if (o.control == nullptr) continue;
                     const model::ObjectPlacement* op = render::LineLayout::placementOf(*o.control);
-                    if (op == nullptr || op->allowOverlap() || !op->flowWithText() || op->vertRelTo() != 2) continue;
+                    if (op == nullptr || op->vertRelTo() != 2) continue;
+                    if ((op->allowOverlap() || !op->flowWithText()) && !(ownStack && bi >= firstOwn)) continue;
                     int32_t ow = op->textWrap();
                     if (ow != 0 && ow != 1) continue;
                     double oh = o.sliceBottom >= 0 ? o.sliceBottom - o.sliceTop + o.headerHeight
