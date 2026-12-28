@@ -105,7 +105,17 @@ void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control&
                 return TableRenderer::alignedCellAt(ctx, table, e) &&
                        !TableRenderer::lineCrosses(ctx, table, e);
             };
-            if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom) &&
+            // [한글] 칸마다 쪽을 나눈 표의 칸 속 표는 이 조각에 정해 둔 행만 그린다 (layout::CellPager).
+            // A nested table split with its cell draws the rows planned for this part.
+            auto pieces = ctx.nestedParts.find(&table);
+            if (pieces != ctx.nestedParts.end()) {
+                const bool window = winTop < winBottom;
+                for (const RenderContext::NestedPart& p : pieces->second) {
+                    if (window && (y + p.y < winTop - 1 || y + p.y >= winBottom)) continue;
+                    // 행 안의 빈 자리에서 끝나면 아래 선을 그 끝에 긋는다. / A piece ending in a row's empty rest is closed there.
+                    TableRenderer::drawSlice(ctx, dev, table, x, y + p.y, p.from, p.to, p.to < h - 1 ? 1 : 0);
+                }
+            } else if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom) &&
                 (!edgeTop || sliceEdge(winTop - y)) && (!edgeBottom || sliceEdge(winBottom - y))) {
                 const double sTop = std::max(0.0, winTop - y);
                 const double sBottom = std::min(h, winBottom - y);
