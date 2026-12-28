@@ -1398,6 +1398,24 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
 }
 
 // [한글] 표: 행/열 수, 쪽 나눔(NONE/TABLE/CELL), 칸 간격, 안쪽 여백, 칸마다 위치·병합·크기·테두리·문단 목록.
+namespace {
+// [한글] 다른 프로그램이 만든 문서에는 칸 속 줄 위치가 칸이 아니라 쪽에서 잰 값으로 든 것이 있다. 모든 칸의 첫 줄이 칸
+// 높이보다 아래이고 왼쪽에서도 떨어져 있으면 그런 표이므로, 저장된 줄을 버리고 다시 나눈다 (한컴도 다시 잡는다).
+// Some converters store the lines of cells in page coordinates: when the first line of every cell lies
+// below its cell's height and off its left edge, the stored lines are dropped and laid out again.
+void dropPageLines(model::TableControl& table) {
+    for (const model::TableCell& cell : table.cells) {
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(cell.listIndex)];
+        if (list.empty() || list[0].lineSegs.empty() || cell.height <= 0) return;
+        const model::LineSeg& first = list[0].lineSegs[0];
+        if (first.vertPos <= cell.height || first.columnStart <= 0) return;
+    }
+    for (const model::TableCell& cell : table.cells) {
+        for (model::Paragraph& para : table.lists[static_cast<size_t>(cell.listIndex)]) para.lineSegs.clear();
+    }
+}
+}  // namespace
+
 void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
     table.rows = tbl.attrInt("rowCnt", 0);
     table.cols = tbl.attrInt("colCnt", 0);
@@ -1471,6 +1489,7 @@ void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
             table.cells.push_back(cell);
         }
     }
+    dropPageLines(table);
 }
 
 } // namespace hwpx

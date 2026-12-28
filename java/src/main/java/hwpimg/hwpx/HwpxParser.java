@@ -1660,6 +1660,22 @@ public final class HwpxParser {
         return null;
     }
 
+    // [한글] 다른 프로그램이 만든 문서에는 칸 속 줄 위치가 칸이 아니라 쪽에서 잰 값으로 든 것이 있다. 모든 칸의 첫 줄이 칸
+    // 높이보다 아래이고 왼쪽에서도 떨어져 있으면 그런 표이므로, 저장된 줄을 버리고 다시 나눈다 (한컴도 다시 잡는다).
+    // Some converters store the lines of cells in page coordinates: when the first line of every cell lies
+    // below its cell's height and off its left edge, the stored lines are dropped and laid out again.
+    private static void dropPageLines(TableControl table) {
+        for (TableCell cell : table.cells) {
+            ArrayList<Paragraph> list = table.lists.get(cell.listIndex);
+            if (list.isEmpty() || list.get(0).lineSegs.isEmpty() || cell.height <= 0) return;
+            LineSeg first = list.get(0).lineSegs.get(0);
+            if (first.vertPos <= cell.height || first.columnStart <= 0) return;
+        }
+        for (TableCell cell : table.cells) {
+            for (Paragraph para : table.lists.get(cell.listIndex)) para.lineSegs.clear();
+        }
+    }
+
     private void parseTable(XmlElement tbl, TableControl table) {
         table.rows = tbl.attrInt("rowCnt", 0);
         table.cols = tbl.attrInt("colCnt", 0);
@@ -1748,5 +1764,6 @@ public final class HwpxParser {
                 table.cells.add(cell);
             }
         }
+        dropPageLines(table);
     }
 }

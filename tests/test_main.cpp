@@ -5875,6 +5875,16 @@ void testProtectedTableKeepsRows() {
         check(fixed != 0 ? std::fabs(height - 4000) <= 1 : height > 5000,
               fixed != 0 ? "a table of protected size keeps its rows" : "other rows grow with their text");
     }
+    // [한글] 칸(높이 20pt, 119pt 에서 끝남) 아래로 넘친 셋째 줄(131pt ~)도 잘리지 않고 그려진다.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 2000, 10000);
+    auto t = plainTable(1, 10000, 2000, PARA_TOP_BOTTOM | (1LL << 20));
+    t->cells[0].listIndex = 0;
+    t->lists.push_back({linePara(u"a", 0, 1000, 9000), linePara(u"b", 1600, 1000, 9000), linePara(u"c", 3200, 1000, 9000)});
+    p.controls.push_back(std::move(t));
+    doc.sections[0].paragraphs.push_back(std::move(p));
+    check(inkRows(doc, 125, 160).first >= 0, "text running over a protected table's cell is not clipped");
 }
 
 void testTableSplitCellByCell() {
@@ -5956,6 +5966,40 @@ void testHwpxColumnBreakWithColumns(const std::string& dir) {
             check(fixed, "a protected HWPX object size is read");
         }
         check(ok, zone != 0 ? "an HWPX column break with its own columns starts a column region" : "a plain HWPX column break stays one");
+    }
+}
+
+void testHwpxTableLinesInPageCoordinates(const std::string& dir) {
+    // [한글] 칸 줄 위치가 쪽에서 잰 값인 표는 저장된 줄을 버린다. 한 칸이라도 칸에서 잰 값이면 그대로 둔다.
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> raw = zip.read("Contents/section0.xml");
+    for (int32_t paged = 0; paged < 2; paged++) {
+        std::string xml(raw.begin(), raw.end());
+        const size_t para = xml.find("<hp:p id=\"1\"");
+        const size_t text = xml.find("<hp:t>", para);
+        if (para == std::string::npos || text == std::string::npos) {
+            check(false, "the sample HWPX has a text paragraph");
+            return;
+        }
+        std::string table = "<hp:tbl rowCnt=\"1\" colCnt=\"2\"><hp:sz width=\"8000\" height=\"2000\"/><hp:pos treatAsChar=\"1\"/><hp:tr>";
+        for (int32_t col = 0; col < 2; col++) {
+            const bool inCell = paged == 0 && col == 1;
+            table += "<hp:tc><hp:subList><hp:p><hp:run><hp:t>a</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos=\"0\" vertpos=\"" +
+                     std::string(inCell ? "0" : "9000") + "\" vertsize=\"1000\" textheight=\"1000\" baseline=\"850\" spacing=\"0\" horzpos=\"" +
+                     std::string(inCell ? "0" : "7000") + "\" horzsize=\"3000\"/></hp:linesegarray></hp:p></hp:subList><hp:cellAddr colAddr=\"" +
+                     std::to_string(col) + "\" rowAddr=\"0\"/><hp:cellSz width=\"4000\" height=\"2000\"/></hp:tc>";
+        }
+        xml.insert(text, table + "</hp:tr></hp:tbl>");
+        std::unique_ptr<model::Document> doc = api::DocumentLoader::load(hwpxWithSection(dir, xml));
+        size_t lists = 0, lines = 0;
+        for (const auto& c : doc->sections[0].paragraphs[1].controls) {
+            for (const auto& list : c->lists) {
+                lists++;
+                for (const model::Paragraph& p : list) lines += p.lineSegs.size();
+            }
+        }
+        check(lists == 2 && lines == (paged != 0 ? 0u : 2u),
+              paged != 0 ? "cell lines stored in page coordinates are dropped" : "cell lines stored in the cell are kept");
     }
 }
 
@@ -8411,6 +8455,7 @@ int main(int argc, char** argv) {
         testVectorPdfSample(dir);
         testExportThreads(dir);
         testHwpxColumnBreakWithColumns(dir);
+        testHwpxTableLinesInPageCoordinates(dir);
     testHwpxFormCheckBox(dir);
         testHwpxPageNumberFormatAndHyphen(dir);
         testHwpxTrackChanges(dir);

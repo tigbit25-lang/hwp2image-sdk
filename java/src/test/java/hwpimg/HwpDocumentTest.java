@@ -93,6 +93,44 @@ public class HwpDocumentTest {
         }
     }
 
+    /** 칸 줄 위치가 쪽에서 잰 값인 표는 저장된 줄을 버리고, 한 칸이라도 칸에서 잰 값이면 그대로 둡니다. */
+    @Test
+    public void hwpxTableLinesInPageCoordinatesAreDropped() throws Exception {
+        String raw;
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(SAMPLES.resolve("sample.hwpx").toFile())) {
+            java.io.InputStream in = z.getInputStream(z.getEntry("Contents/section0.xml"));
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            for (int n; (n = in.read(b)) > 0;) buf.write(b, 0, n);
+            raw = new String(buf.toByteArray(), StandardCharsets.UTF_8);
+        }
+        int text = raw.indexOf("<hp:t>", raw.indexOf("<hp:p id=\"1\""));
+        assertTrue(text > 0);
+        for (boolean paged : new boolean[] {false, true}) {
+            StringBuilder table = new StringBuilder("<hp:tbl rowCnt=\"1\" colCnt=\"2\"><hp:sz width=\"8000\" height=\"2000\"/><hp:pos treatAsChar=\"1\"/><hp:tr>");
+            for (int col = 0; col < 2; col++) {
+                boolean inCell = !paged && col == 1;
+                table.append("<hp:tc><hp:subList><hp:p><hp:run><hp:t>a</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos=\"0\" vertpos=\"")
+                        .append(inCell ? 0 : 9000).append("\" vertsize=\"1000\" textheight=\"1000\" baseline=\"850\" spacing=\"0\" horzpos=\"")
+                        .append(inCell ? 0 : 7000).append("\" horzsize=\"3000\"/></hp:linesegarray></hp:p></hp:subList><hp:cellAddr colAddr=\"")
+                        .append(col).append("\" rowAddr=\"0\"/><hp:cellSz width=\"4000\" height=\"2000\"/></hp:tc>");
+            }
+            String xml = raw.substring(0, text) + table + "</hp:tr></hp:tbl>" + raw.substring(text);
+            hwpimg.util.ByteList data = new hwpimg.util.ByteList();
+            for (byte b : hwpxWithPart("Contents/section0.xml", xml.getBytes(StandardCharsets.UTF_8))) data.add(b);
+            int lists = 0;
+            int lines = 0;
+            for (hwpimg.model.Control c : hwpimg.api.DocumentLoader.load(data, "").sections.get(0).paragraphs.get(1).controls) {
+                for (List<hwpimg.model.Paragraph> list : c.lists) {
+                    lists++;
+                    for (hwpimg.model.Paragraph p : list) lines += p.lineSegs.size();
+                }
+            }
+            assertEquals(2, lists);
+            assertEquals(paged ? 0 : 2, lines);
+        }
+    }
+
     private static ErrorCode codeOf(byte[] data, String password) {
         try (HwpDocument doc = HwpDocument.open(data, password)) {
             return ErrorCode.OK;
