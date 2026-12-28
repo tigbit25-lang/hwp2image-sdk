@@ -461,7 +461,14 @@ std::vector<ParagraphRenderer::FloatSpot> ParagraphRenderer::floatSpots(RenderCo
         if (!model::isObjectKind(c->kind())) continue;
         FloatSpot s{c.get(), 0, 0, static_cast<double>(pl->height), false};
         if (c->kind() == model::ControlKind::Table) {
-            s.height = TableRenderer::geometry(ctx, static_cast<const model::TableControl&>(*c)).rowY.back();
+            const auto& table = static_cast<const model::TableControl&>(*c);
+            s.height = TableRenderer::geometry(ctx, table).rowY.back();
+            // 조각으로 나뉜 표는 마지막 조각 아래까지. / A table in pieces reaches down to its last piece.
+            auto pieces = ctx.nestedParts.find(&table);
+            if (pieces != ctx.nestedParts.end()) {
+                const RenderContext::NestedPart& last = pieces->second.back();
+                s.height = last.y + last.to - last.from;
+            }
         }
         double shift = pl->textWrap() == 1 && pl->vertRelTo() == 2 ? anchorOffset(ctx, para, *c, areaWidth) : 0.0;
         const model::ParaShape& shape = ctx.paraShape(para.paraShapeId);
@@ -600,6 +607,10 @@ std::vector<double> ParagraphRenderer::floatTops(RenderContext& ctx, const std::
                                                  double width, const std::vector<std::vector<double>>& tops) {
     std::vector<double> out;
     out.reserve(paras.size());
+    if (ctx.cellTops.count(&paras) != 0) {
+        for (const std::vector<double>& t : tops) out.push_back(t.empty() ? 0.0 : t[0]);
+        return out;
+    }
     double flow = 0;
     for (size_t k = 0; k < paras.size(); k++) {
         const std::vector<model::LineSeg>& segs = ctx.lineSegs(paras[k], width);
@@ -747,6 +758,16 @@ static bool holdsControls(const model::Paragraph& para) {
 std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                                                               const std::vector<model::Paragraph>& paras,
                                                               double width, std::vector<int32_t>* columnsOut) {
+    // [한글] 칸마다 쪽을 나눈 표의 칸은 줄 위치가 이미 정해져 있다 (layout::CellPager).
+    // Cells of a table split cell by cell have their line positions fixed.
+    auto fixed = ctx.cellTops.find(&paras);
+    if (fixed != ctx.cellTops.end()) {
+        if (columnsOut != nullptr) {
+            columnsOut->clear();
+            for (const std::vector<double>& t : fixed->second) columnsOut->insert(columnsOut->end(), t.size(), 0);
+        }
+        return fixed->second;
+    }
     // Lines laid out again go below the tables placed above and below text before them.
     const bool relaid = discardStaleLines(ctx, paras, width);
     // [한글] 저장된 줄 정보가 하나도 없는 목록(다른 프로그램이 만든 문서 등)은 위아래 배치 표 아래로

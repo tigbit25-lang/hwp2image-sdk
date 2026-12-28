@@ -88,6 +88,9 @@ private:
     /// do not fit below `contentBottom` (body-relative) continue on the next page, as Hancom
     /// prints them.
     void tableNotes(const model::TableControl& table, double from, double to, double contentBottom);
+    /// [한글] y 에서 시작하는 표를 칸마다 따로 나눌 표이면 나눈다 (CellPager::plan).
+    /// Splits the table starting at `y` cell by cell when it is of that kind.
+    bool planCells(const model::TableControl& table, const PageLayout& page, double y);
     std::vector<PageLayout::Note> carriedNotes_;
     struct PendingObject {
         const model::Control* control = nullptr;

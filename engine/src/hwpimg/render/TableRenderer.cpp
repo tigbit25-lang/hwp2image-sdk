@@ -2407,7 +2407,10 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
     const NestedHeader nested = nestedHeader(ctx, table, sliceTop);
     y += nested.height;
     // 마지막 조각이 마지막 행 안에서 시작하면 그 행은 남은 줄 높이만큼만 그린다 (tailBottom).
-    double tail = sliceBottom >= total - 1 && sliceTop > 0 ? tailBottom(ctx, table, sliceTop, carry, used) : total;
+    // 칸마다 쪽을 나눈 표(layout::CellPager)는 줄과 행의 자리가 이미 조각에 맞춰져 있다.
+    // A table split cell by cell already has its lines and rows placed for the parts.
+    const bool planned = ctx.cellPages.count(&table) != 0;
+    double tail = sliceBottom >= total - 1 && sliceTop > 0 && !planned ? tailBottom(ctx, table, sliceTop, carry, used) : total;
     double shrink = total - tail;
     double dy = y - sliceTop;
     double sliceH = sliceBottom - sliceTop;
@@ -2552,7 +2555,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         if (nested.height > 0 && sliceTop > g.rowY[static_cast<size_t>(cr0)] + 1) clipTop = std::max(clipTop, dy + sliceTop);
         double nestedDrop = 0;  // 칸 속 표의 나머지를 내려 그리는 양 (nestedPartDrop)
         double nestedCentre = 0;  // 나뉜 칸 속 표를 조각 가운데로 내리는 양 (nestedCentreOffset)
-        if (crossesCut) {
+        if (crossesCut && !planned) {
             // (개체를 품은 문단의 줄은 개체가 줄 밖으로 나올 수 있어 전처럼 자르기 영역으로만 다룬다.)
             auto holdsObject = [](const model::Paragraph& para) {
                 for (const auto& ctl : para.controls) {

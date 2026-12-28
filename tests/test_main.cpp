@@ -15,6 +15,7 @@
 #include "hwpimg/render/LineLayout.h"
 #include "hwpimg/render/ParagraphRenderer.h"
 #include "hwpimg/render/PageRenderer.h"
+#include "hwpimg/layout/CellPager.h"
 #include "hwpimg/layout/Paginator.h"
 #include "hwpimg/render/ObjectRenderer.h"
 #include "hwpimg/render/RenderContext.h"
@@ -5089,6 +5090,55 @@ void testNestedTableCentredInFilledPart() {
     }
 }
 
+void testSideBySideCellsSplitOnTheirOwn() {
+    // [한글] 나란한 두 칸이 저마다 여러 쪽짜리 표를 품으면 칸마다 따로 쪽을 나눈다: 칸 속 표는 행 경계에서 나뉘어 다음 쪽 맨 위에서
+    // 이어지고, 저장된 줄 위치가 되돌아간 글은 다음 쪽 맨 위에 온다.
+    // Side-by-side cells holding tables several pages long are split each on its own.
+    model::Document doc;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    model::TableControl t = partTestTable({100000});
+    t.cols = 2;
+    model::TableCell side = t.cells[0];
+    side.col = 1;
+    side.listIndex = 1;
+    t.cells.push_back(side);
+    t.lists.resize(2);
+    auto fill = [&](size_t cell, const std::vector<int32_t>& rows) {
+        auto inner = std::make_shared<model::TableControl>(partTestTable(rows));
+        inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+        for (size_t k = 0; k < rows.size(); k++) inner->lists[k] = {partTestLine(0, rows[k], 0)};
+        model::Paragraph holder = partTestLine(0, 1000, 0);
+        holder.text = std::u16string(1, model::OBJECT_CHAR);
+        holder.controls.push_back(inner);
+        t.lists[cell] = {holder, partTestLine(0, 1000, 600)};  // 표 다음 글은 새 쪽에서 시작
+        return inner;
+    };
+    const auto left = fill(0, {12000, 12000, 12000, 12000, 12000});
+    const auto right = fill(1, {9000, 9000, 9000, 9000, 9000, 9000});
+    const std::vector<double> before = render::TableRenderer::geometry(ctx, t).rowY;
+    check(layout::CellPager::partEnd(ctx, t, 0) < 0, "a table is not split cell by cell before it is planned");
+    check(layout::CellPager::plan(ctx, t, 30000, 30000), "side-by-side cells with long tables are split on their own");
+    // 왼쪽은 두 행씩(24000), 오른쪽은 세 행씩(27000) 들어가고, 둘 다 다음 쪽 조각의 맨 위에서 이어진다.
+    const auto& l = ctx.nestedParts[left.get()];
+    const auto& r = ctx.nestedParts[right.get()];
+    check(l.size() == 3 && std::fabs(l[0].to - 24000) < 1 && std::fabs(l[1].from - 24000) < 1 && std::fabs(l[1].y - 30000) < 1 &&
+              std::fabs(l[2].from - 48000) < 1 && std::fabs(l[2].y - 60000) < 1,
+          "the left table goes on by whole rows at the top of each part");
+    check(r.size() == 2 && std::fabs(r[0].to - 27000) < 1 && std::fabs(r[1].y - 30000) < 1, "the right table is split at its own rows");
+    const double after0 = render::ParagraphRenderer::lineTops(ctx, t.lists[0], 5000)[1][0];
+    const double after1 = render::ParagraphRenderer::lineTops(ctx, t.lists[1], 5000)[1][0];
+    check(std::fabs(after0 - 90000) < 1 && std::fabs(after1 - 60000) < 1, "text stored at the top goes to the next part of its cell");
+    check(std::fabs(layout::CellPager::partEnd(ctx, t, 30000) - 60000) < 1, "every part uses the whole room");
+
+    // 한 칸에만 긴 표가 있으면 전처럼 표 전체를 한 높이에서 자른다.
+    // With a long table in one cell only the table is cut at one height as before.
+    render::RenderContext ctx2(doc, fonts);
+    t.lists[1] = {partTestLine(0, 1000, 600)};
+    check(!layout::CellPager::plan(ctx2, t, 30000, 30000) && ctx2.cellPages.empty() && render::TableRenderer::geometry(ctx2, t).rowY == before,
+          "a long table in one cell only is left to the usual split");
+}
+
 void testRowGrowsForMovedLines() {
     // [한글] 내려 그릴 줄이 남은 행에 들어가지 않는데 시작을 올리면 이미 그린 줄이 다시 나오는 경우에는 행을 키운다.
     // When the start cannot move up without drawing a line twice, the row grows for the moved lines.
@@ -7569,6 +7619,7 @@ int main(int argc, char** argv) {
     testCentredRestCarriesBesideOtherCells();
     testHeaderFitsPageWidth();
     testNestedTableCentredInFilledPart();
+    testSideBySideCellsSplitOnTheirOwn();
     testSpanningCellKeepsStoredHeight();
     testRowGrowsForMovedLines();
     testColumnDefDoesNotHideRestart();
