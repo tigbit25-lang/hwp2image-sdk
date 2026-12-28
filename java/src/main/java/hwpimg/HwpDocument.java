@@ -4,6 +4,7 @@
 
 package hwpimg;
 
+import hwpimg.api.DocumentExporter;
 import hwpimg.api.DocumentLoader;
 import hwpimg.api.DocumentRenderer;
 import hwpimg.api.ImageExporter;
@@ -39,13 +40,16 @@ import java.io.File;
  * <p>모든 메서드는 실패하면 {@link HwpException}만 던집니다. 손상된 문서 때문에 생긴 배열 범위 오류나
  * 메모리 부족도 HwpException으로 바꿔서 알리므로, 쓰는 쪽은 이 예외 하나만 처리하면 됩니다.
  *
- * <p>한 문서를 여러 스레드에서 함께 써도 안전합니다(문서마다 한 번에 하나씩 처리). 빠르게 하려면
+ * <p>한 문서를 여러 스레드에서 함께 써도 안전합니다(쪽 그리기는 한 번에 하나씩, 압축은 동시에). 빠르게 하려면
  * 스레드마다 문서를 따로 여세요. 서로 다른 문서는 동시에 변환됩니다.
  */
 public final class HwpDocument implements Closeable {
     /** 글꼴은 프로그램 전체가 함께 씁니다. null이면 처음 쓸 때 만듭니다. */
     private static FontManager sharedFonts;
     private static final Object FONT_LOCK = new Object();
+
+    /** 문서 하나를 저장할 때 쓸 스레드 수 (0: 자동). */
+    private static volatile int maxThreads = 0;
 
     private Document document;
     /** 쪽 배치와 그리기 상태. 글꼴 설정이 바뀌면 다시 만듭니다. */
@@ -126,6 +130,18 @@ public final class HwpDocument implements Closeable {
         }
     }
 
+    // ---- 속도 ----
+
+    /**
+     * {@link #savePages}와 {@link #saveAll}이 문서 하나에 쓸 스레드 수(0~64). 프로그램 전체에 적용됩니다.
+     * 0(기본)은 CPU 수에 맞춰 최대 4개, 1이면 부른 스레드만 씁니다. 여러 문서를 이미 동시에 변환하는
+     * 서버라면 1이 알맞습니다. 스레드 수와 관계없이 결과 파일은 같습니다.
+     */
+    public static void setMaxThreads(int count) {
+        require(count >= 0 && count <= DocumentExporter.MAX_THREADS, "count must be 0..64");
+        maxThreads = count;
+    }
+
     // ---- 내용 읽기 ----
 
     /** 쪽 수. 처음 부를 때 쪽 배치를 계산합니다. */
@@ -153,13 +169,18 @@ public final class HwpDocument implements Closeable {
     public byte[] renderPage(int page) { return renderPage(page, new RenderOptions()); }
 
     /** 한 쪽(0부터)을 변환한 파일 내용(PNG, JPEG, TIFF, PDF). */
-    public synchronized byte[] renderPage(int page, RenderOptions options) {
+    public byte[] renderPage(int page, RenderOptions options) {
         try {
             RenderOptions o = checked(options);
-            if (o.format == ImageFormat.PDF && o.vectorPdf) {
-                return renderer().renderVectorPdf(page, page, o).toArray();
+            Bitmap b;
+            synchronized (this) {
+                if (o.format == ImageFormat.PDF && o.vectorPdf) {
+                    return renderer().renderVectorPdf(page, page, o).toArray();
+                }
+                b = renderer().renderPage(page, o);
             }
-            return ImageExporter.encode(renderer().renderPage(page, o), o).toArray();
+            // 압축은 잠금 밖에서 하므로 여러 스레드에서 부르면 함께 진행됩니다.
+            return ImageExporter.encode(b, o).toArray();
         } catch (Throwable t) {
             throw HwpException.of(t);
         }
@@ -200,17 +221,7 @@ public final class HwpDocument implements Closeable {
             RenderOptions o = checked(options);
             require(o.format == ImageFormat.TIFF || o.format == ImageFormat.PDF,
                     "saveAll writes TIFF or PDF; use savePages for PNG and JPEG");
-            DocumentRenderer r = renderer();
-            int count = r.pageCount();
-            ByteList bytes;
-            if (o.format == ImageFormat.PDF && o.vectorPdf) {
-                bytes = r.renderVectorPdf(0, count - 1, o);
-            } else {
-                ImageExporter exporter = new ImageExporter(o);
-                for (int i = 0; i < count; i++) exporter.addPage(r.renderPage(i, o));
-                bytes = exporter.finish();
-            }
-            FileUtil.writeAll(outputPath, bytes);
+            FileUtil.writeAll(outputPath, DocumentExporter.exportAll(renderer(), o, maxThreads));
         } catch (Throwable t) {
             throw HwpException.of(t);
         }
@@ -219,8 +230,9 @@ public final class HwpDocument implements Closeable {
     /**
      * 쪽마다 파일 하나씩 저장합니다: 이름_p1.png, 이름_p2.png ... 폴더가 없으면 만듭니다.
      * TIFF와 PDF는 모든 쪽이 든 파일 하나를 만듭니다. 저장한 파일 경로를 돌려줍니다.
+     * 압축을 여러 스레드에서 함께 하므로 쪽마다 {@link #savePage}를 부르는 것보다 빠릅니다.
      */
-    public String[] savePages(String folder, String baseName, RenderOptions options) {
+    public synchronized String[] savePages(String folder, String baseName, RenderOptions options) {
         require(folder != null && baseName != null && !baseName.isEmpty(), "folder and baseName are required");
         RenderOptions o = checked(options);
         File dir = new File(folder);
@@ -233,10 +245,13 @@ public final class HwpDocument implements Closeable {
             saveAll(one, o);
             return new String[] {one};
         }
+        String prefix = new File(dir, baseName + "_p").getPath();
         String[] paths = new String[pageCount()];
-        for (int i = 0; i < paths.length; i++) {
-            paths[i] = new File(dir, baseName + "_p" + (i + 1) + ext).getPath();
-            savePage(i, paths[i], o);
+        for (int i = 0; i < paths.length; i++) paths[i] = prefix + (i + 1) + ext;
+        try {
+            DocumentExporter.savePages(renderer(), o, prefix, ext, maxThreads);
+        } catch (Throwable t) {
+            throw HwpException.of(t);
         }
         return paths;
     }

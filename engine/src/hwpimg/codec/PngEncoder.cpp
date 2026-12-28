@@ -8,6 +8,9 @@
 #include "hwpimg/io/Checksum.h"
 #include "hwpimg/io/Deflate.h"
 
+#include <algorithm>
+#include <cstring>
+
 namespace hwpimg {
 namespace codec {
 
@@ -37,71 +40,125 @@ int32_t paeth(int32_t a, int32_t b, int32_t c) {
     return pb <= pc ? b : c;
 }
 
+// [한글] 필터 합을 잴 때의 바이트 값: 부호 있는 수로 보았을 때의 절댓값.
+int32_t cost(int32_t v) {
+    v &= 0xFF;
+    return v < 128 ? v : 256 - v;
+}
+
+/// Pixels handled at a time; plain background is skipped in steps of this many.
+const int32_t SPAN = 16;
+const int32_t SPAN_BYTES = (SPAN + 1) * 4;
+
+// [한글] 화소 count 개를 필터에 쓸 바이트(R, G, B, 있으면 A)로 푼다.
+void unpack(const int32_t* px, int32_t count, bool withAlpha, uint8_t* out) {
+    if (withAlpha) {
+        for (int32_t x = 0; x < count; x++) {
+            out[x * 4] = static_cast<uint8_t>(px[x] >> 16);
+            out[x * 4 + 1] = static_cast<uint8_t>(px[x] >> 8);
+            out[x * 4 + 2] = static_cast<uint8_t>(px[x]);
+            out[x * 4 + 3] = static_cast<uint8_t>(px[x] >> 24);
+        }
+    } else {
+        for (int32_t x = 0; x < count; x++) {
+            out[x * 3] = static_cast<uint8_t>(px[x] >> 16);
+            out[x * 3 + 1] = static_cast<uint8_t>(px[x] >> 8);
+            out[x * 3 + 2] = static_cast<uint8_t>(px[x]);
+        }
+    }
+}
+
+// [한글] 한 구간의 바이트와 그 왼쪽 화소, 그리고 위 행의 같은 자리. 첫 화소의 왼쪽과 첫 행의 위는 0이다.
+struct SpanBytes {
+    uint8_t cur[SPAN_BYTES];
+    uint8_t up[SPAN_BYTES];
+
+    void load(const int32_t* row, const int32_t* above, int32_t x, int32_t count, int32_t bpp) {
+        int32_t lead = x > 0 ? 1 : 0;
+        std::memset(cur, 0, sizeof(cur));
+        std::memset(up, 0, sizeof(up));
+        unpack(row + x - lead, count + lead, bpp == 4, cur + (1 - lead) * bpp);
+        if (above != nullptr) unpack(above + x - lead, count + lead, bpp == 4, up + (1 - lead) * bpp);
+    }
+};
+
 } // namespace
 
 // [한글] 행마다 PNG 필터(없음/왼쪽/위/평균/Paeth)를 붙인 원시 데이터를 만든다 (RGB 또는 RGBA, 8비트).
-// 필터는 행마다 다섯 가지를 다 해 보고 바이트 절댓값 합이 가장 작은 것을 고른다 (압축이 잘 되는 흔한 방법).
-// 위 행과 똑같은 행(빈 종이)은 바로 '위' 필터로 0만 남긴다.
+// 필터는 행마다 다섯 가지의 바이트 절댓값 합을 재어 가장 작은 것을 고른다 (압축이 잘 되는 흔한 방법).
+// 위 행과 똑같은 행(빈 종이)은 바로 '위' 필터로 0만 남긴다. 글자가 있는 행도 대부분은 빈 바탕이므로, 왼쪽과 위까지
+// 모두 같은 색인 구간은 건너뛴다: 그런 구간은 '없음' 말고는 모든 필터의 결과가 0이다.
 std::vector<uint8_t> PngEncoder::filterRows(const raster::Bitmap& bmp, bool withAlpha) {
     int32_t w = bmp.width();
     int32_t h = bmp.height();
     int32_t bpp = withAlpha ? 4 : 3;
     int32_t stride = w * bpp;
-    std::vector<uint8_t> out;
-    out.reserve(static_cast<size_t>(stride + 1) * h);
-    std::vector<uint8_t> prev(static_cast<size_t>(stride), 0);
-    std::vector<uint8_t> cur(static_cast<size_t>(stride), 0);
-    std::vector<uint8_t> trial[5];
-    for (auto& t : trial) t.assign(static_cast<size_t>(stride), 0);
+    std::vector<uint8_t> out(static_cast<size_t>(stride + 1) * static_cast<size_t>(h), 0);
+    std::vector<int32_t> busy;  // first pixel of each span that is not plain background
     const std::vector<int32_t>& px = bmp.pixels();
-    auto cost = [](uint8_t v) { return v < 128 ? v : 256 - v; };
+    SpanBytes s;
 
     for (int32_t y = 0; y < h; y++) {
         const int32_t* row = px.data() + static_cast<size_t>(y) * w;
-        for (int32_t x = 0; x < w; x++) {
-            int32_t p = row[x];
-            int32_t o = x * bpp;
-            cur[o] = static_cast<uint8_t>(p >> 16);
-            cur[o + 1] = static_cast<uint8_t>(p >> 8);
-            cur[o + 2] = static_cast<uint8_t>(p);
-            if (withAlpha) cur[o + 3] = static_cast<uint8_t>(p >> 24);
-        }
+        const int32_t* above = y > 0 ? row - w : nullptr;
+        uint8_t* dst = out.data() + static_cast<size_t>(y) * (stride + 1);
         // Rows equal to the one above (blank paper, mostly) filter to zeros with Up.
-        if (y > 0 && cur == prev) {
-            out.push_back(2);
-            out.insert(out.end(), static_cast<size_t>(stride), 0);
+        if (above != nullptr && std::memcmp(row, above, static_cast<size_t>(w) * sizeof(int32_t)) == 0) {
+            dst[0] = 2;
             continue;
         }
-        const uint8_t* c = cur.data();
-        const uint8_t* u = prev.data();
         int64_t sums[5] = {0, 0, 0, 0, 0};
-        for (int32_t i = 0; i < stride; i++) {
-            int32_t a = i >= bpp ? c[i - bpp] : 0;
-            int32_t b = u[i];
-            int32_t d = i >= bpp ? u[i - bpp] : 0;
-            uint8_t v0 = c[i];
-            uint8_t v1 = static_cast<uint8_t>(c[i] - a);
-            uint8_t v2 = static_cast<uint8_t>(c[i] - b);
-            uint8_t v3 = static_cast<uint8_t>(c[i] - ((a + b) >> 1));
-            uint8_t v4 = static_cast<uint8_t>(c[i] - paeth(a, b, d));
-            trial[0][i] = v0;
-            trial[1][i] = v1;
-            trial[2][i] = v2;
-            trial[3][i] = v3;
-            trial[4][i] = v4;
-            sums[0] += cost(v0);
-            sums[1] += cost(v1);
-            sums[2] += cost(v2);
-            sums[3] += cost(v3);
-            sums[4] += cost(v4);
+        busy.clear();
+        for (int32_t x = 0; x < w; x += SPAN) {
+            int32_t n = std::min(SPAN, w - x);
+            size_t bytes = static_cast<size_t>(n) * sizeof(int32_t);
+            if (x > 0 && above != nullptr && std::memcmp(row + x - 1, row + x, bytes) == 0 &&
+                std::memcmp(row + x - 1, above + x - 1, bytes + sizeof(int32_t)) == 0) {
+                int32_t p = row[x];
+                int32_t pixel = cost(p >> 16) + cost(p >> 8) + cost(p) + (withAlpha ? cost(p >> 24) : 0);
+                sums[0] += static_cast<int64_t>(pixel) * n;
+                continue;
+            }
+            busy.push_back(x);
+            s.load(row, above, x, n, bpp);
+            int32_t s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+            for (int32_t i = bpp; i < (n + 1) * bpp; i++) {
+                int32_t c = s.cur[i];
+                int32_t a = s.cur[i - bpp];
+                int32_t b = s.up[i];
+                s0 += cost(c);
+                s1 += cost(c - a);
+                s2 += cost(c - b);
+                s3 += cost(c - ((a + b) >> 1));
+                s4 += cost(c - paeth(a, b, s.up[i - bpp]));
+            }
+            sums[0] += s0;
+            sums[1] += s1;
+            sums[2] += s2;
+            sums[3] += s3;
+            sums[4] += s4;
         }
         int32_t bestType = 0;
         for (int32_t t = 1; t < 5; t++) {
             if (sums[t] < sums[bestType]) bestType = t;
         }
-        out.push_back(static_cast<uint8_t>(bestType));
-        out.insert(out.end(), trial[bestType].begin(), trial[bestType].end());
-        prev.swap(cur);
+        dst[0] = static_cast<uint8_t>(bestType);
+        if (bestType == 0) {
+            unpack(row, w, withAlpha, dst + 1);
+            continue;
+        }
+        for (int32_t x : busy) {
+            int32_t n = std::min(SPAN, w - x);
+            s.load(row, above, x, n, bpp);
+            uint8_t* to = dst + 1 + (x - 1) * bpp;  // s.cur[bpp] is the first byte of pixel x
+            for (int32_t i = bpp; i < (n + 1) * bpp; i++) {
+                int32_t a = s.cur[i - bpp];
+                int32_t b = s.up[i];
+                int32_t guess = bestType == 1 ? a : bestType == 2 ? b : bestType == 3 ? (a + b) >> 1
+                                                                      : paeth(a, b, s.up[i - bpp]);
+                to[i] = static_cast<uint8_t>(s.cur[i] - guess);
+            }
+        }
     }
     return out;
 }

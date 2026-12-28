@@ -52,12 +52,15 @@ try (HwpDocument doc = HwpDocument.open("보고서.hwp")) {
 | `renderImage(쪽, dpi)` | 한 쪽을 `BufferedImage`로 |
 | `savePage`, `savePages`, `saveAll` | 한 쪽, 쪽마다 하나씩, 전체를 한 파일로 저장 |
 | `HwpDocument.setFontDirectory(폴더)` | 글꼴 폴더 지정 (프로그램 전체) |
+| `HwpDocument.setMaxThreads(수)` | 문서 하나를 저장할 때 쓸 스레드 수 (0은 자동, 프로그램 전체) |
 
 ### 알아 둘 점
 
 - 실패하면 언제나 `HwpException`만 던집니다. 손상된 문서도 마찬가지입니다.
 - 서로 다른 문서는 여러 스레드에서 동시에 변환할 수 있습니다. 한 문서를 함께 써도 안전하지만
-  차례로 처리되므로, 빠르게 하려면 스레드마다 문서를 따로 여세요.
+  쪽 그리기는 차례로 처리되므로, 빠르게 하려면 스레드마다 문서를 따로 여세요.
+- `savePages`와 `saveAll`은 압축을 여러 스레드(CPU 수에 맞춰 최대 4개)에서 함께 합니다. 여러 문서를 이미
+  동시에 변환하는 서버라면 `HwpDocument.setMaxThreads(1)`이 알맞습니다. 스레드 수와 관계없이 결과 파일은 같습니다.
 - 기본은 JAR에 든 나눔·Noto 글꼴만 씁니다. 컴퓨터에 설치된 글꼴은 찾지 않으므로 Windows와 리눅스에서
   같은 결과가 나옵니다. 다른 글꼴로 그리려면 `setFontDirectory`나 `--fonts`로 글꼴 폴더를 알려 주세요.
 - 리눅스에서 한글 이름의 파일을 열려면 `LANG=ko_KR.UTF-8`이나 `C.UTF-8` 같은 UTF-8 환경이어야 합니다.

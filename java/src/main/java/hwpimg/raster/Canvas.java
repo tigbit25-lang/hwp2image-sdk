@@ -85,11 +85,15 @@ public final class Canvas {
         int my1 = Math.min(mask.height(), clipY1 - baseY);
         int mx0 = Math.max(0, clipX0 - baseX);
         int mx1 = Math.min(mask.width(), clipX1 - baseX);
+        if (mx0 >= mx1 || my0 >= my1) return;
+        int[] px = target.editPixels().a;
+        int width = target.width();
         for (int my = my0; my < my1; my++) {
+            int row = (baseY + my) * width + baseX;
             for (int mx = mx0; mx < mx1; mx++) {
                 int cov = mask.get(mx, my);
                 if (cov != 0) {
-                    blendPixel(baseX + mx, baseY + my, argb, cov);
+                    px[row + mx] = blend(px[row + mx], argb, cov);
                 }
             }
         }
@@ -97,25 +101,35 @@ public final class Canvas {
 
     /** Blends one pixel: coverage 0..255 scales the colour's alpha. Ignores the clip. */
     public void blendPixel(int x, int y, int argb, int coverage) {
+        target.set(x, y, blend(target.get(x, y), argb, coverage));
+    }
+
+    /** `argb` over the background colour d, its alpha scaled by coverage (0..255). */
+    private static int blend(int d, int argb, int coverage) {
         int sa = ((argb >> 24) & 0xFF) * coverage; // 0..255*255
-        if (sa == 0) return;
+        if (sa == 0) return d;
         int sr = (argb >> 16) & 0xFF;
         int sg = (argb >> 8) & 0xFF;
         int sb = argb & 0xFF;
-        if (sa == 255 * 255) {
-            target.set(x, y, Bitmap.argb(255, sr, sg, sb));
-            return;
-        }
-        int d = target.get(x, y);
+        if (sa == 255 * 255) return 0xFF000000 | (argb & 0xFFFFFF);
         int da = (d >> 24) & 0xFF;
         int dr = (d >> 16) & 0xFF;
         int dg = (d >> 8) & 0xFF;
         int db = d & 0xFF;
+        if (da == 255) {
+            // Opaque background (nearly every pixel of a page): the total weight is always 255*255.
+            final int one = 255 * 255;
+            int rest = one - sa;
+            int r = (sr * sa + dr * rest + one / 2) / one;
+            int g = (sg * sa + dg * rest + one / 2) / one;
+            int b = (sb * sa + db * rest + one / 2) / one;
+            return 0xFF000000 | (r << 16) | (g << 8) | b;
+        }
         // Straight-alpha source-over, in units of 1/(255*255).
         int srcA = sa; // alpha_s * 65025
         int dstA = da * (255 * 255 - sa) / 255; // alpha_d * (1 - alpha_s) * 65025
         int outA = srcA + dstA;
-        if (outA <= 0) return;
+        if (outA <= 0) return d;
         int r = (sr * srcA + dr * dstA + outA / 2) / outA;
         int g = (sg * srcA + dg * dstA + outA / 2) / outA;
         int b = (sb * srcA + db * dstA + outA / 2) / outA;
@@ -123,7 +137,7 @@ public final class Canvas {
         if (a > 255) {
             a = 255;
         }
-        target.set(x, y, Bitmap.argb(a, r, g, b));
+        return Bitmap.argb(a, r, g, b);
     }
 
     /**
@@ -142,11 +156,27 @@ public final class Canvas {
         double ky = sh / dh;
         int sw0 = src.width();
         int sh0 = src.height();
+        boolean shrink = kx > 1.0 || ky > 1.0;
+        // Box filter over the source footprint (sampled on a grid of at most 8 x 8).
+        int nx = Math.min(8, Math.max(1, (int) Math.ceil(kx)));
+        int ny = Math.min(8, Math.max(1, (int) Math.ceil(ky)));
+        // [한글] 줄일 때 읽을 원본 열은 모든 행에서 같으므로 한 번만 계산해 둔다.
+        int[] columns = new int[shrink ? (x1 - x0) * nx : 0];
+        for (int k = 0; k < columns.length; k++) {
+            double px = sx + (x0 + k / nx + 0.5 - dx) * kx + ((k % nx + 0.5) / nx - 0.5) * kx;
+            columns[k] = Math.min(sw0 - 1, Math.max(0, (int) Math.floor(px)));
+        }
+        int[] lines = new int[ny];
+        int[] pixels = src.pixels().a;
         for (int y = y0; y < y1; y++) {
             // Vertical coverage of this destination row by the destination rectangle (edges anti-aliased).
             double covY = Math.min((double) (y + 1), dy + dh) - Math.max((double) y, dy);
             if (covY <= 0) continue;
             double syc = sy + (y + 0.5 - dy) * ky; // source y at the pixel centre
+            for (int j = 0; j < ny && shrink; j++) {
+                double py = syc + ((j + 0.5) / ny - 0.5) * ky;
+                lines[j] = Math.min(sh0 - 1, Math.max(0, (int) Math.floor(py))) * sw0;
+            }
             for (int x = x0; x < x1; x++) {
                 double covX = Math.min((double) (x + 1), dx + dw) - Math.max((double) x, dx);
                 if (covX <= 0) continue;
@@ -156,25 +186,27 @@ public final class Canvas {
                 double g = 0;
                 double b = 0;
                 double wsum = 0;
-                if (kx > 1.0 || ky > 1.0) {
-                    // Box filter over the source footprint (sampled on a grid of at most 8 x 8).
-                    int nx = Math.min(8, Math.max(1, (int) Math.ceil(kx)));
-                    int ny = Math.min(8, Math.max(1, (int) Math.ceil(ky)));
+                if (shrink) {
+                    int sumA = 0; // at most 64 * 255 * 255 each
+                    int sumR = 0;
+                    int sumG = 0;
+                    int sumB = 0;
+                    int column = (x - x0) * nx;
                     for (int j = 0; j < ny; j++) {
-                        double py = syc + ((j + 0.5) / ny - 0.5) * ky;
-                        int iy = Math.min(sh0 - 1, Math.max(0, (int) Math.floor(py)));
-                        for (int i = 0; i < nx; i++) {
-                            double px = sxc + ((i + 0.5) / nx - 0.5) * kx;
-                            int ix = Math.min(sw0 - 1, Math.max(0, (int) Math.floor(px)));
-                            int p = src.get(ix, iy);
-                            double pa = (p >> 24) & 0xFF;
-                            a += pa;
-                            r += pa * ((p >> 16) & 0xFF);
-                            g += pa * ((p >> 8) & 0xFF);
-                            b += pa * (p & 0xFF);
-                            wsum += 1;
+                        for (int i = column; i < column + nx; i++) {
+                            int p = pixels[lines[j] + columns[i]];
+                            int pa = (p >> 24) & 0xFF;
+                            sumA += pa;
+                            sumR += pa * ((p >> 16) & 0xFF);
+                            sumG += pa * ((p >> 8) & 0xFF);
+                            sumB += pa * (p & 0xFF);
                         }
                     }
+                    a = sumA;
+                    r = sumR;
+                    g = sumG;
+                    b = sumB;
+                    wsum = nx * ny;
                 } else {
                     double fx = sxc - 0.5;
                     double fy = syc - 0.5;

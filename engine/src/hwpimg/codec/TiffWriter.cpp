@@ -34,9 +34,8 @@ TiffWriter::TiffWriter(int32_t compression, int32_t dpi) : compression_(compress
     out_.u32le(0);
 }
 
-// [한글] 쪽 하나를 24비트 RGB 로 덧붙인다: 행들을 스트립으로 나눠 압축해 쓰고 그 쪽의 IFD 를 쓴다.
-// 쪽 번호(PageNumber) 태그의 위치를 기억해 두었다가 finish 에서 전체 쪽 수를 채운다.
-void TiffWriter::addPage(const raster::Bitmap& bmp) {
+// [한글] 쪽 하나를 24비트 RGB 로, 행들을 스트립으로 나눠 압축한다. 파일에는 아직 쓰지 않는다.
+EncodedPage TiffWriter::encodePage(const raster::Bitmap& bmp) const {
     int32_t w = bmp.width();
     int32_t h = bmp.height();
     int32_t rowBytes = w * 3;
@@ -45,8 +44,10 @@ void TiffWriter::addPage(const raster::Bitmap& bmp) {
     if (rowsPerStrip > h) rowsPerStrip = h;
     const std::vector<int32_t>& px = bmp.pixels();
 
-    std::vector<int64_t> stripOffsets;
-    std::vector<int64_t> stripCounts;
+    EncodedPage page;
+    page.width = w;
+    page.height = h;
+    page.rowsPerPart = rowsPerStrip;
     for (int32_t y0 = 0; y0 < h; y0 += rowsPerStrip) {
         int32_t rows = y0 + rowsPerStrip <= h ? rowsPerStrip : h - y0;
         std::vector<uint8_t> raw;
@@ -82,6 +83,20 @@ void TiffWriter::addPage(const raster::Bitmap& bmp) {
         if (compression_ == COMPRESSION_LZW) data = lzw(raw);
         else if (compression_ == COMPRESSION_PACKBITS) data = packBits(raw, rowBytes);
         else data.swap(raw);
+        page.parts.push_back(std::move(data));
+    }
+    return page;
+}
+
+// [한글] 압축한 쪽 하나를 파일에 붙이고 그 쪽의 IFD 를 쓴다.
+// 쪽 번호(PageNumber) 태그의 위치를 기억해 두었다가 finish 에서 전체 쪽 수를 채운다.
+void TiffWriter::append(const EncodedPage& page) {
+    int32_t w = page.width;
+    int32_t h = page.height;
+    int32_t rowsPerStrip = page.rowsPerPart;
+    std::vector<int64_t> stripOffsets;
+    std::vector<int64_t> stripCounts;
+    for (const std::vector<uint8_t>& data : page.parts) {
         if ((out_.size() & 1) != 0) out_.u8(0); // keep word alignment
         stripOffsets.push_back(out_.size());
         stripCounts.push_back(static_cast<int64_t>(data.size()));
@@ -169,7 +184,8 @@ std::vector<uint8_t> TiffWriter::finish() {
 std::vector<uint8_t> TiffWriter::lzw(const std::vector<uint8_t>& data) {
     const int32_t CLEAR = 256;
     const int32_t EOI = 257;
-    const int32_t HASH_SIZE = 9973; // prime > 4096 * 2
+    const int32_t HASH_BITS = 14;  // four times the 4096 codes
+    const int32_t HASH_SIZE = 1 << HASH_BITS;
     std::vector<int32_t> hashKey(HASH_SIZE, -1);
     std::vector<int32_t> hashCode(HASH_SIZE, 0);
     std::vector<uint8_t> out;
@@ -199,8 +215,8 @@ std::vector<uint8_t> TiffWriter::lzw(const std::vector<uint8_t>& data) {
     for (size_t i = 1; i < data.size(); i++) {
         int32_t c = data[i] & 0xFF;
         int32_t key = (prefix << 8) | c;
-        int32_t h = static_cast<int32_t>((static_cast<int64_t>(key) * 31 + c) % HASH_SIZE);
-        while (hashKey[h] != -1 && hashKey[h] != key) h = (h + 1) % HASH_SIZE;
+        int32_t h = static_cast<int32_t>((static_cast<int64_t>(key) * 2654435761LL >> (32 - HASH_BITS)) & (HASH_SIZE - 1));
+        while (hashKey[h] != -1 && hashKey[h] != key) h = (h + 1) & (HASH_SIZE - 1);
         if (hashKey[h] == key) {
             prefix = hashCode[h];
             continue;

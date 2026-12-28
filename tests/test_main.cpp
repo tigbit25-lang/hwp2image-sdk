@@ -10,6 +10,7 @@
 #include <array>
 #include <cstring>
 #include <filesystem>
+#include "hwpimg/api/DocumentExporter.h"
 #include "hwpimg/api/DocumentLoader.h"
 #include "hwpimg/api/DocumentRenderer.h"
 #include "hwpimg/render/LineLayout.h"
@@ -145,6 +146,11 @@ void testDeflateRoundTrip() {
     std::vector<uint8_t> mixed(noise.begin(), noise.begin() + 70000);
     mixed.insert(mixed.end(), text.begin(), text.begin() + 90000);
     inputs.push_back(mixed);
+    // Blank paper with a few marks: long runs of one value, longer than the window and a block.
+    std::vector<uint8_t> blank(300000, 0);
+    for (int i = 0; i < 40; i++) blank[static_cast<size_t>(i) * 7001 + 3] = static_cast<uint8_t>(i + 1);
+    inputs.push_back(blank);
+    for (size_t n = 2; n < 20; n++) inputs.push_back(std::vector<uint8_t>(n, 9));  // runs ending at the end
     for (int level : {1, 6, 9}) {
         for (const auto& in : inputs) {
             std::vector<uint8_t> z = io::Deflate::deflateRaw(in, level);
@@ -154,6 +160,29 @@ void testDeflateRoundTrip() {
     std::vector<uint8_t> zl = io::Deflate::deflateZlib(text, 6);
     check(io::Inflate::inflateZlib(zl) == text, "zlib round trip");
     check(zl.size() < text.size() / 50, "deflate compresses repetitive text");
+
+    // Every cut of a short stream fails cleanly and keeps a correct start.
+    std::vector<uint8_t> shortIn(noise.begin(), noise.begin() + 300);
+    shortIn.insert(shortIn.end(), text.begin(), text.begin() + 700);
+    std::vector<uint8_t> whole = io::Deflate::deflateRaw(shortIn, 6);
+    bool cutsOk = true;
+    for (size_t n = 1; n < whole.size(); n++) {
+        bool done = true;
+        std::vector<uint8_t> got = io::Inflate::inflateRawSalvage(std::vector<uint8_t>(whole.begin(), whole.begin() + n), done);
+        cutsOk = cutsOk && !done && got.size() <= shortIn.size() && std::equal(got.begin(), got.end(), shortIn.begin());
+    }
+    check(cutsOk, "a deflate stream cut anywhere keeps its decoded start");
+
+    // Adler-32 over all-zero, mixed and odd-length data, against the definition.
+    for (const std::vector<uint8_t>& in : {blank, noise, shortIn}) {
+        int64_t a = 1;
+        int64_t b = 0;
+        for (size_t i = 5; i < in.size(); i++) {
+            a = (a + in[i]) % 65521;
+            b = (b + a) % 65521;
+        }
+        check(io::Checksum::adler32(in, 5, static_cast<int32_t>(in.size()) - 5) == ((b << 16) | a), "Adler-32");
+    }
 
     // A damaged stream keeps the data decoded before the damage.
     std::vector<uint8_t> z = io::Deflate::deflateRaw(text, 6);
@@ -211,6 +240,75 @@ void testVtChart() {
     check(ox.series.size() == 1 && ox.series[0] == "A_x0041_" && ox.categories.size() == 2 && ox.values[0][1] == 20,
           "OOXML chart series, categories and values");
     check(io::Cp949::encode(u"\uAC00A") == std::string("\xB0\xA1" "A"), "CP949 encode");
+}
+
+// [한글] 빈 바탕을 건너뛰는 빠른 길이 있는 저장기가 화소를 그대로 보존하는지: 단색 구간의 경계(16화소)와 가장자리를 섞은 그림.
+void testEncodersKeepPixels() {
+    for (int32_t w : {1, 15, 16, 17, 33, 70}) {
+        raster::Bitmap bmp(w, 40, -1);
+        for (int32_t y = 0; y < 40; y++) {
+            for (int32_t x = 0; x < w; x++) {
+                if (y >= 10 && y < 14) bmp.set(x, y, static_cast<int32_t>(0xFF204060u));       // a plain band
+                if (y >= 20 && x % 19 == y % 7) bmp.set(x, y, raster::Bitmap::argb(255, x * 3, y * 5, 90));
+            }
+        }
+        for (int32_t pass = 0; pass < 2; pass++) {
+            std::unique_ptr<raster::Bitmap> back = codec::ImageDecoder::decode(codec::PngEncoder::encode(bmp, 96));
+            check(back->width() == w && back->pixels() == bmp.pixels(), "PNG keeps every pixel");
+            bmp.set(0, 30, static_cast<int32_t>(0x40102030u));  // second pass: RGBA
+        }
+    }
+    // One colour throughout: every block takes the flat path.
+    for (int32_t quality : {75, 95}) {
+        raster::Bitmap flat(40, 40, static_cast<int32_t>(0xFFC86432u));
+        std::unique_ptr<raster::Bitmap> back = codec::ImageDecoder::decode(codec::JpegEncoder::encode(flat, quality, 96));
+        bool close = true;
+        for (int32_t p : back->pixels()) {
+            close = close && std::abs(((p >> 16) & 0xFF) - 0xC8) <= 4 && std::abs(((p >> 8) & 0xFF) - 0x64) <= 4 &&
+                    std::abs((p & 0xFF) - 0x32) <= 4;
+        }
+        check(close, "JPEG keeps a plain colour");
+    }
+}
+
+// [한글] 글꼴을 읽지 않고 답하는 표가 실제 글꼴 파일과 같은지.
+void testEmbeddedFontTable() {
+    for (int32_t role = 0; role < font::EmbeddedFonts::ROLE_COUNT; role++) {
+        std::shared_ptr<font::TrueTypeFont> f = font::EmbeddedFonts::get(role);
+        check(font::EmbeddedFonts::available(role) == (f != nullptr), "embedded font availability");
+        if (f) check(font::EmbeddedFonts::isBold(role) == f->isBold() && !f->isItalic(), "embedded font weight");
+    }
+}
+
+// [한글] 스레드 수가 달라도 저장 결과가 같고, 도중의 오류는 부른 쪽으로 전해지는지.
+void testExportThreads(const std::string& dir) {
+    std::shared_ptr<const model::Document> doc(api::DocumentLoader::loadFile(dir + "/sample.hwpx").release());
+    api::DocumentRenderer r(doc, std::make_shared<font::FontManager>());
+    api::RenderOptions o;
+    o.dpi = 60;
+    for (api::ImageFormat format : {api::ImageFormat::Tiff, api::ImageFormat::Pdf}) {
+        o.format = format;
+        std::vector<uint8_t> one = api::DocumentExporter::exportAll(r, o, 1);
+        check(!one.empty() && api::DocumentExporter::exportAll(r, o, 3) == one, "export is the same with more threads");
+    }
+    o.format = api::ImageFormat::Png;
+    std::string prefix = (std::filesystem::temp_directory_path() / "hwpimg_threads_p").u8string();
+    api::DocumentExporter::savePages(r, o, prefix, ".png", 3);
+    for (int32_t i = 0; i < r.pageCount(); i++) {
+        std::string path = prefix + std::to_string(i + 1) + ".png";
+        check(io::FileUtil::readAll(path) == api::ImageExporter::encode(r.renderPage(i, o), o), "page file matches the page");
+        std::filesystem::remove(std::filesystem::u8path(path));
+    }
+    bool threw = false;
+    try {
+        api::DocumentExporter::savePages(r, o, dir + "/no-such-folder/x", ".png", 3);
+    } catch (const HwpException& e) {
+        threw = e.code() == ErrorCode::IoError;
+    }
+    check(threw, "a page that cannot be written fails the whole export");
+    check(api::DocumentExporter::threadsFor(8, 3, 1000) == 3 && api::DocumentExporter::threadsFor(1, 100, 1000) == 1 &&
+              api::DocumentExporter::threadsFor(8, 100, 30000000) == 1,
+          "threads limited by pages and memory");
 }
 
 void testEncoders() {
@@ -7509,6 +7607,8 @@ int main(int argc, char** argv) {
     testXml();
     testUtf();
     testDeflateRoundTrip();
+    testEncodersKeepPixels();
+    testEmbeddedFontTable();
     testEncoders();
     testCellMargins();
     testVtChart();
@@ -7690,6 +7790,7 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         std::string dir = argv[1];
         testVectorPdfSample(dir);
+        testExportThreads(dir);
         testHwpxFormCheckBox(dir);
         testHwpxPageNumberFormatAndHyphen(dir);
         testHwpxTrackChanges(dir);

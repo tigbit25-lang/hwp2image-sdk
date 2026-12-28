@@ -248,8 +248,9 @@ std::shared_ptr<FontSet> FontManager::resolve(const std::u16string& faceName, bo
     int32_t alike = lookAlike(faceName, bold || isHeavy(faceName));
     if (alike >= 0) {
         // Letters and digits come from the look-alike, everything else from the fonts below.
-        std::shared_ptr<TrueTypeFont> f = EmbeddedFonts::get(alike);
-        if (f) faces.push_back(FontFace(f, embeddedId(alike), bold && !f->isBold(), italic && !f->isItalic()));
+        if (EmbeddedFonts::available(alike)) {
+            faces.push_back(FontFace::embedded(alike, embeddedId(alike), bold && !EmbeddedFonts::isBold(alike), italic));
+        }
     }
     // A heavy face (HY헤드라인M ...) uses the embedded bold font without faking more weight.
     bool heavy = !bold && isHeavy(faceName);
@@ -266,9 +267,8 @@ std::shared_ptr<FontSet> FontManager::resolve(const std::u16string& faceName, bo
     }
     order[3] = EmbeddedFonts::FALLBACK;
     for (int32_t role : order) {
-        std::shared_ptr<TrueTypeFont> f = EmbeddedFonts::get(role);
-        if (!f) continue;
-        faces.push_back(FontFace(f, embeddedId(role), bold && !heavy && !f->isBold(), italic && !f->isItalic()));
+        if (!EmbeddedFonts::available(role)) continue;
+        faces.push_back(FontFace::embedded(role, embeddedId(role), bold && !heavy && !EmbeddedFonts::isBold(role), italic));
     }
     // Last resort: any added font, so text is never invisible when the library
     // was built without embedded fonts.

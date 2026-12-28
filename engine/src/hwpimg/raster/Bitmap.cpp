@@ -19,8 +19,11 @@ Bitmap::Bitmap(int32_t width, int32_t height, int32_t fillArgb) : width_(width),
 
 // [한글] 모든 화소의 알파가 255 인지 (PNG 를 알파 없이 저장할지 정할 때 씀).
 bool Bitmap::isOpaque() const {
-    for (int32_t p : pixels_) {
-        if (((p >> 24) & 0xFF) != 0xFF) return false;
+    // Row by row: the alpha bits of a whole row are and-ed together before looking at them.
+    for (size_t from = 0; from < pixels_.size(); from += static_cast<size_t>(width_)) {
+        int32_t all = -1;
+        for (size_t i = from; i < from + static_cast<size_t>(width_); i++) all &= pixels_[i];
+        if (((all >> 24) & 0xFF) != 0xFF) return false;
     }
     return true;
 }
