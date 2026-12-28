@@ -15,7 +15,7 @@ namespace HwpImage
     {
         internal const string DllName = "hwpimg.dll";
         // [한글] 이 래퍼가 기대하는 DLL API 버전. 다르면 EnsureLoaded 가 예외를 던진다.
-        internal const int ApiVersion = 4;
+        internal const int ApiVersion = 5;
 
         [StructLayout(LayoutKind.Sequential)]
         // [한글] C 의 HwpRenderOptions 와 같은 배치 (필드 순서와 크기를 바꾸면 안 됨). StructSize 로 버전을 구분한다.
@@ -77,6 +77,14 @@ namespace HwpImage
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
         internal static extern int hwpimg_export_all(DocumentHandle doc, ref HwpRenderOptions options,
             [MarshalAs(UnmanagedType.LPWStr)] string outPath);
+
+        // [한글] 모든 쪽을 접두어 + 쪽 번호 + 확장자 파일로 저장 (압축은 DLL 안에서 여러 스레드로).
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+        internal static extern int hwpimg_save_pages(DocumentHandle doc, ref HwpRenderOptions options,
+            [MarshalAs(UnmanagedType.LPWStr)] string pathPrefix, [MarshalAs(UnmanagedType.LPWStr)] string extension);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int hwpimg_set_max_threads(int count);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
         internal static extern int hwpimg_render_text([MarshalAs(UnmanagedType.LPWStr)] string text,

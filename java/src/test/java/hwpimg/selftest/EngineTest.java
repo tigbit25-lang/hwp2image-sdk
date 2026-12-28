@@ -40,6 +40,7 @@ import hwpimg.font.TextPainter;
 import hwpimg.font.TrueTypeFont;
 import hwpimg.hwp3.Hwp3Parser;
 import hwpimg.hwp3.Johab;
+import hwpimg.io.Checksum;
 import hwpimg.io.Cp949;
 import hwpimg.io.Deflate;
 import hwpimg.io.FileUtil;
@@ -211,6 +212,15 @@ public final class EngineTest {
         ByteList mixed = noise.sub(0, 70000);
         mixed.addRange(text, 0, 90000);
         inputs.add(mixed);
+        // Blank paper with a few marks: long runs of one value, longer than the window and a block.
+        ByteList blank = new ByteList(300000, 0);
+        for (int i = 0; i < 40; i++) {
+            blank.set(i * 7001 + 3, i + 1);
+        }
+        inputs.add(blank);
+        for (int n = 2; n < 20; n++) {
+            inputs.add(new ByteList(n, 9)); // runs ending at the end
+        }
         for (int level : new int[] {1, 6, 9}) {
             for (ByteList in : inputs) {
                 ByteList z = Deflate.deflateRaw(in, level);
@@ -220,6 +230,27 @@ public final class EngineTest {
         ByteList zl = Deflate.deflateZlib(text, 6);
         check(Inflate.inflateZlib(zl).equals(text), "zlib round trip");
         check(zl.size() < text.size() / 50, "deflate compresses repetitive text");
+        // Every cut of a short stream fails cleanly and keeps a correct start.
+        ByteList shortIn = noise.sub(0, 300);
+        shortIn.addRange(text, 0, 700);
+        ByteList whole = Deflate.deflateRaw(shortIn, 6);
+        boolean cutsOk = true;
+        for (int n = 1; n < whole.size(); n++) {
+            boolean[] done = {true};
+            ByteList got = Inflate.inflateRawSalvage(whole.sub(0, n), done);
+            cutsOk = cutsOk && !done[0] && got.size() <= shortIn.size() && shortIn.sub(0, got.size()).equals(got);
+        }
+        check(cutsOk, "a deflate stream cut anywhere keeps its decoded start");
+        // Adler-32 over all-zero, mixed and odd-length data, against the definition.
+        for (ByteList in : new ByteList[] {blank, noise, shortIn}) {
+            long a = 1;
+            long b = 0;
+            for (int i = 5; i < in.size(); i++) {
+                a = (a + in.get(i)) % 65521;
+                b = (b + a) % 65521;
+            }
+            check(Checksum.adler32(in, 5, in.size() - 5) == ((b << 16) | a), "Adler-32");
+        }
         // A damaged stream keeps the data decoded before the damage.
         ByteList z = Deflate.deflateRaw(text, 6);
         z.resize(z.size() / 2);
@@ -276,6 +307,48 @@ public final class EngineTest {
         check(ox.series.size() == 1 && ox.series.get(0).equals("A_x0041_") && ox.categories.size() == 2
                 && ox.values.get(0).get(1) == 20, "OOXML chart series, categories and values");
         check(Cp949.encode("가A").equals(Str.latin1(bytes(IntList.values(0xB0, 0xA1, 0x41)), 0, 3)), "CP949 encode");
+    }
+
+    /** 빈 바탕을 건너뛰는 빠른 길이 있는 저장기가 화소를 그대로 보존하는지: 단색 구간의 경계(16화소)와 가장자리를 섞은 그림. */
+    private static void testEncodersKeepPixels() {
+        for (int w : new int[] {1, 15, 16, 17, 33, 70}) {
+            Bitmap bmp = new Bitmap(w, 40, -1);
+            for (int y = 0; y < 40; y++) {
+                for (int x = 0; x < w; x++) {
+                    if (y >= 10 && y < 14) bmp.set(x, y, 0xFF204060); // a plain band
+                    if (y >= 20 && x % 19 == y % 7) bmp.set(x, y, Bitmap.argb(255, x * 3, y * 5, 90));
+                }
+            }
+            for (int pass = 0; pass < 2; pass++) {
+                Bitmap back = ImageDecoder.decode(PngEncoder.encode(bmp, 96));
+                boolean same = back.width() == w && back.height() == 40;
+                for (int i = 0; same && i < w * 40; i++) {
+                    same = back.pixels().get(i) == bmp.pixels().get(i);
+                }
+                check(same, "PNG keeps every pixel");
+                bmp.set(0, 30, 0x40102030); // second pass: RGBA
+            }
+        }
+        // One colour throughout: every block takes the flat path.
+        for (int quality : new int[] {75, 95}) {
+            Bitmap back = ImageDecoder.decode(JpegEncoder.encode(new Bitmap(40, 40, 0xFFC86432), quality, 96));
+            boolean close = true;
+            for (int i = 0; i < 40 * 40; i++) {
+                int p = back.pixels().get(i);
+                close = close && Math.abs(((p >> 16) & 0xFF) - 0xC8) <= 4 && Math.abs(((p >> 8) & 0xFF) - 0x64) <= 4
+                        && Math.abs((p & 0xFF) - 0x32) <= 4;
+            }
+            check(close, "JPEG keeps a plain colour");
+        }
+    }
+
+    /** 글꼴을 읽지 않고 답하는 표가 실제 글꼴 파일과 같은지. */
+    private static void testEmbeddedFontTable() {
+        for (int role = 0; role < EmbeddedFonts.ROLE_COUNT; role++) {
+            TrueTypeFont f = EmbeddedFonts.get(role);
+            check(EmbeddedFonts.available(role) == (f != null), "embedded font availability");
+            if (f != null) check(EmbeddedFonts.isBold(role) == f.isBold() && !f.isItalic(), "embedded font weight");
+        }
     }
 
     private static void testEncoders() {
@@ -6324,6 +6397,8 @@ public final class EngineTest {
         testXml();
         testUtf();
         testDeflateRoundTrip();
+        testEncodersKeepPixels();
+        testEmbeddedFontTable();
         testEncoders();
         testCellMargins();
         testVtChart();

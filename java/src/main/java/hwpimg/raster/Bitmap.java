@@ -71,9 +71,14 @@ public final class Bitmap {
 
     /** True when every pixel has alpha 0xFF. */
     public boolean isOpaque() {
-        for (int k = 0; k < pixels.size(); k++) {
-            int p = pixels.get(k);
-            if (((p >> 24) & 0xFF) != 0xFF) return false;
+        // Row by row: the alpha bits of a whole row are and-ed together before looking at them.
+        int[] px = pixels.a;
+        for (int from = 0; from < pixels.size(); from += width) {
+            int all = -1;
+            for (int i = from; i < from + width; i++) {
+                all &= px[i];
+            }
+            if (((all >> 24) & 0xFF) != 0xFF) return false;
         }
         return true;
     }

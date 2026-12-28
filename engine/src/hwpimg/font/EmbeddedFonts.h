@@ -44,6 +44,12 @@ public:
     /// File name used for each role.
     static std::string fileName(int32_t role);
 
+    /// True when the library was built with the font for `role` (it is not loaded to find out).
+    static bool available(int32_t role);
+
+    /// Whether the font for `role` is a bold one, without loading it.
+    static bool isBold(int32_t role);
+
     /// The font for `role`, or null when the library was built without it.
     static std::shared_ptr<TrueTypeFont> get(int32_t role);
 };

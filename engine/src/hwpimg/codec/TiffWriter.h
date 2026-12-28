@@ -12,6 +12,7 @@
 #pragma once
 
 #include "hwpimg/codec/ByteWriter.h"
+#include "hwpimg/codec/EncodedPage.h"
 #include "hwpimg/raster/Bitmap.h"
 
 #include <cstdint>
@@ -28,7 +29,11 @@ public:
 
     TiffWriter(int32_t compression, int32_t dpi);
 
-    void addPage(const raster::Bitmap& bmp);
+    void addPage(const raster::Bitmap& bmp) { append(encodePage(bmp)); }
+    /// Compresses a page without touching the file: may run on several threads at once.
+    EncodedPage encodePage(const raster::Bitmap& bmp) const;
+    /// Adds a compressed page to the file.
+    void append(const EncodedPage& page);
     /// Finishes the file and returns its bytes (fills the PageNumber tags).
     std::vector<uint8_t> finish();
 

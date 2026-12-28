@@ -66,17 +66,19 @@ public final class PdfWriter {
 
     private void endObject() { out.ascii("\nendobj\n"); }
 
-    public void addPage(Bitmap bmp) {
+    public void addPage(Bitmap bmp) { append(encodePage(bmp)); }
+
+    /** Compresses a page without touching the file: may run on several threads at once. */
+    public EncodedPage encodePage(Bitmap bmp) {
         int w = bmp.width();
         int h = bmp.height();
-        double pw = w * 72.0 / dpi;
-        double ph = h * 72.0 / dpi;
-        // Image XObject
-        ByteList data = new ByteList();
-        String filter = "";
+        EncodedPage page = new EncodedPage();
+        page.width = w;
+        page.height = h;
         if (jpegQuality > 0) {
-            data = JpegEncoder.encode(bmp, jpegQuality, dpi);
-            filter = "/Filter /DCTDecode";
+            page.parts.add(JpegEncoder.encode(bmp, jpegQuality, dpi));
+        } else if (bmp.isOpaque()) {
+            page.parts.add(Deflate.deflateZlib(PngEncoder.filterRows(bmp, false), 6));
         } else {
             Bitmap opaque = new Bitmap(w, h, -1);
             IntList src = bmp.pixels();
@@ -93,10 +95,22 @@ public final class PdfWriter {
                     dst.set(i, 0xFF000000 | (r << 16) | (g << 8) | b);
                 }
             }
-            data = Deflate.deflateZlib(PngEncoder.filterRows(opaque, false), 6);
-            filter = "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns "
-                    + String.valueOf(w) + " >>";
+            page.parts.add(Deflate.deflateZlib(PngEncoder.filterRows(opaque, false), 6));
         }
+        return page;
+    }
+
+    /** Adds a compressed page to the file. */
+    public void append(EncodedPage page) {
+        int w = page.width;
+        int h = page.height;
+        double pw = w * 72.0 / dpi;
+        double ph = h * 72.0 / dpi;
+        // Image XObject
+        ByteList data = page.parts.get(0);
+        String filter = jpegQuality > 0 ? "/Filter /DCTDecode"
+                : "/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns "
+                        + String.valueOf(w) + " >>";
         int imageId = beginObject();
         out.ascii("<< /Type /XObject /Subtype /Image /Width " + String.valueOf(w) + " /Height " + String.valueOf(h)
                 + " /ColorSpace /DeviceRGB /BitsPerComponent 8 " + filter + " /Length " + String.valueOf(data.size())

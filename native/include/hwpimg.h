@@ -44,7 +44,7 @@ extern "C" {
 #endif
 
 /* API 버전: 구조체나 함수가 추가될 때마다 올라갑니다. */
-#define HWPIMG_API_VERSION 4
+#define HWPIMG_API_VERSION 5
 
 /* 결과 코드: 0 성공, 1 잘못된 인수, 2 파일 입출력 오류, 3 한글 문서가 아님,
    4 손상된 파일, 5 암호가 걸린 문서, 6 지원하지 않는 기능, 7 쪽 번호 범위 밖,
@@ -77,7 +77,7 @@ typedef int32_t HwpImgResult;
 #define HWPIMG_STYLE_ITALIC 2
 
 /* 열린 문서 핸들. hwpimg_open_* 로 얻고 hwpimg_close 로 닫습니다.
-   한 핸들을 여러 스레드에서 불러도 안전합니다 (핸들 안에서 차례로 처리). 여러 문서를 동시에
+   한 핸들을 여러 스레드에서 불러도 안전합니다 (쪽 그리기는 차례로, 압축은 동시에 처리). 여러 문서를 동시에
    빨리 변환하려면 문서마다 따로 엽니다. */
 typedef struct HwpDoc HwpDoc;
 
@@ -149,6 +149,21 @@ HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_render_page_to_buffer(HwpDoc* doc, in
    All pages into one file: multi-page TIFF or PDF (PNG/JPEG are rejected). */
 HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_export_all(HwpDoc* doc, const HwpRenderOptions* options,
                                                       const char16_t* outPath);
+
+/* 모든 쪽을 쪽마다 파일 하나로 저장합니다: pathPrefix + 쪽 번호(1부터) + extension.
+   예: u"C:/out/doc_p", u".png" -> C:/out/doc_p1.png, doc_p2.png ... PNG 와 JPEG 만 됩니다. 한 쪽씩 부르는
+   것보다 빠릅니다 (압축을 여러 스레드에서 함께 함). API 버전 5에서 추가.
+   Every page into its own PNG or JPEG file, named pathPrefix + page number (from 1) + extension.
+   Faster than one call per page: pictures are compressed on several threads. */
+HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_save_pages(HwpDoc* doc, const HwpRenderOptions* options,
+                                                      const char16_t* pathPrefix, const char16_t* extension);
+
+/* hwpimg_save_pages 와 hwpimg_export_all 이 문서 하나에 쓸 스레드 수 (프로세스 전체 설정). 0(기본)은 자동으로
+   CPU 수에 맞춰 최대 4개, 1이면 한 스레드만 씁니다. 여러 문서를 동시에 변환하는 서버라면 1이 알맞습니다.
+   스레드 수와 관계없이 결과 파일은 같습니다. 값은 0~64. API 버전 5에서 추가.
+   Threads used for one document (process-wide): 0, the default, picks up to 4 by the number of
+   processors; 1 uses the calling thread only. The output does not depend on it. */
+HWPIMG_API HwpImgResult HWPIMG_CALL hwpimg_set_max_threads(int32_t count);
 
 /* 시험용: 지정한 글꼴로 글자를 그려 어떤 글꼴이 쓰이는지 확인합니다.
    Test helper: draws `text` (lines separated by '\n') with the named font, size in points

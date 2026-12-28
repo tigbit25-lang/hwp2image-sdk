@@ -12,6 +12,7 @@
 #pragma once
 
 #include "hwpimg/codec/ByteWriter.h"
+#include "hwpimg/codec/EncodedPage.h"
 #include "hwpimg/raster/Bitmap.h"
 
 #include <cstdint>
@@ -26,7 +27,11 @@ public:
     /// jpegQuality <= 0 stores pages losslessly (Flate); 1..100 stores them as JPEG.
     PdfWriter(int32_t dpi, int32_t jpegQuality);
 
-    void addPage(const raster::Bitmap& bmp);
+    void addPage(const raster::Bitmap& bmp) { append(encodePage(bmp)); }
+    /// Compresses a page without touching the file: may run on several threads at once.
+    EncodedPage encodePage(const raster::Bitmap& bmp) const;
+    /// Adds a compressed page to the file.
+    void append(const EncodedPage& page);
     std::vector<uint8_t> finish();
 
 private:

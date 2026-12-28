@@ -8,6 +8,8 @@ import hwpimg.HwpException;
 import hwpimg.io.FileUtil;
 import hwpimg.util.ByteList;
 
+import java.util.concurrent.atomic.AtomicIntegerArray;
+
 /** jar에 들어 있는 글꼴. 처음 쓸 때 한 번만 읽습니다. */
 public final class EmbeddedFonts {
     public static final int SERIF_REGULAR = 0;
@@ -37,26 +39,54 @@ public final class EmbeddedFonts {
             "HwpSubArial-Regular.ttf", "HwpSubArial-Bold.ttf", "HwpSubTimes-Regular.ttf", "HwpSubTimes-Bold.ttf",
             "HwpSubCalibri-Regular.ttf", "HwpSubCalibri-Bold.ttf", "HwpSubCourier-Regular.ttf", "HwpSubCourier-Bold.ttf"};
     private static final TrueTypeFont[] LOADED = new TrueTypeFont[ROLE_COUNT];
-    private static final boolean[] ATTEMPTED = new boolean[ROLE_COUNT];
+    /** 읽기를 마친 역할. 켜져 있으면 LOADED를 잠금 없이 읽어도 됩니다(그 뒤로는 바뀌지 않음). */
+    private static final AtomicIntegerArray READY = new AtomicIntegerArray(ROLE_COUNT);
 
     private EmbeddedFonts() {}
 
     /** 역할마다 쓰는 글꼴 파일 이름. */
     public static String fileName(int role) { return role < 0 || role >= ROLE_COUNT ? "" : FILES[role]; }
 
+    private static String resourcePath(int role) {
+        return (role >= GOTHIC_REGULAR ? "/hwpimg/fonts/substitute/" : "/hwpimg/fonts/") + FILES[role];
+    }
+
+    /** jar에 들어 있는지. 글꼴을 읽지 않고 파일이 있는지만 봅니다. */
+    public static boolean available(int role) {
+        return role >= 0 && role < ROLE_COUNT && EmbeddedFonts.class.getResource(resourcePath(role)) != null;
+    }
+
+    /** 굵은 글꼴인지. 글꼴 파일에 적힌 굵기와 같은 값을 적어 두어, 읽지 않고도 가짜 굵게가 필요한지 압니다. */
+    public static boolean isBold(int role) {
+        switch (role) {
+            case SERIF_BOLD:
+            case SANS_BOLD:
+            case GOTHIC_BOLD:
+            case ARIAL_BOLD:
+            case TIMES_BOLD:
+            case CALIBRI_BOLD:
+            case COURIER_BOLD:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /** {@code role}의 글꼴, jar에 없으면 null. */
     public static TrueTypeFont get(int role) {
         if (role < 0 || role >= ROLE_COUNT) return null;
+        if (READY.get(role) != 0) return LOADED[role];
         synchronized (LOADED) {
-            if (ATTEMPTED[role]) return LOADED[role];
-            ATTEMPTED[role] = true;
-            ByteList data = FileUtil.readResource(EmbeddedFonts.class, (role >= GOTHIC_REGULAR ? "/hwpimg/fonts/substitute/" : "/hwpimg/fonts/") + FILES[role]);
-            if (data == null) return null;
-            try {
-                LOADED[role] = TrueTypeFont.load(data, 0);
-            } catch (HwpException e) {
-                return null;
+            if (READY.get(role) != 0) return LOADED[role];
+            ByteList data = FileUtil.readResource(EmbeddedFonts.class, resourcePath(role));
+            if (data != null) {
+                try {
+                    LOADED[role] = TrueTypeFont.load(data, 0);
+                } catch (HwpException e) {
+                    LOADED[role] = null;
+                }
             }
+            READY.set(role, 1);
             return LOADED[role];
         }
     }

@@ -8,6 +8,8 @@ import hwpimg.util.ByteList;
 import hwpimg.util.IntList;
 import hwpimg.util.LongList;
 
+import java.util.Arrays;
+
 /**
  * [한글] Deflate 압축.
  *
@@ -37,54 +39,120 @@ public final class Deflate {
         int call();
     }
 
+    /**
+     * [한글] 길이·거리를 코드 번호로 바꾸는 표. 거리는 256 이하면 거리 자체로, 넘으면 128 단위로 나눈 값으로 찾는다
+     * (그 구간의 코드는 모두 128의 배수에서 바뀐다).
+     */
+    private static class CodeTables {
+        public int[] length = new int[MAX_MATCH + 1];
+        public int[] nearDist = new int[257];
+        public int[] farDist = new int[257];
+
+        public CodeTables() {
+            for (int len = 0; len <= MAX_MATCH; len++) {
+                int i = 28;
+                while (i > 0 && LENGTH_BASE[i] > len) {
+                    i--;
+                }
+                length[len] = i;
+            }
+            for (int d = 0; d <= 256; d++) {
+                nearDist[d] = search(d);
+            }
+            for (int k = 0; k <= 256; k++) {
+                farDist[k] = search(k * 128 + 1);
+            }
+        }
+
+        private static int search(int dist) {
+            int i = 29;
+            while (i > 0 && DIST_BASE[i] > dist) {
+                i--;
+            }
+            return i;
+        }
+    }
+
+    private static final CodeTables CODE_TABLES = new CodeTables();
+
+    /** Bits lowest first. reserve() makes room before writing, finish() cuts what was not used. */
     private static class BitWriter {
         private ByteList out;
+        private int size;
         private long acc;
         private int count;
 
         public BitWriter(ByteList out) {
             this.out = out;
+            size = out.size();
             acc = 0;
             count = 0;
         }
 
+        /** Makes room for `bytes` more bytes of output. */
+        public void reserve(long bytes) {
+            long need = size + bytes + 16;
+            if (out.size() < need) {
+                out.resize((int) Math.min(Integer.MAX_VALUE - 16, Math.max(need, out.size() + (long) out.size() / 2)));
+            }
+        }
+
+        /** Writes up to 16 bits; reserve() must have made room. */
         public void write(int value, int bits) {
             acc |= (long) (value & ((1 << bits) - 1)) << count;
             count += bits;
-            while (count >= 8) {
-                out.add((int) (acc & 0xFF) & 0xFF);
-                acc >>= 8;
-                count -= 8;
+            if (count >= 32) {
+                byte[] p = out.a;
+                int v = (int) acc;
+                p[size] = (byte) v;
+                p[size + 1] = (byte) (v >> 8);
+                p[size + 2] = (byte) (v >> 16);
+                p[size + 3] = (byte) (v >> 24);
+                size += 4;
+                acc >>= 32;
+                count -= 32;
             }
         }
 
         public void alignToByte() {
-            if (count > 0) {
-                out.add((int) (acc & 0xFF) & 0xFF);
-                acc = 0;
-                count = 0;
+            while (count > 0) {
+                out.set(size++, (int) (acc & 0xFF));
+                acc >>= 8;
+                count -= 8;
             }
+            acc = 0;
+            count = 0;
+        }
+
+        /** Copies whole bytes; the output must be byte-aligned. */
+        public void bytes(ByteList in, int from, int length) {
+            System.arraycopy(in.a, from, out.a, size, length);
+            size += length;
+        }
+
+        public void finish() {
+            alignToByte();
+            out.resize(size);
         }
     }
 
     private static class Compressor {
         private ByteList in;
-        private ByteList out;
         private BitWriter bits;
-        private IntList head;
-        private IntList prev;
-        private IntList symLit = new IntList();
-        private IntList symLen = new IntList();
-        private IntList symDist = new IntList();
+        private int[] head = new int[HASH_SIZE];
+        private int[] prev = new int[WINDOW_SIZE];
+        private int[] symLit = new int[BLOCK_SYMBOLS];
+        private int[] symLen = new int[BLOCK_SYMBOLS];
+        private int[] symDist = new int[BLOCK_SYMBOLS];
+        private int count = 0; // symbols collected for the current block
         private int maxChain;
         private int niceLength;
 
         public Compressor(ByteList in, int level, ByteList out) {
             this.in = in;
-            this.out = out;
             bits = new BitWriter(out);
-            head = new IntList(HASH_SIZE, -1);
-            prev = new IntList(WINDOW_SIZE, -1);
+            Arrays.fill(head, -1);
+            Arrays.fill(prev, -1);
             if (level < 1) {
                 level = 1;
             }
@@ -96,78 +164,107 @@ public final class Deflate {
         }
 
         public void run() {
-            int n = in.size();
+            byte[] in = this.in.a;
+            int[] prev = this.prev;
+            int n = this.in.size();
             int pos = 0;
             int blockStart = 0;
             while (pos < n) {
                 int bestLen = 0;
                 int bestDist = 0;
                 if (pos + MIN_MATCH <= n) {
-                    int h = hashAt(pos);
-                    int cand = head.get(h);
+                    int cand = head[hashOf(threeBytes(in, pos))];
                     int chain = maxChain;
-                    int limit = pos - WINDOW_SIZE;
+                    int limit = Math.max(-1, pos - WINDOW_SIZE);
                     int maxLen = Math.min(MAX_MATCH, n - pos);
-                    while (cand >= 0 && cand > limit && chain-- > 0) {
-                        if (in.get(cand + bestLen) == in.get(pos + bestLen) && in.get(cand) == in.get(pos)) {
-                            int len = 0;
-                            while (len < maxLen && in.get(cand + len) == in.get(pos + len)) {
-                                len++;
-                            }
+                    byte first = in[pos];
+                    byte next = in[pos]; // the byte a longer match must reach
+                    while (cand > limit && chain-- > 0) {
+                        if (in[cand + bestLen] == next && in[cand] == first) {
+                            int len = matchLength(in, cand, pos, maxLen);
                             if (len > bestLen) {
                                 bestLen = len;
                                 bestDist = pos - cand;
                                 if (len >= niceLength || len >= maxLen) break;
+                                next = in[pos + bestLen];
                             }
                         }
-                        cand = prev.get(cand & WINDOW_MASK);
+                        cand = prev[cand & WINDOW_MASK];
                     }
                 }
                 if (bestLen >= MIN_MATCH) {
-                    symLit.add(257 + lengthCode(bestLen));
-                    symLen.add(bestLen);
-                    symDist.add(bestDist);
-                    for (int k = 0; k < bestLen; k++) {
-                        insert(pos + k);
-                    }
+                    symLit[count] = 257 + lengthCode(bestLen);
+                    symLen[count] = bestLen;
+                    symDist[count] = bestDist;
+                    insert(pos, bestLen);
                     pos += bestLen;
                 } else {
-                    symLit.add(in.get(pos) & 0xFF);
-                    symLen.add(0);
-                    symDist.add(0);
-                    insert(pos);
+                    symLit[count] = in[pos] & 0xFF;
+                    symLen[count] = 0;
+                    symDist[count] = 0;
+                    insert(pos, 1);
                     pos++;
                 }
-                if (symLit.size() >= BLOCK_SYMBOLS) {
+                count++;
+                if (count >= BLOCK_SYMBOLS) {
                     emitBlock(blockStart, pos, pos >= n);
                     blockStart = pos;
                 }
             }
-            if (!symLit.isEmpty() || n == 0) {
+            if (count > 0 || n == 0) {
                 emitBlock(blockStart, pos, true);
             }
-            bits.alignToByte();
+            bits.finish();
         }
 
-        private int hashAt(int p) {
-            int v = ((in.get(p) & 0xFF) << 16) | ((in.get(p + 1) & 0xFF) << 8) | (in.get(p + 2) & 0xFF);
+        private static int matchLength(byte[] in, int a, int b, int maxLen) {
+            int len = 0;
+            while (len < maxLen && in[a + len] == in[b + len]) {
+                len++;
+            }
+            return len;
+        }
+
+        private static int threeBytes(byte[] in, int p) {
+            return ((in[p] & 0xFF) << 16) | ((in[p + 1] & 0xFF) << 8) | (in[p + 2] & 0xFF);
+        }
+
+        private static int hashOf(int v) {
             return (int) ((((long) v * 2654435761L) >> (32 - HASH_BITS)) & (HASH_SIZE - 1));
         }
 
-        private void insert(int p) {
-            if (p + MIN_MATCH > in.size()) return;
-            int h = hashAt(p);
-            prev.set(p & WINDOW_MASK, head.get(h));
-            head.set(h, p);
+        /** Puts `length` positions from p in front of their hash chains; the three bytes slide along. */
+        private void insert(int p, int length) {
+            int end = Math.min(p + length, in.size() - MIN_MATCH + 1);
+            if (p >= end) return;
+            byte[] in = this.in.a;
+            int[] head = this.head;
+            int[] prev = this.prev;
+            int v = threeBytes(in, p);
+            for (;;) {
+                int h = hashOf(v);
+                prev[p & WINDOW_MASK] = head[h];
+                // A run of one byte value (blank paper): every position follows the one before it in the chain.
+                if (in[p] == in[p + 1] && in[p + 1] == in[p + 2]) {
+                    int last = p + matchLength(in, p + 2, p + 3, end - 1 - p);
+                    for (; p < last; p++) {
+                        prev[(p + 1) & WINDOW_MASK] = p;
+                    }
+                }
+                head[h] = p;
+                p++;
+                if (p >= end) return;
+                v = ((v << 8) & 0xFFFFFF) | (in[p + 2] & 0xFF);
+            }
         }
 
         private void emitBlock(int start, int end, boolean last) {
             LongList litFreq = new LongList(286, 0);
             LongList distFreq = new LongList(30, 0);
-            for (int i = 0; i < symLit.size(); i++) {
-                litFreq.a[symLit.get(i)]++;
-                if (symLen.get(i) > 0) {
-                    distFreq.a[distCode(symDist.get(i))]++;
+            for (int i = 0; i < count; i++) {
+                litFreq.a[symLit[i]]++;
+                if (symLen[i] > 0) {
+                    distFreq.a[distCode(symDist[i])]++;
                 }
             }
             litFreq.set(256, 1); // end of block
@@ -255,11 +352,11 @@ public final class Deflate {
                 int s = rleSym.get(k);
                 dynBits += clLen.get(s) + (s == 16 ? 2 : s == 17 ? 3 : s == 18 ? 7 : 0);
             }
-            for (int k = 0; k < symLit.size(); k++) {
-                dynBits += litLen.get(symLit.get(k));
-                if (symLen.get(k) > 0) {
-                    dynBits += LENGTH_EXTRA[symLit.get(k) - 257];
-                    int dc = distCode(symDist.get(k));
+            for (int k = 0; k < count; k++) {
+                dynBits += litLen.get(symLit[k]);
+                if (symLen[k] > 0) {
+                    dynBits += LENGTH_EXTRA[symLit[k] - 257];
+                    int dc = distCode(symDist[k]);
                     dynBits += distLen.get(dc) + DIST_EXTRA[dc];
                 }
             }
@@ -271,6 +368,7 @@ public final class Deflate {
                 IntList litCode = buildCodes(litLen);
                 IntList distCodes = buildCodes(distLen);
                 IntList clCode = buildCodes(clLen);
+                bits.reserve(dynBits / 8 + 1);
                 bits.write(last ? 1 : 0, 1);
                 bits.write(2, 2);
                 bits.write(hlit - 257, 5);
@@ -290,22 +388,22 @@ public final class Deflate {
                         bits.write(rleExtra.get(k), 7);
                     }
                 }
-                for (int k = 0; k < symLit.size(); k++) {
-                    int s = symLit.get(k);
-                    bits.write(litCode.get(s), litLen.get(s));
-                    if (symLen.get(k) > 0) {
+                int[] literalCode = litCode.a;
+                int[] literalLength = litLen.a;
+                for (int k = 0; k < count; k++) {
+                    int s = symLit[k];
+                    bits.write(literalCode[s], literalLength[s]);
+                    if (symLen[k] > 0) {
                         int lc = s - 257;
-                        bits.write(symLen.get(k) - LENGTH_BASE[lc], LENGTH_EXTRA[lc]);
-                        int dc = distCode(symDist.get(k));
+                        bits.write(symLen[k] - LENGTH_BASE[lc], LENGTH_EXTRA[lc]);
+                        int dc = distCode(symDist[k]);
                         bits.write(distCodes.get(dc), distLen.get(dc));
-                        bits.write(symDist.get(k) - DIST_BASE[dc], DIST_EXTRA[dc]);
+                        bits.write(symDist[k] - DIST_BASE[dc], DIST_EXTRA[dc]);
                     }
                 }
                 bits.write(litCode.get(256), litLen.get(256));
             }
-            symLit.clear();
-            symLen.clear();
-            symDist.clear();
+            count = 0;
         }
 
         private void writeStored(int start, int end, boolean last) {
@@ -313,33 +411,25 @@ public final class Deflate {
             do {
                 int len = Math.min(65535, end - pos);
                 boolean finalValue = last && pos + len >= end;
+                bits.reserve((long) len + 8);
                 bits.write(finalValue ? 1 : 0, 1);
                 bits.write(0, 2);
                 bits.alignToByte();
-                out.add(len & 0xFF);
-                out.add((len >> 8) & 0xFF);
-                out.add(~len & 0xFF);
-                out.add((~len >> 8) & 0xFF);
-                out.addRange(in, pos, pos + len);
+                bits.write(len, 16);
+                bits.write(~len & 0xFFFF, 16);
+                bits.alignToByte();
+                bits.bytes(in, pos, len);
                 pos += len;
             } while (pos < end);
         }
     }
 
     private static int lengthCode(int len) {
-        int i = 28;
-        while (LENGTH_BASE[i] > len) {
-            i--;
-        }
-        return i;
+        return CODE_TABLES.length[len];
     }
 
     private static int distCode(int dist) {
-        int i = 29;
-        while (DIST_BASE[i] > dist) {
-            i--;
-        }
-        return i;
+        return dist <= 256 ? CODE_TABLES.nearDist[dist] : CODE_TABLES.farDist[(dist - 1) >> 7];
     }
 
     /** Builds length-limited Huffman code lengths for `freq` (zero-frequency symbols get length 0). */
@@ -464,8 +554,8 @@ public final class Deflate {
         ByteList out = new ByteList();
         out.add(0x78);
         out.add(0x9C); // default compression flag; (0x78 << 8 | 0x9C) % 31 == 0
-        ByteList body = deflateRaw(input, level);
-        out.addAll(body);
+        Compressor c = new Compressor(input, level, out);
+        c.run();
         long a = Checksum.adler32(input, 0, input.size());
         out.add((int) ((a >> 24) & 0xFF) & 0xFF);
         out.add((int) ((a >> 16) & 0xFF) & 0xFF);

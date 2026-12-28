@@ -181,21 +181,47 @@ public final class JpegEncoder {
         return n;
     }
 
-    private static void encodeBlock(BitWriter bw, double[] block, double[] div, int[] prevDc, HuffTable dc,
-            HuffTable ac) {
-        fdct(block);
-        int[] q = new int[64];
-        for (int i = 0; i < 64; i++) {
-            double v = block[i] * div[i];
-            q[i] = (int) (v < 0 ? Math.ceil(v - 0.5) : Math.floor(v + 0.5));
-        }
-        int diff = q[0] - prevDc[0];
-        prevDc[0] = q[0];
+    /** Nearest integer, halves away from zero. */
+    private static int roundAway(double v) { return (int) (v < 0 ? v - 0.5 : v + 0.5); }
+
+    private static void encodeDc(BitWriter bw, int value, int[] prevDc, HuffTable dc) {
+        int diff = value - prevDc[0];
+        prevDc[0] = value;
         int n = bitLength(diff);
         bw.write(dc.code[n], dc.size[n]);
         if (n > 0) {
             bw.write(diff < 0 ? diff - 1 : diff, n);
         }
+    }
+
+    /** A block whose samples are all `v`: its DCT is exactly 64 v followed by zeros. */
+    private static void encodeFlatBlock(BitWriter bw, double v, double[] div, int[] prevDc, HuffTable dc,
+            HuffTable ac) {
+        encodeDc(bw, roundAway(v * 64.0 * div[0]), prevDc, dc);
+        bw.write(ac.code[0], ac.size[0]); // EOB
+    }
+
+    /** Whether size x size pixels from (x, y) lie inside the picture and have one colour (blank paper). */
+    private static boolean uniform(int[] px, int w, int h, int x, int y, int size) {
+        if (x + size > w || y + size > h) return false;
+        int first = px[y * w + x];
+        for (int r = 0; r < size; r++) {
+            int row = (y + r) * w + x;
+            for (int c = 0; c < size; c++) {
+                if (px[row + c] != first) return false;
+            }
+        }
+        return true;
+    }
+
+    private static void encodeBlock(BitWriter bw, double[] block, double[] div, int[] prevDc, HuffTable dc,
+            HuffTable ac) {
+        fdct(block);
+        int[] q = new int[64];
+        for (int i = 0; i < 64; i++) {
+            q[i] = roundAway(block[i] * div[i]);
+        }
+        encodeDc(bw, q[0], prevDc, dc);
         int run = 0;
         for (int k = 1; k < 64; k++) {
             int v = q[ZIGZAG[k]];
@@ -327,6 +353,24 @@ public final class JpegEncoder {
         double[] block = new double[64];
         for (int my = 0; my < h; my += mcu) {
             for (int mx = 0; mx < w; mx += mcu) {
+                int first = px.get(my * w + mx);
+                if (((first >> 24) & 0xFF) == 0xFF && uniform(px.a, w, h, mx, my, mcu)) {
+                    int r = (first >> 16) & 0xFF;
+                    int g = (first >> 8) & 0xFF;
+                    int b = first & 0xFF;
+                    double cb = -0.168736 * r - 0.331264 * g + 0.5 * b;
+                    double cr = 0.5 * r - 0.418688 * g - 0.081312 * b;
+                    if (subsample) { // the same rounding as averaging four samples
+                        cb = (cb + cb + cb + cb) * 0.25;
+                        cr = (cr + cr + cr + cr) * 0.25;
+                    }
+                    for (int k = 0; k < (subsample ? 4 : 1); k++) {
+                        encodeFlatBlock(bw, 0.299 * r + 0.587 * g + 0.114 * b - 128.0, dLuma, prevY, dcL, acL);
+                    }
+                    encodeFlatBlock(bw, cb, dChroma, prevCb, dcC, acC);
+                    encodeFlatBlock(bw, cr, dChroma, prevCr, dcC, acC);
+                    continue;
+                }
                 for (int yy = 0; yy < mcu; yy++) {
                     int sy = my + yy < h ? my + yy : h - 1; // replicate edge pixels
                     for (int xx = 0; xx < mcu; xx++) {

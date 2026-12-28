@@ -7,6 +7,7 @@
 #include "hwpimg.h"
 
 #include "hwpimg/HwpException.h"
+#include "hwpimg/api/DocumentExporter.h"
 #include "hwpimg/api/DocumentLoader.h"
 #include "hwpimg/api/DocumentRenderer.h"
 #include "hwpimg/api/ImageExporter.h"
@@ -15,6 +16,7 @@
 #include "hwpimg/font/FontManager.h"
 #include "hwpimg/io/FileUtil.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -44,6 +46,8 @@ thread_local std::u16string g_lastError;
 // output. (컴퓨터에 설치된 글꼴은 쓰지 않는다: 윈도우와 리눅스에서 결과가 같아야 한다.)
 std::mutex g_fontLock;
 std::shared_ptr<font::FontManager> g_fonts;
+// [한글] 한 문서를 저장할 때 쓸 스레드 수 (0: 자동).
+std::atomic<int32_t> g_maxThreads{0};
 
 // [한글] 프로세스 공용 글꼴 관리자 (처음 쓸 때 만듦; 내장 글꼴만).
 std::shared_ptr<font::FontManager> fonts() {
@@ -142,6 +146,16 @@ api::DocumentRenderer& rendererOf(HwpDoc& doc) {
         doc.renderer.reset(new api::DocumentRenderer(doc.document, current));
     }
     return *doc.renderer;
+}
+
+// [한글] 쪽 하나의 파일 바이트. 그리기만 문서 잠금 안에서 하고 압축은 밖에서 하므로, 한 문서의 여러 쪽을 여러
+// 스레드에서 부르면 압축은 동시에 진행된다.
+std::vector<uint8_t> pageBytes(HwpDoc& doc, int32_t page, const api::RenderOptions& o) {
+    std::unique_lock<std::mutex> lock(doc.lock);
+    if (o.format == api::ImageFormat::Pdf && o.vectorPdf) return rendererOf(doc).renderVectorPdf(page, page, o);
+    raster::Bitmap bmp = rendererOf(doc).renderPage(page, o);
+    lock.unlock();
+    return api::ImageExporter::encode(bmp, o);
 }
 
 } // namespace
@@ -261,17 +275,7 @@ HwpImgResult HWPIMG_CALL hwpimg_render_page_to_file(HwpDoc* doc, int32_t page, c
     return guard([&] {
         require(doc != nullptr && outPath != nullptr, "doc and outPath are required");
         api::RenderOptions o = optionsOf(options);
-        std::vector<uint8_t> bytes;
-        {
-            std::lock_guard<std::mutex> lock(doc->lock);
-            if (o.format == api::ImageFormat::Pdf && o.vectorPdf) {
-                bytes = rendererOf(*doc).renderVectorPdf(page, page, o);
-            } else {
-                raster::Bitmap bmp = rendererOf(*doc).renderPage(page, o);
-                bytes = api::ImageExporter::encode(bmp, o);
-            }
-        }
-        io::FileUtil::writeAll(pathOf(outPath), bytes);
+        io::FileUtil::writeAll(pathOf(outPath), pageBytes(*doc, page, o));
     });
 }
 
@@ -283,13 +287,7 @@ HwpImgResult HWPIMG_CALL hwpimg_render_page_to_buffer(HwpDoc* doc, int32_t page,
         *outBuffer = nullptr;
         *outLength = 0;
         api::RenderOptions o = optionsOf(options);
-        std::lock_guard<std::mutex> lock(doc->lock);
-        if (o.format == api::ImageFormat::Pdf && o.vectorPdf) {
-            toBuffer(rendererOf(*doc).renderVectorPdf(page, page, o), outBuffer, outLength);
-            return;
-        }
-        raster::Bitmap bmp = rendererOf(*doc).renderPage(page, o);
-        toBuffer(api::ImageExporter::encode(bmp, o), outBuffer, outLength);
+        toBuffer(pageBytes(*doc, page, o), outBuffer, outLength);
     });
 }
 
@@ -303,19 +301,31 @@ HwpImgResult HWPIMG_CALL hwpimg_export_all(HwpDoc* doc, const HwpRenderOptions* 
         std::vector<uint8_t> bytes;
         {
             std::lock_guard<std::mutex> lock(doc->lock);
-            api::DocumentRenderer& r = rendererOf(*doc);
-            if (o.format == api::ImageFormat::Pdf && o.vectorPdf) {
-                int32_t pages = r.pageCount();
-                bytes = r.renderVectorPdf(0, pages - 1, o);
-                io::FileUtil::writeAll(pathOf(outPath), bytes);
-                return;
-            }
-            api::ImageExporter exporter(o);
-            int32_t count = r.pageCount();
-            for (int32_t i = 0; i < count; i++) exporter.addPage(r.renderPage(i, o));
-            bytes = exporter.finish();
+            bytes = api::DocumentExporter::exportAll(rendererOf(*doc), o, g_maxThreads);
         }
         io::FileUtil::writeAll(pathOf(outPath), bytes);
+    });
+}
+
+// [한글] 모든 쪽을 쪽마다 파일 하나로 저장한다: 접두어 + 쪽 번호(1부터) + 확장자. 압축은 여러 스레드에서 한다.
+HwpImgResult HWPIMG_CALL hwpimg_save_pages(HwpDoc* doc, const HwpRenderOptions* options, const char16_t* pathPrefix,
+                                           const char16_t* extension) {
+    return guard([&] {
+        require(doc != nullptr && pathPrefix != nullptr && extension != nullptr,
+                "doc, pathPrefix and extension are required");
+        api::RenderOptions o = optionsOf(options);
+        require(o.format == api::ImageFormat::Png || o.format == api::ImageFormat::Jpeg,
+                "hwpimg_save_pages writes PNG or JPEG; use hwpimg_export_all for TIFF and PDF");
+        std::lock_guard<std::mutex> lock(doc->lock);
+        api::DocumentExporter::savePages(rendererOf(*doc), o, pathOf(pathPrefix), pathOf(extension), g_maxThreads);
+    });
+}
+
+// [한글] 문서 하나를 저장할 때 쓸 스레드 수 (0: 자동, 1: 한 스레드).
+HwpImgResult HWPIMG_CALL hwpimg_set_max_threads(int32_t count) {
+    return guard([&] {
+        require(count >= 0 && count <= api::DocumentExporter::MAX_THREADS, "count must be 0..64");
+        g_maxThreads = count;
     });
 }
 

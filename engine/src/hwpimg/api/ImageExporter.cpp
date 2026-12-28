@@ -59,10 +59,15 @@ std::vector<uint8_t> ImageExporter::encode(const raster::Bitmap& bmp, const Rend
     }
 }
 
-// [한글] 쪽을 덧붙인다.
-void ImageExporter::addPage(const raster::Bitmap& bmp) {
-    if (tiff_) tiff_->addPage(bmp);
-    else pdf_->addPage(bmp);
+// [한글] 쪽을 압축만 한다 (여러 스레드에서 함께 불러도 됨).
+codec::EncodedPage ImageExporter::encodePage(const raster::Bitmap& bmp) const {
+    return tiff_ ? tiff_->encodePage(bmp) : pdf_->encodePage(bmp);
+}
+
+// [한글] 압축한 쪽을 덧붙인다.
+void ImageExporter::append(const codec::EncodedPage& page) {
+    if (tiff_) tiff_->append(page);
+    else pdf_->append(page);
 }
 
 // [한글] 파일 바이트를 마무리해 돌려준다 (쪽이 없으면 InvalidArgument).

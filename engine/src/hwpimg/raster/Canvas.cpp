@@ -12,6 +12,40 @@
 namespace hwpimg {
 namespace raster {
 
+namespace {
+// [한글] 바탕색 d 위에 argb 를 덮임(0~255) 비율로 섞은 색 (source-over 합성). 완전 불투명이면 그대로 쓴다.
+int32_t blend(int32_t d, int32_t argb, int32_t coverage) {
+    int32_t sa = ((argb >> 24) & 0xFF) * coverage;  // 0..255*255
+    if (sa == 0) return d;
+    int32_t sr = (argb >> 16) & 0xFF;
+    int32_t sg = (argb >> 8) & 0xFF;
+    int32_t sb = argb & 0xFF;
+    if (sa == 255 * 255) return Bitmap::argb(255, sr, sg, sb);
+    int32_t da = (d >> 24) & 0xFF;
+    int32_t dr = (d >> 16) & 0xFF;
+    int32_t dg = (d >> 8) & 0xFF;
+    int32_t db = d & 0xFF;
+    if (da == 255) {
+        // Opaque background (nearly every pixel of a page): the total weight is always 255*255.
+        const int32_t ONE = 255 * 255;
+        int32_t rest = ONE - sa;
+        return Bitmap::argb(255, (sr * sa + dr * rest + ONE / 2) / ONE, (sg * sa + dg * rest + ONE / 2) / ONE,
+                            (sb * sa + db * rest + ONE / 2) / ONE);
+    }
+    // Straight-alpha source-over, in units of 1/(255*255).
+    int32_t srcA = sa;                                 // alpha_s * 65025
+    int32_t dstA = da * (255 * 255 - sa) / 255;        // alpha_d * (1 - alpha_s) * 65025
+    int32_t outA = srcA + dstA;
+    if (outA <= 0) return d;
+    int32_t r = (sr * srcA + dr * dstA + outA / 2) / outA;
+    int32_t g = (sg * srcA + dg * dstA + outA / 2) / outA;
+    int32_t b = (sb * srcA + db * dstA + outA / 2) / outA;
+    int32_t a = (outA + 127) / 255;
+    if (a > 255) a = 255;
+    return Bitmap::argb(a, r, g, b);
+}
+} // namespace
+
 Canvas::Canvas(Bitmap& target)
     : target_(target), clipX0_(0), clipY0_(0), clipX1_(target.width()), clipY1_(target.height()) {}
 
@@ -73,41 +107,21 @@ void Canvas::fillMaskAt(const AlphaMask& mask, int32_t offsetX, int32_t offsetY,
     int32_t my1 = std::min(mask.height(), clipY1_ - baseY);
     int32_t mx0 = std::max(0, clipX0_ - baseX);
     int32_t mx1 = std::min(mask.width(), clipX1_ - baseX);
+    if (mx0 >= mx1 || my0 >= my1) return;
+    std::vector<int32_t>& px = target_.pixels();
+    int32_t width = target_.width();
     for (int32_t my = my0; my < my1; my++) {
+        int32_t* row = px.data() + static_cast<size_t>(baseY + my) * width;
         for (int32_t mx = mx0; mx < mx1; mx++) {
             int32_t cov = mask.get(mx, my);
-            if (cov != 0) blendPixel(baseX + mx, baseY + my, argb, cov);
+            if (cov != 0) row[baseX + mx] = blend(row[baseX + mx], argb, cov);
         }
     }
 }
 
-// [한글] 화소 하나에 색을 덮임(0~255) 비율로 섞는다 (source-over 합성). 완전 불투명이면 그대로 쓴다.
+// [한글] 화소 하나에 색을 덮임(0~255) 비율로 섞는다.
 void Canvas::blendPixel(int32_t x, int32_t y, int32_t argb, int32_t coverage) {
-    int32_t sa = ((argb >> 24) & 0xFF) * coverage;  // 0..255*255
-    if (sa == 0) return;
-    int32_t sr = (argb >> 16) & 0xFF;
-    int32_t sg = (argb >> 8) & 0xFF;
-    int32_t sb = argb & 0xFF;
-    if (sa == 255 * 255) {
-        target_.set(x, y, Bitmap::argb(255, sr, sg, sb));
-        return;
-    }
-    int32_t d = target_.get(x, y);
-    int32_t da = (d >> 24) & 0xFF;
-    int32_t dr = (d >> 16) & 0xFF;
-    int32_t dg = (d >> 8) & 0xFF;
-    int32_t db = d & 0xFF;
-    // Straight-alpha source-over, in units of 1/(255*255).
-    int32_t srcA = sa;                                 // alpha_s * 65025
-    int32_t dstA = da * (255 * 255 - sa) / 255;        // alpha_d * (1 - alpha_s) * 65025
-    int32_t outA = srcA + dstA;
-    if (outA <= 0) return;
-    int32_t r = (sr * srcA + dr * dstA + outA / 2) / outA;
-    int32_t g = (sg * srcA + dg * dstA + outA / 2) / outA;
-    int32_t b = (sb * srcA + db * dstA + outA / 2) / outA;
-    int32_t a = (outA + 127) / 255;
-    if (a > 255) a = 255;
-    target_.set(x, y, Bitmap::argb(a, r, g, b));
+    target_.set(x, y, blend(target_.get(x, y), argb, coverage));
 }
 
 // [한글] 원본의 (sx,sy,sw,sh) 를 대상 (dx,dy,dw,dh) 로 늘리거나 줄여 그린다.
@@ -124,35 +138,57 @@ void Canvas::drawBitmap(const Bitmap& src, double sx, double sy, double sw, doub
     double ky = sh / dh;
     int32_t sw0 = src.width();
     int32_t sh0 = src.height();
+    const bool shrink = kx > 1.0 || ky > 1.0;
+    // Box filter over the source footprint (sampled on a grid of at most 8 x 8).
+    const int32_t nx = std::min(8, std::max(1, static_cast<int32_t>(std::ceil(kx))));
+    const int32_t ny = std::min(8, std::max(1, static_cast<int32_t>(std::ceil(ky))));
+    // [한글] 줄일 때 읽을 원본 열은 모든 행에서 같으므로 한 번만 계산해 둔다.
+    std::vector<int32_t> columns;
+    if (shrink) {
+        columns.reserve(static_cast<size_t>(x1 - x0) * nx);
+        for (int32_t x = x0; x < x1; x++) {
+            double sxc = sx + (x + 0.5 - dx) * kx;
+            for (int32_t i = 0; i < nx; i++) {
+                double px = sxc + ((i + 0.5) / nx - 0.5) * kx;
+                columns.push_back(std::min(sw0 - 1, std::max(0, static_cast<int32_t>(std::floor(px)))));
+            }
+        }
+    }
     for (int32_t y = y0; y < y1; y++) {
         // Vertical coverage of this destination row by the destination rectangle (edges anti-aliased).
         double covY = std::min(static_cast<double>(y + 1), dy + dh) - std::max(static_cast<double>(y), dy);
         if (covY <= 0) continue;
         double syc = sy + (y + 0.5 - dy) * ky;  // source y at the pixel centre
+        const int32_t* lines[8] = {nullptr};
+        for (int32_t j = 0; j < ny && shrink; j++) {
+            double py = syc + ((j + 0.5) / ny - 0.5) * ky;
+            int32_t iy = std::min(sh0 - 1, std::max(0, static_cast<int32_t>(std::floor(py))));
+            lines[j] = src.pixels().data() + static_cast<size_t>(iy) * sw0;
+        }
         for (int32_t x = x0; x < x1; x++) {
             double covX = std::min(static_cast<double>(x + 1), dx + dw) - std::max(static_cast<double>(x), dx);
             if (covX <= 0) continue;
             double sxc = sx + (x + 0.5 - dx) * kx;
             double a = 0, r = 0, g = 0, b = 0, wsum = 0;
-            if (kx > 1.0 || ky > 1.0) {
-                // Box filter over the source footprint (sampled on a grid of at most 8 x 8).
-                int32_t nx = std::min(8, std::max(1, static_cast<int32_t>(std::ceil(kx))));
-                int32_t ny = std::min(8, std::max(1, static_cast<int32_t>(std::ceil(ky))));
+            if (shrink) {
+                int32_t sumA = 0, sumR = 0, sumG = 0, sumB = 0;  // at most 64 * 255 * 255
+                const int32_t* column = columns.data() + static_cast<size_t>(x - x0) * nx;
                 for (int32_t j = 0; j < ny; j++) {
-                    double py = syc + ((j + 0.5) / ny - 0.5) * ky;
-                    int32_t iy = std::min(sh0 - 1, std::max(0, static_cast<int32_t>(std::floor(py))));
+                    const int32_t* line = lines[j];
                     for (int32_t i = 0; i < nx; i++) {
-                        double px = sxc + ((i + 0.5) / nx - 0.5) * kx;
-                        int32_t ix = std::min(sw0 - 1, std::max(0, static_cast<int32_t>(std::floor(px))));
-                        int32_t p = src.get(ix, iy);
-                        double pa = (p >> 24) & 0xFF;
-                        a += pa;
-                        r += pa * ((p >> 16) & 0xFF);
-                        g += pa * ((p >> 8) & 0xFF);
-                        b += pa * (p & 0xFF);
-                        wsum += 1;
+                        int32_t p = line[column[i]];
+                        int32_t pa = (p >> 24) & 0xFF;
+                        sumA += pa;
+                        sumR += pa * ((p >> 16) & 0xFF);
+                        sumG += pa * ((p >> 8) & 0xFF);
+                        sumB += pa * (p & 0xFF);
                     }
                 }
+                a = sumA;
+                r = sumR;
+                g = sumG;
+                b = sumB;
+                wsum = nx * ny;
             } else {
                 double fx = sxc - 0.5, fy = syc - 0.5;
                 int32_t ix = static_cast<int32_t>(std::floor(fx));
