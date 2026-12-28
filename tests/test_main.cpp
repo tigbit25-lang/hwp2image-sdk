@@ -5717,6 +5717,239 @@ void testObjectNumbers() {
           "caption numbers count tables");
 }
 
+// --- 새 공개 문서 시험(new100)에서 찾은 겹침·번호 오류 / overlaps and numbers found with new documents ---
+
+double defaultBodyHeight(const model::Section& sec) {
+    return sec.pageDef.paperHeight() - sec.pageDef.marginTop - sec.pageDef.marginBottom - sec.pageDef.marginHeader -
+           sec.pageDef.marginFooter;
+}
+
+/// rows x 1 table; attr bits as in ObjectPlacement.
+std::shared_ptr<model::TableControl> plainTable(int32_t rows, int32_t width, int32_t rowHeight, int64_t attr) {
+    auto t = std::make_shared<model::TableControl>();
+    t->rows = rows;
+    t->cols = 1;
+    t->pageBreak = 2;
+    t->placement.attr = attr;
+    t->placement.width = width;
+    t->placement.height = rows * rowHeight;
+    for (int32_t r = 0; r < rows; r++) {
+        model::TableCell c;
+        c.row = r;
+        c.width = width;
+        c.height = rowHeight;
+        t->cells.push_back(c);
+    }
+    return t;
+}
+
+model::Paragraph linePara(const std::u16string& text, int32_t vertPos, int32_t lineHeight, int32_t width) {
+    model::Paragraph p;
+    p.text = text;
+    model::LineSeg seg;
+    seg.vertPos = vertPos;
+    seg.lineHeight = lineHeight;
+    seg.textHeight = lineHeight;
+    seg.segmentWidth = width;
+    p.lineSegs.push_back(seg);
+    return p;
+}
+
+const int64_t PARA_TOP_BOTTOM = (2LL << 3) | (1LL << 13) | (1LL << 21);  // 문단 기준, 위아래 배치
+
+void testNewNumberRestartsFootnotes() {
+    // [한글] 각주 '새 번호로 시작'은 그 뒤 첫 각주부터 적용된다.
+    model::Document doc;
+    doc.sections.resize(1);
+    std::vector<std::shared_ptr<model::GenericControl>> notes;
+    for (int32_t i = 0; i < 4; i++) {
+        model::Paragraph p = linePara(u"x" + std::u16string(1, model::FIELD_CHAR), i * 1600, 1000, 10000);
+        if (i == 2) {
+            auto nn = std::make_shared<model::GenericControl>(model::ControlKind::NewNumber, 0);
+            nn->numberType = 1;
+            nn->newNumber = 1;
+            doc.sections[0].paragraphs.back().controls.push_back(nn);
+        }
+        auto note = std::make_shared<model::GenericControl>(model::ControlKind::Footnote, model::ctrlId('f', 'n', ' ', ' '));
+        note->lists.push_back({linePara(u"n", 0, 900, 10000)});
+        p.controls.push_back(note);
+        doc.sections[0].paragraphs.push_back(p);
+        notes.push_back(note);
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    pager.paginate();
+    check(ctx.noteNumbers[notes[0].get()] == 1 && ctx.noteNumbers[notes[1].get()] == 2 &&
+              ctx.noteNumbers[notes[2].get()] == 1 && ctx.noteNumbers[notes[3].get()] == 2,
+          "a new footnote number restarts the notes after it");
+}
+
+void testPageNumberStartsAtZero() {
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Paragraph first = linePara(u"x", 0, 1000, 10000);
+    auto nn = std::make_shared<model::GenericControl>(model::ControlKind::NewNumber, 0);
+    nn->numberType = 0;
+    nn->newNumber = 0;
+    first.controls.push_back(nn);
+    model::Paragraph second = linePara(u"y", 0, 1000, 10000);
+    second.breakType = 4;
+    doc.sections[0].paragraphs = {first, second};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && pages[0].pageNumber == 0 && pages[1].pageNumber == 1, "a new page number of 0 stays 0");
+    check(render::RenderContext::formatNumber(0, 0) == u"0", "number 0 prints as 0");
+}
+
+void testFullPageLinesAtSameSpotTakeTwoPages() {
+    // [한글] 쪽 높이만 한 줄이 '문단 위 여백' 자리에 거듭 저장돼 있으면 쪽마다 하나씩 놓는다.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::ParaShape shape;
+    shape.spacingBefore = 284;
+    doc.docInfo.paraShapes.push_back(shape);
+    const int32_t h = static_cast<int32_t>(defaultBodyHeight(doc.sections[0])) - 284;
+    for (int32_t i = 0; i < 2; i++) {
+        model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 284, h, 10000);
+        p.controls.push_back(plainTable(1, 10000, h, 1));
+        doc.sections[0].paragraphs.push_back(p);
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && pages[0].lines.size() == 1 && pages[1].lines.size() == 1,
+          "page-high lines stored at the same spot take a page each");
+}
+
+void testOwnTablesStoredStackedDoNotOverlap() {
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Paragraph p = linePara(std::u16string(2, model::OBJECT_CHAR) + u"x", 9000, 1000, 10000);
+    p.controls.push_back(plainTable(1, 10000, 4000, PARA_TOP_BOTTOM | (1LL << 14)));
+    p.controls.push_back(plainTable(1, 10000, 5000, PARA_TOP_BOTTOM | (1LL << 14)));
+    doc.sections[0].paragraphs.push_back(p);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 1 && pages[0].blocks.size() == 2 && pages[0].blocks[1].y >= pages[0].blocks[0].y + 4000 - 1,
+          "tables stored one below the other do not overlap even when overlap is allowed");
+}
+
+void testRestartedTableDoesNotStartOverEarlierObject() {
+    // [한글] 앞 문단의 표가 쪽을 거의 채우면, 새 쪽에서 시작하게 저장된 나눌 수 있는 표를 그 위에 겹쳐 시작하지 않는다.
+    model::Document doc;
+    doc.sections.resize(1);
+    const int32_t bodyH = static_cast<int32_t>(defaultBodyHeight(doc.sections[0]));
+    model::Paragraph a = linePara(std::u16string(1, model::OBJECT_CHAR) + u"x", 0, 40000, 10000);
+    auto big = plainTable(1, 10000, bodyH - 44000, PARA_TOP_BOTTOM);
+    big->placement.vertOffset = 40500;
+    a.controls.push_back(big);
+    model::Paragraph b = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 1000, 10000);
+    b.controls.push_back(plainTable(10, 10000, 2000, PARA_TOP_BOTTOM | (1LL << 14)));
+    doc.sections[0].paragraphs = {a, b};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && pages[0].blocks.size() == 1 && pages[1].blocks.size() == 1,
+          "a table stored on the next page does not start over an earlier paragraph's table");
+}
+
+void testInlineTablesAtTopOfCellFollowEachOther() {
+    model::Document doc;
+    doc.sections.resize(1);
+    std::vector<model::Paragraph> list;
+    for (int32_t i = 0; i < 2; i++) {
+        model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 5000, 10000);
+        p.controls.push_back(plainTable(1, 10000, 5000, 1));
+        list.push_back(p);
+    }
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx, list, 10000);
+    check(tops.size() == 2 && tops[1].size() == 1 && tops[1][0] >= tops[0][0] + 5000 - 1,
+          "inline tables both stored at the top of a cell follow each other");
+}
+
+void testRowGrowsForLoneNestedTable() {
+    // [한글] 글 없이 위아래 배치 표만 품은 칸은 저장 높이가 낡았으면 그 표에 맞춰 커진다.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::TableControl outer;
+    outer.rows = 1;
+    outer.cols = 1;
+    outer.placement.attr = PARA_TOP_BOTTOM;
+    outer.placement.width = 20000;
+    outer.placement.height = 4333;
+    model::TableCell cell;
+    cell.width = 20000;
+    cell.height = 4333;
+    cell.listIndex = 0;
+    outer.cells.push_back(cell);
+    model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 1100, 20000);
+    p.controls.push_back(plainTable(17, 19000, 1282, PARA_TOP_BOTTOM));
+    outer.lists.push_back({p});
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(render::TableRenderer::geometry(ctx, outer).rowY.back() >= 17 * 1282, "a row grows to hold the only table of its cell");
+}
+
+void testWideTableSkipsCoveredColumn() {
+    // [한글] 두 단을 덮은 표 다음의, 두 단 폭 표를 품은 문단은 둘째 단이 아니라 다음 쪽 첫 단에서 시작한다.
+    model::Document doc;
+    doc.sections.resize(1);
+    const int64_t square = (2LL << 3) | (1LL << 13);
+    const int32_t bodyH = static_cast<int32_t>(defaultBodyHeight(doc.sections[0]));
+    model::Paragraph a = linePara(std::u16string(1, model::OBJECT_CHAR), bodyH - 1200, 1000, 20000);
+    auto cold = std::make_shared<model::GenericControl>(model::ControlKind::ColumnDef, model::ctrlId('c', 'o', 'l', 'd'));
+    cold->columnCount = 2;
+    cold->columnGap = 1000;
+    a.controls.push_back(cold);
+    auto t1 = plainTable(1, 42000, bodyH - 3000, square);
+    a.controls.push_back(t1);
+    model::Paragraph b = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 1000, 0);
+    auto t2 = plainTable(1, 42000, 7000, square);
+    b.controls.push_back(t2);
+    doc.sections[0].paragraphs = {a, b};
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && pages[0].blocks.size() == 1 && pages[1].blocks.size() == 1 &&
+              pages[1].blocks[0].control == t2.get(),
+          "a table wider than its column skips a column that is already covered");
+}
+
+void testLongFootnoteWithoutRoomMovesWhole() {
+    // [한글] 앞 각주 아래에 첫 줄도 못 들어가는 긴 각주는 통째로 다음 쪽으로 간다.
+    model::Document doc;
+    doc.sections.resize(1);
+    const int32_t bodyH = static_cast<int32_t>(defaultBodyHeight(doc.sections[0]));
+    const int32_t longLines = bodyH / 3 / 1000;
+    model::Paragraph p = linePara(u"x" + std::u16string(2, model::FIELD_CHAR), 0, 1000, 10000);
+    for (int32_t n = 0; n < 2; n++) {
+        auto note = std::make_shared<model::GenericControl>(model::ControlKind::Footnote, model::ctrlId('f', 'n', ' ', ' '));
+        std::vector<model::Paragraph> list;
+        for (int32_t i = 0; i < (n == 0 ? 3 : longLines); i++) list.push_back(linePara(u"n", i * 1000, 1000, 10000));
+        note->lists.push_back(list);
+        p.controls.push_back(note);
+    }
+    const model::NoteShape& ns = doc.sections[0].footnoteShape;
+    p.lineSegs[0].vertPos = bodyH - 1000 - (ns.aboveLine + ns.belowLine + 3000) - ns.betweenNotes - 500;
+    doc.sections[0].paragraphs.push_back(p);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    layout::Paginator pager(ctx);
+    std::vector<layout::PageLayout> pages = pager.paginate();
+    check(pages.size() == 2 && pages[0].notes.size() == 1 && pages[1].notes.size() == 1 && pages[1].notes[0].number == 2,
+          "a long footnote with no room for a line moves whole to the next page");
+}
+
 void testParaHeads() {
     // Outline numbers count per level and restart deeper levels; bullets show their character.
     model::Document doc;
@@ -7827,6 +8060,15 @@ int main(int argc, char** argv) {
     testVideoPlayMark();
     testImageAdjust();
     testObjectNumbers();
+    testNewNumberRestartsFootnotes();
+    testPageNumberStartsAtZero();
+    testFullPageLinesAtSameSpotTakeTwoPages();
+    testOwnTablesStoredStackedDoNotOverlap();
+    testRestartedTableDoesNotStartOverEarlierObject();
+    testInlineTablesAtTopOfCellFollowEachOther();
+    testRowGrowsForLoneNestedTable();
+    testWideTableSkipsCoveredColumn();
+    testLongFootnoteWithoutRoomMovesWhole();
     testParaHeads();
     testMasterPages();
     testVerticalSectionSwapsBody();

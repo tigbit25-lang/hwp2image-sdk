@@ -62,6 +62,7 @@ import hwpimg.model.Document;
 import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
 import hwpimg.model.LineSeg;
+import hwpimg.model.NoteShape;
 import hwpimg.model.Numbering;
 import hwpimg.model.PageDef;
 import hwpimg.model.ParaHead;
@@ -1934,6 +1935,245 @@ public final class EngineTest {
         RenderContext ctx = new RenderContext(doc, fonts);
         check(LineLayout.fieldText(ctx, nums.get(0)).equals("1") && LineLayout.fieldText(ctx, nums.get(1)).equals("2")
                 && LineLayout.fieldText(ctx, nums.get(2)).equals("10"), "caption numbers count tables");
+    }
+
+    private static String chars(char c, int count) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < count; i++) out.append(c);
+        return out.toString();
+    }
+
+    // --- 새 공개 문서 시험(new100)에서 찾은 겹침·번호 오류 / overlaps and numbers found with new documents ---
+
+    private static double defaultBodyHeight(Section sec) {
+        return sec.pageDef.paperHeight() - sec.pageDef.marginTop - sec.pageDef.marginBottom - sec.pageDef.marginHeader -
+               sec.pageDef.marginFooter;
+    }
+
+    // rows x 1 table; attr bits as in ObjectPlacement.
+    private static TableControl plainTable(int rows, int width, int rowHeight, long attr) {
+        TableControl t = new TableControl();
+        t.rows = rows;
+        t.cols = 1;
+        t.pageBreak = 2;
+        t.placement.attr = attr;
+        t.placement.width = width;
+        t.placement.height = rows * rowHeight;
+        for (int r = 0; r < rows; r++) {
+            TableCell c = new TableCell();
+            c.row = r;
+            c.width = width;
+            c.height = rowHeight;
+            t.cells.add(c);
+        }
+        return t;
+    }
+
+    private static Paragraph linePara(String text, int vertPos, int lineHeight, int width) {
+        Paragraph p = new Paragraph();
+        p.text = text;
+        LineSeg seg = new LineSeg();
+        seg.vertPos = vertPos;
+        seg.lineHeight = lineHeight;
+        seg.textHeight = lineHeight;
+        seg.segmentWidth = width;
+        p.lineSegs.add(seg);
+        return p;
+    }
+
+    private static final long PARA_TOP_BOTTOM = (2L << 3) | (1L << 13) | (1L << 21);  // 문단 기준, 위아래 배치
+
+    private static void testNewNumberRestartsFootnotes() {
+        // [한글] 각주 '새 번호로 시작'은 그 뒤 첫 각주부터 적용된다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        ArrayList<GenericControl> notes = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            Paragraph p = linePara("x" + chars(Document.FIELD_CHAR, 1), i * 1600, 1000, 10000);
+            if (i == 2) {
+                GenericControl nn = new GenericControl(ControlKind.NEW_NUMBER, 0);
+                nn.numberType = 1;
+                nn.newNumber = 1;
+                Lists.back(doc.sections.get(0).paragraphs).controls.add(nn);
+            }
+            GenericControl note = new GenericControl(ControlKind.FOOTNOTE, Document.ctrlId('f', 'n', ' ', ' '));
+            note.lists.add(new ArrayList<>(Arrays.asList(linePara("n", 0, 900, 10000))));
+            p.controls.add(note);
+            doc.sections.get(0).paragraphs.add(p);
+            notes.add(note);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        pager.paginate();
+        check(ctx.noteNumbers.get(notes.get(0)) == 1 && ctx.noteNumbers.get(notes.get(1)) == 2 &&
+                  ctx.noteNumbers.get(notes.get(2)) == 1 && ctx.noteNumbers.get(notes.get(3)) == 2,
+              "a new footnote number restarts the notes after it");
+    }
+
+    private static void testPageNumberStartsAtZero() {
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Paragraph first = linePara("x", 0, 1000, 10000);
+        GenericControl nn = new GenericControl(ControlKind.NEW_NUMBER, 0);
+        nn.numberType = 0;
+        nn.newNumber = 0;
+        first.controls.add(nn);
+        Paragraph second = linePara("y", 0, 1000, 10000);
+        second.breakType = 4;
+        doc.sections.get(0).paragraphs.addAll(Arrays.asList(first, second));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2 && pages.get(0).pageNumber == 0 && pages.get(1).pageNumber == 1, "a new page number of 0 stays 0");
+        check(RenderContext.formatNumber(0, 0).equals("0"), "number 0 prints as 0");
+    }
+
+    private static void testFullPageLinesAtSameSpotTakeTwoPages() {
+        // [한글] 쪽 높이만 한 줄이 '문단 위 여백' 자리에 거듭 저장돼 있으면 쪽마다 하나씩 놓는다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        ParaShape shape = new ParaShape();
+        shape.spacingBefore = 284;
+        doc.docInfo.paraShapes.add(shape);
+        final int h = (int) (defaultBodyHeight(doc.sections.get(0))) - 284;
+        for (int i = 0; i < 2; i++) {
+            Paragraph p = linePara(chars(Document.OBJECT_CHAR, 1), 284, h, 10000);
+            p.controls.add(plainTable(1, 10000, h, 1));
+            doc.sections.get(0).paragraphs.add(p);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2 && pages.get(0).lines.size() == 1 && pages.get(1).lines.size() == 1,
+              "page-high lines stored at the same spot take a page each");
+    }
+
+    private static void testOwnTablesStoredStackedDoNotOverlap() {
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Paragraph p = linePara(chars(Document.OBJECT_CHAR, 2) + "x", 9000, 1000, 10000);
+        p.controls.add(plainTable(1, 10000, 4000, PARA_TOP_BOTTOM | (1L << 14)));
+        p.controls.add(plainTable(1, 10000, 5000, PARA_TOP_BOTTOM | (1L << 14)));
+        doc.sections.get(0).paragraphs.add(p);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 1 && pages.get(0).blocks.size() == 2 && pages.get(0).blocks.get(1).y >= pages.get(0).blocks.get(0).y + 4000 - 1,
+              "tables stored one below the other do not overlap even when overlap is allowed");
+    }
+
+    private static void testRestartedTableDoesNotStartOverEarlierObject() {
+        // [한글] 앞 문단의 표가 쪽을 거의 채우면, 새 쪽에서 시작하게 저장된 나눌 수 있는 표를 그 위에 겹쳐 시작하지 않는다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        final int bodyH = (int) (defaultBodyHeight(doc.sections.get(0)));
+        Paragraph a = linePara(chars(Document.OBJECT_CHAR, 1) + "x", 0, 40000, 10000);
+        TableControl big = plainTable(1, 10000, bodyH - 44000, PARA_TOP_BOTTOM);
+        big.placement.vertOffset = 40500;
+        a.controls.add(big);
+        Paragraph b = linePara(chars(Document.OBJECT_CHAR, 1), 0, 1000, 10000);
+        b.controls.add(plainTable(10, 10000, 2000, PARA_TOP_BOTTOM | (1L << 14)));
+        doc.sections.get(0).paragraphs.addAll(Arrays.asList(a, b));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2 && pages.get(0).blocks.size() == 1 && pages.get(1).blocks.size() == 1,
+              "a table stored on the next page does not start over an earlier paragraph's table");
+    }
+
+    private static void testInlineTablesAtTopOfCellFollowEachOther() {
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        ArrayList<Paragraph> list = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            Paragraph p = linePara(chars(Document.OBJECT_CHAR, 1), 0, 5000, 10000);
+            p.controls.add(plainTable(1, 10000, 5000, 1));
+            list.add(p);
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, 10000, null);
+        check(tops.size() == 2 && tops.get(1).size() == 1 && tops.get(1).get(0) >= tops.get(0).get(0) + 5000 - 1,
+              "inline tables both stored at the top of a cell follow each other");
+    }
+
+    private static void testRowGrowsForLoneNestedTable() {
+        // [한글] 글 없이 위아래 배치 표만 품은 칸은 저장 높이가 낡았으면 그 표에 맞춰 커진다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl outer = new TableControl();
+        outer.rows = 1;
+        outer.cols = 1;
+        outer.placement.attr = PARA_TOP_BOTTOM;
+        outer.placement.width = 20000;
+        outer.placement.height = 4333;
+        TableCell cell = new TableCell();
+        cell.width = 20000;
+        cell.height = 4333;
+        cell.listIndex = 0;
+        outer.cells.add(cell);
+        Paragraph p = linePara(chars(Document.OBJECT_CHAR, 1), 0, 1100, 20000);
+        p.controls.add(plainTable(17, 19000, 1282, PARA_TOP_BOTTOM));
+        outer.lists.add(new ArrayList<>(Arrays.asList(p)));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(TableRenderer.geometry(ctx, outer).rowY.back() >= 17 * 1282, "a row grows to hold the only table of its cell");
+    }
+
+    private static void testWideTableSkipsCoveredColumn() {
+        // [한글] 두 단을 덮은 표 다음의, 두 단 폭 표를 품은 문단은 둘째 단이 아니라 다음 쪽 첫 단에서 시작한다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        final long square = (2L << 3) | (1L << 13);
+        final int bodyH = (int) (defaultBodyHeight(doc.sections.get(0)));
+        Paragraph a = linePara(chars(Document.OBJECT_CHAR, 1), bodyH - 1200, 1000, 20000);
+        GenericControl cold = new GenericControl(ControlKind.COLUMN_DEF, Document.ctrlId('c', 'o', 'l', 'd'));
+        cold.columnCount = 2;
+        cold.columnGap = 1000;
+        a.controls.add(cold);
+        TableControl t1 = plainTable(1, 42000, bodyH - 3000, square);
+        a.controls.add(t1);
+        Paragraph b = linePara(chars(Document.OBJECT_CHAR, 1), 0, 1000, 0);
+        TableControl t2 = plainTable(1, 42000, 7000, square);
+        b.controls.add(t2);
+        doc.sections.get(0).paragraphs.addAll(Arrays.asList(a, b));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2 && pages.get(0).blocks.size() == 1 && pages.get(1).blocks.size() == 1 &&
+                  pages.get(1).blocks.get(0).control == t2,
+              "a table wider than its column skips a column that is already covered");
+    }
+
+    private static void testLongFootnoteWithoutRoomMovesWhole() {
+        // [한글] 앞 각주 아래에 첫 줄도 못 들어가는 긴 각주는 통째로 다음 쪽으로 간다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        final int bodyH = (int) (defaultBodyHeight(doc.sections.get(0)));
+        final int longLines = bodyH / 3 / 1000;
+        Paragraph p = linePara("x" + chars(Document.FIELD_CHAR, 2), 0, 1000, 10000);
+        for (int n = 0; n < 2; n++) {
+            GenericControl note = new GenericControl(ControlKind.FOOTNOTE, Document.ctrlId('f', 'n', ' ', ' '));
+            ArrayList<Paragraph> list = new ArrayList<>();
+            for (int i = 0; i < (n == 0 ? 3 : longLines); i++) list.add(linePara("n", i * 1000, 1000, 10000));
+            note.lists.add(list);
+            p.controls.add(note);
+        }
+        NoteShape ns = doc.sections.get(0).footnoteShape;
+        p.lineSegs.get(0).vertPos = bodyH - 1000 - (ns.aboveLine + ns.belowLine + 3000) - ns.betweenNotes - 500;
+        doc.sections.get(0).paragraphs.add(p);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2 && pages.get(0).notes.size() == 1 && pages.get(1).notes.size() == 1 && pages.get(1).notes.get(0).number == 2,
+              "a long footnote with no room for a line moves whole to the next page");
     }
 
     private static void testParaHeads() {
@@ -6560,6 +6800,15 @@ public final class EngineTest {
         testLineAlignmentBaseline();
         testImageAdjust();
         testObjectNumbers();
+        testNewNumberRestartsFootnotes();
+        testPageNumberStartsAtZero();
+        testFullPageLinesAtSameSpotTakeTwoPages();
+        testOwnTablesStoredStackedDoNotOverlap();
+        testRestartedTableDoesNotStartOverEarlierObject();
+        testInlineTablesAtTopOfCellFollowEachOther();
+        testRowGrowsForLoneNestedTable();
+        testWideTableSkipsCoveredColumn();
+        testLongFootnoteWithoutRoomMovesWhole();
         testParaHeads();
         testMasterPages();
         testVerticalSectionSwapsBody();

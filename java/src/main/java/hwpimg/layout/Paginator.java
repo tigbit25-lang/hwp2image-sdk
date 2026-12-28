@@ -145,6 +145,8 @@ public final class Paginator {
     private int nextPageNumber = 1;
     private int footnoteCount = 0;
     private int endnoteCount = 0;
+    // notes numbered anew by a new-number control
+    private final IdentityHashMap<Control, Integer> noteRestarts = new IdentityHashMap<>();
     private ArrayList<Pair<Control, Integer>> endnotes = new ArrayList<>(); // waiting endnotes and their numbers
 
     private interface GatherListFn {
@@ -199,6 +201,8 @@ public final class Paginator {
 
     public ArrayList<PageLayout> paginate() {
         Document doc = ctx.document();
+        int[] waiting = {-1, -1}; // footnotes, endnotes
+        for (Section sec : doc.sections) findNoteRestarts(sec.paragraphs, waiting, 0);
         for (int s = 0; s < doc.sections.size(); s++) {
             startSection(s, doc.sections.get(s));
             if (s + 1 == doc.sections.size() && !doc.sections.get(s).paragraphs.isEmpty()) {
@@ -1030,6 +1034,30 @@ public final class Paginator {
         }
     }
 
+    /**
+     * [한글] 단보다 넓은 표가 이 쪽의 다음 단까지 덮고 있고, 이 문단도 단보다 넓은 위아래·어울림 배치 표를 품고 있으면 참.
+     * 다음 단에는 놓을 자리가 없으므로 새 쪽 첫 단에서 시작한다 (m069 1쪽의 한컴 2024 PDF).
+     * True when a table wider than the column already covers the next column of this page and the paragraph
+     * holds one that wide too: it has no room there and starts on a new page.
+     */
+    private boolean nextColumnCovered(Paragraph para) {
+        if (parallel || columnCount < 2 || column + 1 >= columnCount) return false;
+        final double reach = columnWidth() + columnGap;
+        boolean own = false;
+        for (Control c : para.controls) own = own || widerTable(c, reach);
+        if (!own) return false;
+        for (PageLayout.Block b : Lists.back(pages).blocks) {
+            if (widerTable(b.control, reach)) return true;
+        }
+        return false;
+    }
+
+    private static boolean widerTable(Control c, double reach) {
+        if (c == null || c.kind() != ControlKind.TABLE) return false;
+        ObjectPlacement pl = ((TableControl) c).placement;
+        return !pl.treatAsChar() && pl.vertRelTo() == 2 && pl.textWrap() <= 1 && pl.width > reach;
+    }
+
     private void nextColumn() {
         if (parallel) {
             newPage(); // a parallel column runs on down its own pages
@@ -1221,7 +1249,9 @@ public final class Paginator {
                     break;
                 case NEW_NUMBER:
                     if (g.numberType == 0) {
-                        page.pageNumber = Math.max(1, g.newNumber);
+                        // [한글] 새 쪽 번호 0 은 그대로 0 이다 (표지를 0쪽으로 두고 다음 쪽을 1쪽으로 하는 문서, 한컴 2024).
+                        // A new page number of 0 stays 0, so that the page after a cover is page 1.
+                        page.pageNumber = Math.max(0, g.newNumber);
                         nextPageNumber = page.pageNumber + 1;
                     }
                     break;
@@ -1245,10 +1275,50 @@ public final class Paginator {
         Lists.back(pages).notes.add(note.copy());
     }
 
+    /**
+     * [한글] '새 번호로 시작'(각주·미주)이 걸린 주를 문서 순서로 한 번 찾아 둔다. 새 번호는 그 뒤에 처음 나오는 같은 종류의
+     * 주에 적용된다 (별표 각주 다음의 본문 각주를 다시 1부터 세는 논문 등).
+     * Finds, in document order, the notes that a preceding new-number control restarts.
+     */
+    private void findNoteRestarts(ArrayList<Paragraph> paras, int[] waiting, int depth) {
+        if (depth > 8) return;
+        for (Paragraph para : paras) {
+            for (Control c : para.controls) {
+                if (c.kind() == ControlKind.NEW_NUMBER) {
+                    GenericControl g = c instanceof GenericControl ? (GenericControl) c : null;
+                    if (g != null && (g.numberType == 1 || g.numberType == 2)) {
+                        waiting[g.numberType - 1] = Math.max(0, g.newNumber);
+                    }
+                    continue;
+                }
+                if (c.kind() == ControlKind.FOOTNOTE || c.kind() == ControlKind.ENDNOTE) {
+                    int type = c.kind() == ControlKind.FOOTNOTE ? 0 : 1;
+                    if (waiting[type] >= 0) noteRestarts.put(c, waiting[type]);
+                    waiting[type] = -1;
+                    continue;
+                }
+                for (ArrayList<Paragraph> list : c.lists) findNoteRestarts(list, waiting, depth + 1);
+                for (Control child : c.children) {
+                    for (ArrayList<Paragraph> list : child.lists) findNoteRestarts(list, waiting, depth + 1);
+                }
+            }
+        }
+    }
+
+    private int nextNoteNumber(Control c) {
+        Integer restart = noteRestarts.get(c);
+        if (c.kind() == ControlKind.FOOTNOTE) {
+            footnoteCount = restart != null ? restart : footnoteCount + 1;
+            return footnoteCount;
+        }
+        endnoteCount = restart != null ? restart : endnoteCount + 1;
+        return endnoteCount;
+    }
+
     private void addNote(Control cValue) {
         Control[] c = {cValue};
         if (c[0].kind() == ControlKind.FOOTNOTE) {
-            int num = ++footnoteCount;
+            int num = nextNoteNumber(c[0]);
             ctx.noteNumbers.put(c[0], num);
             PageLayout.Note note = new PageLayout.Note();
             note.control = c[0];
@@ -1261,7 +1331,7 @@ public final class Paginator {
             }
             Lists.back(pages).notes.add(note);
         } else if (c[0].kind() == ControlKind.ENDNOTE) {
-            ctx.noteNumbers.put(c[0], ++endnoteCount);
+            ctx.noteNumbers.put(c[0], nextNoteNumber(c[0]));
             endnotes.add(new Pair<>(c[0], endnoteCount));
         }
     }
@@ -1409,7 +1479,7 @@ public final class Paginator {
             // Numbered here, printed on the next page after the ones already waiting.
             PageLayout.Note n = new PageLayout.Note();
             n.control = c;
-            n.number = ++footnoteCount;
+            n.number = nextNoteNumber(c);
             ctx.noteNumbers.put(c, n.number);
             carriedNotes.add(n);
             return;
@@ -1458,7 +1528,11 @@ public final class Paginator {
             notesHeight += cut;
             Lists.back(pages).notes.add(n.copy());
             carriedNotes.add(rest);
-        } else if (full < Lists.back(pages).bodyHeight / 4) {
+        } else if (full < Lists.back(pages).bodyHeight / 4 || (count > 0 && full <= Lists.back(pages).bodyHeight)) {
+            // [한글] 앞 각주가 이미 있는 쪽에 긴 각주의 첫 줄도 들어가지 않으면 각주 전체를 다음 쪽으로 보낸다. 그대로 두면
+            // 각주가 본문 글과 겹친다 (m047 24쪽의 한컴 2024 PDF).
+            // A long note with no room for its first line below the notes already here moves to the next page
+            // as a whole; keeping it would print it over the body text.
             carriedNotes.add(n.copy());
         } else {
             // Nothing of a long note fits: it stays whole here, as before.
@@ -1973,6 +2047,15 @@ public final class Paginator {
                         char c = para.text.charAt(k2);
                         blankPara[0] = blankPara[0] && c <= 32;
                     }
+                    // [한글] 글이나 개체가 있는 문단의 저장 위치가 앞 줄과 같아도, 그 값이 '문단 위 여백'과 같으면(쪽 맨 위) 앞 줄이
+                    // 쪽을 채워 한컴이 다음 쪽 맨 위에 둔 것이다 (쪽 높이만 한 표를 글자처럼 놓은 문단이 이어질 때). 두 줄이
+                    // 이 쪽에 함께 들어가지 않을 때만 다음 쪽으로 넘긴다.
+                    // A paragraph with content stored at the same position as the previous line, right at its
+                    // spacing before (the top of a page), is on the next page when both do not fit here.
+                    if (stacked[0] && j[0] == 0 && !blankPara[0] && seg.vertPos == ps.spacingBefore && shift == 0
+                            && prevBottom + seg.lineHeight > Lists.back(pages).bodyHeight - notesHeight) {
+                        stacked[0] = false;
+                    }
                     // An empty line stored overlapping a line already past the bottom of the body,
                     // itself still at the very bottom, stays on that page
                     // (it prints nothing), instead of opening a page of its own.
@@ -2236,7 +2319,13 @@ public final class Paginator {
                             first = t;
                             break;
                         }
-                        double room = Lists.back(pages).bodyHeight - notesHeight - prevBottom - seg.lineHeight;
+                        // [한글] 앞 문단의 위아래 배치 개체가 앞 줄보다 아래까지 차지하면 남은 자리는 그 개체 아래부터다.
+                        // The room left starts below the objects of earlier paragraphs, not just below the last line.
+                        // (앞 줄과 개체 사이의 틈은 표의 첫 행이 들어갈 때만 자리로 친다)
+                        // (a gap above such an object counts only when the table's first row fits in it)
+                        final double firstRow = first != null ? TableRenderer.geometry(ctx, first).rowY.get(1) : 1.0;
+                        double room = Lists.back(pages).bodyHeight - notesHeight
+                                - belowFloats(prevBottom, firstRow, null, false) - seg.lineHeight;
                         // [한글] 저장 위치가 이 쪽 아래쪽이어도, 글이 옆으로 흐르는 표의 나머지 바로 아래면 그 줄은 표가 끝난 뒤의 것이다.
                         // Even without a restart, a line stored right below the rest of a square table comes after that table.
                         if (!restarted) {
@@ -2272,7 +2361,8 @@ public final class Paginator {
                     ownTablesMove.call();
                     while (vp[0] + BACKWARD_TOLERANCE < prevBottom && columnHasContent && !stacked[0]
                             && guard++ < 1000) {
-                        nextColumn();
+                        if (j[0] == 0 && nextColumnCovered(para)) newPage();
+                        else nextColumn();
                         vp[0] = seg.vertPos + regionTop;
                         if (besideSquareSlices.call()) {
                             stacked[0] = true;
@@ -2857,12 +2947,34 @@ public final class Paginator {
     }
 
     /**
+     * [한글] 한 문단에 붙은 위아래 배치 표가 둘 이상이고, 저장된 첫 줄이 문단 맨 위에서 그 표들의 높이와 바깥 여백을 모두
+     * 더한 만큼 아래에 있으면 한컴은 표를 차례로 쌓아 놓은 것이다. '서로 겹침 허용'이 켜져 있어도 겹치지 않는다.
+     * Two or more top-and-bottom tables of one paragraph whose stored first line sits below all their
+     * heights and margins were stacked by Hancom, even when they are allowed to overlap.
+     */
+    private boolean ownTablesStoredStacked(Paragraph para, double paraTop) {
+        if (para.lineSegs.isEmpty() || ctx.synthesized(para)) return false;
+        int count = 0;
+        double sum = 0;
+        for (Control c : para.controls) {
+            if (!Document.isObjectKind(c.kind())) continue;
+            ObjectPlacement pl = LineLayout.placementOf(c);
+            if (pl == null || pl.treatAsChar() || pl.textWrap() != 1 || pl.vertRelTo() != 2) continue;
+            if (c.kind() != ControlKind.TABLE) return false;
+            count++;
+            sum += (double) pl.height + pl.outerMargin[2] + pl.outerMargin[3];
+        }
+        return count > 1 && para.lineSegs.get(0).vertPos + shift - paraTop >= sum - 2;
+    }
+
+    /**
      * Places the floating objects of `para` whose anchor is in line `line` (-1: all of them).
      * Objects above and below text anchored after the first line go with their own line;
      * the others go with the first.
      */
     private void placeFloats(Paragraph para, int pageIndex, double paraTop, double colX, int line) {
         int firstOwn = pages.get(pageIndex).blocks.size();
+        final boolean storedStack = ownTablesStoredStacked(para, paraTop - pages.get(pageIndex).bodyY);
         for (Control c : para.controls) {
             if (!Document.isObjectKind(c.kind())) continue;
             ObjectPlacement pl = LineLayout.placementOf(c);
@@ -2918,7 +3030,8 @@ public final class Paginator {
             boolean stackedDown = false;
             boolean afterSplit = false; // below a table of an earlier paragraph that continues on the next page
             boolean belowSplit = false; // stacked below an object of the paragraph that continues on the next page
-            if ((wrap == 0 || wrap == 1) && pl.vertRelTo() == 2 && pl.flowWithText() && !pl.allowOverlap()) {
+            final boolean ownStack = storedStack && wrap == 1 && pl.vertRelTo() == 2;
+            if (ownStack || ((wrap == 0 || wrap == 1) && pl.vertRelTo() == 2 && pl.flowWithText() && !pl.allowOverlap())) {
                 double w = pl.width;
                 double h = blockHeight(c, pl);
                 final double startY = y[0];
@@ -2938,7 +3051,8 @@ public final class Paginator {
                         PageLayout.Block o = page.blocks.get(bi);
                         if (o.control == null) continue;
                         ObjectPlacement op = LineLayout.placementOf(o.control);
-                        if (op == null || op.allowOverlap() || !op.flowWithText() || op.vertRelTo() != 2) continue;
+                        if (op == null || op.vertRelTo() != 2) continue;
+                        if ((op.allowOverlap() || !op.flowWithText()) && !(ownStack && bi >= firstOwn)) continue;
                         int ow = op.textWrap();
                         if (ow != 0 && ow != 1) continue;
                         double oh = o.sliceBottom >= 0 ? o.sliceBottom - o.sliceTop + o.headerHeight

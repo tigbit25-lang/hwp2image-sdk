@@ -805,6 +805,27 @@ void Paginator::newPage() {
     }
 }
 
+// [한글] 단보다 넓은 표가 이 쪽의 다음 단까지 덮고 있고, 이 문단도 단보다 넓은 위아래·어울림 배치 표를 품고 있으면 참.
+// 다음 단에는 놓을 자리가 없으므로 새 쪽 첫 단에서 시작한다 (m069 1쪽의 한컴 2024 PDF).
+// True when a table wider than the column already covers the next column of this page and the paragraph
+// holds one that wide too: it has no room there and starts on a new page.
+bool Paginator::nextColumnCovered(const model::Paragraph& para) const {
+    if (parallel_ || columnCount_ < 2 || column_ + 1 >= columnCount_) return false;
+    const double reach = columnWidth() + columnGap_;
+    auto wide = [&](const model::Control* c) {
+        if (c == nullptr || c->kind() != model::ControlKind::Table) return false;
+        const model::ObjectPlacement& pl = static_cast<const model::TableControl*>(c)->placement;
+        return !pl.treatAsChar() && pl.vertRelTo() == 2 && pl.textWrap() <= 1 && pl.width > reach;
+    };
+    bool own = false;
+    for (const auto& c : para.controls) own = own || wide(c.get());
+    if (!own) return false;
+    for (const PageLayout::Block& b : pages_.back().blocks) {
+        if (wide(b.control)) return true;
+    }
+    return false;
+}
+
 void Paginator::nextColumn() {
     if (parallel_) {
         newPage();  // a parallel column runs on down its own pages
@@ -1200,7 +1221,11 @@ void Paginator::placeNote(const model::Control* c, double contentBottom) {
         notesHeight_ += cut;
         pages_.back().notes.push_back(n);
         carriedNotes_.push_back(rest);
-    } else if (full < pages_.back().bodyHeight / 4) {
+    } else if (full < pages_.back().bodyHeight / 4 || (count > 0 && full <= pages_.back().bodyHeight)) {
+        // [한글] 앞 각주가 이미 있는 쪽에 긴 각주의 첫 줄도 들어가지 않으면 각주 전체를 다음 쪽으로 보낸다. 그대로 두면
+        // 각주가 본문 글과 겹친다 (m047 24쪽의 한컴 2024 PDF).
+        // A long note with no room for its first line below the notes already here moves to the next page
+        // as a whole; keeping it would print it over the body text.
         carriedNotes_.push_back(n);
     } else {
         // Nothing of a long note fits: it stays whole here, as before.
@@ -1856,7 +1881,10 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 }
                 // [한글] 앞 문단의 위아래 배치 개체가 앞 줄보다 아래까지 차지하면 남은 자리는 그 개체 아래부터다.
                 // The room left starts below the objects of earlier paragraphs, not just below the last line.
-                double room = pages_.back().bodyHeight - notesHeight_ - belowFloats(prevBottom_, 1) - seg.lineHeight;
+                // (앞 줄과 개체 사이의 틈은 표의 첫 행이 들어갈 때만 자리로 친다)
+                // (a gap above such an object counts only when the table's first row fits in it)
+                const double firstRow = first != nullptr ? render::TableRenderer::geometry(ctx_, *first).rowY[1] : 1.0;
+                double room = pages_.back().bodyHeight - notesHeight_ - belowFloats(prevBottom_, firstRow) - seg.lineHeight;
                 // [한글] 저장 위치가 이 쪽 아래쪽이어도, 글이 옆으로 흐르는 표의 나머지 바로 아래면 그 줄은 표가 끝난 뒤의 것이다.
                 // Even without a restart, a line stored right below the rest of a square table comes after that table.
                 if (!restarted) lineAfterRest = first != nullptr && savedHere && first->placement.textWrap() == 0;
@@ -1889,7 +1917,8 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             int32_t guard = 0;
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
-                nextColumn();
+                if (j == 0 && nextColumnCovered(para)) newPage();
+                else nextColumn();
                 vp = seg.vertPos + regionTop_;
                 if (besideSquareSlices()) stacked = true;
                 ownTablesMove();

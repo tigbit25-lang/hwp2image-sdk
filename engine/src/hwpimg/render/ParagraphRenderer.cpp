@@ -754,7 +754,7 @@ static bool holdsControls(const model::Paragraph& para) {
 }
 
 // [한글] 글자처럼 취급한 표를 품은 문단인지.
-bool holdsInlineTable(const model::Paragraph& para) {
+static bool holdsInlineTable(const model::Paragraph& para) {
     for (const auto& c : para.controls) {
         if (c->kind() == model::ControlKind::Table && static_cast<const model::TableControl&>(*c).placement.treatAsChar()) return true;
     }

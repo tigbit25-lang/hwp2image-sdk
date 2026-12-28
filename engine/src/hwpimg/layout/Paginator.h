@@ -62,6 +62,7 @@ private:
     void startSection(int32_t index, const model::Section& section);
     void newPage();
     void nextColumn();
+    bool nextColumnCovered(const model::Paragraph& para) const;
     bool objectCoversPlacedLines(const model::Paragraph& para) const;
     double ownFloatRoom(const model::Paragraph& para, double room) const;
     void enterPage(int32_t keepColumn);
