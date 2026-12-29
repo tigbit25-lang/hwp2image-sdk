@@ -1388,7 +1388,8 @@ void HwpParser::readCaption(const Record& header, Control& control, int32_t list
     // attributes (bits 0-1 side), width, gap and the longest line width.
     if (header.size < 18) return;
     ByteReader r(buf_, header.offset, header.size);
-    r.seek(8);
+    r.seek(4);
+    control.caption.vertAlign = static_cast<int32_t>((r.readU32() >> 5) & 0x3);
     int64_t attr = r.readU32();
     control.caption.list = listIndex;
     control.caption.side = static_cast<int32_t>(attr & 0x3);

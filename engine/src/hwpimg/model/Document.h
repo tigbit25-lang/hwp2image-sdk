@@ -176,6 +176,7 @@ struct Caption {
     int32_t side = 3;    // 0 left, 1 right, 2 top, 3 bottom
     int32_t width = 0;   // left/right captions: width (HWPUNIT)
     int32_t gap = 850;   // between the caption and the object
+    int32_t vertAlign = 0;  // left/right captions: 0 top, 1 centre, 2 bottom
 };
 
 class Control {

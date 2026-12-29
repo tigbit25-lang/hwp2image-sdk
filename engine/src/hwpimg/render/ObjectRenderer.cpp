@@ -60,7 +60,11 @@ void ObjectRenderer::drawCaption(RenderContext& ctx, Device& dev, const model::C
         if (!top) return;
         double cw = cap.width > 0 ? cap.width : w / 3;
         double cx = cap.side == 0 ? x - cap.gap - cw : x + w + cap.gap;
-        ParagraphRenderer::drawList(ctx, dev, list, cx, y, cw);
+        // [한글] 옆에 단 캡션은 개체 높이 안에서 위·가운데·아래로 정렬한다 (n041의 한컴 2024 PDF).
+        // A caption beside the object is aligned within the object's height.
+        const double room = std::max(0.0, h - ParagraphRenderer::listHeight(ctx, list, cw));
+        const double cy = y + (cap.vertAlign == 1 ? room / 2 : cap.vertAlign == 2 ? room : 0);
+        ParagraphRenderer::drawList(ctx, dev, list, cx, cy, cw);
     }
 }
 

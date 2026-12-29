@@ -1222,6 +1222,10 @@ void HwpxParser::readCaption(const XmlElement& cap, Control& control) {
     control.caption.side = indexOf(cap.attr("side"), sides, 4, 3);
     control.caption.width = cap.attrInt("width", 0);
     control.caption.gap = cap.attrInt("gap", 850);
+    if (const XmlElement* list = cap.child("subList")) {
+        const std::string va = list->attr("vertAlign");
+        control.caption.vertAlign = va == "CENTER" ? 1 : va == "BOTTOM" ? 2 : 0;
+    }
 }
 
 // [한글] 개체 아래의 문단 목록(subList)들을 모은다.
