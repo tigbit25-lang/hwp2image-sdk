@@ -28,6 +28,9 @@ public:
     static int32_t find(const std::u16string& face, int32_t type, const std::u16string& substitute);
     // Extra advance (1/1000 em) of a bold character.
     static int32_t boldExtra(int32_t font, int32_t codePoint);
+    // [한글] 이름 그대로의 폭 표가 있는 글꼴인지 (한컴바탕으로 대신하는 글꼴과 옛 한컴 글꼴은 아님).
+    // True for a face with a width table of its own, not one set in a stand-in.
+    static bool ownWidths(const std::u16string& face, int32_t font);
     // True for the shared entry of Hancom's old HFT faces (한양신명조, 신명 계열 등).
     static bool oldHancomFont(int32_t font);
 };

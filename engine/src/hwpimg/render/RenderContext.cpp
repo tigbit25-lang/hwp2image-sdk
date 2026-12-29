@@ -149,6 +149,7 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
     }
     s.fonts = fonts_.resolve(face, cs.bold(), cs.italic());
     s.metrics = font::HancomMetrics::find(face, faceType, substitute);
+    s.ownWidths = font::HancomMetrics::ownWidths(face, s.metrics);
     s.bold = cs.bold();
     // [한글] 한컴 2024 PDF 에서 잰 어센트: 맑은 고딕과 함초롬 글꼴은 1.07, 휴먼명조 등 한컴 글꼴은 0.86.
     // Ascents measured in Hancom 2024 PDFs.
@@ -368,11 +369,15 @@ bool RenderContext::storedLinesDangling(const model::Paragraph& para) {
 
 // [한글] 저장된 줄의 글이 빈칸을 '공백 최소값'까지 좁혀도 줄 너비를 12.5% 넘게 넘는지. 한컴 2024는 조금 넘치는 줄은 저장된
 // 자리를 지켜 글자를 좁혀 찍고, 크게 넘치면 문단의 줄을 다시 나눈다 (PDF에서 잼: 1.11 배까지는 저장된 자리, 1.14 배
-// 부터는 다시 나눔). 두세 글자만 들어가는 좁은 칸은 1.15 배여도 지키므로 열 글자보다 좁은 줄은 보지 않는다. 폭을 모르는
-// 글꼴이 섞이거나 개체, 탭, 필드가 든 문단과 양쪽 정렬이 아닌 문단도 보지 않는다.
+// 부터는 다시 나눔). 두세 글자만 들어가는 좁은 칸은 1.15 배여도 지키므로 열 글자보다 좁은 줄은 보지 않는다. 자기 폭 표가
+// 없는 글꼴이 섞이거나(폭을 어림한 것이므로 저장된 줄을 믿는다) 옛한글 자모, 개체, 탭, 필드가 든 문단과 양쪽 정렬이 아닌 문단도 보지 않는다.
 // True when a stored line's text is over 1.125 times its width even with its spaces at their minimum:
 // Hancom 2024 squeezes a line a little over and breaks the paragraph again beyond that. Lines
-// narrower than ten characters keep their breaks.
+// narrower than ten characters keep their breaks, and so do faces whose widths are only estimated.
+static bool conjoiningJamo(char16_t c) {
+    return (c >= 0x1100 && c <= 0x11FF) || (c >= 0xA960 && c <= 0xA97F) || (c >= 0xD7B0 && c <= 0xD7FF) || c == 0x302E || c == 0x302F;
+}
+
 bool RenderContext::storedLinesTooWide(const model::Paragraph& para) {
     const std::vector<model::LineSeg>& segs = para.lineSegs;
     if (segs.size() < 2 || !para.controls.empty() || verticalText || paraHead(para) != nullptr) return false;
@@ -390,7 +395,7 @@ bool RenderContext::storedLinesTooWide(const model::Paragraph& para) {
             const char16_t c = para.text[static_cast<size_t>(i)];
             if (c < u' ' || c == model::OBJECT_CHAR || c == model::FIELD_CHAR || (c >= 0xD800 && c < 0xF900)) return false;
             const CharStyle& st = styleFor(para.charShapeAt(i), c);
-            if (st.metrics < 0) return false;
+            if (st.metrics < 0 || !st.ownWidths || conjoiningJamo(c)) return false;
             used += LineLayout::charWidth(st, c) * (c == u' ' ? least : 1.0);
         }
         const double avail = segs[j].segmentWidth;

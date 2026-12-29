@@ -91,6 +91,11 @@ int32_t HancomMetrics::find(const std::u16string& face, int32_t type, const std:
     return font;
 }
 
+bool HancomMetrics::ownWidths(const std::u16string& face, int32_t font) {
+    if (font < 0 || font >= hancom_metrics::FONT_COUNT || oldHancomFont(font)) return false;
+    return font != HAANSOFT_BATANG || compact(face) == u"\uD55C\uCEF4\uBC14\uD0D5";
+}
+
 namespace {
 
 // [한글] 폭 표에서 두 글꼴이 같은 묶음인지에 따라, 글꼴에 없는 글자를 한컴이 빌려 오는 글꼴.

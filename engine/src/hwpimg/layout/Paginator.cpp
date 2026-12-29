@@ -560,6 +560,15 @@ double Paginator::placePending(bool columnOnly) {
         double nested = render::TableRenderer::nestedHeader(ctx_, *p.table, p.sliceTop).height;
         header += nested;
         // Footnotes carried over from the previous page keep their place at the bottom.
+        // [한글] 남은 행이 위 바깥 여백 때문에만 쪽을 넘으면 그 여백을 들어가는 만큼으로 줄인다. 여백 몇 pt 때문에 마지막 행만
+        // 다음 쪽으로 넘기지 않는다. 남은 것이 없는 조각은 여백도 두지 않는다.
+        // When only the outer margin above keeps the rest of the table off this page, the margin gives way.
+        if (fresh && p.sliceTop > 0 && gap > 0) {
+            const double rest = g.rowY.back() - p.sliceTop;
+            const double free = pg.bodyHeight - used - header - notesHeight_ - rest;
+            if (rest <= 1) gap = 0;
+            else if (free >= -1 && free < gap) gap = std::max(0.0, free);
+        }
         double space = pg.bodyHeight - used - gap - header - notesHeight_;
         // [한글] 남은 줄은 이 쪽에 다 들어가는데 행의 남은 저장 높이가 쪽 끝을 넘으면, 표는 쪽 끝에서 끝난다 (빈 조각만 있는
         // 쪽을 만들지 않는다).
