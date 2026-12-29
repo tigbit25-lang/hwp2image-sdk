@@ -1433,17 +1433,23 @@ struct DoubtfulMargins {
 /// Some tables store only a token cell height. When rows made of the cells' own margins and stored
 /// lines add up to the stored table height, those margins are real and are kept.
 void keepCountedMargins(model::TableControl& table, const std::vector<DoubtfulMargins>& doubtful) {
-    if (doubtful.empty() || doubtful.size() != table.cells.size() || table.rows <= 0) return;
+    if (doubtful.empty() || table.rows <= 0) return;
     std::vector<int32_t> rows(static_cast<size_t>(table.rows), 0);
-    for (const DoubtfulMargins& d : doubtful) {
-        const model::TableCell& cell = table.cells[d.cell];
+    size_t next = 0;
+    for (size_t i = 0; i < table.cells.size(); i++) {
+        const model::TableCell& cell = table.cells[i];
+        // 여백이 의심스럽지 않은 칸은 저장 높이와 내용 높이 가운데 큰 값을 센다 (m043 답안표의 빈 행 두 개).
+        // Cells whose margins are not in doubt count with the larger of their stored and content heights.
+        const bool sure = next >= doubtful.size() || doubtful[next].cell != i;
+        const int32_t* pad = sure ? cell.padding : doubtful[next].padding;
+        if (!sure) next++;
         if (cell.rowSpan != 1 || cell.row < 0 || cell.row >= table.rows) continue;
         int32_t text = 0;
         for (const model::Paragraph& p : table.lists[static_cast<size_t>(cell.listIndex)]) {
             if (!p.lineSegs.empty()) text = std::max(text, p.lineSegs.back().vertPos + p.lineSegs.back().lineHeight);
         }
         int32_t& row = rows[static_cast<size_t>(cell.row)];
-        row = std::max(row, text + d.padding[2] + d.padding[3]);
+        row = std::max(row, std::max(text + pad[2] + pad[3], sure ? cell.height : 0));
     }
     int64_t total = 0;
     for (int32_t row : rows) total += row;
