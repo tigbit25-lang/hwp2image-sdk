@@ -2506,7 +2506,19 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         double x = 0;
         double y = 0;
         const model::ParaShape& shape = ctx_.paraShape(para.paraShapeId);
-        render::ObjectRenderer::floatPosition(ctx_, *pl, paraTop, colX, columnWidth(), x, y, shape.leftMargin,
+        // [한글] 글 앞·글 뒤 개체의 문단 기준 세로 위치는 같은 문단의 위아래 배치 개체에 밀려 내려간 첫 줄에서 잰다.
+        // An object in front of or behind text is placed from the paragraph's first line, which the
+        // paragraph's own top-and-bottom objects push down.
+        double refTop = paraTop;
+        if (pl->vertRelTo() == 2 && (pl->textWrap() == 2 || pl->textWrap() == 3)) {
+            for (const auto& d : para.controls) {
+                const model::ObjectPlacement* dp = render::LineLayout::placementOf(*d);
+                if (dp == nullptr || dp->treatAsChar() || dp->textWrap() != 1 || dp->vertRelTo() != 2 || dp->vertOffset > 0) continue;
+                const double below = paraTop + dp->outerMargin[2] + blockHeight(*d, *dp) + dp->outerMargin[3];
+                if (below < page.bodyY + page.bodyHeight) refTop = std::max(refTop, below);
+            }
+        }
+        render::ObjectRenderer::floatPosition(ctx_, *pl, refTop, colX, columnWidth(), x, y, shape.leftMargin,
                                               shape.rightMargin);
         // [한글] 쪽(본문) 기준으로 위에 맞춘 표는 문단 기준 표처럼 위 바깥 여백만큼 내려 놓인다 (종이 기준은 그대로).
         // A table placed from the top of the body stays its top outer margin below, as one placed from its
