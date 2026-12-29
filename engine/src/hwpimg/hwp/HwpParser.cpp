@@ -337,6 +337,7 @@ void HwpParser::parseDocInfo() {
                 for (int32_t i = 0; i < model::LANG_COUNT; i++) cs.relSizes[i] = r.readU8();
                 for (int32_t i = 0; i < model::LANG_COUNT; i++) cs.offsets[i] = r.readI8();
                 cs.baseSize = r.readI32();
+                if (cs.baseSize > 409600) cs.baseSize = 1000;  // 4096pt 를 넘는 깨진 값. A damaged value.
                 cs.attr = r.readU32();
                 r.readI8();
                 r.readI8();

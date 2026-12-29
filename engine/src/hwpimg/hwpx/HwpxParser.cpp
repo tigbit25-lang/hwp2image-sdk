@@ -378,6 +378,9 @@ void HwpxParser::parseHeader(const XmlElement& head) {
         for (const XmlElement* c : cps->childrenNamed("charPr")) {
             model::CharShape cs;
             cs.baseSize = c->attrInt("height", 1000);
+            // [한글] 한컴의 글자 크기 상한(4096pt)을 넘는 값은 깨진 값이다. 그대로 쓰면 쪽이 수만 개로 늘어난다.
+            // A size beyond the 4096 pt Hancom allows is a damaged value and would open thousands of pages.
+            if (cs.baseSize > 409600) cs.baseSize = 1000;
             cs.textColor = parseColor(c->attr("textColor"), 0);
             cs.shadeColor = parseColor(c->attr("shadeColor"), -1);
             cs.borderFillId = c->attrInt("borderFillIDRef", 0);
@@ -1441,6 +1444,22 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
                 }
             }
             collectSubLists(el, *g, 0);
+            // [한글] 다른 프로그램이 만든 문서에는 글상자 안 줄 위치를 상자가 아니라 종이에서 잰 값으로 적은 것이 있다.
+            // 첫 줄이 상자보다 아래에 있고 상자의 종이 기준 위치와 같으면 상자 기준으로 되돌린다.
+            // Some generators store the lines of a text box in paper coordinates: a first line below
+            // the box, at the box's own paper position, is moved back into it.
+            if (!g->lists.empty() && !g->lists[0].empty() && !g->lists[0][0].lineSegs.empty() && g->placement.vertRelTo() == 0) {
+                const model::LineSeg first = g->lists[0][0].lineSegs[0];
+                if (first.vertPos >= g->placement.height && first.vertPos == g->placement.vertOffset) {
+                    const int32_t left = g->placement.horzRelTo() == 0 && first.columnStart == g->placement.horzOffset ? first.columnStart : 0;
+                    for (model::Paragraph& q : g->lists[0]) {
+                        for (model::LineSeg& seg : q.lineSegs) {
+                            seg.vertPos -= first.vertPos;
+                            seg.columnStart -= left;
+                        }
+                    }
+                }
+            }
             model::adoptCurrentSize(*g);
             return g;
         }
