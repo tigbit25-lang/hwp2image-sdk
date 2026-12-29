@@ -393,7 +393,11 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         for (size_t i = firstVisible; i < lastVisible; i++) {
             if (items[i].kind == CHAR && (items[i].codePoint == ' ' || items[i].codePoint == 0x3000)) spaces++;
         }
-        bool useSpaces = spaces > 0 && !distribute;
+        // [한글] 배분 정렬은 글자 사이를, 나눔 정렬은 낱말 사이만 벌린다. 빈칸이 없는 나눔 줄은 왼쪽에 그대로 둔다
+        // (n061 92쪽의 한컴 2024 PDF).
+        // Distribute spreads the characters, Divide only the words: a divided line without spaces stays left.
+        if (align == model::Align::Divide && spaces == 0) return items;
+        bool useSpaces = spaces > 0 && align != model::Align::Distribute;
         size_t gaps = useSpaces ? spaces : lastVisible;
         if (gaps == 0) return items;
         double per = extra / static_cast<double>(gaps);
