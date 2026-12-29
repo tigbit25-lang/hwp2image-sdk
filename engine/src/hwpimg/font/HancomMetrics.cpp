@@ -200,6 +200,9 @@ int32_t HancomMetrics::width(int32_t font, int32_t codePoint) {
                    hancom_metrics::OFFSETS[lender + 1], codePoint);
         if (w >= 0) return w;
     }
+    // [한글] 영문 글꼴로 적힌 한글은 빌려 오는 글꼴의 한글 폭이다 (Times New Roman 의 한글은 한컴바탕 1 em).
+    // Hangul set in a Latin face takes the lender's Hangul width.
+    if (codePoint >= 0xAC00 && codePoint <= 0xD7A3) return hancom_metrics::HANGUL_WIDTH[lender];
     if (codePoint == 0x2010 && lender == 2) return 235;
     if (codePoint == 0x2218 && lender != 2) return 500;
     if (isIdeograph(codePoint)) return 1000;
