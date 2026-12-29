@@ -262,6 +262,7 @@ void HwpParser::parseDocInfo() {
             try {
                 int32_t attr = r.readU8();
                 f.name = r.readHwpString();
+                f.type = attr & 0x03;
                 if ((attr & 0x80) != 0 && r.hasRemaining()) {
                     f.substituteType = r.readU8();
                     f.substituteName = r.readHwpString();

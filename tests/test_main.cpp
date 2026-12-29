@@ -3137,7 +3137,7 @@ void testSpaceAndLetterSpacingWidths() {
     doc.docInfo.charShapes = {plain, fontSpace, tight};
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
-    int32_t malgun = font::HancomMetrics::find(face.name, false);
+    int32_t malgun = font::HancomMetrics::find(face.name);
     check(font::HancomMetrics::width(malgun, ' ') == 351, "Malgun Gothic's own space is 0.351 em");
     check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(0, ' '), ' ') - 500) < 0.5,
           "a space is half an em without use-font-space");
@@ -7130,16 +7130,16 @@ void testOldHciFaceUsesSubstitute() {
     doc.docInfo.charShapes.push_back(model::CharShape());
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
-    check(ctx.style(0, model::LANG_LATIN).metrics == font::HancomMetrics::find(latin.substituteName, false),
+    check(ctx.style(0, model::LANG_LATIN).metrics == font::HancomMetrics::find(latin.substituteName),
           "an old HCI face uses the substitute's widths");
-    check(ctx.styleFor(0, 0x20).metrics == font::HancomMetrics::find(latin.name, false),
+    check(ctx.styleFor(0, 0x20).metrics == font::HancomMetrics::find(latin.name),
           "a space keeps the old HCI face's width");
     doc.docInfo.faceNames[model::LANG_LATIN][0].substituteName.clear();
     render::RenderContext ctx2(doc, fonts);
-    check(ctx2.style(0, model::LANG_LATIN).metrics == font::HancomMetrics::find(latin.name, false),
+    check(ctx2.style(0, model::LANG_LATIN).metrics == font::HancomMetrics::find(latin.name),
           "an old HCI face without a substitute stays");
     // [한글] 옛 HFT 글꼴의 가운뎃점은 0.45 em (한컴 2024).
-    check(font::HancomMetrics::width(font::HancomMetrics::find(u"\ud55c\uc591\uc2e0\uba85\uc870", false), 0xB7) == 450,
+    check(font::HancomMetrics::width(font::HancomMetrics::find(u"\ud55c\uc591\uc2e0\uba85\uc870"), 0xB7) == 450,
           "the old HFT faces' middle dot is 0.45 em");
     // [한글] Wingdings ❍(U+F06D)는 내장 글꼴에서 ○ 위에 그림자를 그린다.
     auto serif = fonts.resolve(u"\ubc14\ud0d5", false, false);
@@ -8022,15 +8022,15 @@ std::vector<uint8_t> hexBytes(const char* hex) {
 
 void testLineMetrics() {
     using hwpimg::font::HancomMetrics;
-    int32_t hcr = HancomMetrics::find(u"\ud568\ucd08\ub86c\ubc14\ud0d5", false);  // 함초롬바탕
+    int32_t hcr = HancomMetrics::find(u"\ud568\ucd08\ub86c\ubc14\ud0d5");  // 함초롬바탕
     check(hcr >= 0, "Hancom metrics know HCR Batang");
     check(HancomMetrics::width(hcr, 0xAC00) == 970, "HCR Batang Hangul width");
     check(HancomMetrics::width(hcr, ' ') == 500, "Hancom spaces are half an em");
-    check(HancomMetrics::find(u"times new roman", false) == HancomMetrics::find(u"Times New Roman", false),
+    check(HancomMetrics::find(u"times new roman") == HancomMetrics::find(u"Times New Roman"),
           "face lookup ignores case");
-    check(HancomMetrics::width(HancomMetrics::find(u"Times New Roman", false), 0xAC00) < 0,
+    check(HancomMetrics::width(HancomMetrics::find(u"Times New Roman"), 0xAC00) < 0,
           "Latin font has no Hangul width");
-    check(HancomMetrics::find(u"Unknown Latin Face", false) < 0, "unknown Latin face");
+    check(HancomMetrics::find(u"Unknown Latin Face") < 0, "unknown Latin face");
     using hwpimg::render::LineBreaker;
     std::u16string t = u"\uac00\ub098 abc(\ub2e4)";  // 가나 abc(다)
     check(LineBreaker::canBreakBefore(t, 3, 0, 0), "break after a space");

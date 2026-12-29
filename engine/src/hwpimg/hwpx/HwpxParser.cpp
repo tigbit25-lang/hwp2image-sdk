@@ -294,6 +294,7 @@ void HwpxParser::parseHeader(const XmlElement& head) {
             for (const XmlElement* f : ff->childrenNamed("font")) {
                 model::FaceName fn;
                 fn.name = toU16(f->attr("face"));
+                fn.type = f->attr("type") == "HFT" ? 2 : f->attr("type") == "TTF" ? 1 : 0;
                 if (const XmlElement* sub = f->child("substFont")) fn.substituteName = toU16(sub->attr("face"));
                 putAt(info.faceNames[lang], f->attrInt("id", 0), fn);
             }

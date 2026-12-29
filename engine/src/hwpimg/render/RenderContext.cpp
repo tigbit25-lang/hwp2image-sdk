@@ -122,19 +122,24 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
     }
     CharStyle s;
     std::u16string face;
+    int32_t faceType = 0;
+    std::u16string substitute;
     const std::vector<model::FaceName>& faces = info.faceNames[lang];
     int32_t faceId = cs.faceIds[lang];
     if (faceId >= 0 && faceId < static_cast<int32_t>(faces.size())) {
         const model::FaceName& fn = faces[static_cast<size_t>(faceId)];
         face = fn.name;
+        faceType = fn.type;
+        substitute = fn.substituteName;
         // [한글] 한컴 2024에 없는 옛 HCI 글꼴(HCI Poppy 등)은 문서가 대체 글꼴을 적어 두었으면 한컴이
         // 그 글꼴로 줄을 나누고 그린다 (한컴 2024 PDF에는 HCI 글꼴이 하나도 들어 있지 않고, 대체 글꼴
         // 너비로 글자 위치가 맞는다). 영문 갈래에만 쓴다(대체 글꼴은 한글이 없는 영문 글꼴일 수 있음).
         // 대체 글꼴이 없거나 너비 표에 없는 글꼴이면 전처럼 둔다.
         // Old HCI faces missing from Hancom 2024 use the substitute the document names.
         if (!ownFace && lang == model::LANG_LATIN && face.compare(0, 4, u"HCI ") == 0 &&
-            font::HancomMetrics::find(fn.substituteName, cs.bold()) >= 0) {
+            font::HancomMetrics::find(fn.substituteName) >= 0) {
             face = fn.substituteName;
+            faceType = 0;
         }
     }
     if (face.empty() && !info.faceNames[model::LANG_HANGUL].empty()) {
@@ -143,7 +148,8 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
         if (hid >= 0 && hid < static_cast<int32_t>(hf.size())) face = hf[static_cast<size_t>(hid)].name;
     }
     s.fonts = fonts_.resolve(face, cs.bold(), cs.italic());
-    s.metrics = font::HancomMetrics::find(face, cs.bold());
+    s.metrics = font::HancomMetrics::find(face, faceType, substitute);
+    s.bold = cs.bold();
     // [한글] 한컴 2024 PDF 에서 잰 어센트: 맑은 고딕과 함초롬 글꼴은 1.07, 휴먼명조 등 한컴 글꼴은 0.86.
     // Ascents measured in Hancom 2024 PDFs.
     if (face.find(u"\uB9D1\uC740") == 0 || face.find(u"\uD568\uCD08\uB86C") == 0 || face == u"Malgun Gothic") s.ascent = 1.07;
@@ -193,7 +199,8 @@ const CharStyle& RenderContext::styleFor(int32_t charShapeId, int32_t codePoint)
                 const std::vector<model::FaceName>& hf = info.faceNames[model::LANG_HANGUL];
                 if (hid >= 0 && hid < static_cast<int32_t>(hf.size())) {
                     hft = font::HancomMetrics::oldHancomFont(
-                        font::HancomMetrics::find(hf[static_cast<size_t>(hid)].name, cs.bold()));
+                        font::HancomMetrics::find(hf[static_cast<size_t>(hid)].name, hf[static_cast<size_t>(hid)].type,
+                                                  hf[static_cast<size_t>(hid)].substituteName));
                 }
             }
             it = hftSpace_.emplace(charShapeId, hft).first;
@@ -383,6 +390,7 @@ void RenderContext::countParaHeads(const std::vector<model::Paragraph>& paras, i
                 const model::Bullet& b = info.bullets[static_cast<size_t>(id) - 1];
                 ParaHeadText& h = paraHeads_[&para];
                 h.text = std::u16string(1, bulletChar(b.bulletChar));
+                h.symbolBullet = b.bulletChar >= 0xF000 && b.bulletChar <= 0xF0FF;
                 h.head = &b.head;
             }
         } else if (type == 1 || type == 2) {
@@ -458,6 +466,9 @@ double RenderContext::paraHeadWidth(const model::Paragraph& para, const ParaHead
     const CharStyle& st = paraHeadStyle(para, head);
     double w = 0;
     for (char16_t c : head.text) w += LineLayout::advance(st, c, st.size);
+    // [한글] 기호 글꼴(Wingdings)의 글머리표는 글자 모양과 관계없이 한 칸(1em)을 차지한다 (한컴 2024 PDF에서 잼).
+    // A bullet from a symbol font takes a full em whatever its glyph.
+    if (head.symbolBullet) w = st.size * st.scaleX;
     if (head.head == nullptr) return w;
     w += head.head->widthAdjust;
     w += head.head->textOffsetPercent ? st.size * head.head->textOffset / 100.0 : head.head->textOffset;

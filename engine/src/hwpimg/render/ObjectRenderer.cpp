@@ -178,7 +178,7 @@ void drawTextArt(RenderContext& ctx, Device& dev, const model::GenericControl& g
     double size = box[3] / (n + (n - 1) * (spacing - 1));
     CharStyle st;
     st.fonts = ctx.fonts().resolve(g.textArtFont, g.textArtBold, false);
-    st.metrics = font::HancomMetrics::find(g.textArtFont, g.textArtBold);
+    st.metrics = font::HancomMetrics::find(g.textArtFont);
     st.size = size;
     const model::BorderFill& f = g.geometry.fill;
     int32_t color = (f.fillType & 1) != 0 && f.backgroundColor != -1 ? f.backgroundColor

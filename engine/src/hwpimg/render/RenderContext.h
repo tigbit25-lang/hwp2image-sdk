@@ -119,6 +119,7 @@ public:
     struct ParaHeadText {
         std::u16string text;
         const model::ParaHead* head = nullptr;
+        bool symbolBullet = false;  // a bullet from a symbol font (Wingdings), drawn with a look-alike
     };
     const ParaHeadText* paraHead(const model::Paragraph& para);
     /// Style the paragraph head is drawn in.

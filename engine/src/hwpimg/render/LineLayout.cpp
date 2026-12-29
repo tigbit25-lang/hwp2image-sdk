@@ -76,17 +76,19 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
 
 // [한글] 글자 폭: 한컴 글자 폭 표가 있으면 그것을, 없으면 내장 글꼴의 폭을 쓴다 (장평 반영).
 double LineLayout::advance(const CharStyle& style, int32_t codePoint, double size) {
-    // [한글] 고정폭 빈칸(U+2007 로 읽음)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024). 내장 글꼴의
-    // U+2007 폭(숫자 폭보다 넓은 글꼴이 있음)을 쓰면 시간표처럼 고정폭 빈칸이 많은 칸에서 글이 넘친다.
-    // A fixed-width space is half the font size wide, whatever the font.
-    if (codePoint == 0x2007) return size * 0.5 * style.scaleX;
+    // [한글] 고정폭 빈칸(U+2007 로 읽음)은 글꼴과 관계없이 글자 크기의 1/4 폭이다. 한컴 2024 PDF 35개 문서에서
+    // 앞뒤 글자의 간격으로 잰 값이다 (자간과 장평을 뺀 값).
+    // A fixed-width space is a quarter of the font size wide, whatever the font.
+    if (codePoint == 0x2007) return size * 0.25 * style.scaleX;
     // [한글] '글꼴에 어울리는 빈칸'을 끈 글자(기본)의 빈칸은 글꼴과 관계없이 글자 크기의 절반 폭이다
     // (한컴 2024: 맑은 고딕처럼 빈칸이 좁은 글꼴도 절반 폭으로 놓는다).
     // Without "use font space" a space is half the font size wide, whatever the font.
-    if (codePoint == ' ' && !style.fontSpace) return size * 0.5 * style.scaleX;
+    // [한글] 묶음 빈칸(U+00A0)도 같다. / So is a non-breaking space.
+    if ((codePoint == ' ' || codePoint == 0xA0) && !style.fontSpace) return size * 0.5 * style.scaleX;
     // [한글] 숨은 하이픈은 폭이 없다 (줄 끝에서만 '-' 를 그린다).
     if (codePoint == model::SOFT_HYPHEN) return 0;
     int32_t w = font::HancomMetrics::width(style.metrics, codePoint);
+    if (w >= 0 && style.bold) w += font::HancomMetrics::boldExtra(style.metrics, codePoint);
     if (w >= 0) return w * size / 1000.0 * style.scaleX;
     return font::TextPainter::advance(*style.fonts, codePoint, size, style.scaleX);
 }
@@ -336,12 +338,36 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
     double limit = indentOff + avail;
     model::Align align = ps.align();
     if (used > limit + 1 && anyVisible && used > indentOff) {
-        // Too wide with our fonts: squeeze positions after the indent.
-        double f = avail / (used - indentOff);
+        // [한글] 글이 줄보다 넓으면 한컴 2024는 먼저 낱말 사이 빈칸을 문단의 '공백 최소값'까지 좁히고, 그래도 넘치는
+        // 만큼만 글자를 좁힌다 (PDF에서 잼: 최소값 20% 문단의 빈칸은 폭의 0.8 배에서 멈춘다).
+        // Text wider than its line: the spaces between words narrow first, down to the paragraph's minimum
+        // space, and only what is still over is taken from the characters.
+        double room = 0;
+        double chars = 0;
+        for (size_t i = 0; i <= lastVisible; i++) {
+            const bool space = items[i].kind == CHAR && items[i].codePoint == ' ';
+            if (space) room += items[i].width; else chars += items[i].width;
+        }
+        const double over = used - limit;
+        const double least = ps.minSpace() / 100.0;
+        double spaceScale = 1;
+        double charScale = 1;
+        if (hasTab || room <= 0 || chars <= 0) {
+            spaceScale = charScale = avail / (used - indentOff);
+        } else {
+            spaceScale = 1 - std::min(over / room, least);
+            charScale = 1 - std::max(0.0, over - room * least) / chars;
+        }
+        double pen = items.empty() ? 0 : indentOff;
+        double old = indentOff;
         for (Item& it : items) {
-            it.x = indentOff + (it.x - indentOff) * f;
+            const double f = it.kind == CHAR && it.codePoint == ' ' ? spaceScale : charScale;
+            pen += (it.x - old) * charScale;  // gaps between items, if any
+            old = it.x + it.width;
+            it.x = pen;
             it.width *= f;
             it.squeeze = f;
+            pen += it.width;
         }
         return items;
     }
@@ -354,7 +380,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         // Spread over the spaces inside the line, or between all characters when there are none.
         size_t spaces = 0;
         for (size_t i = 0; i < lastVisible; i++) {
-            if (items[i].kind == CHAR && isSpace(items[i].codePoint)) spaces++;
+            if (items[i].kind == CHAR && (items[i].codePoint == ' ' || items[i].codePoint == 0x3000)) spaces++;
         }
         bool useSpaces = spaces > 0 && !distribute;
         size_t gaps = useSpaces ? spaces : lastVisible;
@@ -364,7 +390,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         for (size_t i = 0; i < items.size(); i++) {
             items[i].x += shift;
             if (i >= lastVisible) continue;
-            bool gap = useSpaces ? (items[i].kind == CHAR && isSpace(items[i].codePoint)) : true;
+            bool gap = useSpaces ? (items[i].kind == CHAR && (items[i].codePoint == ' ' || items[i].codePoint == 0x3000)) : true;
             if (gap) {
                 items[i].width += per;
                 shift += per;

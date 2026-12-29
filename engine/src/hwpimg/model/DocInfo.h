@@ -37,6 +37,8 @@ struct FaceName {
     std::u16string name;
     std::u16string substituteName; // alternative font if present
     int32_t substituteType = 0;
+    // [한글] 글꼴 종류: 0 모름, 1 트루타입(TTF), 2 한컴 전용(HFT). / Font kind: 0 unknown, 1 TrueType, 2 Hancom's own HFT.
+    int32_t type = 0;
 };
 
 struct CharShape {
