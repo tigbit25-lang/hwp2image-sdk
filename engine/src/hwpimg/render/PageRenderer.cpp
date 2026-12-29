@@ -202,6 +202,16 @@ const double PAGE_NUMBER_DESCENT = 0.16;
 const double PAGE_NUMBER_ASCENT = 0.85;
 
 // [한글] 구역의 쪽 번호 위치 설정(위/아래, 왼쪽/가운데/오른쪽, 안쪽/바깥쪽)에 따라 쪽 번호를 그린다.
+// [한글] 번호의 글꼴과 크기는 한컴처럼 "쪽 번호"(Page Number) 스타일을 따르고, 그런 스타일이 없으면 첫 스타일(바탕글)을
+// 따른다 (한컴 2024 PDF에서 잼).
+// The number takes the font and size of the "Page Number" style, or of the first style without one.
+int32_t pageNumberCharShape(const model::DocInfo& info) {
+    for (const model::Style& s : info.styles) {
+        if (s.name == u"쪽 번호" || s.englishName == u"Page Number") return s.charShapeId;
+    }
+    return info.styles.empty() ? 0 : info.styles[0].charShapeId;
+}
+
 void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& page) {
     const model::GenericControl* pn = page.pageNumberPos;
     if (pn == nullptr || pn->pageNumberPosition == 0 || (page.hideFlags & 32) != 0) return;
@@ -210,10 +220,10 @@ void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& p
         std::u16string side(1, pn->sideChar);
         text = side + u" " + text + u" " + side;
     }
-    const CharStyle& st = ctx.style(0, model::LANG_HANGUL);
-    double size = 1000;  // 10 pt
+    const int32_t shape = pageNumberCharShape(ctx.document().docInfo);
+    double size = ctx.styleFor(shape, u'0').size;
     double width = 0;
-    for (char16_t c : text) width += LineLayout::charWidth(st, c) * size / st.size;
+    for (char16_t c : text) width += LineLayout::charWidth(ctx.styleFor(shape, c), c);
     const model::PageDef& pd = page.pageDef;
     int32_t pos = pn->pageNumberPosition;
     bool even = page.pageNumber % 2 == 0;
@@ -229,14 +239,17 @@ void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& p
     // [한글] 위쪽 번호는 머리말 영역이 있으면 그 맨 위에 놓인 한 줄이다 (한컴 2024 PDF에서 기준선 = 위 여백 + 0.85 x
     // 글자 크기). 머리말 영역이 0이면 그 자리 가운데 높이에 둔다. 아래쪽 번호는 꼬리말 영역이 있으면 한컴 2024처럼
     // 그 맨 아래(종이 아래 끝에서 아래 여백만큼 위)에 글자 아래를 맞춘다: 기준선 = 그 선 - 0.16 x 글자 크기.
-    // 꼬리말 영역이 0이면 예전처럼 그 자리 가운데 높이에 둔다.
+    // 꼬리말 영역이 0이면 아래 여백의 가운데 선에 글자 아래를 맞춘다.
     // Top numbers are a line at the top of the header area; bottom numbers rest on the bottom of the
-    // footer area as in Hancom 2024's PDFs (when the footer area has a height).
+    // footer area as in Hancom 2024's PDFs (on the middle of the bottom margin
+    // when the footer area has no height).
     double baseline = top ? pd.marginTop + size * (pd.marginHeader > 0 ? PAGE_NUMBER_ASCENT : 0.35)
                       : pd.marginFooter > 0 ? pd.paperHeight() - pd.marginBottom - size * PAGE_NUMBER_DESCENT
-                                            : pd.paperHeight() - pd.marginBottom + size * 0.35;
+                                            : pd.paperHeight() - pd.marginBottom / 2.0 - size * PAGE_NUMBER_DESCENT;
     for (char16_t c : text) {
-        x += dev.drawChar(*st.fonts, c, x, baseline, size, 1.0, raster::Bitmap::argb(255, 0, 0, 0));
+        const CharStyle& st = ctx.styleFor(shape, c);
+        dev.drawChar(*st.fonts, c, x, baseline, st.size, st.scaleX, st.color);
+        x += LineLayout::charWidth(st, c);
     }
 }
 } // namespace
