@@ -283,7 +283,7 @@ const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragrap
         auto u = usable_.find(&para);
         if (u == usable_.end()) {
             bool ok = storedLinesUsable(para, doc_.docInfo);
-            if (ok && storedLinesDangling(para)) ok = false;
+            if (ok && (storedLinesDangling(para) || storedLinesTooWide(para))) ok = false;
             u = usable_.emplace(&para, ok).first;
         }
         if (u->second) return para.lineSegs;
@@ -328,8 +328,41 @@ bool RenderContext::storedLinesDangling(const model::Paragraph& para) {
     return false;
 }
 
+// [한글] 저장된 줄의 글이 빈칸을 '공백 최소값'까지 좁혀도 줄 너비를 12.5% 넘게 넘는지. 한컴 2024는 조금 넘치는 줄은 저장된
+// 자리를 지켜 글자를 좁혀 찍고, 크게 넘치면 문단의 줄을 다시 나눈다 (PDF에서 잼: 1.11 배까지는 저장된 자리, 1.14 배
+// 부터는 다시 나눔). 두세 글자만 들어가는 좁은 칸은 1.15 배여도 지키므로 열 글자보다 좁은 줄은 보지 않는다. 폭을 모르는
+// 글꼴이 섞이거나 개체, 탭, 필드가 든 문단과 양쪽 정렬이 아닌 문단도 보지 않는다.
+// True when a stored line's text is over 1.125 times its width even with its spaces at their minimum:
+// Hancom 2024 squeezes a line a little over and breaks the paragraph again beyond that. Lines
+// narrower than ten characters keep their breaks.
+bool RenderContext::storedLinesTooWide(const model::Paragraph& para) {
+    const std::vector<model::LineSeg>& segs = para.lineSegs;
+    if (segs.size() < 2 || !para.controls.empty() || verticalText || paraHead(para) != nullptr) return false;
+    const model::ParaShape& ps = paraShape(para.paraShapeId);
+    if (ps.align() != model::Align::Justify) return false;
+    const double least = 1 - ps.minSpace() / 100.0;
+    const int32_t n = static_cast<int32_t>(para.text.size());
+    bool wide = false;
+    for (size_t j = 0; j < segs.size(); j++) {
+        int32_t from = segs[j].textStart;
+        int32_t to = j + 1 < segs.size() ? segs[j + 1].textStart : n;
+        while (to > from && para.text[static_cast<size_t>(to - 1)] <= u' ') to--;
+        double used = 0;
+        for (int32_t i = from; i < to; i++) {
+            const char16_t c = para.text[static_cast<size_t>(i)];
+            if (c < u' ' || c == model::OBJECT_CHAR || c == model::FIELD_CHAR || (c >= 0xD800 && c < 0xF900)) return false;
+            const CharStyle& st = styleFor(para.charShapeAt(i), c);
+            if (st.metrics < 0) return false;
+            used += LineLayout::charWidth(st, c) * (c == u' ' ? least : 1.0);
+        }
+        const double avail = segs[j].segmentWidth;
+        if (to > from && avail >= styleFor(para.charShapeAt(from), 0xAC00).size * 10 && used > avail * 1.125) wide = true;
+    }
+    return wide;
+}
+
 bool RenderContext::storedLinesFit(const model::Paragraph& para) {
-    return !para.lineSegs.empty() && storedLinesUsable(para, doc_.docInfo) && !storedLinesDangling(para);
+    return !para.lineSegs.empty() && storedLinesUsable(para, doc_.docInfo) && !storedLinesDangling(para) && !storedLinesTooWide(para);
 }
 
 // [한글] 이 문단의 줄이 직접 나눈(합성한) 것인지. 쪽 나눔 규칙 일부가 이 구분에 따라 달라진다.
