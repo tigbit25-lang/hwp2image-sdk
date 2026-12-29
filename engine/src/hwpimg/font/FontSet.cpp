@@ -232,6 +232,9 @@ int32_t FontSet::smallTriangle(int32_t codePoint) const {
 // [한글] 그 글자를 가진 첫 글꼴의 번호와 글리프. 없으면 비슷한 글자로 다시 찾고,
 // 그래도 없으면 글리프 0(그리지 않음)과 글꼴 0.
 int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {
+    // [한글] U+2027 은 한컴에서 좁은 칸의 가운뎃점이다. 대체 글꼴의 1em 짜리 모양을 쓰면 다음 글자에 겹친다.
+    // U+2027 is a middle dot in a narrow cell; the fallback font's one-em glyph would run into the next one.
+    if (codePoint == 0x2027 && hasGlyph(0xB7)) return find(0xB7, glyph);
     for (size_t i = 0; i < faces_.size(); i++) {
         int32_t g = faces_[i].font().glyphIndex(codePoint);
         // [한글] 내장 명조의 전각 물결표는 글자 위쪽에 떠 있다. 한컴은 가운데 높이에 그리므로 '~' 모양을 쓴다.
