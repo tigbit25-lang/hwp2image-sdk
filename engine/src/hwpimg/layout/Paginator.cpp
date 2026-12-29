@@ -75,6 +75,7 @@ std::vector<PageLayout> Paginator::paginate() {
     finishPage();
     flushParked();
     parallel_ = false;
+    balanced_ = false;
     while (!pending_.empty() || !carriedNotes_.empty() || !pendingObjects_.empty()) {
         addPage();
         finishPage();
@@ -208,6 +209,7 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
     columnGaps_.clear();
     flushParked();
     parallel_ = false;
+    balanced_ = false;
     // A stored layout whose positions run far past the page height was never paginated
     // (written by another program); such positions are wrapped onto pages here.
     runOn_ = false;
@@ -228,8 +230,21 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
         // not laid out at all: such sections are flowed here.
         int32_t restarts = 0;
         const model::Paragraph* prev = nullptr;
+        // [한글] 다단 나누기로 새 단 구역을 여는 문단과 배분 다단에서 다음 단으로 넘어가는 문단은 원래 0에서 다시 시작하므로 세지 않는다.
+        // Text opening a region with a column-region break, or going on in the next of balanced columns, restarts at 0 by itself.
+        bool balanced = false;
         for (const model::Paragraph& p : section.paragraphs) {
+            const bool region = (p.breakType & 2) != 0;
+            for (const auto& c : p.controls) {
+                if (c->kind() != model::ControlKind::ColumnDef) continue;
+                const auto* g = dynamic_cast<const model::GenericControl*>(c.get());
+                balanced = g != nullptr && g->columnType == 1 && g->columnCount > 1;
+            }
             if (p.lineSegs.empty()) continue;
+            if (region || balanced) {
+                prev = &p;
+                continue;
+            }
             if (prev != nullptr && p.lineSegs[0].vertPos == 0 && prev->lineSegs[0].vertPos == 0 && (p.breakType & 13) == 0) {
                 const model::LineSeg& l = prev->lineSegs.back();
                 if (l.vertPos + l.lineHeight < bodyH * 0.3) restarts++;
@@ -1323,6 +1338,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         columnGaps_ = g->columnGaps;
         flushParked();
         parallel_ = g->columnType == 2 && columnCount_ > 1;
+        balanced_ = g->columnType == 1 && columnCount_ > 1;
         newColumnDef = true;
         if (column_ >= columnCount_) column_ = 0;
     };
@@ -1365,6 +1381,14 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
         int32_t guard = 0;
         while (!pages_.back().blocks.empty() && pages_.back().lines.empty() && guard++ < MAX_PAGES) newPage();
         if (deferColumnDef) applyColumnDef();
+    } else if ((para.breakType & 10) == 10 && columnDef != nullptr && hasContent) {
+        // [한글] 단 나누기와 다단 나누기가 함께 적힌 문단은 다음 단으로 가지 않고 새 단 구역을 연다.
+        // A column break written together with a column-region break opens the region.
+        startColumnRegion(para);
+    } else if ((para.breakType & 8) != 0 && balanced_ && column_ + 1 >= columnCount_ && columnHasContent_) {
+        // [한글] 배분 다단의 마지막 단에서 단을 나누면 새 쪽이 아니라 지금까지의 내용 아래에서 단을 다시 시작한다.
+        // A column break in the last of balanced columns starts the columns again below them.
+        startColumnRegion(para);
     } else if ((para.breakType & 8) != 0 && parallel_ && column_ + 1 < columnCount_) parallelColumnBreak();
     else if ((para.breakType & 8) != 0 && columnHasContent_ && !(columnCount_ == 1 && onlyBlankLinesInColumn())) nextColumn();
     else if ((para.breakType & 2) != 0 && hasContent) startColumnRegion(para);

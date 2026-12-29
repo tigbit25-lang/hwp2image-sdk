@@ -188,6 +188,7 @@ private:
     // where they started on it, and the later pages set aside while an earlier page takes the
     // next column.
     bool parallel_ = false;
+    bool balanced_ = false;  // [한글] 배분 다단. Balanced newspaper columns.
     size_t regionStartPage_ = 0;
     double regionFirstTop_ = 0;
     std::vector<PageLayout> parked_;
