@@ -326,6 +326,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
 
     // 3. Alignment.
     double lineEnd = indentOff;
+    size_t firstVisible = 0;
     size_t lastVisible = 0;
     bool anyVisible = false;
     bool endsWithBreak = false;
@@ -337,6 +338,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         }
         if (it.kind == CHAR && isSpace(it.codePoint)) continue;
         lineEnd = it.x + it.width;
+        if (!anyVisible) firstVisible = i;
         lastVisible = i;
         anyVisible = true;
     }
@@ -351,7 +353,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         double room = 0;
         double chars = 0;
         for (size_t i = 0; i <= lastVisible; i++) {
-            const bool space = items[i].kind == CHAR && items[i].codePoint == ' ';
+            const bool space = i >= firstVisible && items[i].kind == CHAR && items[i].codePoint == ' ';
             if (space) room += items[i].width; else chars += items[i].width;
         }
         const double over = used - limit;
@@ -366,8 +368,10 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         }
         double pen = items.empty() ? 0 : indentOff;
         double old = indentOff;
-        for (Item& it : items) {
-            const double f = it.kind == CHAR && it.codePoint == ' ' ? spaceScale : charScale;
+        for (size_t i = 0; i < items.size(); i++) {
+            Item& it = items[i];
+            const bool space = i >= firstVisible && it.kind == CHAR && it.codePoint == ' ';
+            const double f = space ? spaceScale : charScale;
             pen += (it.x - old) * charScale;  // gaps between items, if any
             old = it.x + it.width;
             it.x = pen;
@@ -384,8 +388,9 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
     if (hasTab && !distribute) justify = false;
     if (justify || (distribute && lastVisible > 0)) {
         // Spread over the spaces inside the line, or between all characters when there are none.
+        // [한글] 줄 첫머리의 빈칸은 늘리지 않는다 (한컴 2024 PDF). Spaces at the start of the line keep their width.
         size_t spaces = 0;
-        for (size_t i = 0; i < lastVisible; i++) {
+        for (size_t i = firstVisible; i < lastVisible; i++) {
             if (items[i].kind == CHAR && (items[i].codePoint == ' ' || items[i].codePoint == 0x3000)) spaces++;
         }
         bool useSpaces = spaces > 0 && !distribute;
@@ -396,7 +401,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         for (size_t i = 0; i < items.size(); i++) {
             items[i].x += shift;
             if (i >= lastVisible) continue;
-            bool gap = useSpaces ? (items[i].kind == CHAR && (items[i].codePoint == ' ' || items[i].codePoint == 0x3000)) : true;
+            bool gap = useSpaces ? i >= firstVisible && (items[i].kind == CHAR && (items[i].codePoint == ' ' || items[i].codePoint == 0x3000)) : true;
             if (gap) {
                 items[i].width += per;
                 shift += per;
