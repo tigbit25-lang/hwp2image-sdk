@@ -274,6 +274,9 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
 
     // 2. Pen positions with tab stops (measured from the segment's left edge).
     const model::TabDef* tabs = ctx.tabDef(ps.tabDefId);
+    // [한글] 탭 자리는 줄의 왼쪽이 아니라 문단 왼쪽 여백이 시작하는 곳에서 재고, 줄 오른쪽 끝을 넘지 않는다.
+    // Tab stops count from where the paragraph's left margin starts and never pass the end of the line.
+    const double left = std::max(0, ps.leftMargin);
     double pen = indentOff;
     bool hasTab = false;
     for (size_t i = 0; i < items.size(); i++) {
@@ -296,8 +299,11 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         int32_t leader = 0;
         if (tabs != nullptr) {
             for (const model::TabStop& t : tabs->stops) {
-                if (t.position > pen + 1) {
-                    stop = t.position;
+                // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
+                // A right or centre stop without room for the text that follows is passed over.
+                const double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
+                if (t.position - left - need > pen + 1) {
+                    stop = std::min(static_cast<double>(t.position) - left, width);
                     type = t.type;
                     leader = t.leader;
                     break;
@@ -308,10 +314,10 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
                 type = 1;
             }
         }
-        if (stop < 0) stop = (std::floor(pen / DEFAULT_TAB) + 1) * DEFAULT_TAB;
+        if (stop < 0) stop = (std::floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
         double next = stop;
         if (type == 1 || type == 3) next = stop - follow;
-        else if (type == 2) next = stop - follow / 2;
+        else if (type == 2) next = std::min(stop - follow / 2, std::max(stop, width) - follow);
         if (next < pen) next = pen;
         it.width = next - pen;
         it.leader = leader;
