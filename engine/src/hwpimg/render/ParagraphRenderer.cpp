@@ -1179,6 +1179,21 @@ double ParagraphRenderer::layeredExtent(RenderContext& ctx, const std::vector<mo
     return bottom;
 }
 
+// [한글] 어울림·위아래 배치(textWrap 0, 1)로 문단 기준에 놓인 개체가 목록 맨 위에서 닿는 깊이.
+double ParagraphRenderer::flowingExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
+    std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);
+    std::vector<double> anchors = floatTops(ctx, paras, width, tops);
+    double bottom = 0;
+    for (size_t k = 0; k < paras.size(); k++) {
+        for (const FloatSpot& s : floatSpots(ctx, paras[k], anchors[k], 0, width)) {
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*s.control);
+            if (pl->vertRelTo() != 2 || !pl->flowWithText() || (pl->textWrap() != 0 && pl->textWrap() != 1)) continue;
+            bottom = std::max(bottom, std::max(s.y, static_cast<double>(pl->outerMargin[2])) + s.height + pl->outerMargin[3]);
+        }
+    }
+    return bottom;
+}
+
 // [한글] 목록 내용의 높이 (마지막 줄 아래, 커진 표와 아래로 밀린 개체 포함). 칸 높이와 글상자 크기 계산에 쓴다.
 double ParagraphRenderer::listHeight(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width) {
     std::vector<std::vector<double>> tops = lineTops(ctx, paras, width);

@@ -74,6 +74,9 @@ public:
     /// 이 개체를 아래 끝 밖으로 밀지 않게 할 때 쓴다.
     static double layeredExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width,
                                 bool inCell = false);
+    /// [한글] 어울림·위아래 배치로 문단 기준에 놓인 개체가 목록 맨 위에서 닿는 깊이.
+    /// How far objects with text around them, or above and below them, reach from the top of the list.
+    static double flowingExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
     static double listHeight(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width);
     /// Where the floating objects of each paragraph of a list are placed from (relative to the
     /// list's top), given lineTops(): the first line's top, or where the paragraph began when the

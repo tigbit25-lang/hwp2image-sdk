@@ -59,7 +59,11 @@ double areaOffset(RenderContext& ctx, const model::Control& c, double areaHeight
     if (c.lists.empty()) return 0;
     const auto* g = dynamic_cast<const model::GenericControl*>(&c);
     if (g == nullptr || g->textVertAlign == 0) return 0;
-    double room = areaHeight - ParagraphRenderer::listHeight(ctx, c.lists[0], width);
+    // [한글] 문단 기준으로 놓인 어울림·위아래 배치 개체(로고 그림, 표)도 내용 높이에 든다. 영역 위로 올라간 만큼은
+    // 영역 맨 위에 놓인 것으로 센다 (한컴 2024 PDF의 꼬리말 로고 자리).
+    // Objects the text goes around or above and below count in the height too, from the area's top at least.
+    double room = areaHeight - std::max(ParagraphRenderer::listHeight(ctx, c.lists[0], width),
+                                        ParagraphRenderer::flowingExtent(ctx, c.lists[0], width));
     if (room <= 0) return 0;
     double offset = g->textVertAlign == 1 ? room / 2 : room;
     // [한글] 글 앞·글 뒤에 놓인 문단 기준 개체(로고 그림 등)가 정렬로 내린 자리에서 영역 아래를 넘으면, 넘지 않을
@@ -320,19 +324,21 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
     }
     drawBlocks(ctx, dev, page, 2);
     if (page.header != nullptr && !page.header->lists.empty() && (page.hideFlags & 1) == 0) {
-        ctx.floatMinY = pd.marginTop;
+        const double headerTop = pd.marginTop + areaOffset(ctx, *page.header, pd.marginHeader, page.bodyWidth);
+        ctx.floatMinY = headerTop;
         ctx.listParagraphBorders = true;
-        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.header, page.bodyWidth), page.bodyX,
-                                    pd.marginTop + areaOffset(ctx, *page.header, pd.marginHeader, page.bodyWidth), page.bodyWidth);
+        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.header, page.bodyWidth), page.bodyX, headerTop,
+                                    page.bodyWidth);
         ctx.listParagraphBorders = false;
         ctx.floatMinY = -1e18;
     }
     if (page.footer != nullptr && !page.footer->lists.empty() && (page.hideFlags & 2) == 0) {
-        double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
+        const double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter +
+                                 areaOffset(ctx, *page.footer, pd.marginFooter, page.bodyWidth);
         ctx.floatMinY = footerTop;
         ctx.listParagraphBorders = true;
-        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.footer, page.bodyWidth), page.bodyX,
-                                    footerTop + areaOffset(ctx, *page.footer, pd.marginFooter, page.bodyWidth), page.bodyWidth);
+        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.footer, page.bodyWidth), page.bodyX, footerTop,
+                                    page.bodyWidth);
         ctx.listParagraphBorders = false;
         ctx.floatMinY = -1e18;
     }
