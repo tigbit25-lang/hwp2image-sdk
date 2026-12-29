@@ -361,7 +361,15 @@ void Paginator::closeColumnRegion() {
     columnRegionDone_ = true;
     if (columnCount_ < 2 || columnLineType_ <= 0) return;
     PageLayout& pg = pages_.back();
-    const double top = pg.bodyY + regionTop_;
+    double top = pg.bodyY + regionTop_;
+    // [한글] 구역 맨 위에 여러 단에 걸쳐 놓인 위아래 배치 개체(시험지 제목 상자)가 있으면 선은 그 아래에서 시작한다.
+    // Below a top-and-bottom object lying across the columns at the top of the region.
+    for (const PageLayout::Block& b : pg.blocks) {
+        const model::ObjectPlacement* pl = b.control != nullptr ? render::LineLayout::placementOf(*b.control) : nullptr;
+        if (pl == nullptr || pl->treatAsChar() || pl->textWrap() != 1 || pl->width <= columnWidth() * 1.2) continue;
+        if (b.sliceBottom >= 0 || std::abs(b.y - pl->outerMargin[2] - top) > 100) continue;
+        top = b.y + blockHeight(*b.control, *pl) + pl->outerMargin[3];
+    }
     double bottom = top;
     for (const PageLayout::Line& l : pg.lines) {
         if (l.para == nullptr || l.noteNumber > 0 || l.y < top - 0.5) continue;
