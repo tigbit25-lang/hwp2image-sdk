@@ -554,7 +554,17 @@ void ParagraphRenderer::drawFloats(RenderContext& ctx, Device& dev, const model:
     std::stable_sort(chosen.begin(), chosen.end(), [](const FloatSpot* a, const FloatSpot* b) {
         return LineLayout::placementOf(*a->control)->zOrder < LineLayout::placementOf(*b->control)->zOrder;
     });
-    for (const FloatSpot* s : chosen) ObjectRenderer::draw(ctx, dev, *s->control, s->x, s->y);
+    for (const FloatSpot* s : chosen) {
+        // [한글] 바탕쪽의 어울림 그림이 종이 옆으로 삐져나가면 한컴 2024는 그리지 않는다 (m045, m046 의 옆 색인).
+        // 글 앞, 글 뒤, 위아래 배치의 바탕쪽 개체는 그대로 그린다.
+        // Hancom leaves out a square-wrapped master-page object that runs past the side of the paper.
+        const model::ObjectPlacement* pl = LineLayout::placementOf(*s->control);
+        if (ctx.masterPage && pl->textWrap() == 0 && pl->horzRelTo() == 0 &&
+            (s->x < -1 || s->x + pl->width > ctx.paperWidth + 1)) {
+            continue;
+        }
+        ObjectRenderer::draw(ctx, dev, *s->control, s->x, s->y);
+    }
 }
 
 // [한글] 글자처럼 취급한 표가 저장된 줄 높이보다 얼마나 더 내려가는지 (저장 뒤 표가 커진 경우; 맞으면 0).
