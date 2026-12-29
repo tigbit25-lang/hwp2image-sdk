@@ -452,18 +452,28 @@ void HwpxParser::parseHeader(const XmlElement& head) {
             // [한글] 편집 용지의 줄 격자 사용: HWP 5.0 의 8번 비트. Snap to the line grid (bit 8).
             if (p->attr("snapToGrid") == "1") ps.attr1 |= 1LL << 8;
             // The first <margin>/<lineSpacing> found is the <hp:case> branch (HWPUNIT values).
+            // [한글] 여백과 줄 간격은 <hp:switch> 안의 HwpUnitChar 값이 HWPUNIT 이고, switch 없이 바로 적힌 값은 HWP 5 처럼
+            // 두 배 값이다 (저장된 줄 위치와 한컴 2024 PDF로 확인, n014 문서).
+            // Values written directly in <hh:paraPr>, outside <hp:switch>, are doubled as in HWP 5.
+            const int32_t marginScale = p->child("margin") != nullptr ? 2 : 1;
             if (const XmlElement* m = p->find("margin")) {
                 if (const XmlElement* e = m->child("intent")) ps.indent = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("left")) ps.leftMargin = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("right")) ps.rightMargin = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("prev")) ps.spacingBefore = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("next")) ps.spacingAfter = e->attrInt("value", 0);
+                ps.indent /= marginScale;
+                ps.leftMargin /= marginScale;
+                ps.rightMargin /= marginScale;
+                ps.spacingBefore /= marginScale;
+                ps.spacingAfter /= marginScale;
             }
             if (const XmlElement* ls = p->find("lineSpacing")) {
                 std::string type = ls->attr("type");
                 if (type == "SPACE_ONLY" || type == "SPACEONLY") type = "BETWEEN_LINES";
                 ps.lineSpacingType = static_cast<model::LineSpacingType>(indexOf(type, spacingTypes, 4, 0));
                 ps.lineSpacing = ls->attrInt("value", 160);
+                if (ps.lineSpacingType != model::LineSpacingType::Percent && p->child("lineSpacing") != nullptr) ps.lineSpacing /= 2;
             }
             if (const XmlElement* b = p->child("border")) {
                 ps.borderFillId = b->attrInt("borderFillIDRef", 0);
