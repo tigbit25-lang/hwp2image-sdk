@@ -2512,6 +2512,13 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         // A table placed from the top of the body stays its top outer margin below, as one placed from its
         // paragraph does (not one placed from the paper's edge).
         if (c->kind() == model::ControlKind::Table && pl->vertRelTo() == 1 && pl->vertAlign() == 0) y += pl->outerMargin[2];
+        // [한글] 쪽이나 종이의 왼쪽 위에서 잰 어울림 그림과 도형은 바깥 여백만큼 안쪽에 놓인다 (한컴 2024 PDF: 여백 852 인
+        // 그림이 8.5pt 오른쪽 아래).
+        // A picture or shape with text around it, placed from the page or the paper, stays its outer margin inside.
+        if (c->kind() != model::ControlKind::Table && pl->textWrap() == 0) {
+            if (pl->vertRelTo() <= 1 && pl->vertAlign() == 0) y += std::max(0, pl->outerMargin[2]);
+            if (pl->horzRelTo() <= 1 && pl->horzAlign() == 0) x += std::max(0, pl->outerMargin[0]);
+        }
         // [한글] 쪽 영역 안으로 제한한 위아래 배치 표는 세로 위치가 음수여도 문단 맨 위보다 올라가지 않는다.
         // A top-and-bottom table kept inside the page never rises above its paragraph's top.
         if (c->kind() == model::ControlKind::Table && pl->textWrap() == 1 && pl->vertRelTo() == 2 && pl->flowWithText() &&
