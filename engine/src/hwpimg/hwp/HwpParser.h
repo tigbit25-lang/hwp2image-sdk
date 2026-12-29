@@ -63,6 +63,8 @@ private:
 
     io::CfbReader& cfb_;
     model::Document& doc_;
+    /// [한글] 한컴 사용자 영역 글자를 U+A000~ 로 적은 옛 문서(5.0.1.5 까지)인지.
+    bool oldPrivateUse_ = false;
     std::vector<uint8_t> buf_;  // stream currently being parsed (records point into it)
     bool compressed_ = true;
     static const int32_t MAX_NESTING = 32;

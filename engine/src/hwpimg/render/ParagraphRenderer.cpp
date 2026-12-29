@@ -288,7 +288,7 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                     const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
                     if (cell > st->size * st->scaleX * it.squeeze * 0.8 && own < cell * 0.7) gx += cell - own;
                 }
-                if ((it.codePoint >= 0xAC00 && it.codePoint <= 0xD7A3) || it.codePoint == 0xB7 || it.codePoint == 0xD7 || it.codePoint == 0xF7) {
+                if ((it.codePoint >= 0xAC00 && it.codePoint <= 0xD7A3) || it.codePoint == 0xB7 || it.codePoint == 0x387 || it.codePoint == 0xD7 || it.codePoint == 0xF7) {
                     // [한글] 한컴 글꼴의 한글과 가운뎃점, 곱하기·나누기 표는 칸(대개 1em) 가운데에 있다. 칸보다 좁은 내장 글꼴의 글자를 칸 왼쪽에
                     // 붙이면 글이 0.02~0.04em 왼쪽으로 치우친다 (한컴 2024 PDF의 글자 위치와 비교).
                     // Hangul and the middle dot sit in the middle of its cell, which is wider than the embedded glyph's own.
@@ -296,7 +296,7 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                     const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
                     gx += (cell - own) / 2;
                 }
-                if (it.codePoint == 0xF0854) {
+                if (it.codePoint == 0xF0854 || it.codePoint == 0xF0850) {
                     // [한글] 반각 여는 겹낫표: 전각 글자의 모양이 칸 오른쪽 절반에 있으므로 반 칸 왼쪽에 그린다.
                     // The half-width opening bracket is the right half of the full-width glyph.
                     gx += LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze -

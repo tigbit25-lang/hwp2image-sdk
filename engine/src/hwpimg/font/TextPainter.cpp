@@ -4,6 +4,7 @@
 
 #include "hwpimg/font/TextPainter.h"
 
+#include "hwpimg/font/SymbolShapes.h"
 #include "hwpimg/raster/Path.h"
 #include "hwpimg/raster/Rasterizer.h"
 
@@ -169,6 +170,7 @@ int32_t TextPainter::codePointAt(const std::u16string& text, size_t index, int32
 double TextPainter::advance(const FontSet& fonts, int32_t codePoint, double sizePx, double scaleX) {
     if (isInvisible(codePoint)) return 0;
     if (fonts.drawsBoxed(codePoint)) return sizePx * scaleX;
+    if (fonts.drawsShape(codePoint)) return SymbolShapes::width(codePoint) * sizePx / 1000.0 * scaleX;
     int32_t glyph = 0;
     int32_t faceIndex = fonts.find(codePoint, glyph);
     const FontFace& face = fonts.faces()[faceIndex];
@@ -203,9 +205,14 @@ double TextPainter::drawCodePoint(raster::Canvas& canvas, GlyphCache& cache, con
         double inner = advance(fonts, syllable, sizePx * BOXED_SCALE, scaleX);
         drawCodePoint(canvas, cache, fonts, syllable, x + (em - inner) / 2, baselineY - sizePx * BOXED_RISE,
                       sizePx * BOXED_SCALE, scaleX, argb);
-        canvas.fillPath(codePoint == FontSet::SEAL_MARK ? circlePath(x, baselineY, sizePx, scaleX) : boxPath(x, baselineY, sizePx, scaleX),
+        canvas.fillPath(FontSet::inCircle(codePoint) ? circlePath(x, baselineY, sizePx, scaleX) : boxPath(x, baselineY, sizePx, scaleX),
                         raster::Rasterizer::NONZERO, argb);
         return em;
+    }
+    // [한글] 글꼴에 없는 기호는 도형으로 그린다.
+    if (fonts.drawsShape(codePoint)) {
+        canvas.fillPath(SymbolShapes::path(codePoint, x, baselineY, sizePx, scaleX), raster::Rasterizer::NONZERO, argb);
+        return SymbolShapes::width(codePoint) * sizePx / 1000.0 * scaleX;
     }
     int32_t glyph = 0;
     int32_t faceIndex = fonts.find(codePoint, glyph);

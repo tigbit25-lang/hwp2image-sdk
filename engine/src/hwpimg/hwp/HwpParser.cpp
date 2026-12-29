@@ -122,6 +122,7 @@ void HwpParser::readFileHeader(const std::string& password) {
                   static_cast<int32_t>((version >> 16) & 0xFF), static_cast<int32_t>((version >> 8) & 0xFF),
                   static_cast<int32_t>(version & 0xFF));
     doc_.version = buf;
+    oldPrivateUse_ = version < 0x05000106;
     compressed_ = (flags & 0x1) != 0;
     distribution_ = (flags & 0x4) != 0;
     if ((flags & 0x2) != 0) {
@@ -620,6 +621,17 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
                 continue;
             }
             if (ch >= 32) {
+                if (oldPrivateUse_ && ch >= 0xA000 && ch <= 0xA8FF) {
+                    // [한글] 5.0.1.5 까지의 문서는 한컴 사용자 영역 글자(U+F0000~)를 U+A000~ 로 적었다.
+                    // Documents up to 5.0.1.5 stored Hancom's private-use characters (U+F0000..) at U+A000..
+                    int32_t v = 0xF0000 + (ch - 0xA000) - 0x10000;
+                    para.text.push_back(static_cast<char16_t>(0xD800 + (v >> 10)));
+                    para.text.push_back(static_cast<char16_t>(0xDC00 + (v & 0x3FF)));
+                    rawPos.push_back(pos);
+                    rawPos.push_back(pos);
+                    pos++;
+                    continue;
+                }
                 para.text.push_back(static_cast<char16_t>(ch));
                 rawPos.push_back(pos);
                 pos++;

@@ -59,6 +59,10 @@ int32_t HancomMetrics::width(int32_t font, int32_t codePoint) {
     // [한글] 한컴 사용자 영역의 반각 겹낫표(『 』)는 글꼴과 관계없이 반 칸이다.
     // Hancom's private-use half-width white corner brackets take half an em.
     if (codePoint == 0xF0854 || codePoint == 0xF0855) return 500;
+    // [한글] 한컴 사용자 영역의 따옴표: 홑따옴표는 한 칸, 겹따옴표는 반 칸.
+    // Hancom's private-use quotation marks: single ones a full em, double ones half an em.
+    if (codePoint == 0xF0850 || codePoint == 0xF0851) return 1000;
+    if (codePoint == 0xF0852 || codePoint == 0xF0853) return 500;
     if (font < 0 || font >= hancom_metrics::FONT_COUNT) return -1;
     // [한글] 옛 한컴 HFT 글꼴의 가운뎃점(U+00B7)은 표에 없어 내장 글꼴의 좁은 폭(약 0.29 em)을 썼다. 한컴 2024
     // PDF에서 이 글꼴의 가운뎃점 폭은 0.45 em 이다 (자간을 뺀 글자 위치 간격으로 잼). 좁은 폭에서는 앞뒤 글자에
