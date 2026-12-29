@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,9 @@ private:
     model::Document& doc_;
     std::map<std::string, int32_t> binDataIds_; // manifest item id -> BinDataItem::id
     std::map<std::string, std::string> manifest_; // item id -> href
+    bool oldUnits_ = false;  // [한글] xmlVersion 1.4 미만의 문단 여백 단위 (두 배 값). Doubled paragraph units.
+    std::set<std::string> hiddenChanges_;  // [한글] 감춘 지운 글자의 번호. Ids of deletions recorded as hidden.
+    bool deletedParagraph_ = false;  // [한글] 마지막으로 읽은 문단이 통째로 지워졌는지. Last paragraph was deleted whole.
     static const int32_t MAX_NESTING = 32;
     int32_t nesting_ = 0;  // depth of paragraph lists inside objects, bounded against stack overflow
 };
