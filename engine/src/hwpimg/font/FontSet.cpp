@@ -123,6 +123,15 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x25B4, 0x25B2},  // BLACK UP-POINTING SMALL TRIANGLE
     {0x25BE, 0x25BC},  // BLACK DOWN-POINTING SMALL TRIANGLE
 };
+
+// [한글] 글자 모양 전체가 기준선 위 0.5em 보다 높이 있는지.
+// Whether the whole outline lies more than half an em above the baseline.
+bool raised(const TrueTypeFont& font, int32_t glyph) {
+    raster::Path outline;
+    font.appendOutline(glyph, outline);
+    std::vector<double> b;
+    return outline.bounds(b) && b[1] > font.unitsPerEm() * 0.5;
+}
 }
 
 // [한글] Wingdings 배치(U+F0xx)의 기호를 비슷한 일반 유니코드 기호로. 대응이 없으면 0.
@@ -225,6 +234,9 @@ int32_t FontSet::smallTriangle(int32_t codePoint) const {
 int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {
     for (size_t i = 0; i < faces_.size(); i++) {
         int32_t g = faces_[i].font().glyphIndex(codePoint);
+        // [한글] 내장 명조의 전각 물결표는 글자 위쪽에 떠 있다. 한컴은 가운데 높이에 그리므로 '~' 모양을 쓴다.
+        // The serif face's full-width tilde floats above the text; Hancom draws it at mid height, like '~'.
+        if (g != 0 && codePoint == 0xFF5E && raised(faces_[i].font(), g)) return find(0x7E, glyph);
         if (g != 0) {
             glyph = g;
             return static_cast<int32_t>(i);
