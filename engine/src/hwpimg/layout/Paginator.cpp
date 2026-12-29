@@ -507,14 +507,10 @@ double Paginator::placePending(bool columnOnly) {
             gap = p.table->placement.outerMargin[2];
             if (p.ownPage && used + gap + g.rowY.back() > pg.bodyHeight) break;
             if (used + gap + 1000 > pg.bodyHeight) break;
-        } else if (p.table->pageBreak == 2 && p.sliceTop > 0 &&
-                   (render::TableRenderer::headerHeight(ctx_, *p.table) > 0 ||
-                    (p.table->repeatHeader && p.table->cells.size() > 1 && !std::binary_search(g.rowY.begin(), g.rowY.end(), p.sliceTop)))) {
-            // [한글] 칸 단위로 나뉘는 표(pageBreak 2)가 제목 행을 반복하며 새 쪽에서 이어지면, 한컴 2024는 그 조각을
-            // 본문 위에서 표의 위 바깥 여백만큼 내려 놓는다 (제목 행이 없으면 본문 맨 위).
-            // A continued part that repeats title rows starts the top outer margin below the body top.
-            // 제목 행 반복을 켜 두고 제목 칸은 없는 표도 행 안에서 이어지면 같다 (n078 110쪽, n045 7쪽, n112 24쪽, n069 13쪽).
-            // So does a table with the repeat flag but no title cells when it continues inside a row.
+        } else if (p.sliceTop > 0) {
+            // [한글] 새 쪽에서 이어지는 표 조각은 제목 행이 있든 없든 본문 위에서 표의 위 바깥 여백만큼 내려 놓는다
+            // (한컴 2024 PDF 70여 개 문서의 이어지는 조각에서 잼).
+            // A continued part starts the table's top outer margin below the body top.
             gap = std::max(0, p.table->placement.outerMargin[2]);
         }
         // [한글] 칸마다 쪽을 나눈 표는 정해 둔 조각을 차례로 놓는다 (CellPager).
@@ -586,8 +582,8 @@ double Paginator::placePending(bool columnOnly) {
         // Tables that may split inside cells also leave the top outer margin when cut at a row edge,
         // unless the part was already placed that margin lower.
         double margin = std::max(0, p.table->placement.outerMargin[3]);
-        if (p.table->pageBreak == 1) margin += std::max(0, p.table->placement.outerMargin[2]) + ROW_SPLIT_RESERVE;
-        else if (gap <= 0) margin += std::max(0, p.table->placement.outerMargin[2]);
+        if (p.table->pageBreak == 1) margin += ROW_SPLIT_RESERVE;
+        if (gap <= 0) margin += std::max(0, p.table->placement.outerMargin[2]);
         if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
             double reduced = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space - margin, pg.bodyHeight);
             // [한글] 자른 위치가 행 안이라도 그 행의 남은 부분이 빈 여백뿐이면(다음 조각이 행 아래 경계에서
@@ -855,17 +851,16 @@ void Paginator::nextColumn() {
     }
 }
 
-void Paginator::startColumnRegion(const model::Paragraph& para, bool sectionGap) {
+void Paginator::startColumnRegion(const model::Paragraph& para) {
     // A new column definition starts below everything already on the page (in every column of
     // the previous one); its stored positions start again at 0 there.
-    // [한글] sectionGap: 나누기 표시 없이 문단 안에서 단 정의가 바뀌면, 한컴 2024는 새 구역을 앞 줄의
-    // 아래 끝(줄 간격은 빼고)에서 구역 정의의 '단 사이 간격'(서로 다른 단 구역 사이 간격)만큼 아래에서
-    // 시작한다. 다단 나누기로 시작하는 구역은 전처럼 앞 줄의 줄 간격 아래에서 시작한다.
-    // With sectionGap (a column definition changed without a break) the region starts the
-    // section's column-region spacing below the previous lines' bottoms, not their line spacing.
+    // [한글] 한컴 2024는 새 구역을 앞 줄의 아래 끝(줄 간격은 빼고)에서 구역 정의의 '단 사이 간격'(서로 다른 단 구역
+    // 사이 간격)만큼 아래에서 시작한다. 다단 나누기로 시작하든 문단 안에서 단 정의가 바뀌든 같다 (PDF에서 잼).
+    // The region starts the section's column-region spacing below the previous lines' bottoms, not
+    // their line spacing, whether a break or a changed column definition starts it.
     closeColumnRegion();
     const PageLayout& pg = pages_.back();
-    const bool regionGap = sectionGap && sectionDef_ != nullptr;
+    const bool regionGap = sectionDef_ != nullptr;
     double top = column_ == 0 && !regionGap ? nextLineY_ : 0;
     if (!columnHasContent_) top = 0;
     for (const PageLayout::Line& l : pg.lines) {
@@ -898,7 +893,11 @@ void Paginator::startColumnRegion(const model::Paragraph& para, bool sectionGap)
     nextLineY_ = top;
     flow_ = top;
     // Stored positions that start again above the content go below it.
-    if (!segs.empty() && !ctx_.synthesized(para) && segs[0].vertPos + shift_ + BACKWARD_TOLERANCE < top) shift_ = top - segs[0].vertPos;
+    if (!segs.empty() && !ctx_.synthesized(para) && segs[0].vertPos + shift_ + BACKWARD_TOLERANCE < top) {
+        // [한글] 구역 첫 문단의 위 간격은 지킨다 (저장된 첫 줄 위치에 들어 있다).
+        // The first paragraph keeps its spacing before, which its stored position includes.
+        shift_ = top - segs[0].vertPos + std::min(std::max(0, segs[0].vertPos), std::max(0, ctx_.paraShape(para.paraShapeId).spacingBefore));
+    }
 }
 
 void Paginator::enterPage(int32_t keepColumn) {
@@ -1348,7 +1347,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
     // 0 starts a column region below the content, like a column-region break.
     else if (columnDef != nullptr && hasContent && (para.breakType & 15) == 0 &&
              !para.lineSegs.empty() && !ctx_.synthesized(para) && para.lineSegs[0].vertPos <= 0 && nextLineY_ > 0) {
-        startColumnRegion(para, true);
+        startColumnRegion(para);
     }
     if (deferColumnDef && !newColumnDef) applyColumnDef();
     // An object of this paragraph placed on the paper that no text can go beside, over lines

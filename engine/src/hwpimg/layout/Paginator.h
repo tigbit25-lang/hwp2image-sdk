@@ -68,7 +68,7 @@ private:
     void enterPage(int32_t keepColumn);
     double turnedPictureTop(const model::Paragraph& para, const model::Control& c, const model::ObjectPlacement& pl,
                             double paraTop, double y);
-    void startColumnRegion(const model::Paragraph& para, bool sectionGap = false);
+    void startColumnRegion(const model::Paragraph& para);
     void finishPage();
     void applyLastMaster(PageLayout& page);
     static int32_t pageParity(const PageLayout& page);
