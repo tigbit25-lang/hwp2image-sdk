@@ -424,6 +424,10 @@ void Paginator::addPage() {
     page.sectionIndex = sectionIndex_;
     page.pageNumber = nextPageNumber_++;
     page.pageDef = pageDef_;
+    const auto& sections = ctx_.document().sections;
+    if (sectionIndex_ >= 0 && static_cast<size_t>(sectionIndex_) < sections.size()) {
+        page.noteShape = sections[static_cast<size_t>(sectionIndex_)].footnoteShape;
+    }
     // [한글] 구역의 첫 쪽에만 그리는 테두리·배경은 다음 쪽부터 감춘다 (구역 첫 쪽은 startSection 이 되돌린다).
     // Border or background shown on the section's first page only.
     if (sectionDef_ != nullptr) page.hideFlags |= sectionDef_->firstPageOnly;
@@ -1072,6 +1076,7 @@ void Paginator::addNote(const model::Control* c) {
         note.number = num;
         // Footnotes take the bottom of the page: text flowed here stops above them.
         const model::NoteShape& ns = ctx_.document().sections[static_cast<size_t>(sectionIndex_)].footnoteShape;
+        if (pages_.back().notes.empty()) pages_.back().noteShape = ns;
         notesHeight_ += pages_.back().notes.empty() ? ns.aboveLine + ns.belowLine : ns.betweenNotes;
         if (!c->lists.empty()) notesHeight_ += render::ParagraphRenderer::listHeight(ctx_, c->lists[0], pages_.back().bodyWidth);
         pages_.back().notes.push_back(note);
@@ -1207,7 +1212,8 @@ void Paginator::placeNote(const model::Control* c, double contentBottom) {
     double full = notesHeight_ - before;
     double text = noteHeight(*c, 0);
     double avail = room - before - (full - text);  // room for the note's own lines
-    double cut = 0;
+    double cut = 0;        // where the rest starts
+    double cutBottom = 0;  // bottom of the last line kept, without its line spacing
     if (!c->lists.empty() && avail > 0) {
         const std::vector<model::Paragraph>& list = c->lists[0];
         double width = pages_.back().bodyWidth;
@@ -1215,8 +1221,10 @@ void Paginator::placeNote(const model::Control* c, double contentBottom) {
         for (size_t k = 0; k < list.size(); k++) {
             const std::vector<model::LineSeg>& segs = ctx_.lineSegs(list[k], width);
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
-                if (tops[k][i] + segs[i].lineHeight <= avail) cut = std::max(cut, tops[k][i] + segs[i].lineHeight +
-                                                                                       std::max(0, segs[i].lineSpacing));
+                const double bottom = tops[k][i] + segs[i].lineHeight;
+                if (bottom > avail) continue;
+                cut = std::max(cut, bottom + std::max(0, segs[i].lineSpacing));
+                cutBottom = std::max(cutBottom, bottom);
             }
         }
         if (cut >= text - 1) cut = 0;
@@ -1224,13 +1232,15 @@ void Paginator::placeNote(const model::Control* c, double contentBottom) {
     pages_.back().notes.pop_back();
     notesHeight_ = before;
     if (cut > 0) {
-        n.sliceBottom = cut;
+        // [한글] 나뉜 각주도 이 쪽에 남는 마지막 줄의 아래(줄 간격 제외)를 본문 영역 맨 아래에 맞춘다 (한컴 2024 PDF에서 잼).
+        // The last line kept rests on the bottom of the body without its line spacing.
+        n.sliceBottom = cutBottom;
         PageLayout::Note rest = n;
         rest.sliceTop = cut;
         rest.sliceBottom = -1;
         const model::NoteShape& ns = ctx_.document().sections[static_cast<size_t>(sectionIndex_)].footnoteShape;
         notesHeight_ += pages_.back().notes.empty() ? ns.aboveLine + ns.belowLine : ns.betweenNotes;
-        notesHeight_ += cut;
+        notesHeight_ += cutBottom;
         pages_.back().notes.push_back(n);
         carriedNotes_.push_back(rest);
     } else if (full < pages_.back().bodyHeight / 4 || (count > 0 && full <= pages_.back().bodyHeight)) {
@@ -2325,8 +2335,7 @@ void Paginator::placeEndnotes(const model::NoteShape& shape) {
         PageLayout::Rule rule;
         rule.x = columnX();
         rule.y = pages_.back().bodyY + y;
-        rule.length = shape.lineLength > 0 && shape.lineLength < width ? shape.lineLength : width;
-        if (shape.lineLength < 0) rule.length = width / 3;
+        rule.length = shape.separatorLength(width);
         rule.lineType = shape.lineType;
         rule.lineWidth = shape.lineWidth;
         rule.color = shape.lineColor;

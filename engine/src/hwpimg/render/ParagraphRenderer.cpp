@@ -364,8 +364,8 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                     break;
                 }
                 bool note = isNote(it.control);
-                double size = note ? st->size * 0.6 : st->size;
-                double base = baseline + st->baselineShift - (note ? st->size * 0.35 : 0);
+                double size = note ? st->size * LineLayout::NOTE_MARK_SIZE : st->size;
+                double base = baseline + st->baselineShift - (note ? st->size * LineLayout::NOTE_MARK_RISE : 0);
                 double pen = x;
                 for (char16_t c : it.fieldText) {
                     pen += dev.drawChar(*st->fonts, c, pen, base, size, st->scaleX * it.squeeze, st->color);

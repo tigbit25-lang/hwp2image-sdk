@@ -26,6 +26,11 @@ namespace render {
 
 class LineLayout {
 public:
+    // [한글] 본문에 붙는 각주·미주 번호는 글자 크기의 0.75배이고 0.21배만큼 올라간다 (한컴 2024 PDF에서 잼).
+    // Note reference marks: size and rise as fractions of the font size.
+    static constexpr double NOTE_MARK_SIZE = 0.75;
+    static constexpr double NOTE_MARK_RISE = 0.21;
+
     static constexpr int32_t CHAR = 0;
     static constexpr int32_t TAB = 1;
     static constexpr int32_t OBJECT = 2;   // inline (treat-as-char) object, or anchor of a floating one

@@ -240,7 +240,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
                 it.fieldText = fieldText(ctx, *it.control);
                 bool note = it.control->kind() == model::ControlKind::Footnote ||
                             it.control->kind() == model::ControlKind::Endnote;
-                double size = it.style->size * (note ? 0.6 : 1.0);
+                double size = it.style->size * (note ? NOTE_MARK_SIZE : 1.0);
                 if (it.control->kind() == model::ControlKind::Compose) {
                     it.width = composeWidth(ctx, shapeId, static_cast<const model::GenericControl&>(*it.control));
                 } else {

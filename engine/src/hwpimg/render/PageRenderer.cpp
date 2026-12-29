@@ -19,9 +19,8 @@ namespace hwpimg {
 namespace render {
 
 namespace {
-// [한글] 쪽 하나를 그린다 (쪽 배치 결과 PageLayout 을 받아 장치에 그림). NOTE_SEPARATOR_GAP: 본문과 각주 구분선 사이 3mm.
+// [한글] 쪽 하나를 그린다 (쪽 배치 결과 PageLayout 을 받아 장치에 그림).
 const double HWPUNIT_PER_INCH = 7200.0;
-const double NOTE_SEPARATOR_GAP = 850.0;  // 3 mm between the body and the footnote line
 
 // [한글] 머리말·꼬리말은 본문 폭이 다른 구역(가로 용지 등)에서도 이어 쓰인다. 저장된 줄은 처음 만든 구역의 폭이므로, 폭이 다르면
 // 한 줄짜리 문단의 줄 폭을 이 쪽에 맞춘다 (n029 문서의 가로 쪽: 한컴 2024는 오른쪽 정렬 머리말을 이 쪽 본문 오른쪽 끝에 둠).
@@ -372,11 +371,16 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
             double bottom = n.sliceBottom >= 0 ? std::min(full, n.sliceBottom) : full;
             return std::max(0.0, bottom - n.sliceTop);
         };
-        double total = 0;
+        // [한글] 각주 사이는 '각주 사이' 간격만큼 띄우고, 구분선은 첫 각주에서 '구분선 아래' 간격만큼 위에 그린다.
+        // Notes stand 'betweenNotes' apart; the separator is 'belowLine' above the first one.
+        const model::NoteShape& ns = page.noteShape;
+        double total = ns.betweenNotes * static_cast<double>(page.notes.size() - 1);
         for (const layout::PageLayout::Note& n : page.notes) total += partHeight(n);
         double y = page.bodyY + page.bodyHeight - total;
-        dev.drawLine(page.bodyX, y - NOTE_SEPARATOR_GAP / 2, page.bodyX + page.bodyWidth / 3, y - NOTE_SEPARATOR_GAP / 2,
-                     34, raster::Bitmap::argb(255, 0, 0, 0), Device::LINE_SOLID);
+        if (ns.lineType > 0) {
+            dev.drawLine(page.bodyX, y - ns.belowLine, page.bodyX + ns.separatorLength(page.bodyWidth), y - ns.belowLine,
+                         Device::borderWidth(ns.lineWidth), RenderContext::colorRef(ns.lineColor), ns.lineType);
+        }
         for (const layout::PageLayout::Note& n : page.notes) {
             if (n.control->lists.empty()) continue;
             ctx.currentNote = n.number;
@@ -385,7 +389,7 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
             if (part) dev.pushClip(page.bodyX - 1000, y, page.bodyWidth + 2000, h);
             ParagraphRenderer::drawList(ctx, dev, n.control->lists[0], page.bodyX, y - n.sliceTop, page.bodyWidth);
             if (part) dev.popClip();
-            y += h;
+            y += h + ns.betweenNotes;
         }
     }
     drawPageNumber(ctx, dev, page);
