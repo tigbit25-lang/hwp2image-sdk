@@ -16,11 +16,13 @@ namespace {
 // 폭 표(HancomMetricsData.h)에서의 번호
 const int32_t HAANSOFT_BATANG = 6;
 const int32_t HUMAN_MYEONGJO = 17;
+const int32_t HANCOM_GOTHIC = 33;
 // [한글] KoPub 글꼴은 한컴 2024에 들어 있지 않아, 그 글꼴로 쓴 글을 한컴이 한컴바탕으로 놓는다.
 // KoPub faces do not come with Hancom 2024, which sets their text in Haansoft Batang.
 const int32_t FIRST_KOPUB = 35;
 const int32_t LAST_KOPUB = 43;
 const int32_t HCI_POPPY = 7;  // HancomFaceWidths.h 의 표 번호
+const int32_t HCI_HOLLYHOCK = 8;
 
 // [한글] 한컴 글자 폭 표: 한글 2024 가 쓰는 글꼴들의 글자 폭(1000 단위)을 담아, 내장 글꼴로 그려도 줄 나눔과 쪽 수가 한글과 같게 한다. 이름 비교용으로 공백을 없애고 소문자로.
 std::u16string compact(const std::u16string& s) {
@@ -41,10 +43,12 @@ std::u16string compact(const std::u16string& s) {
 int32_t HancomMetrics::find(const std::u16string& face) {
     if (face.empty()) return -1;
     std::u16string key = compact(face);
+    // [한글] 한컴산뜻돋움의 글자 폭은 한컴 고딕과 같다. / Hancom Santteut Dotum shares Hancom Gothic's widths.
+    if (key == u"\uD55C\uCEF4\uC0B0\uB73B\uB3CB\uC6C0") return HANCOM_GOTHIC;
     for (int32_t i = 0; i < hancom_metrics::ALIAS_COUNT; ++i) {
         if (compact(hancom_metrics::ALIAS_FACES[i]) != key) continue;
         int32_t font = hancom_metrics::ALIAS_REGULAR[i];
-        if (oldHancomFont(font)) {
+        if (oldHancomFont(font) || font == HAANSOFT_BATANG) {
             for (int32_t f = 0; f < hancom_face_widths::FACE_COUNT; ++f) {
                 if (compact(hancom_face_widths::FACES[f]) == key) return hancom_metrics::FONT_COUNT + hancom_face_widths::FACE_TABLE[f];
             }
@@ -54,6 +58,9 @@ int32_t HancomMetrics::find(const std::u16string& face) {
     bool korean = false;
     for (char16_t c : face) korean = korean || (c >= 0xAC00 && c <= 0xD7A3);
     if (korean) {
+        for (int32_t f = 0; f < hancom_face_widths::FACE_COUNT; ++f) {
+            if (compact(hancom_face_widths::FACES[f]) == key) return hancom_metrics::FONT_COUNT + hancom_face_widths::FACE_TABLE[f];
+        }
         // [한글] 폭 표에 없는 한글 글꼴은 한컴 2024가 한컴바탕으로 놓는다 (나눔고딕, 윤고딕, 전주 완판본 등에서 확인).
         // Hancom 2024 sets Korean faces it does not have in Haansoft Batang.
         return HAANSOFT_BATANG;
@@ -122,7 +129,7 @@ int32_t HancomMetrics::boldExtra(int32_t font, int32_t codePoint) {
     // [한글] 옛 한컴 글꼴의 굵은 글자는 한 글자에 0.05 em 씩 넓다 (빈칸과 아래아점, 홑따옴표는 그대로). HCI 영문 글꼴은
     // 굵은 글꼴이 따로 있어 넓어지지 않는다. 한컴 2024 PDF에서 잰 값.
     // Bold text in the old faces is 0.05 em wider per character, except spaces, araea and single quotes.
-    if (font != hancom_metrics::FONT_COUNT + HCI_POPPY && oldHancomFont(font) && codePoint > 0x20 && codePoint != 0xA0 &&
+    if (font != hancom_metrics::FONT_COUNT + HCI_POPPY && font != hancom_metrics::FONT_COUNT + HCI_HOLLYHOCK && oldHancomFont(font) && codePoint > 0x20 && codePoint != 0xA0 &&
         codePoint != 0x318D && codePoint != 0x2018 && codePoint != 0x2019) {
         return 50;
     }
@@ -158,6 +165,11 @@ int32_t HancomMetrics::width(int32_t font, int32_t codePoint) {
     if (table >= 0) {
         int32_t w = lookup(hancom_face_widths::CODE_POINTS, hancom_face_widths::WIDTHS, hancom_face_widths::OFFSETS[table],
                            hancom_face_widths::OFFSETS[table + 1], codePoint);
+        // [한글] 표의 U+AC00 칸은 그 글꼴의 한글 모두의 폭이다. / The U+AC00 entry holds for all Hangul.
+        if (w < 0 && codePoint > 0xAC00 && codePoint <= 0xD7A3) {
+            w = lookup(hancom_face_widths::CODE_POINTS, hancom_face_widths::WIDTHS, hancom_face_widths::OFFSETS[table],
+                       hancom_face_widths::OFFSETS[table + 1], 0xAC00);
+        }
         if (w >= 0) return w;
     }
     if (font >= hancom_metrics::FONT_COUNT) {
