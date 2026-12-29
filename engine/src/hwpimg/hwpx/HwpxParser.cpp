@@ -1241,6 +1241,9 @@ void HwpxParser::collectSubLists(const XmlElement& el, Control& control, int32_t
             }
             control.lists.push_back(parseParagraphs(*c));
         } else if (!c->is("p")) {
+            // [한글] 그림, 도형, 수식의 캡션. 글상자의 글 다음 목록이 캡션이다.
+            // The caption of a picture, shape or equation: the list after the text box's own.
+            if (depth == 0 && c->is("caption") && c->child("subList") != nullptr) readCaption(*c, control);
             collectSubLists(*c, control, depth + 1); // drawText, caption, nested containers
         }
     }
@@ -1276,7 +1279,6 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
             p->originalHeight = dim->attrInt("dimheight", 0);
         }
         parseShape(el, p->geometry);
-        if (const XmlElement* cap = el.child("caption")) readCaption(*cap, *p);
         collectSubLists(el, *p, 0); // caption
         return p;
     }
@@ -1300,6 +1302,12 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
             if (c->isText()) continue;
             std::shared_ptr<Control> member = parseObject(*c);
             if (member) g->children.push_back(member);
+        }
+        if (const XmlElement* cap = el.child("caption")) {
+            if (const XmlElement* list = cap->child("subList")) {
+                readCaption(*cap, *g);
+                g->lists.push_back(parseParagraphs(*list));
+            }
         }
         return g;
     }
