@@ -2433,7 +2433,10 @@ double Paginator::blockHeight(const model::Control& c, const model::ObjectPlacem
 
 int32_t Paginator::floatLine(const model::Paragraph& para, const model::Control& control) {
     const model::ObjectPlacement* pl = render::LineLayout::placementOf(control);
-    if (pl == nullptr || pl->textWrap() != 1 || pl->vertRelTo() != 2) return 0;
+    // [한글] 쪽이나 종이 기준으로 놓인 개체는 그 개체가 적힌 줄이 다음 쪽에 있으면 다음 쪽에 놓인다.
+    // An object placed from the page or the paper goes to the page of the line that holds its anchor.
+    const bool fromPage = pl != nullptr && (pl->vertRelTo() == 0 || pl->vertRelTo() == 1);
+    if (pl == nullptr || !(fromPage || (pl->textWrap() == 1 && pl->vertRelTo() == 2))) return 0;
     const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, columnWidth());
     if (segs.size() < 2) return 0;
     std::vector<const model::Control*> objects;
@@ -2448,7 +2451,11 @@ int32_t Paginator::floatLine(const model::Paragraph& para, const model::Control&
                    segs[static_cast<size_t>(line) + 1].textStart <= static_cast<int32_t>(k)) {
                 line++;
             }
-            return line;
+            if (!fromPage) return line;
+            for (size_t j = static_cast<size_t>(line); j > 0; j--) {
+                if (segs[j].vertPos < segs[j - 1].vertPos) return line;
+            }
+            return 0;
         }
         idx++;
     }

@@ -286,7 +286,16 @@ const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragrap
             if (ok && (storedLinesDangling(para) || storedLinesTooWide(para))) ok = false;
             u = usable_.emplace(&para, ok).first;
         }
-        if (u->second) return para.lineSegs;
+        if (u->second) {
+            const int32_t line = lineBesidePageObject(para);
+            if (line < 0) return para.lineSegs;
+            auto fixed = brokenLines_.find(&para);
+            if (fixed != brokenLines_.end()) return fixed->second;
+            std::vector<model::LineSeg> copy = para.lineSegs;
+            copy[static_cast<size_t>(line)].columnStart = copy[static_cast<size_t>(line) + 1].columnStart;
+            copy[static_cast<size_t>(line)].segmentWidth = copy[static_cast<size_t>(line) + 1].segmentWidth;
+            return brokenLines_.emplace(&para, std::move(copy)).first->second;
+        }
     }
     auto it = brokenLines_.find(&para);
     if (it != brokenLines_.end()) return it->second;
@@ -310,6 +319,35 @@ const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragrap
     return brokenLines_.emplace(&para, LineBreaker::breakLines(*this, para, width)).first->second;
 }
 
+// [한글] 문단이 다음 쪽으로 넘어간 첫 줄에 쪽 기준으로 놓인 어울림 개체가 적혀 있으면, 저장된 그 줄의 너비는 개체를 놓기
+// 전의 전체 너비다. 한컴은 다음 줄들처럼 개체 옆 너비에 놓는다. 그런 줄의 번호, 없으면 -1.
+// The first line on a new page that holds the anchor of an object placed from the page with text around
+// it: its stored width is the one before the object was placed. Hancom sets it beside the object like the
+// lines after it. Returns that line, or -1.
+int32_t RenderContext::lineBesidePageObject(const model::Paragraph& para) const {
+    const std::vector<model::LineSeg>& segs = para.lineSegs;
+    if (segs.size() < 3 || para.controls.empty()) return -1;
+    std::vector<const model::Control*> objects;
+    std::vector<const model::Control*> fields;
+    for (size_t j = 1; j + 1 < segs.size(); j++) {
+        if (segs[j].vertPos >= segs[j - 1].vertPos || segs[j + 1].vertPos <= segs[j].vertPos ||
+            segs[j + 1].segmentWidth >= segs[j].segmentWidth * 0.9) {
+            continue;
+        }
+        if (objects.empty()) LineLayout::inlineControls(para, objects, fields);
+        size_t idx = 0;
+        for (size_t k = 0; k < para.text.size() && static_cast<int32_t>(k) < segs[j + 1].textStart; k++) {
+            if (para.text[k] != model::OBJECT_CHAR) continue;
+            if (idx >= objects.size()) break;
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*objects[idx++]);
+            if (static_cast<int32_t>(k) >= segs[j].textStart && pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 0 &&
+                (pl->vertRelTo() == 0 || pl->vertRelTo() == 1)) {
+                return static_cast<int32_t>(j);
+            }
+        }
+    }
+    return -1;
+}
 
 // [한글] 저장된 줄 가운데 글이 끝난 자리에서 시작하는 빈 줄이 있는지 (앞 줄이 강제 줄바꿈으로 끝나지 않았는데).
 // 글을 고친 뒤 줄 정보를 다시 만들지 않고 저장한 문서에서 나온다. 한컴 2024는 이런 문단의 줄을 다시 나눈다

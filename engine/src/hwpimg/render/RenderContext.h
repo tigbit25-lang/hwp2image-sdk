@@ -74,6 +74,8 @@ public:
     const std::vector<model::LineSeg>& lineSegs(const model::Paragraph& para, double width);
     /// [한글] 글 끝에서 시작하는 남은 빈 줄이 있는지 (다시 나눌 문단). A stored line left past the text end.
     bool storedLinesDangling(const model::Paragraph& para);
+    /// Line whose stored width misses the object placed beside it on its page, or -1.
+    int32_t lineBesidePageObject(const model::Paragraph& para) const;
     // [한글] 저장된 줄이 너비의 1.125 배를 넘는지. A stored line is over 1.125 times its width.
     bool storedLinesTooWide(const model::Paragraph& para);
     /// True when lineSegs() had to break the paragraph itself.
