@@ -80,8 +80,10 @@ int32_t HancomMetrics::find(const std::u16string& face, int32_t type, const std:
         const bool hftOnly = face.compare(0, 4, u"HCI ") == 0 || face.compare(0, 2, u"\uD55C\uC591") == 0 ||
                              face.compare(0, 3, u"\uC2E0\uBA85 ") == 0 || face == u"\uBA85\uC870" || face == u"\uACE0\uB515";
         if (!hftOnly) return font;
+        // [한글] 대체 글꼴로 옛 한컴 글꼴이 적혀 있으면 그 HFT 글꼴로 놓는다 (한양신명조의 대체가 한양신명조인 문서).
+        // A substitute that is itself an old face means the HFT one.
         const int32_t other = find(substitute);
-        return other >= 0 && !oldHancomFont(other) ? other : HAANSOFT_BATANG;
+        return other >= 0 ? other : HAANSOFT_BATANG;
     }
     if (type == 2 && font == HAANSOFT_BATANG) {
         for (int32_t i = 0; i < hancom_metrics::FONT_COUNT; ++i) {
