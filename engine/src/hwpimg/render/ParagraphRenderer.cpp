@@ -297,6 +297,16 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                     const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
                     gx += (cell - own) / 2;
                 }
+                if (it.codePoint == 0x3008 || it.codePoint == 0x300A || it.codePoint == 0x300C || it.codePoint == 0x300E ||
+                    it.codePoint == 0x3010 || it.codePoint == 0x3014 || it.codePoint == 0xFF08) {
+                    // [한글] 여는 묶음표는 칸 오른쪽 끝에 붙는다. 내장 글꼴의 너비가 칸과 많이 다르면(고딕은 좁고 명조는 넓다)
+                    // 오른쪽을 맞춘다.
+                    // An opening bracket belongs at the right end of its cell; a glyph much narrower or wider than
+                    // the cell is aligned there.
+                    const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
+                    const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
+                    if (std::abs(cell - own) > st->size * st->scaleX * it.squeeze * 0.2) gx += cell - own;
+                }
                 if (it.codePoint == 0xF0854 || it.codePoint == 0xF0850) {
                     // [한글] 반각 여는 겹낫표: 전각 글자의 모양이 칸 오른쪽 절반에 있으므로 반 칸 왼쪽에 그린다.
                     // The half-width opening bracket is the right half of the full-width glyph.
