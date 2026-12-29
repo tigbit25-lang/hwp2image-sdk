@@ -32,6 +32,7 @@ public final class PageLayout {
     public ArrayList<Line> lines = new ArrayList<>();
     public ArrayList<Block> blocks = new ArrayList<>();
     public ArrayList<Note> notes = new ArrayList<>();
+    public hwpimg.model.NoteShape noteShape = new hwpimg.model.NoteShape(); // spacing and separator of `notes`
     public ArrayList<Rule> rules = new ArrayList<>();
     /** Master page drawn behind the body (a list of the section definition), or null. */
     public ArrayList<Paragraph> masterPage = null;

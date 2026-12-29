@@ -4371,15 +4371,15 @@ public final class EngineTest {
         doc.docInfo.charShapes.add(new hwpimg.model.CharShape());
         FontManager fonts = new FontManager();
         RenderContext ctx = new RenderContext(doc, fonts);
-        check(ctx.style(0, Lang.LANG_LATIN).metrics == HancomMetrics.find("한컴바탕", false),
+        check(ctx.style(0, Lang.LANG_LATIN).metrics == HancomMetrics.find("한컴바탕"),
                 "an old HCI face uses the substitute's widths");
-        check(ctx.styleFor(0, 0x20).metrics == HancomMetrics.find("HCI Poppy", false),
+        check(ctx.styleFor(0, 0x20).metrics == HancomMetrics.find("HCI Poppy"),
                 "a space keeps the old HCI face's width");
         latin.substituteName = "";
-        check(new RenderContext(doc, fonts).style(0, Lang.LANG_LATIN).metrics == HancomMetrics.find("HCI Poppy", false),
+        check(new RenderContext(doc, fonts).style(0, Lang.LANG_LATIN).metrics == HancomMetrics.find("HCI Poppy"),
                 "an old HCI face without a substitute stays");
-        check(HancomMetrics.width(HancomMetrics.find("한양신명조", false), 0xB7) == 450,
-                "the old HFT faces' middle dot is 0.45 em");
+        check(HancomMetrics.width(HancomMetrics.find("한양신명조"), 0xB7) == 386,
+                "the old HFT faces' middle dot is 0.386 em");
         FontSet serif = fonts.resolve("바탕", false, false);
         check(FontSet.symbolLookAlike(0xF06D) == 0x274D, "Wingdings 0x6D is a shadowed white circle");
         // 작은 검은 삼각형 ▸ 는 내장 글꼴에 없어도 ▶ 글리프로 그린다
@@ -4930,15 +4930,15 @@ public final class EngineTest {
         check((middle & 0xFF) > 200 && (inside & 0xFF) < 60, "a video gets a play mark over its preview");
     }
 
-    private static void testFixedWidthSpaceIsHalfEm() {
-        // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024).
-        // A fixed-width space is half the font size wide.
+    private static void testFixedWidthSpaceIsQuarterEm() {
+        // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 1/4 폭이다 (한컴 2024).
+        // A fixed-width space is a quarter of the font size wide.
         Document doc = new Document();
         FontManager fonts = new FontManager();
         RenderContext ctx = new RenderContext(doc, fonts);
         CharStyle st = ctx.style(0, Lang.LANG_LATIN);
         double w = LineLayout.advance(st, 0x2007, 1000);
-        check(Math.abs(w - 500 * st.scaleX) < 0.5, "a fixed-width space is half the font size wide");
+        check(Math.abs(w - 250 * st.scaleX) < 0.5, "a fixed-width space is a quarter of the font size wide");
     }
 
     private static void testSpaceAndLetterSpacingWidths() {
@@ -4961,7 +4961,7 @@ public final class EngineTest {
         doc.docInfo.charShapes.add(fontSpace);
         doc.docInfo.charShapes.add(tight);
         RenderContext ctx = new RenderContext(doc, new FontManager());
-        int malgun = HancomMetrics.find(face.name, false);
+        int malgun = HancomMetrics.find(face.name);
         check(HancomMetrics.width(malgun, ' ') == 351, "Malgun Gothic's own space is 0.351 em");
         check(Math.abs(LineLayout.charWidth(ctx.styleFor(0, ' '), ' ') - 500) < 0.5,
                 "a space is half an em without use-font-space");
@@ -6729,12 +6729,12 @@ public final class EngineTest {
     private static void testColumnRegionUsesSectionGap() {
         // [한글] 나누기 표시 없이 문단 안에서 단 정의가 바뀌고 저장된 첫 줄 위치가 0으로 다시 시작하면, 새 단 구역은
         // 앞 줄의 아래 끝(줄 간격은 빼고)에서 구역 정의의 '단 사이 간격'만큼 아래에서 시작한다 (한컴 2024).
-        // 다단 나누기로 시작한 구역은 전처럼 앞 줄의 줄 간격 아래에서 시작한다.
-        // A column definition changed without a break starts its region the section's column-region
-        // spacing below the previous lines; a column-region break keeps the line spacing.
+        // 다단 나누기로 시작한 구역도 같다.
+        // A column region starts the section's column-region spacing below the previous lines, whether a
+        // changed column definition or a column-region break starts it.
         // 앞 줄은 1600~2600: 새 구역은 2600 + 1134 에서 시작한다 (줄 간격을 더한 3200 이 아니다).
         check(Math.abs(sectionGapRegionTop(0) - 3734) < 0.5, "a column definition changed without a break uses the section's region gap");
-        check(Math.abs(sectionGapRegionTop(2) - 3200) < 0.5, "a column-region break keeps the line spacing");
+        check(Math.abs(sectionGapRegionTop(2) - 3734) < 0.5, "a column-region break uses the section's region gap");
     }
 
     private static void testRowWithSpanningCellMovesWhole() {
@@ -6817,16 +6817,186 @@ public final class EngineTest {
         return out;
     }
 
+    private static final String HAANSOFT_BATANG_NAME = "한컴바탕";
+    private static final String HANYANG_NAME = "한양신명조";
+    private static final String NANUM_NAME = "나눔고딕";
+
+    // [한글] 글꼴 하나, 글자 모양 하나, 문단 모양 하나인 문서. A document with one face and one paragraph shape.
+    private static Document oneFaceDocument(String face, long paraAttr, int leftMargin) {
+        Document doc = new Document();
+        FaceName f = new FaceName();
+        f.name = face;
+        for (int l = 0; l < Lang.LANG_COUNT; l++) doc.docInfo.faceNames[l].add(f);
+        doc.docInfo.charShapes.add(new CharShape());
+        ParaShape ps = new ParaShape();
+        ps.attr1 = paraAttr;
+        ps.leftMargin = leftMargin;
+        doc.docInfo.paraShapes.add(ps);
+        return doc;
+    }
+
+    private static Paragraph textLines(String text, int width, int... starts) {
+        Paragraph p = new Paragraph();
+        p.text = text;
+        for (int i = 0; i < starts.length; i++) {
+            LineSeg s = new LineSeg();
+            s.textStart = starts[i];
+            s.vertPos = i * 1600;
+            s.lineHeight = 1000;
+            s.textHeight = 1000;
+            s.lineSpacing = 600;
+            s.segmentWidth = width;
+            p.lineSegs.add(s);
+        }
+        return p;
+    }
+
+    private static ArrayList<LineLayout.Item> firstLine(Document doc, Paragraph p) {
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        return LineLayout.layout(ctx, p, p.lineSegs, 0, p.lineSegs.get(0).segmentWidth);
+    }
+
+    private static void testMeasuredFaceWidths() {
+        // [한글] 한컴 2024 PDF에서 잰 글자 폭과 글꼴 대신하기 (C++ 시험과 같음).
+        final int batang = HancomMetrics.find(HAANSOFT_BATANG_NAME);
+        final int hanyang = HancomMetrics.find(HANYANG_NAME);
+        final int malgun = HancomMetrics.find("맑은 고딕");
+        check(HancomMetrics.find(NANUM_NAME) == batang, "a Korean face Hancom lacks is set in Haansoft Batang");
+        check(HancomMetrics.find(HANYANG_NAME, 1, "") == batang, "an old face recorded as TrueType falls back to Haansoft Batang");
+        check(HancomMetrics.find(HANYANG_NAME, 1, HANYANG_NAME) == hanyang, "a substitute that is an old face keeps its widths");
+        check(HancomMetrics.find(HANYANG_NAME, 2, "") == hanyang, "an HFT face keeps its own widths");
+        check(HancomMetrics.oldHancomFont(HancomMetrics.find(NANUM_NAME, 2, "")), "an unknown HFT face uses the old faces' widths");
+        check(HancomMetrics.boldExtra(hanyang, 0xAC00) == 50 && HancomMetrics.boldExtra(hanyang, ' ') == 0
+                && HancomMetrics.boldExtra(malgun, 0xAC00) == 0, "only the old faces grow in bold, and not their spaces");
+        check(HancomMetrics.ownWidths(HAANSOFT_BATANG_NAME, batang) && !HancomMetrics.ownWidths(NANUM_NAME, batang)
+                && !HancomMetrics.ownWidths(HANYANG_NAME, hanyang), "a stand-in or an old face has no widths of its own");
+        check(HancomMetrics.width(hanyang, 0x25CB) == 1000 && HancomMetrics.width(hanyang, 0x2027) == 500,
+                "symbols of the old faces take a full cell, the hyphenation point half");
+    }
+
+    private static void testSymbolShapes() {
+        // [한글] 글꼴에 없는 한컴 기호는 도형으로 그린다.
+        FontSet set = new FontManager().resolve("바탕", false, false);
+        check(set.drawsShape(0xF0806) && !set.drawsShape(0xAC00), "a private-use box line is drawn as a shape");
+        check(Math.abs(TextPainter.advance(set, 0xF0806, 1000, 1.0) - 500) < 0.01, "a box line takes half an em");
+        DoubleList b = new DoubleList();
+        check(hwpimg.font.SymbolShapes.path(0x25FC, 0, 0, 1000, 1.0).bounds(b) && Math.abs(b.get(0) - 237) < 0.01
+                && Math.abs(b.get(2) - 747) < 0.01 && Math.abs(b.get(3) + 30) < 0.01, "a medium black square has its measured size");
+        check(FontSet.boxedSyllable(FontSet.CIRCLED_WOO) == 0xC6B0 && FontSet.inCircle(FontSet.CIRCLED_WOO),
+                "the postcode mark is a syllable in a circle");
+        int[] dot = {0}, point = {0}, box = {0}, lone = {0};
+        set.find(0xB7, dot);
+        set.find(0x2027, point);
+        set.find(0x25A1, box);
+        set.find(0xD834, lone);
+        check(dot[0] != 0 && dot[0] == point[0], "a hyphenation point is drawn as a middle dot");
+        check(box[0] != 0 && box[0] == lone[0], "a lone surrogate is drawn as a white square");
+    }
+
+    private static void testLineSpacesAndTabs() {
+        // [한글] 넘치는 줄은 빈칸부터 좁히고, 줄 첫머리 빈칸은 늘리지 않으며, 나눔 정렬은 낱말 사이만 벌리고, 탭 자리는
+        // 왼쪽 여백이 시작하는 곳에서 잰다.
+        final String seven = "가나다라 마바사"; // 빈칸 하나, 7500
+        Document doc = oneFaceDocument(HAANSOFT_BATANG_NAME, 20L << 9, 0);
+        ArrayList<LineLayout.Item> it = firstLine(doc, textLines(seven, 7450, 0));
+        check(Math.abs(it.get(4).width - 450) < 1 && Math.abs(it.get(0).squeeze - 1) < 1e-9, "an overfull line narrows its spaces first");
+        it = firstLine(doc, textLines(seven, 7000, 0));
+        check(Math.abs(it.get(4).width - 400) < 1 && Math.abs(it.get(0).squeeze - (1 - 400.0 / 7000)) < 1e-6,
+                "past the minimum space the characters narrow too");
+        it = firstLine(doc, textLines(" 가 나 다", 4000, 0, 5));
+        check(Math.abs(it.get(0).width - 500) < 1 && Math.abs(it.get(2).width - 1500) < 1, "a space at the start of a justified line is not spread");
+        CharStyle st = new RenderContext(doc, new FontManager()).style(0, Lang.LANG_LATIN);
+        check(Math.abs(LineLayout.advance(st, 0xA0, 1000) - 500) < 0.5, "a non-breaking space is half an em");
+        doc = oneFaceDocument(HAANSOFT_BATANG_NAME, 5L << 2, 0);
+        it = firstLine(doc, textLines("가나", 4000, 0));
+        check(Math.abs(it.get(1).x - 1000) < 1, "a divided line without spaces stays left");
+        it = firstLine(doc, textLines("가나 다", 5000, 0));
+        check(Math.abs(it.get(1).x - 1000) < 1 && Math.abs(it.get(3).x - 4000) < 1, "a divided line spreads its words");
+        doc = oneFaceDocument(HAANSOFT_BATANG_NAME, 1L << 2, 1000);
+        hwpimg.model.TabDef tabs = new hwpimg.model.TabDef();
+        hwpimg.model.TabStop stop = new hwpimg.model.TabStop();
+        stop.position = 4000;
+        tabs.stops.add(stop);
+        doc.docInfo.tabDefs.add(tabs);
+        it = firstLine(doc, textLines("가\t나", 20000, 0));
+        check(Math.abs(it.get(2).x - 3000) < 1, "a tab stop counts from where the left margin starts");
+    }
+
+    private static boolean linesBrokenAgain(String face, int width) {
+        Document doc = oneFaceDocument(face, 0, 0);
+        Paragraph p = textLines(Str.repeat('가', 24), width, 0, 12);
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+        ctx.lineSegs(p, width);
+        return ctx.synthesized(p);
+    }
+
+    private static void testStoredLinesFarTooWide() {
+        // [한글] 자기 폭 표가 있는 글꼴의 줄이 너비의 1.125배를 넘으면 문단의 줄을 다시 나눈다.
+        check(linesBrokenAgain(HAANSOFT_BATANG_NAME, 10000), "a line 1.2 times its width is broken again");
+        check(!linesBrokenAgain(HAANSOFT_BATANG_NAME, 11000), "a line 1.09 times its width keeps its break");
+        check(!linesBrokenAgain(NANUM_NAME, 10000), "a face set in a stand-in keeps its stored lines");
+    }
+
+    private static int columnBreakPages(int columnType) {
+        Document doc = new Document();
+        Section sec = new Section();
+        doc.sections.add(sec);
+        for (int i = 0; i < 3; i++) {
+            Paragraph p = textLines("x", 10000, 0);
+            if (i > 0) p.breakType = 8;
+            if (i == 0) {
+                GenericControl cold = new GenericControl(ControlKind.COLUMN_DEF, Document.ctrlId('c', 'o', 'l', 'd'));
+                cold.columnCount = 2;
+                cold.columnGap = 1000;
+                cold.columnType = columnType;
+                p.controls.add(cold);
+            }
+            sec.paragraphs.add(p);
+        }
+        return new Paginator(new RenderContext(doc, new FontManager())).paginate().size();
+    }
+
+    private static void testBalancedColumnBreaks() {
+        // [한글] 배분 다단의 마지막 단에서 단을 나누면 새 쪽이 아니라 그 아래에서 단을 다시 시작한다.
+        check(columnBreakPages(1) == 1, "balanced columns go on below after their last column");
+        check(columnBreakPages(0) == 2, "ordinary columns go on on the next page");
+    }
+
+    private static void testNoteSeparatorLength() {
+        // [한글] 각주 구분선 길이: 5 cm, 2 cm, 단의 1/3, 단 너비.
+        NoteShape ns = new NoteShape();
+        check(ns.separatorLength(40000) == 14173 && ns.separatorLength(9000) == 9000, "the default separator is 5 cm, within the column");
+        ns.lineLength = -2;
+        check(ns.separatorLength(40000) == 5669, "separator length -2 is 2 cm");
+        ns.lineLength = -3;
+        check(ns.separatorLength(39000) == 13000, "separator length -3 is a third of the column");
+        ns.lineLength = -4;
+        check(ns.separatorLength(39000) == 39000, "separator length -4 is the column");
+    }
+
+    private static void testLargeImageFillIsReduced() {
+        // [한글] 원래 크기로 채우는 그림이 상자보다 크면 상자에 맞춰 줄인다.
+        Bitmap img = new Bitmap(400, 10, Bitmap.argb(255, 255, 0, 0));
+        for (int y = 0; y < 10; y++) {
+            for (int x = 200; x < 400; x++) img.set(x, y, Bitmap.argb(255, 0, 0, 255));
+        }
+        Bitmap bmp = new Bitmap(100, 100, Bitmap.argb(255, 255, 255, 255));
+        Device dev = new Device(bmp, new FontManager().glyphCache(), 72);
+        BorderPainter.drawImageFill(dev, img, 9, 0, 0, 10000, 10000); // 왼쪽 가운데
+        final int left = bmp.get(10, 50), right = bmp.get(90, 50);
+        check(((left >> 16) & 0xFF) > 200 && (right & 0xFF) > 200 && ((right >> 16) & 0xFF) < 50, "a picture fill wider than the box is reduced to it");
+    }
+
     private static void testLineMetrics() {
-        int hcr = HancomMetrics.find("함초롬바탕", false); // 함초롬바탕
+        int hcr = HancomMetrics.find("함초롬바탕"); // 함초롬바탕
         check(hcr >= 0, "Hancom metrics know HCR Batang");
         check(HancomMetrics.width(hcr, 0xAC00) == 970, "HCR Batang Hangul width");
         check(HancomMetrics.width(hcr, ' ') == 500, "Hancom spaces are half an em");
-        check(HancomMetrics.find("times new roman", false) == HancomMetrics.find("Times New Roman", false),
+        check(HancomMetrics.find("times new roman") == HancomMetrics.find("Times New Roman"),
                 "face lookup ignores case");
-        check(HancomMetrics.width(HancomMetrics.find("Times New Roman", false), 0xAC00) < 0,
-                "Latin font has no Hangul width");
-        check(HancomMetrics.find("Unknown Latin Face", false) < 0, "unknown Latin face");
+        check(HancomMetrics.width(HancomMetrics.find("Times New Roman"), 0xAC00) == 1000,
+                "Hangul in a Latin font takes Haansoft Batang's width");
+        check(HancomMetrics.find("Unknown Latin Face") < 0, "unknown Latin face");
         String t = "가나 abc(다)"; // 가나 abc(다)
         check(LineBreaker.canBreakBefore(t, 3, 0, 0), "break after a space");
         check(!LineBreaker.canBreakBefore(t, 1, 0, 0), "word unit keeps Hangul words");
@@ -7037,7 +7207,14 @@ public final class EngineTest {
         testEmptyRowLeavesPictureSlack();
         testSquareObjectAnchorsAtParagraphTop();
         testNarrowRowDoesNotShrinkLastColumn();
-        testFixedWidthSpaceIsHalfEm();
+        testFixedWidthSpaceIsQuarterEm();
+        testMeasuredFaceWidths();
+        testSymbolShapes();
+        testLineSpacesAndTabs();
+        testStoredLinesFarTooWide();
+        testBalancedColumnBreaks();
+        testNoteSeparatorLength();
+        testLargeImageFillIsReduced();
         testSpaceAndLetterSpacingWidths();
         testClosingMarkStaysOnForcedBreak();
         testEmphasisMarkStyle();

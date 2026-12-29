@@ -40,6 +40,7 @@
 #include "hwpimg/crypto/Sha.h"
 #include "hwpimg/api/TextExtractor.h"
 #include "hwpimg/font/HancomMetrics.h"
+#include "hwpimg/font/SymbolShapes.h"
 #include "hwpimg/render/LineBreaker.h"
 #include "hwpimg/api/ImageExporter.h"
 #include "hwpimg/api/TextSampleRenderer.h"
@@ -3110,15 +3111,15 @@ void testVideoPlayMark() {
     check((middle & 0xFF) > 200 && (inside & 0xFF) < 60, "a video gets a play mark over its preview");
 }
 
-void testFixedWidthSpaceIsHalfEm() {
-    // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024).
-    // A fixed-width space is half the font size wide.
+void testFixedWidthSpaceIsQuarterEm() {
+    // [한글] 고정폭 빈칸(U+2007)은 글꼴과 관계없이 글자 크기의 1/4 폭이다 (한컴 2024).
+    // A fixed-width space is a quarter of the font size wide.
     model::Document doc;
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
     const render::CharStyle& st = ctx.style(0, model::LANG_LATIN);
     double w = render::LineLayout::advance(st, 0x2007, 1000);
-    check(std::fabs(w - 500 * st.scaleX) < 0.5, "a fixed-width space is half the font size wide");
+    check(std::fabs(w - 250 * st.scaleX) < 0.5, "a fixed-width space is a quarter of the font size wide");
 }
 
 void testSpaceAndLetterSpacingWidths() {
@@ -3174,13 +3175,18 @@ void testClosingMarkStaysOnForcedBreak() {
 // [한글] 시험용 HWPX 꾸러미를 만든다: 자체 샘플의 항목을 그대로 두고 section0.xml 만 바꿔 압축 없이 담는다.
 // Builds a test HWPX package: the entries of our own sample, with section0.xml replaced, stored uncompressed.
 std::vector<uint8_t> hwpxWithPart(const std::string& dir, const std::string& part, const std::string& content);
+std::vector<uint8_t> hwpxWithPart(const std::vector<uint8_t>& file, const std::string& part, const std::string& content);
 
 std::vector<uint8_t> hwpxWithSection(const std::string& dir, const std::string& section) {
     return hwpxWithPart(dir, "Contents/section0.xml", section);
 }
 
 std::vector<uint8_t> hwpxWithPart(const std::string& dir, const std::string& part, const std::string& content) {
-    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    return hwpxWithPart(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"), part, content);
+}
+
+std::vector<uint8_t> hwpxWithPart(const std::vector<uint8_t>& file, const std::string& part, const std::string& content) {
+    hwpimg::io::ZipReader zip(file);
     std::vector<uint8_t> out;
     std::vector<uint8_t> central;
     auto u16 = [](std::vector<uint8_t>& v, uint32_t x) { v.push_back(x & 0xFF); v.push_back((x >> 8) & 0xFF); };
@@ -5580,9 +5586,9 @@ void testColumnSeparatorLine() {
 void testColumnRegionUsesSectionGap() {
     // [한글] 나누기 표시 없이 문단 안에서 단 정의가 바뀌고 저장된 첫 줄 위치가 0으로 다시 시작하면, 새 단 구역은
     // 앞 줄의 아래 끝(줄 간격은 빼고)에서 구역 정의의 '단 사이 간격'만큼 아래에서 시작한다 (한컴 2024).
-    // 다단 나누기로 시작한 구역은 전처럼 앞 줄의 줄 간격 아래에서 시작한다.
-    // A column definition changed without a break starts its region the section's column-region
-    // spacing below the previous lines; a column-region break keeps the line spacing.
+    // 다단 나누기로 시작한 구역도 같다.
+    // A column region starts the section's column-region spacing below the previous lines, whether a
+    // changed column definition or a column-region break starts it.
     auto regionTop = [](int32_t breakType) {
         model::Document doc;
         doc.sections.resize(1);
@@ -5620,7 +5626,7 @@ void testColumnRegionUsesSectionGap() {
     };
     // 앞 줄은 1600~2600: 새 구역은 2600 + 1134 에서 시작한다 (줄 간격을 더한 3200 이 아니다).
     check(std::fabs(regionTop(0) - 3734) < 0.5, "a column definition changed without a break uses the section's region gap");
-    check(std::fabs(regionTop(2) - 3200) < 0.5, "a column-region break keeps the line spacing");
+    check(std::fabs(regionTop(2) - 3734) < 0.5, "a column-region break uses the section's region gap");
 }
 
 void testParallelColumns() {
@@ -7138,9 +7144,9 @@ void testOldHciFaceUsesSubstitute() {
     render::RenderContext ctx2(doc, fonts);
     check(ctx2.style(0, model::LANG_LATIN).metrics == font::HancomMetrics::find(latin.name),
           "an old HCI face without a substitute stays");
-    // [한글] 옛 HFT 글꼴의 가운뎃점은 0.45 em (한컴 2024).
-    check(font::HancomMetrics::width(font::HancomMetrics::find(u"\ud55c\uc591\uc2e0\uba85\uc870"), 0xB7) == 450,
-          "the old HFT faces' middle dot is 0.45 em");
+    // [한글] 옛 HFT 글꼴의 가운뎃점은 0.386 em (한컴 2024).
+    check(font::HancomMetrics::width(font::HancomMetrics::find(u"\ud55c\uc591\uc2e0\uba85\uc870"), 0xB7) == 386,
+          "the old HFT faces' middle dot is 0.386 em");
     // [한글] Wingdings ❍(U+F06D)는 내장 글꼴에서 ○ 위에 그림자를 그린다.
     auto serif = fonts.resolve(u"\ubc14\ud0d5", false, false);
     check(font::FontSet::symbolLookAlike(0xF06D) == 0x274D, "Wingdings 0x6D is a shadowed white circle");
@@ -8028,8 +8034,8 @@ void testLineMetrics() {
     check(HancomMetrics::width(hcr, ' ') == 500, "Hancom spaces are half an em");
     check(HancomMetrics::find(u"times new roman") == HancomMetrics::find(u"Times New Roman"),
           "face lookup ignores case");
-    check(HancomMetrics::width(HancomMetrics::find(u"Times New Roman"), 0xAC00) < 0,
-          "Latin font has no Hangul width");
+    check(HancomMetrics::width(HancomMetrics::find(u"Times New Roman"), 0xAC00) == 1000,
+          "Hangul in a Latin font takes Haansoft Batang's width");
     check(HancomMetrics::find(u"Unknown Latin Face") < 0, "unknown Latin face");
     using hwpimg::render::LineBreaker;
     std::u16string t = u"\uac00\ub098 abc(\ub2e4)";  // 가나 abc(다)
@@ -8245,6 +8251,269 @@ void testVectorPdfSample(const std::string& dir) {
     }
 }
 
+namespace {
+// [한글] 글꼴 하나, 글자 모양 하나, 문단 모양 하나인 문서. A document with one face and one paragraph shape.
+void oneFaceDocument(model::Document& doc, const std::u16string& face, int64_t paraAttr, int32_t leftMargin = 0) {
+    model::FaceName f;
+    f.name = face;
+    for (int32_t l = 0; l < model::LANG_COUNT; l++) doc.docInfo.faceNames[l].push_back(f);
+    doc.docInfo.charShapes.push_back(model::CharShape());
+    model::ParaShape ps;
+    ps.attr1 = paraAttr;
+    ps.leftMargin = leftMargin;
+    doc.docInfo.paraShapes.push_back(ps);
+}
+
+model::Paragraph textLines(const std::u16string& text, const std::vector<int32_t>& starts, int32_t width) {
+    model::Paragraph p;
+    p.text = text;
+    for (size_t i = 0; i < starts.size(); i++) {
+        model::LineSeg s;
+        s.textStart = starts[i];
+        s.vertPos = static_cast<int32_t>(i) * 1600;
+        s.lineHeight = 1000;
+        s.textHeight = 1000;
+        s.lineSpacing = 600;
+        s.segmentWidth = width;
+        p.lineSegs.push_back(s);
+    }
+    return p;
+}
+
+const char16_t* const HAANSOFT_BATANG_NAME = u"\uD55C\uCEF4\uBC14\uD0D5";  // 한컴바탕
+const char16_t* const HANYANG_NAME = u"\uD55C\uC591\uC2E0\uBA85\uC870";    // 한양신명조
+const char16_t* const NANUM_NAME = u"\uB098\uB214\uACE0\uB515";            // 나눔고딕
+} // namespace
+
+void testMeasuredFaceWidths() {
+    // [한글] 한컴 2024 PDF에서 잰 글자 폭과 글꼴 대신하기. Widths and stand-in faces measured in Hancom 2024 PDFs.
+    using font::HancomMetrics;
+    const int32_t batang = HancomMetrics::find(HAANSOFT_BATANG_NAME);
+    const int32_t hanyang = HancomMetrics::find(HANYANG_NAME);
+    const int32_t malgun = HancomMetrics::find(u"\uB9D1\uC740 \uACE0\uB515");
+    check(HancomMetrics::find(NANUM_NAME) == batang, "a Korean face Hancom lacks is set in Haansoft Batang");
+    check(HancomMetrics::find(HANYANG_NAME, 1, u"") == batang, "an old face recorded as TrueType falls back to Haansoft Batang");
+    check(HancomMetrics::find(HANYANG_NAME, 1, HANYANG_NAME) == hanyang, "a substitute that is an old face keeps its widths");
+    check(HancomMetrics::find(HANYANG_NAME, 2, u"") == hanyang, "an HFT face keeps its own widths");
+    check(HancomMetrics::oldHancomFont(HancomMetrics::find(NANUM_NAME, 2, u"")), "an unknown HFT face uses the old faces' widths");
+    check(HancomMetrics::boldExtra(hanyang, 0xAC00) == 50 && HancomMetrics::boldExtra(hanyang, ' ') == 0 &&
+          HancomMetrics::boldExtra(malgun, 0xAC00) == 0, "only the old faces grow in bold, and not their spaces");
+    check(HancomMetrics::ownWidths(HAANSOFT_BATANG_NAME, batang) && !HancomMetrics::ownWidths(NANUM_NAME, batang) &&
+          !HancomMetrics::ownWidths(HANYANG_NAME, hanyang), "a stand-in or an old face has no widths of its own");
+    check(HancomMetrics::width(hanyang, 0x25CB) == 1000 && HancomMetrics::width(hanyang, 0x2027) == 500,
+          "symbols of the old faces take a full cell, the hyphenation point half");
+}
+
+void testSymbolShapes() {
+    // [한글] 글꼴에 없는 한컴 기호는 도형으로 그린다. Symbols no font has are drawn as shapes.
+    font::FontManager fonts;
+    std::shared_ptr<font::FontSet> set = fonts.resolve(u"\uBC14\uD0D5", false, false);
+    check(set->drawsShape(0xF0806) && !set->drawsShape(0xAC00), "a private-use box line is drawn as a shape");
+    check(std::fabs(font::TextPainter::advance(*set, 0xF0806, 1000, 1.0) - 500) < 0.01, "a box line takes half an em");
+    std::vector<double> b;
+    check(font::SymbolShapes::path(0x25FC, 0, 0, 1000, 1.0).bounds(b) && std::fabs(b[0] - 237) < 0.01 &&
+          std::fabs(b[2] - 747) < 0.01 && std::fabs(b[3] + 30) < 0.01, "a medium black square has its measured size");
+    check(font::FontSet::boxedSyllable(font::FontSet::CIRCLED_WOO) == 0xC6B0 && font::FontSet::inCircle(font::FontSet::CIRCLED_WOO),
+          "the postcode mark is a syllable in a circle");
+    int32_t dot = 0, point = 0, box = 0, lone = 0;
+    set->find(0xB7, dot);
+    set->find(0x2027, point);
+    set->find(0x25A1, box);
+    set->find(0xD834, lone);
+    check(dot != 0 && dot == point, "a hyphenation point is drawn as a middle dot");
+    check(box != 0 && box == lone, "a lone surrogate is drawn as a white square");
+}
+
+void testLineSpacesAndTabs() {
+    // [한글] 넘치는 줄은 빈칸부터 좁히고, 줄 첫머리 빈칸은 늘리지 않으며, 나눔 정렬은 낱말 사이만 벌리고, 탭 자리는
+    // 왼쪽 여백이 시작하는 곳에서 잰다.
+    // An overfull line narrows its spaces first; leading spaces keep their width; Divide spreads words
+    // only; tab stops count from where the left margin starts.
+    font::FontManager fonts;
+    auto lay = [&fonts](model::Document& doc, const model::Paragraph& p) {
+        render::RenderContext ctx(doc, fonts);
+        return render::LineLayout::layout(ctx, p, p.lineSegs, 0, p.lineSegs[0].segmentWidth);
+    };
+    const std::u16string seven = u"\uAC00\uB098\uB2E4\uB77C \uB9C8\uBC14\uC0AC";  // 빈칸 하나, 7500
+    {
+        model::Document doc;
+        oneFaceDocument(doc, HAANSOFT_BATANG_NAME, 20LL << 9);
+        std::vector<render::LineLayout::Item> it = lay(doc, textLines(seven, {0}, 7450));
+        check(std::fabs(it[4].width - 450) < 1 && std::fabs(it[0].squeeze - 1) < 1e-9, "an overfull line narrows its spaces first");
+        it = lay(doc, textLines(seven, {0}, 7000));
+        check(std::fabs(it[4].width - 400) < 1 && std::fabs(it[0].squeeze - (1 - 400.0 / 7000)) < 1e-6,
+              "past the minimum space the characters narrow too");
+        it = lay(doc, textLines(u" \uAC00 \uB098 \uB2E4", {0, 5}, 4000));
+        check(std::fabs(it[0].width - 500) < 1 && std::fabs(it[2].width - 1500) < 1, "a space at the start of a justified line is not spread");
+        render::RenderContext ctx(doc, fonts);
+        const render::CharStyle& st = ctx.style(0, model::LANG_LATIN);
+        check(std::fabs(render::LineLayout::advance(st, 0xA0, 1000) - 500) < 0.5, "a non-breaking space is half an em");
+    }
+    {
+        model::Document doc;
+        oneFaceDocument(doc, HAANSOFT_BATANG_NAME, 5LL << 2);
+        std::vector<render::LineLayout::Item> it = lay(doc, textLines(u"\uAC00\uB098", {0}, 4000));
+        check(std::fabs(it[1].x - 1000) < 1, "a divided line without spaces stays left");
+        it = lay(doc, textLines(u"\uAC00\uB098 \uB2E4", {0}, 5000));
+        check(std::fabs(it[1].x - 1000) < 1 && std::fabs(it[3].x - 4000) < 1, "a divided line spreads its words");
+    }
+    {
+        model::Document doc;
+        oneFaceDocument(doc, HAANSOFT_BATANG_NAME, 1LL << 2, 1000);
+        model::TabDef tabs;
+        model::TabStop stop;
+        stop.position = 4000;
+        tabs.stops.push_back(stop);
+        doc.docInfo.tabDefs.push_back(tabs);
+        std::vector<render::LineLayout::Item> it = lay(doc, textLines(u"\uAC00\t\uB098", {0}, 20000));
+        check(std::fabs(it[2].x - 3000) < 1, "a tab stop counts from where the left margin starts");
+    }
+}
+
+void testStoredLinesFarTooWide() {
+    // [한글] 자기 폭 표가 있는 글꼴의 줄이 너비의 1.125배를 넘으면 문단의 줄을 다시 나눈다.
+    // Stored lines over 1.125 times their width are broken again, for faces with their own widths only.
+    font::FontManager fonts;
+    auto broken = [&fonts](const char16_t* face, int32_t width) {
+        model::Document doc;
+        oneFaceDocument(doc, face, 0);
+        const model::Paragraph p = textLines(std::u16string(24, u'\uAC00'), {0, 12}, width);
+        render::RenderContext ctx(doc, fonts);
+        ctx.lineSegs(p, width);
+        return ctx.synthesized(p);
+    };
+    check(broken(HAANSOFT_BATANG_NAME, 10000), "a line 1.2 times its width is broken again");
+    check(!broken(HAANSOFT_BATANG_NAME, 11000), "a line 1.09 times its width keeps its break");
+    check(!broken(NANUM_NAME, 10000), "a face set in a stand-in keeps its stored lines");
+}
+
+void testBalancedColumnBreaks() {
+    // [한글] 배분 다단의 마지막 단에서 단을 나누면 새 쪽이 아니라 그 아래에서 단을 다시 시작한다.
+    // A column break in the last of balanced columns starts the columns again below, not on a new page.
+    auto pageCount = [](int32_t columnType) {
+        model::Document doc;
+        doc.sections.resize(1);
+        model::Section& sec = doc.sections[0];
+        for (int32_t i = 0; i < 3; i++) {
+            model::Paragraph p = textLines(u"x", {0}, 10000);
+            if (i > 0) p.breakType = 8;
+            if (i == 0) {
+                auto cold = std::make_shared<model::GenericControl>(model::ControlKind::ColumnDef, model::ctrlId('c', 'o', 'l', 'd'));
+                cold->columnCount = 2;
+                cold->columnGap = 1000;
+                cold->columnType = columnType;
+                p.controls.push_back(cold);
+            }
+            sec.paragraphs.push_back(p);
+        }
+        font::FontManager fonts;
+        render::RenderContext ctx(doc, fonts);
+        layout::Paginator pager(ctx);
+        return pager.paginate().size();
+    };
+    check(pageCount(1) == 1, "balanced columns go on below after their last column");
+    check(pageCount(0) == 2, "ordinary columns go on on the next page");
+}
+
+void testNoteSeparatorLength() {
+    // [한글] 각주 구분선 길이: 5 cm, 2 cm, 단의 1/3, 단 너비. Note separator lengths.
+    model::NoteShape ns;
+    check(ns.separatorLength(40000) == 14173 && ns.separatorLength(9000) == 9000, "the default separator is 5 cm, within the column");
+    ns.lineLength = -2;
+    check(ns.separatorLength(40000) == 5669, "separator length -2 is 2 cm");
+    ns.lineLength = -3;
+    check(ns.separatorLength(39000) == 13000, "separator length -3 is a third of the column");
+    ns.lineLength = -4;
+    check(ns.separatorLength(39000) == 39000, "separator length -4 is the column");
+}
+
+void testLargeImageFillIsReduced() {
+    // [한글] 원래 크기로 채우는 그림이 상자보다 크면 상자에 맞춰 줄인다. A larger picture fill is reduced to the box.
+    raster::Bitmap img(400, 10, raster::Bitmap::argb(255, 255, 0, 0));
+    for (int32_t y = 0; y < 10; y++) {
+        for (int32_t x = 200; x < 400; x++) img.set(x, y, raster::Bitmap::argb(255, 0, 0, 255));
+    }
+    font::FontManager fonts;
+    raster::Bitmap bmp(100, 100, raster::Bitmap::argb(255, 255, 255, 255));
+    render::Device dev(bmp, fonts.glyphCache(), 72);
+    render::BorderPainter::drawImageFill(dev, img, 9, 0, 0, 10000, 10000);  // 왼쪽 가운데
+    const int32_t left = bmp.get(10, 50), right = bmp.get(90, 50);
+    check(((left >> 16) & 0xFF) > 200 && (right & 0xFF) > 200 && ((right >> 16) & 0xFF) < 50, "a picture fill wider than the box is reduced to it");
+}
+
+void testHwpxHiddenDeletions(const std::string& dir) {
+    // [한글] 감춘 삭제(hide="1")의 글은 읽지 않고, 통째로 지워진 문단은 뺀다.
+    // Text of deletions recorded as hidden is left out, and so is a paragraph deleted whole.
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> raw = zip.read("Contents/header.xml");
+    std::string head(raw.begin(), raw.end());
+    raw = zip.read("Contents/section0.xml");
+    std::string xml(raw.begin(), raw.end());
+    const size_t refEnd = head.find("</hh:refList>");
+    const size_t at = xml.find("<hp:t>", xml.find("<hp:p id=\"1\""));
+    const size_t next = xml.find("<hp:p id=\"2\"");
+    check(refEnd != std::string::npos && at != std::string::npos && next != std::string::npos, "sample has the parts to change");
+    if (refEnd == std::string::npos || at == std::string::npos || next == std::string::npos) return;
+    head.insert(refEnd + 13, "<hh:trackChanges itemCnt=\"1\"><hh:trackChange type=\"Delete\" hide=\"1\" id=\"7\"/></hh:trackChanges>");
+    xml.insert(next, "<hp:p id=\"9\" paraPrIDRef=\"0\" styleIDRef=\"0\"><hp:run charPrIDRef=\"0\"><hp:t><hp:deleteBegin Id=\"3\" TcId=\"7\"/>"
+                     "WHOLE<hp:deleteEnd Id=\"3\" TcId=\"7\" paraend=\"1\"/></hp:t></hp:run></hp:p>");
+    xml.insert(at + 6, "KEEP<hp:deleteBegin Id=\"2\" TcId=\"7\"/>GONE<hp:deleteEnd Id=\"2\" TcId=\"7\" paraend=\"0\"/>");
+    const size_t before = api::DocumentLoader::load(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"))->sections[0].paragraphs.size();
+    std::unique_ptr<model::Document> doc = api::DocumentLoader::load(hwpxWithPart(hwpxWithSection(dir, xml), "Contents/header.xml", head));
+    const std::vector<model::Paragraph>& paras = doc->sections[0].paragraphs;
+    check(paras.size() == before, "a paragraph deleted whole is dropped");
+    check(paras[1].text.compare(0, 4, u"KEEP") == 0 && paras[1].text.find(u"GONE") == std::u16string::npos && paras[1].reflow,
+          "hidden deleted text is left out");
+}
+
+void testHwpxOldUnitsAndDamagedSize(const std::string& dir) {
+    // [한글] 문단 여백의 두 배 값은 xmlVersion 1.4 미만에서만이고, 4096pt 를 넘는 글자 크기는 버린다.
+    // Paragraph margins are doubled only below xmlVersion 1.4; a size beyond 4096 pt is dropped.
+    const std::vector<uint8_t> file = hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx");
+    hwpimg::io::ZipReader zip(file);
+    std::vector<uint8_t> raw = zip.read("version.xml");
+    std::string version(raw.begin(), raw.end());
+    raw = zip.read("Contents/header.xml");
+    std::string head(raw.begin(), raw.end());
+    const size_t v = version.find("xmlVersion=\"1.4\"");
+    const size_t h = head.find("height=\"1600\"");
+    check(v != std::string::npos && h != std::string::npos, "sample has a version and a size to change");
+    if (v == std::string::npos || h == std::string::npos) return;
+    version.replace(v, 16, "xmlVersion=\"1.2\"");
+    head.replace(h, 13, "height=\"99999999\"");
+    std::unique_ptr<model::Document> now = api::DocumentLoader::load(hwpxWithPart(file, "Contents/header.xml", head));
+    std::unique_ptr<model::Document> old = api::DocumentLoader::load(hwpxWithPart(file, "version.xml", version));
+    check(now->docInfo.paraShapes[0].spacingAfter == 600, "margins of xmlVersion 1.4 are read as they are");
+    check(old->docInfo.paraShapes[0].spacingAfter == 300, "margins of older files are halved");
+    check(now->docInfo.charShapes[1].baseSize == 1000, "a damaged character size becomes 10 pt");
+    check(now->docInfo.faceNames[0][0].type == 1, "the kind of a face is read");
+}
+
+void testHwpxTextBoxInPaperCoordinates(const std::string& dir) {
+    // [한글] 종이 기준으로 적힌 글상자 줄 위치는 상자 안으로 되돌리고, 옆 캡션의 세로 정렬을 읽는다.
+    // Text box lines stored in paper coordinates move back into the box; a side caption's alignment is read.
+    hwpimg::io::ZipReader zip(hwpimg::io::FileUtil::readAll(dir + "/sample.hwpx"));
+    std::vector<uint8_t> raw = zip.read("Contents/section0.xml");
+    std::string xml(raw.begin(), raw.end());
+    const size_t at = xml.find("<hp:t>", xml.find("<hp:p id=\"1\""));
+    check(at != std::string::npos, "sample has a text run");
+    if (at == std::string::npos) return;
+    xml.insert(at, "<hp:rect><hp:sz width=\"9000\" height=\"3000\"/><hp:pos treatAsChar=\"0\" vertRelTo=\"PAPER\" horzRelTo=\"PAPER\" "
+                   "vertAlign=\"TOP\" horzAlign=\"LEFT\" vertOffset=\"20000\" horzOffset=\"7000\"/>"
+                   "<hp:drawText><hp:subList><hp:p id=\"0\" paraPrIDRef=\"0\"><hp:run charPrIDRef=\"0\"><hp:t>A</hp:t></hp:run>"
+                   "<hp:linesegarray><hp:lineseg textpos=\"0\" vertpos=\"20000\" vertsize=\"1000\" textheight=\"1000\" baseline=\"850\" "
+                   "spacing=\"600\" horzpos=\"7000\" horzsize=\"9000\"/></hp:linesegarray></hp:p></hp:subList></hp:drawText>"
+                   "<hp:caption side=\"RIGHT\" width=\"3000\" gap=\"100\"><hp:subList vertAlign=\"CENTER\"><hp:p id=\"0\" paraPrIDRef=\"0\">"
+                   "<hp:run charPrIDRef=\"0\"><hp:t>B</hp:t></hp:run></hp:p></hp:subList></hp:caption></hp:rect>");
+    std::unique_ptr<model::Document> doc = api::DocumentLoader::load(hwpxWithSection(dir, xml));
+    const model::Control* box = nullptr;
+    for (const auto& c : doc->sections[0].paragraphs[1].controls) box = c.get();
+    const bool ok = box != nullptr && box->lists.size() == 2 && box->lists[0][0].lineSegs.size() == 1;
+    check(ok && box->lists[0][0].lineSegs[0].vertPos == 0 && box->lists[0][0].lineSegs[0].columnStart == 0,
+          "text box lines in paper coordinates move into the box");
+    check(ok && box->caption.list == 1 && box->caption.side == 1 && box->caption.vertAlign == 1, "a shape's caption is read with its alignment");
+}
+
 int main(int argc, char** argv) {
     testInflate();
     testUnreadFileIsIoError();
@@ -8413,7 +8682,7 @@ int main(int argc, char** argv) {
     testShortFootnoteSplitsAtPageEnd();
     testObjectParagraphStoredAtSameSpotStartsNextPage();
     testNarrowRowDoesNotShrinkLastColumn();
-    testFixedWidthSpaceIsHalfEm();
+    testFixedWidthSpaceIsQuarterEm();
     testSpaceAndLetterSpacingWidths();
     testClosingMarkStaysOnForcedBreak();
     testEmphasisMarkStyle();
@@ -8450,8 +8719,18 @@ int main(int argc, char** argv) {
     testVectorPdf();
     testMostlyClippedGlyphLeftOutOfPdfText();
     testSmallTriangleStaysInPdfText();
+    testMeasuredFaceWidths();
+    testSymbolShapes();
+    testLineSpacesAndTabs();
+    testStoredLinesFarTooWide();
+    testBalancedColumnBreaks();
+    testNoteSeparatorLength();
+    testLargeImageFillIsReduced();
     if (argc > 1) {
         std::string dir = argv[1];
+        testHwpxHiddenDeletions(dir);
+        testHwpxOldUnitsAndDamagedSize(dir);
+        testHwpxTextBoxInPaperCoordinates(dir);
         testVectorPdfSample(dir);
         testExportThreads(dir);
         testHwpxColumnBreakWithColumns(dir);

@@ -14,6 +14,7 @@ import hwpimg.metafile.OlePreview;
 import hwpimg.metafile.VtChart;
 import hwpimg.metafile.SvgPlayer;
 import hwpimg.metafile.WmfPlayer;
+import hwpimg.model.Align;
 import hwpimg.model.BinDataItem;
 import hwpimg.model.BorderFill;
 import hwpimg.model.Bullet;
@@ -155,6 +156,8 @@ public final class RenderContext {
     public boolean listParagraphBorders = false;
     /** [한글] 세로쓰기 구역의 문단을 나누는 중: 한중일 글자 폭을 글자 크기(정사각 칸)로 잰다. */
     public boolean verticalText = false;
+    /** [한글] 바탕쪽을 그리는 중이다 (ParagraphRenderer.drawFloats). A master page is being drawn. */
+    public boolean masterPage = false;
     private Document doc;
     private FontManager fonts;
     private Map<Long, CharStyle> styles = new TreeMap<>();
@@ -185,6 +188,7 @@ public final class RenderContext {
     public static class ParaHeadText {
         public String text = "";
         public ParaHead head = null;
+        public boolean symbolBullet = false; // a bullet from a symbol font (Wingdings), drawn with a look-alike
     }
 
     public static class ChartEntry {
@@ -225,7 +229,8 @@ public final class RenderContext {
      * Whether the paragraph has stored lines that belong to its text, even when they were discarded.
      */
     public boolean storedLinesFit(Paragraph para) {
-        return !para.lineSegs.isEmpty() && storedLinesUsable(para, doc.docInfo) && !storedLinesDangling(para);
+        return !para.lineSegs.isEmpty() && storedLinesUsable(para, doc.docInfo) && !storedLinesDangling(para)
+                && !storedLinesTooWide(para);
     }
 
     /** [한글] discardStoredLines 를 되돌린다: 저장된 줄을 다시 쓴다 (칸마다 쪽을 나누는 표, CellPager). */
@@ -333,15 +338,20 @@ public final class RenderContext {
         }
         CharStyle s = new CharStyle();
         String face = "";
+        int faceType = 0;
+        String substitute = "";
         ArrayList<FaceName> faces = info.faceNames[lang];
         int faceId = cs.faceIds[lang];
         if (faceId >= 0 && faceId < faces.size()) {
             FaceName fn = faces.get(faceId);
             face = fn.name;
+            faceType = fn.type;
+            substitute = fn.substituteName;
             // [한글] 한컴 2024에 없는 옛 HCI 글꼴(HCI Poppy 등)은 문서가 대체 글꼴을 적어 두었고 그 글꼴의
             // 너비 표가 있으면 대체 글꼴로 줄을 나누고 그린다 (한컴 2024 PDF에는 HCI 글꼴이 없다).
-            if (!ownFace && lang == Lang.LANG_LATIN && face.startsWith("HCI ") && HancomMetrics.find(fn.substituteName, cs.bold()) >= 0) {
+            if (!ownFace && lang == Lang.LANG_LATIN && face.startsWith("HCI ") && HancomMetrics.find(fn.substituteName) >= 0) {
                 face = fn.substituteName;
+                faceType = 0;
             }
         }
         if (face.isEmpty() && !info.faceNames[Lang.LANG_HANGUL].isEmpty()) {
@@ -352,7 +362,9 @@ public final class RenderContext {
             }
         }
         s.fonts = fonts.resolve(face, cs.bold(), cs.italic());
-        s.metrics = HancomMetrics.find(face, cs.bold());
+        s.metrics = HancomMetrics.find(face, faceType, substitute);
+        s.ownWidths = HancomMetrics.ownWidths(face, s.metrics);
+        s.bold = cs.bold();
         // [한글] 한컴 2024 PDF 에서 잰 어센트: 맑은 고딕과 함초롬 글꼴은 1.07, 휴먼명조 등 한컴 글꼴은 0.86.
         // Ascents measured in Hancom 2024 PDFs.
         if (face.startsWith("\uB9D1\uC740") || face.startsWith("\uD568\uCD08\uB86C") || face.equals("Malgun Gothic")) s.ascent = 1.07;
@@ -411,7 +423,8 @@ public final class RenderContext {
                     int hid = cs.faceIds[Lang.LANG_HANGUL];
                     ArrayList<FaceName> hf = info.faceNames[Lang.LANG_HANGUL];
                     if (hid >= 0 && hid < hf.size()) {
-                        hft = HancomMetrics.oldHancomFont(HancomMetrics.find(hf.get(hid).name, cs.bold()));
+                        hft = HancomMetrics.oldHancomFont(HancomMetrics.find(hf.get(hid).name, hf.get(hid).type,
+                                hf.get(hid).substituteName));
                     }
                 }
                 hftSpace.put(charShapeId, hft);
@@ -483,6 +496,79 @@ public final class RenderContext {
         return false;
     }
 
+    /**
+     * [한글] 문단이 다음 쪽으로 넘어간 첫 줄에 쪽 기준으로 놓인 어울림 개체가 적혀 있으면, 저장된 그 줄의 너비는 개체를 놓기
+     * 전의 전체 너비다. 한컴은 다음 줄들처럼 개체 옆 너비에 놓는다. 그런 줄의 번호, 없으면 -1.
+     * The first line on a new page that holds the anchor of an object placed from the page with text around
+     * it: its stored width is the one before the object was placed. Hancom sets it beside the object like the
+     * lines after it. Returns that line, or -1.
+     */
+    public int lineBesidePageObject(Paragraph para) {
+        ArrayList<LineSeg> segs = para.lineSegs;
+        if (segs.size() < 3 || para.controls.isEmpty()) return -1;
+        ArrayList<Control> objects = new ArrayList<>();
+        ArrayList<Control> fields = new ArrayList<>();
+        for (int j = 1; j + 1 < segs.size(); j++) {
+            if (segs.get(j).vertPos >= segs.get(j - 1).vertPos || segs.get(j + 1).vertPos <= segs.get(j).vertPos
+                    || segs.get(j + 1).segmentWidth >= segs.get(j).segmentWidth * 0.9) {
+                continue;
+            }
+            if (objects.isEmpty()) LineLayout.inlineControls(para, objects, fields);
+            int idx = 0;
+            for (int k = 0; k < para.text.length() && k < segs.get(j + 1).textStart; k++) {
+                if (para.text.charAt(k) != Document.OBJECT_CHAR) continue;
+                if (idx >= objects.size()) break;
+                ObjectPlacement pl = LineLayout.placementOf(objects.get(idx++));
+                if (k >= segs.get(j).textStart && pl != null && !pl.treatAsChar() && pl.textWrap() == 0
+                        && (pl.vertRelTo() == 0 || pl.vertRelTo() == 1)) {
+                    return j;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static boolean conjoiningJamo(char c) {
+        return (c >= 0x1100 && c <= 0x11FF) || (c >= 0xA960 && c <= 0xA97F) || (c >= 0xD7B0 && c <= 0xD7FF) || c == 0x302E
+                || c == 0x302F;
+    }
+
+    /**
+     * [한글] 저장된 줄의 글이 빈칸을 '공백 최소값'까지 좁혀도 줄 너비를 12.5% 넘게 넘는지. 한컴 2024는 조금 넘치는 줄은 저장된
+     * 자리를 지켜 글자를 좁혀 찍고, 크게 넘치면 문단의 줄을 다시 나눈다 (PDF에서 잼: 1.11 배까지는 저장된 자리, 1.14 배
+     * 부터는 다시 나눔). 두세 글자만 들어가는 좁은 칸은 1.15 배여도 지키므로 열 글자보다 좁은 줄은 보지 않는다. 자기 폭 표가
+     * 없는 글꼴이 섞이거나(폭을 어림한 것이므로 저장된 줄을 믿는다) 옛한글 자모, 개체, 탭, 필드가 든 문단과 양쪽 정렬이
+     * 아닌 문단도 보지 않는다.
+     * True when a stored line's text is over 1.125 times its width even with its spaces at their minimum:
+     * Hancom 2024 squeezes a line a little over and breaks the paragraph again beyond that. Lines
+     * narrower than ten characters keep their breaks, and so do faces whose widths are only estimated.
+     */
+    public boolean storedLinesTooWide(Paragraph para) {
+        ArrayList<LineSeg> segs = para.lineSegs;
+        if (segs.size() < 2 || !para.controls.isEmpty() || verticalText || paraHead(para) != null) return false;
+        ParaShape ps = paraShape(para.paraShapeId);
+        if (ps.align() != Align.JUSTIFY) return false;
+        final double least = 1 - ps.minSpace() / 100.0;
+        final int n = para.text.length();
+        boolean wide = false;
+        for (int j = 0; j < segs.size(); j++) {
+            int from = segs.get(j).textStart;
+            int to = j + 1 < segs.size() ? segs.get(j + 1).textStart : n;
+            while (to > from && para.text.charAt(to - 1) <= ' ') to--;
+            double used = 0;
+            for (int i = from; i < to; i++) {
+                final char c = para.text.charAt(i);
+                if (c < ' ' || c == Document.OBJECT_CHAR || c == Document.FIELD_CHAR || (c >= 0xD800 && c < 0xF900)) return false;
+                CharStyle st = styleFor(para.charShapeAt(i), c);
+                if (st.metrics < 0 || !st.ownWidths || conjoiningJamo(c)) return false;
+                used += LineLayout.charWidth(st, c) * (c == ' ' ? least : 1.0);
+            }
+            final double avail = segs.get(j).segmentWidth;
+            if (to > from && avail >= styleFor(para.charShapeAt(from), 0xAC00).size * 10 && used > avail * 1.125) wide = true;
+        }
+        return wide;
+    }
+
     public static boolean storedLinesUsable(Paragraph para, DocInfo info) {
         ArrayList<LineSeg> segs = para.lineSegs;
         if (segs.isEmpty() || para.reflow) return false;
@@ -523,10 +609,21 @@ public final class RenderContext {
         if (!para.lineSegs.isEmpty()) {
             if ((usable.containsKey(para) ? 1 : 0) == 0) {
                 boolean ok = storedLinesUsable(para, doc.docInfo);
-                if (ok && storedLinesDangling(para)) ok = false;
+                if (ok && (storedLinesDangling(para) || storedLinesTooWide(para))) ok = false;
                 usable.put(para, ok);
             }
-            if (usable.getOrDefault(para, false)) return para.lineSegs;
+            if (usable.getOrDefault(para, false)) {
+                final int line = lineBesidePageObject(para);
+                if (line < 0) return para.lineSegs;
+                ArrayList<LineSeg> fixed = brokenLines.get(para);
+                if (fixed != null) return fixed;
+                ArrayList<LineSeg> copy = new ArrayList<>(para.lineSegs);
+                LineSeg seg = para.lineSegs.get(line).copy();
+                seg.columnStart = para.lineSegs.get(line + 1).columnStart;
+                seg.segmentWidth = para.lineSegs.get(line + 1).segmentWidth;
+                copy.set(line, seg);
+                return Maps.emplace(brokenLines, para, copy);
+            }
         }
         ArrayList<LineSeg> it = brokenLines.get(para);
         if (it != null) return it;
@@ -604,6 +701,7 @@ public final class RenderContext {
                     Bullet b = info.bullets.get(id - 1);
                     ParaHeadText h = paraHeads.computeIfAbsent(para, k -> new ParaHeadText());
                     h.text = Str.repeat(bulletChar(b.bulletChar), 1);
+                    h.symbolBullet = b.bulletChar >= 0xF000 && b.bulletChar <= 0xF0FF;
                     h.head = b.head;
                 }
             } else if (type == 1 || type == 2) {
@@ -686,6 +784,9 @@ public final class RenderContext {
             char c = head.text.charAt(k);
             w += LineLayout.advance(st, c, st.size);
         }
+        // [한글] 기호 글꼴(Wingdings)의 글머리표는 글자 모양과 관계없이 한 칸(1em)을 차지한다 (한컴 2024 PDF에서 잼).
+        // A bullet from a symbol font takes a full em whatever its glyph.
+        if (head.symbolBullet) w = st.size * st.scaleX;
         if (head.head == null) return w;
         w += head.head.widthAdjust;
         w += head.head.textOffsetPercent ? st.size * head.head.textOffset / 100.0 : head.head.textOffset;

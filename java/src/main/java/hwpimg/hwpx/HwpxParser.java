@@ -131,6 +131,10 @@ public final class HwpxParser {
     private Document doc;
     private Map<String, Integer> binDataIds = new TreeMap<>(); // manifest item id -> BinDataItem.id
     private Map<String, String> manifest = new TreeMap<>(); // item id -> href
+    private boolean oldUnits = false; // [한글] xmlVersion 1.4 미만의 문단 여백 단위 (두 배 값). Doubled paragraph units.
+    // [한글] 감춘 지운 글자의 번호. Ids of deletions recorded as hidden.
+    private final java.util.HashSet<String> hiddenChanges = new java.util.HashSet<>();
+    private boolean deletedParagraph = false; // [한글] 마지막으로 읽은 문단이 통째로 지워졌는지. Last paragraph was deleted whole.
     private int nesting = 0; // depth of paragraph lists inside objects, bounded against stack overflow
 
     private interface PutFn {
@@ -274,6 +278,8 @@ public final class HwpxParser {
                 XmlElement v = p.readXml("version.xml");
                 doc.version = v.attr("major", "") + "." + v.attr("minor", "") + "." + v.attr("micro", "") + "."
                         + v.attr("buildNumber", "");
+                final String xml = v.attr("xmlVersion", "");
+                p.oldUnits = !xml.isEmpty() && xml.compareTo("1.4") < 0;
             } catch (RuntimeException e2) {
                 doc.damaged = true;
             }
@@ -399,6 +405,12 @@ public final class HwpxParser {
 
     // ----------------------------------------------------------------- header
     private void parseHeader(XmlElement head) {
+        XmlElement changes = head.find("trackChanges");
+        if (changes != null) {
+            for (XmlElement t : changes.childrenNamed("trackChange")) {
+                if (t.attr("type", "").equals("Delete") && t.attr("hide", "").equals("1")) hiddenChanges.add(t.attr("id", ""));
+            }
+        }
         DocInfo info = doc.docInfo;
         XmlElement refList = head.find("refList");
         if (refList == null) return;
@@ -410,6 +422,7 @@ public final class HwpxParser {
                 for (XmlElement f : ff.childrenNamed("font")) {
                     FaceName fn = new FaceName();
                     fn.name = toU16(f.attr("face", ""));
+                    fn.type = f.attr("type", "").equals("HFT") ? 2 : f.attr("type", "").equals("TTF") ? 1 : 0;
                     XmlElement sub = f.child("substFont");
                     if (sub != null) {
                         fn.substituteName = toU16(sub.attr("face", ""));
@@ -507,6 +520,9 @@ public final class HwpxParser {
             for (XmlElement c : cps.childrenNamed("charPr")) {
                 CharShape cs = new CharShape();
                 cs.baseSize = c.attrInt("height", 1000);
+                // [한글] 한컴의 글자 크기 상한(4096pt)을 넘는 값은 깨진 값이다. 그대로 쓰면 쪽이 수만 개로 늘어난다.
+                // A size beyond the 4096 pt Hancom allows is a damaged value and would open thousands of pages.
+                if (cs.baseSize > 409600) cs.baseSize = 1000;
                 cs.textColor = parseColor(c.attr("textColor", ""), 0);
                 cs.shadeColor = parseColor(c.attr("shadeColor", ""), -1);
                 cs.borderFillId = c.attrInt("borderFillIDRef", 0);
@@ -607,6 +623,12 @@ public final class HwpxParser {
                 // [한글] 편집 용지의 줄 격자 사용: HWP 5.0 의 8번 비트. Snap to the line grid (bit 8).
                 if (p.attr("snapToGrid", "").equals("1")) ps.attr1 |= 1L << 8;
                 // The first <margin>/<lineSpacing> found is the <hp:case> branch (HWPUNIT values).
+                // [한글] 여백과 줄 간격은 <hp:switch> 안의 HwpUnitChar 값이 HWPUNIT 이고, switch 없이 바로 적힌 값은 옛 형식
+                // (xmlVersion 1.4 미만)에서만 HWP 5 처럼 두 배 값이다 (저장된 줄 너비와 한컴 PDF로 확인, n014 문서). 1.4 부터는
+                // 적힌 그대로다 (한컴 2020 PDF로 확인).
+                // Values written directly in <hh:paraPr>, outside <hp:switch>, are doubled as in HWP 5 in files
+                // older than xmlVersion 1.4 only.
+                final int marginScale = oldUnits && p.child("margin") != null ? 2 : 1;
                 XmlElement m = p.find("margin");
                 if (m != null) {
                     XmlElement e = m.child("intent");
@@ -629,6 +651,11 @@ public final class HwpxParser {
                     if (e5 != null) {
                         ps.spacingAfter = e5.attrInt("value", 0);
                     }
+                    ps.indent /= marginScale;
+                    ps.leftMargin /= marginScale;
+                    ps.rightMargin /= marginScale;
+                    ps.spacingBefore /= marginScale;
+                    ps.spacingAfter /= marginScale;
                 }
                 XmlElement ls = p.find("lineSpacing");
                 if (ls != null) {
@@ -638,6 +665,7 @@ public final class HwpxParser {
                     }
                     ps.lineSpacingType = LineSpacingType.fromValue(indexOf(type, SPACING_TYPES, 4, 0));
                     ps.lineSpacing = ls.attrInt("value", 160);
+                    if (ps.lineSpacingType != LineSpacingType.PERCENT && oldUnits && p.child("lineSpacing") != null) ps.lineSpacing /= 2;
                 }
                 XmlElement b2 = p.child("border");
                 if (b2 != null) {
@@ -725,9 +753,14 @@ public final class HwpxParser {
             return out;
         }
         nesting++;
-        for (XmlElement p : container.childrenNamed("p")) {
+        java.util.List<XmlElement> elements = container.childrenNamed("p");
+        for (XmlElement p : elements) {
             try {
-                out.add(parseParagraph(p));
+                Paragraph para = parseParagraph(p);
+                // [한글] 감춘 삭제가 문단 끝까지 덮어 남은 것이 없는 문단은 줄도 차지하지 않는다 (한컴 PDF로 확인).
+                // A paragraph deleted whole, its end included, takes no line.
+                if (deletedParagraph && (!out.isEmpty() || p != elements.get(elements.size() - 1))) continue;
+                out.add(para);
             } catch (RuntimeException e) {
                 nesting--;
                 throw e;
@@ -752,8 +785,12 @@ public final class HwpxParser {
         // 안내문뿐인 누름틀(CLICK_HERE, dirty="0")의 id 들: 그 안의 글자는 인쇄되지 않으므로 넣지 않는다.
         // raw 위치는 계속 세어 줄 정보(textpos)와의 대응은 유지한다.
         ArrayList<String> guideIds = new ArrayList<>();
+        // [한글] 감춘 것으로 저장된 지운 글자(hide="1")도 인쇄되지 않으므로 넣지 않는다 (한컴 PDF로 확인).
+        // Deleted text recorded as hidden is not printed either.
+        boolean[] hiddenDelete = {false};
+        boolean[] endDeleted = {false}; // 감춘 삭제가 문단 끝까지 덮는다
         PutFn put = (ch, width) -> {
-            if (!guideIds.isEmpty()) {
+            if (!guideIds.isEmpty() || hiddenDelete[0]) {
                 para.reflow = true;
                 raw[0] += width;
                 return;
@@ -794,6 +831,11 @@ public final class HwpxParser {
                 type = 2;
             }
             if (type == 0) return false;
+            if (type == 2 && hiddenChanges.contains(el.attr("TcId", ""))) {
+                hiddenDelete[0] = begin;
+                if (!begin) endDeleted[0] = el.attr("paraend", "").equals("1");
+                return true;
+            }
             int at = para.text.length();
             if (begin) {
                 changeStart[type] = at;
@@ -962,6 +1004,11 @@ public final class HwpxParser {
                         if (target == null) continue;
                     }
                     Control obj = parseObject(target);
+                    if (hiddenDelete[0]) {
+                        raw[0] += 8; // 지운 것으로 감춘 개체는 그리지 않는다
+                        para.reflow = true;
+                        continue;
+                    }
                     if (obj != null && item.is("switch") && obj.kind() == ControlKind.PICTURE) {
                         // 대체 OLE 에 미리보기가 없을 때를 위해 hp:case 의 OOXML 차트도 붙여 둔다.
                         PictureControl pic = (PictureControl) obj;
@@ -1022,6 +1069,7 @@ public final class HwpxParser {
                 if (c.kind() == ControlKind.COLUMN_DEF) para.breakType = (para.breakType & ~0x8) | 0x2;
             }
         }
+        deletedParagraph = endDeleted[0] && para.text.isEmpty() && para.controls.isEmpty();
         return para;
     }
 
@@ -1461,6 +1509,11 @@ public final class HwpxParser {
         control.caption.side = indexOf(cap.attr("side", ""), SIDES, 4, 3);
         control.caption.width = cap.attrInt("width", 0);
         control.caption.gap = cap.attrInt("gap", 850);
+        XmlElement list = cap.child("subList");
+        if (list != null) {
+            final String va = list.attr("vertAlign", "");
+            control.caption.vertAlign = va.equals("CENTER") ? 1 : va.equals("BOTTOM") ? 2 : 0;
+        }
     }
 
     private void collectSubLists(XmlElement el, Control control, int depth) {
@@ -1474,6 +1527,9 @@ public final class HwpxParser {
                 }
                 control.lists.add(parseParagraphs(c));
             } else if (!c.is("p")) {
+                // [한글] 그림, 도형, 수식의 캡션. 글상자의 글 다음 목록이 캡션이다.
+                // The caption of a picture, shape or equation: the list after the text box's own.
+                if (depth == 0 && c.is("caption") && c.child("subList") != null) readCaption(c, control);
                 collectSubLists(c, control, depth + 1); // drawText, caption, nested containers
             }
         }
@@ -1512,10 +1568,6 @@ public final class HwpxParser {
                 p.originalHeight = dim.attrInt("dimheight", 0);
             }
             parseShape(el, p.geometry);
-            XmlElement cap = el.child("caption");
-            if (cap != null) {
-                readCaption(cap, p);
-            }
             collectSubLists(el, p, 0); // caption
             return p;
         }
@@ -1540,6 +1592,12 @@ public final class HwpxParser {
                 if (member != null) {
                     g.children.add(member);
                 }
+            }
+            XmlElement cap = el.child("caption");
+            XmlElement list = cap != null ? cap.child("subList") : null;
+            if (list != null) {
+                readCaption(cap, g);
+                g.lists.add(parseParagraphs(list));
             }
             return g;
         }
@@ -1653,6 +1711,23 @@ public final class HwpxParser {
                     }
                 }
                 collectSubLists(el, g, 0);
+                // [한글] 다른 프로그램이 만든 문서에는 글상자 안 줄 위치를 상자가 아니라 종이에서 잰 값으로 적은 것이 있다.
+                // 첫 줄이 상자보다 아래에 있고 상자의 종이 기준 위치와 같으면 상자 기준으로 되돌린다.
+                // Some generators store the lines of a text box in paper coordinates: a first line below
+                // the box, at the box's own paper position, is moved back into it.
+                if (!g.lists.isEmpty() && !g.lists.get(0).isEmpty() && !g.lists.get(0).get(0).lineSegs.isEmpty()
+                        && g.placement.vertRelTo() == 0) {
+                    final LineSeg first = g.lists.get(0).get(0).lineSegs.get(0).copy();
+                    if (first.vertPos >= g.placement.height && first.vertPos == g.placement.vertOffset) {
+                        final int left = g.placement.horzRelTo() == 0 && first.columnStart == g.placement.horzOffset ? first.columnStart : 0;
+                        for (Paragraph q : g.lists.get(0)) {
+                            for (LineSeg seg : q.lineSegs) {
+                                seg.vertPos -= first.vertPos;
+                                seg.columnStart -= left;
+                            }
+                        }
+                    }
+                }
                 Document.adoptCurrentSize(g);
                 return g;
             }

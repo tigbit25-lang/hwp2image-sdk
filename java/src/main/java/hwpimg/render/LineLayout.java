@@ -35,6 +35,11 @@ import java.util.ArrayList;
  * compressed to fit.
  */
 public final class LineLayout {
+    // [한글] 본문에 붙는 각주·미주 번호는 글자 크기의 0.75배이고 0.21배만큼 올라간다 (한컴 2024 PDF에서 잼).
+    // Note reference marks: size and rise as fractions of the font size.
+    public static final double NOTE_MARK_SIZE = 0.75;
+    public static final double NOTE_MARK_RISE = 0.21;
+
     public static final int CHAR = 0;
     public static final int TAB = 1;
     public static final int OBJECT = 2; // inline (treat-as-char) object, or anchor of a floating one
@@ -120,15 +125,17 @@ public final class LineLayout {
 
     // Advance without letter spacing: Hancom widths when known, else the font's own.
     public static double advance(CharStyle style, int codePoint, double size) {
-        // [한글] 고정폭 빈칸(U+2007 로 읽음)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024). 내장 글꼴의
-        // U+2007 폭(숫자 폭보다 넓은 글꼴이 있음)을 쓰면 시간표처럼 고정폭 빈칸이 많은 칸에서 글이 넘친다.
-        // A fixed-width space is half the font size wide, whatever the font.
-        if (codePoint == 0x2007) return size * 0.5 * style.scaleX;
+        // [한글] 고정폭 빈칸(U+2007 로 읽음)은 글꼴과 관계없이 글자 크기의 1/4 폭이다. 한컴 2024 PDF 35개 문서에서
+        // 앞뒤 글자의 간격으로 잰 값이다 (자간과 장평을 뺀 값).
+        // A fixed-width space is a quarter of the font size wide, whatever the font.
+        if (codePoint == 0x2007) return size * 0.25 * style.scaleX;
         // [한글] '글꼴에 어울리는 빈칸'을 끈 글자(기본)의 빈칸은 글꼴과 관계없이 글자 크기의 절반 폭이다.
-        if (codePoint == ' ' && !style.fontSpace) return size * 0.5 * style.scaleX;
+        // [한글] 묶음 빈칸(U+00A0)도 같다. / So is a non-breaking space.
+        if ((codePoint == ' ' || codePoint == 0xA0) && !style.fontSpace) return size * 0.5 * style.scaleX;
         // [한글] 숨은 하이픈은 폭이 없다 (줄 끝에서만 '-' 를 그린다).
         if (codePoint == Document.SOFT_HYPHEN) return 0;
         int w = HancomMetrics.width(style.metrics, codePoint);
+        if (w >= 0 && style.bold) w += HancomMetrics.boldExtra(style.metrics, codePoint);
         if (w >= 0) return w * size / 1000.0 * style.scaleX;
         return TextPainter.advance(style.fonts, codePoint, size, style.scaleX);
     }
@@ -297,7 +304,7 @@ public final class LineLayout {
                     it.fieldText = fieldText(ctx, it.control);
                     boolean note = it.control.kind() == ControlKind.FOOTNOTE
                             || it.control.kind() == ControlKind.ENDNOTE;
-                    double size = it.style.size * (note ? 0.6 : 1.0);
+                    double size = it.style.size * (note ? NOTE_MARK_SIZE : 1.0);
                     if (it.control.kind() == ControlKind.COMPOSE) {
                         it.width = composeWidth(ctx, shapeId, (GenericControl) it.control);
                     } else {
@@ -330,6 +337,9 @@ public final class LineLayout {
         }
         // 2. Pen positions with tab stops (measured from the segment's left edge).
         TabDef tabs = ctx.tabDef(ps.tabDefId);
+        // [한글] 탭 자리는 줄의 왼쪽이 아니라 문단 왼쪽 여백이 시작하는 곳에서 재고, 줄 오른쪽 끝을 넘지 않는다.
+        // Tab stops count from where the paragraph's left margin starts and never pass the end of the line.
+        final double left = Math.max(0, ps.leftMargin);
         double pen = indentOff;
         boolean hasTab = false;
         for (int i = 0; i < items.size(); i++) {
@@ -356,8 +366,11 @@ public final class LineLayout {
             int leader = 0;
             if (tabs != null) {
                 for (TabStop t : tabs.stops) {
-                    if (t.position > pen + 1) {
-                        stop = t.position;
+                    // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
+                    // A right or centre stop without room for the text that follows is passed over.
+                    final double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
+                    if (t.position - left - need > pen + 1) {
+                        stop = Math.min((double) t.position - left, width);
                         type = t.type;
                         leader = t.leader;
                         break;
@@ -369,13 +382,13 @@ public final class LineLayout {
                 }
             }
             if (stop < 0) {
-                stop = (Math.floor(pen / DEFAULT_TAB) + 1) * DEFAULT_TAB;
+                stop = (Math.floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
             }
             double next = stop;
             if (type == 1 || type == 3) {
                 next = stop - follow;
             } else if (type == 2) {
-                next = stop - follow / 2;
+                next = Math.min(stop - follow / 2, Math.max(stop, width) - follow);
             }
             if (next < pen) {
                 next = pen;
@@ -386,6 +399,7 @@ public final class LineLayout {
         }
         // 3. Alignment.
         double lineEnd = indentOff;
+        int firstVisible = 0;
         int lastVisible = 0;
         boolean anyVisible = false;
         boolean endsWithBreak = false;
@@ -397,6 +411,7 @@ public final class LineLayout {
             }
             if (it.kind == CHAR && isSpace(it.codePoint)) continue;
             lineEnd = it.x + it.width;
+            if (!anyVisible) firstVisible = i;
             lastVisible = i;
             anyVisible = true;
         }
@@ -404,12 +419,38 @@ public final class LineLayout {
         double limit = indentOff + avail;
         Align align = ps.align();
         if (used > limit + 1 && anyVisible && used > indentOff) {
-            // Too wide with our fonts: squeeze positions after the indent.
-            double f = avail / (used - indentOff);
-            for (Item it : items) {
-                it.x = indentOff + (it.x - indentOff) * f;
+            // [한글] 글이 줄보다 넓으면 한컴 2024는 먼저 낱말 사이 빈칸을 문단의 '공백 최소값'까지 좁히고, 그래도 넘치는
+            // 만큼만 글자를 좁힌다 (PDF에서 잼: 최소값 20% 문단의 빈칸은 폭의 0.8 배에서 멈춘다).
+            // Text wider than its line: the spaces between words narrow first, down to the paragraph's minimum
+            // space, and only what is still over is taken from the characters.
+            double room = 0;
+            double chars = 0;
+            for (int i = 0; i <= lastVisible; i++) {
+                final boolean space = i >= firstVisible && items.get(i).kind == CHAR && items.get(i).codePoint == ' ';
+                if (space) room += items.get(i).width; else chars += items.get(i).width;
+            }
+            final double over = used - limit;
+            final double least = ps.minSpace() / 100.0;
+            double spaceScale = 1;
+            double charScale = 1;
+            if (hasTab || room <= 0 || chars <= 0) {
+                spaceScale = charScale = avail / (used - indentOff);
+            } else {
+                spaceScale = 1 - Math.min(over / room, least);
+                charScale = 1 - Math.max(0.0, over - room * least) / chars;
+            }
+            pen = indentOff;
+            double old = indentOff;
+            for (int i = 0; i < items.size(); i++) {
+                Item it = items.get(i);
+                final boolean space = i >= firstVisible && it.kind == CHAR && it.codePoint == ' ';
+                final double f = space ? spaceScale : charScale;
+                pen += (it.x - old) * charScale; // gaps between items, if any
+                old = it.x + it.width;
+                it.x = pen;
                 it.width *= f;
                 it.squeeze = f;
+                pen += it.width;
             }
             return items;
         }
@@ -422,13 +463,18 @@ public final class LineLayout {
         }
         if (justify || (distribute && lastVisible > 0)) {
             // Spread over the spaces inside the line, or between all characters when there are none.
+            // [한글] 줄 첫머리의 빈칸은 늘리지 않는다 (한컴 2024 PDF). Spaces at the start of the line keep their width.
             int spaces = 0;
-            for (int i = 0; i < lastVisible; i++) {
-                if (items.get(i).kind == CHAR && isSpace(items.get(i).codePoint)) {
+            for (int i = firstVisible; i < lastVisible; i++) {
+                if (items.get(i).kind == CHAR && (items.get(i).codePoint == ' ' || items.get(i).codePoint == 0x3000)) {
                     spaces++;
                 }
             }
-            boolean useSpaces = spaces > 0 && !distribute;
+            // [한글] 배분 정렬은 글자 사이를, 나눔 정렬은 낱말 사이만 벌린다. 빈칸이 없는 나눔 줄은 왼쪽에 그대로 둔다
+            // (n061 92쪽의 한컴 2024 PDF).
+            // Distribute spreads the characters, Divide only the words: a divided line without spaces stays left.
+            if (align == Align.DIVIDE && spaces == 0) return items;
+            boolean useSpaces = spaces > 0 && align != Align.DISTRIBUTE;
             int gaps = useSpaces ? spaces : lastVisible;
             if (gaps == 0) return items;
             double per = extra / (double) gaps;
@@ -436,7 +482,8 @@ public final class LineLayout {
             for (int i = 0; i < items.size(); i++) {
                 items.get(i).x += shift;
                 if (i >= lastVisible) continue;
-                boolean gap = useSpaces ? items.get(i).kind == CHAR && isSpace(items.get(i).codePoint) : true;
+                boolean gap = useSpaces ? i >= firstVisible && items.get(i).kind == CHAR
+                        && (items.get(i).codePoint == ' ' || items.get(i).codePoint == 0x3000) : true;
                 if (gap) {
                     items.get(i).width += per;
                     shift += per;

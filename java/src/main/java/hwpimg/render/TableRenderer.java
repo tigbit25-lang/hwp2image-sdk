@@ -732,9 +732,11 @@ public final class TableRenderer {
                 if (own.get(r) >= 0) own.set(r, Math.max(own.get(r), ownText.get(r)));
             }
             for (int r = nRows - 1; r >= 0; r--) {
-                if (own.get(r) < 0) continue;
+                // [한글] 걸친 칸만 있는 행은 걸친 칸들이 채워지는 데까지 줄인다 (m008 9쪽의 한컴 2024 PDF).
+                // A row with spanning cells only shrinks as far as those cells stay filled.
+                if (own.get(r) < 0 && ownText.get(r) > 0) continue;
                 double h = g.rowY.get(r + 1) - g.rowY.get(r);
-                double excess = h - own.get(r);
+                double excess = h - Math.max(0.0, own.get(r));
                 if (excess <= 1) continue;
                 double allowed = excess;
                 boolean spanned = false;

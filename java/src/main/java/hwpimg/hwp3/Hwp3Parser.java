@@ -306,7 +306,7 @@ public final class Hwp3Parser {
                 fn.lineType = 0;
                 break;
             default:
-                fn.lineLength = -1;
+                fn.lineLength = -4;
                 break;
         }
         if (u16At(di, 102) != 0) {

@@ -190,6 +190,7 @@ public final class TextPainter {
     public static double advance(FontSet fonts, int codePoint, double sizePx, double scaleX) {
         if (isInvisible(codePoint)) return 0;
         if (fonts.drawsBoxed(codePoint)) return sizePx * scaleX;
+        if (fonts.drawsShape(codePoint)) return SymbolShapes.width(codePoint) * sizePx / 1000.0 * scaleX;
         int[] glyph = {0};
         int faceIndex = fonts.find(codePoint, glyph);
         FontFace face = fonts.faces().get(faceIndex);
@@ -222,9 +223,14 @@ public final class TextPainter {
             double inner = advance(fonts, syllable, sizePx * BOXED_SCALE, scaleX);
             drawCodePoint(canvas, cache, fonts, syllable, x + (em - inner) / 2, baselineY - sizePx * BOXED_RISE,
                     sizePx * BOXED_SCALE, scaleX, argb);
-            canvas.fillPath(codePoint == FontSet.SEAL_MARK ? circlePath(x, baselineY, sizePx, scaleX) : boxPath(x, baselineY, sizePx, scaleX),
+            canvas.fillPath(FontSet.inCircle(codePoint) ? circlePath(x, baselineY, sizePx, scaleX) : boxPath(x, baselineY, sizePx, scaleX),
                     Rasterizer.NONZERO, argb);
             return em;
+        }
+        // [한글] 글꼴에 없는 기호는 도형으로 그린다.
+        if (fonts.drawsShape(codePoint)) {
+            canvas.fillPath(SymbolShapes.path(codePoint, x, baselineY, sizePx, scaleX), Rasterizer.NONZERO, argb);
+            return SymbolShapes.width(codePoint) * sizePx / 1000.0 * scaleX;
         }
         int[] glyph = {0};
         int faceIndex = fonts.find(codePoint, glyph);

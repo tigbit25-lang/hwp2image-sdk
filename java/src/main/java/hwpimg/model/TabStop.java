@@ -5,7 +5,7 @@
 package hwpimg.model;
 
 public final class TabStop {
-    public int position = 0; // HWPUNIT from the paragraph's left edge
+    public int position = 0; // HWPUNIT from where the left margin starts
     public int type = 0; // 0 left, 1 right, 2 centre, 3 decimal
     public int leader = 0; // 0 none, 1 solid, 2 dash, 3 dot, ... (line types)
 

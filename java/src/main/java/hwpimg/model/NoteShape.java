@@ -7,7 +7,7 @@ package hwpimg.model;
 /** Footnote or endnote shape: separator line and spacing (HWPUNIT). */
 public final class NoteShape {
     public int placement = 0; // endnotes: 0 end of document, 1 end of section
-    public int lineLength = -1; // separator length; larger than the column = the column width
+    public int lineLength = -1; // separator length; -1 = 5 cm, -2 = 2 cm, -3 = a third of the column, -4 = the column
     public int lineType = 1; // border line type (0 none)
     public int lineWidth = 1; // border width index
     public int lineColor = 0; // COLORREF
@@ -17,6 +17,16 @@ public final class NoteShape {
     public int numberFormat = 0; // number shape (0 digits, ...)
     public char prefix = (char) 0; // decoration around the number in the note (0 = none)
     public char suffix = ')';
+
+    /**
+     * [한글] 단 너비가 width 일 때 구분선의 길이. -1(5 cm)은 단 너비와 상관없이 5 cm 다 (한컴 2024 PDF에서 잼).
+     * Separator length in a column of `width`, never longer than the column.
+     */
+    public double separatorLength(double width) {
+        double length = lineLength > 0 ? lineLength : lineLength == -2 ? 5669 : lineLength == -3 ? width / 3
+                : lineLength == -4 ? width : 14173;
+        return length < width ? length : width;
+    }
 
     /** Deep copy (C++ value semantics). */
     public NoteShape copy() {
