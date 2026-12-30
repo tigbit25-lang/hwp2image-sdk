@@ -3074,6 +3074,9 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
             if (wrap <= 1 && !flowAll_ && !ctx_.synthesized(para) && !para.lineSegs.empty()) {
                 moves = false;
                 const std::vector<model::Paragraph>& ps = *sectionParas_;
+                // 구역의 마지막 문단이면 견줄 다음 문단이 없다: 쪽보다 큰 개체만 옮긴다.
+                // The section's last paragraph has nothing after it to tell: only an object taller than a page moves.
+                if (sectionParas_ != nullptr && !ps.empty() && &para == &ps.back()) moves = h > page.bodyHeight;
                 if (sectionParas_ != nullptr && &para >= ps.data() && &para + 1 < ps.data() + ps.size()) {
                     const model::Paragraph& next = *(&para + 1);
                     if (!next.lineSegs.empty()) {

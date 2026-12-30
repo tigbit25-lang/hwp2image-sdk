@@ -11,7 +11,6 @@
 #include "hwpimg/io/ZipReader.h"
 #include "hwpimg/crypto/OdfCrypto.h"
 
-#include <cstdlib>
 
 namespace hwpimg {
 namespace hwpx {
@@ -427,6 +426,14 @@ void HwpxParser::parseHeader(const XmlElement& head) {
     }
 
     if (const XmlElement* pps = refList->child("paraProperties")) {
+        int32_t baseSize = 1000;  // 바탕글 글자 크기
+        if (const XmlElement* styles = refList->child("styles")) {
+            for (const XmlElement* st : styles->childrenNamed("style")) {
+                if (st->attrInt("id", -1) != 0) continue;
+                const size_t id = static_cast<size_t>(std::max(0, st->attrInt("charPrIDRef", 0)));
+                if (id < info.charShapes.size()) baseSize = info.charShapes[id].baseSize;
+            }
+        }
         static const char* aligns[6] = {"JUSTIFY", "LEFT", "RIGHT", "CENTER", "DISTRIBUTE", "DISTRIBUTE_SPACE"};
         static const char* spacingTypes[4] = {"PERCENT", "FIXED", "BETWEEN_LINES", "AT_LEAST"};
         for (const XmlElement* p : pps->childrenNamed("paraPr")) {
@@ -476,12 +483,20 @@ void HwpxParser::parseHeader(const XmlElement& head) {
             const bool doubled = oldUnits_ && (p->child("margin") != nullptr || (fallback != nullptr && fallback->child("margin") != nullptr));
             const int32_t marginScale = doubled ? 2 : 1;
             const XmlElement* margins = fallback != nullptr && fallback->child("margin") != nullptr ? fallback->child("margin") : p->find("margin");
+            // [한글] 단위가 CHAR(글자)인 값은 1/100 글자이고, 한 글자는 바탕글(첫 스타일) 글자 크기의 반이다 (issue7816의 한컴 2020 PDF:
+            // 바탕글 10pt에서 500은 25pt, 20pt에서는 50pt).
+            // Values in CHAR units are hundredths of a character half as wide as the size of the first style.
+            auto length = [&](const XmlElement& e) {
+                const int32_t v = e.attrInt("value", 0);
+                if (e.attr("unit") != "CHAR") return v;
+                return static_cast<int32_t>(static_cast<int64_t>(v) * baseSize / 200);
+            };
             if (const XmlElement* m = margins) {
-                if (const XmlElement* e = m->child("intent")) ps.indent = e->attrInt("value", 0);
-                if (const XmlElement* e = m->child("left")) ps.leftMargin = e->attrInt("value", 0);
-                if (const XmlElement* e = m->child("right")) ps.rightMargin = e->attrInt("value", 0);
-                if (const XmlElement* e = m->child("prev")) ps.spacingBefore = e->attrInt("value", 0);
-                if (const XmlElement* e = m->child("next")) ps.spacingAfter = e->attrInt("value", 0);
+                if (const XmlElement* e = m->child("intent")) ps.indent = length(*e);
+                if (const XmlElement* e = m->child("left")) ps.leftMargin = length(*e);
+                if (const XmlElement* e = m->child("right")) ps.rightMargin = length(*e);
+                if (const XmlElement* e = m->child("prev")) ps.spacingBefore = length(*e);
+                if (const XmlElement* e = m->child("next")) ps.spacingAfter = length(*e);
                 ps.indent /= marginScale;
                 ps.leftMargin /= marginScale;
                 ps.rightMargin /= marginScale;

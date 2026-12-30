@@ -77,6 +77,11 @@ public:
     /// Width of the cell that overlapping characters (a Compose control) share.
     static double composeWidth(RenderContext& ctx, int32_t charShapeId, const model::GenericControl& compose);
 
+    /// [한글] 첫 줄 들여쓰기. 들여쓰고 나면 글자 하나 남짓도 남지 않는 줄은 들여쓰지 않는다 (issue7816의 한컴 2020 PDF: 줄 너비 45356,
+    /// 글자 1000에서 43856은 들여 쓰고 44306부터는 쓰지 않음).
+    /// First line indent, not used where it would leave room for hardly one character.
+    static double firstIndent(RenderContext& ctx, const model::Paragraph& para, double width);
+
     /// Width of a character in HWPUNIT (advance plus letter spacing).
     static double charWidth(const CharStyle& style, int32_t codePoint);
     // Advance without letter spacing: Hancom widths when known, else the font's own.
