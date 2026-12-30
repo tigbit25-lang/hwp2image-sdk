@@ -171,6 +171,7 @@ private:
     std::vector<DrawShift> drawShifts_;
     bool afterSlice_ = false;  // the last rows of a split table were just placed on this page
     size_t liftedPage_ = 0;    // number of pages when text after a split table was moved up (Paginator.cpp, liftAfterSlice)
+    size_t shiftedPage_ = 0;  // page (1-based) that text pushed from its stored place opened
     const model::Paragraph* lastPara_ = nullptr;     // last paragraph of the document
     const model::Paragraph* nextPara_ = nullptr;     // paragraph after the one being placed (same section)
     const model::Paragraph* splitAnchor_ = nullptr;  // anchor of a table continuing on the next page

@@ -2050,6 +2050,19 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     vp = next;
                 }
             }
+            // [한글] 앞 문단이 저장된 자리에 들어가지 않아 이 쪽으로 밀려 왔으면, 저장된 다음 쪽 나눔은 밀리기 전의 것이다. 이 쪽에
+            // 자리가 있으면 이어 놓는다 (issue8947의 한컴 2024 PDF).
+            // Text pushed to this page from where it was stored makes the next stored page break stale: what
+            // follows goes on below it while it fits.
+            if (j == 0 && !stacked && shiftedPage_ == pages_.size() && columnCount_ == 1 && (para.breakType & 13) == 0 &&
+                vp + BACKWARD_TOLERANCE < prevBottom_) {
+                const double next = nextLineY_ + ps.spacingBefore;
+                if (next + seg.lineHeight <= pages_.back().bodyHeight - notesHeight_) {
+                    shift_ += next - vp;
+                    vp = next;
+                    paraTop = vp - ps.spacingBefore;
+                }
+            }
             int32_t guard = 0;
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
@@ -2086,6 +2099,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                         nextColumn();
                         vp = belowFloats(regionTop_, adv, &para, true);
                         shift_ = vp - seg.vertPos;
+                        shiftedPage_ = pages_.size();
                         if (j == 0) paraTop = vp;
                     }
                 }
@@ -2118,6 +2132,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             if (below && columnHasContent_ && !stacked) {
                 nextColumn();
                 shift_ = regionTop_ - seg.vertPos + (j == 0 ? ps.spacingBefore : 0);
+                shiftedPage_ = pages_.size();
                 vp = seg.vertPos + shift_;
                 if (j == 0) paraTop = regionTop_;
             }
@@ -2184,6 +2199,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                         pages_.back().lines.push_back(moved);
                         columnHasContent_ = true;
                         shift_ = pushed - seg.vertPos;
+                        shiftedPage_ = pages_.size();
                     } else {
                         shift_ += pushed - vp;
                     }
