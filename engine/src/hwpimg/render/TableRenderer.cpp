@@ -627,7 +627,8 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 int32_t c0 = std::min(c.col, nCols);
                 int32_t c1 = std::min(c.col + c.colSpan, nCols);
                 double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
-                need = std::max(need, textHeight(ctx, c, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
+                const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+                need = std::max(need, std::max(textHeight(ctx, c, list, innerW), heldExtent(ctx, list, innerW, false)) +
                                           pad[2] + pad[3]);
             }
             if (!zero || other) continue;
