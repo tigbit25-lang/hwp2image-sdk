@@ -249,6 +249,9 @@ double heldExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras
             if (c->kind() == model::ControlKind::Table) {
                 h = std::max(h, TableRenderer::geometry(ctx, static_cast<const model::TableControl&>(*c)).rowY.back());
             }
+            // [한글] 개체 위나 아래에 달린 캡션도 칸 안에 담는다 (간장 기증자 보고서 24쪽의 한컴 PDF).
+            // A caption above or below the object takes room in the cell too.
+            h += ParagraphRenderer::captionHeight(ctx, *c);
             // [한글] 칸 속 개체는 칸 위 끝보다 위로 나가지 않는다 (ParagraphRenderer::floatSpots 의 listTop).
             bottom = std::max(bottom, std::max(0.0, anchors[k] + pl->vertOffset + pl->outerMargin[2]) + h + pl->outerMargin[3]);
         }
@@ -1261,7 +1264,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
             // paragraph holding only object characters, is cut between its own lines.
             const ParagraphRenderer::FloatSpot* topNested = nullptr;
             std::vector<ParagraphRenderer::FloatSpot> spots =
-                ParagraphRenderer::floatSpots(ctx, list[k], contentTop + anchors[k], 0, innerW);
+                ParagraphRenderer::floatSpots(ctx, list[k], contentTop + anchors[k], 0, innerW, contentTop);
             if (k == 0 && table.pageBreak == 2 && onlyObjects(list[k])) {
                 for (const ParagraphRenderer::FloatSpot& s : spots) {
                     if (s.stacked || s.control->kind() != model::ControlKind::Table) continue;

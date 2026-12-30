@@ -49,6 +49,9 @@ public:
     static void drawListVertical(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                                  double right, double top, double length, int32_t direction = 2);
 
+    /// Height of a caption above or below an object, with its gap; 0 without one or beside the object.
+    static double captionHeight(RenderContext& ctx, const model::Control& control);
+
     /// Height of a paragraph list's content (bottom of its last line).
     /// Top of every line of a list relative to its top, per paragraph (stored positions, run on
     /// past split points; flowed positions for paragraphs without stored lines).

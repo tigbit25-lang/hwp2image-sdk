@@ -1140,6 +1140,14 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
     }
 }
 
+// [한글] 개체 위나 아래에 달린 캡션의 높이 (개체와의 간격 포함). 옆에 달린 캡션과 캡션 없는 개체는 0.
+double ParagraphRenderer::captionHeight(RenderContext& ctx, const model::Control& control) {
+    const model::Caption& cap = control.caption;
+    const model::ObjectPlacement* pl = LineLayout::placementOf(control);
+    if (pl == nullptr || cap.side < 2 || cap.list < 0 || cap.list >= static_cast<int32_t>(control.lists.size())) return 0;
+    return cap.gap + listHeight(ctx, control.lists[static_cast<size_t>(cap.list)], pl->width);
+}
+
 // [한글] 목록의 떠 있는 개체가 닿는 가장 아래 (마지막 줄보다 아래일 수 있음).
 double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width,
                                       bool inCell) {
@@ -1159,7 +1167,7 @@ double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<mode
             // (칸 속 개체는 칸 위 끝 아래에 놓인다: floatSpots 의 listTop)
             double top = anchors[k] + pl->vertOffset + pl->outerMargin[2];
             if (inCell) top = std::max(0.0, top);
-            bottom = std::max(bottom, top + pl->height + pl->outerMargin[3]);
+            bottom = std::max(bottom, top + pl->height + captionHeight(ctx, *c) + pl->outerMargin[3]);
         }
     }
     return bottom;
@@ -1264,7 +1272,7 @@ double ParagraphRenderer::layeredExtent(RenderContext& ctx, const std::vector<mo
             if (wrap != 2 && wrap != 3) continue;
             double top = anchors[k] + pl->vertOffset + pl->outerMargin[2];
             if (inCell) top = std::max(0.0, top);
-            bottom = std::max(bottom, top + pl->height + pl->outerMargin[3]);
+            bottom = std::max(bottom, top + pl->height + captionHeight(ctx, *c) + pl->outerMargin[3]);
         }
     }
     return bottom;
@@ -1279,7 +1287,7 @@ double ParagraphRenderer::flowingExtent(RenderContext& ctx, const std::vector<mo
         for (const FloatSpot& s : floatSpots(ctx, paras[k], anchors[k], 0, width)) {
             const model::ObjectPlacement* pl = LineLayout::placementOf(*s.control);
             if (pl->vertRelTo() != 2 || !pl->flowWithText() || (pl->textWrap() != 0 && pl->textWrap() != 1)) continue;
-            bottom = std::max(bottom, std::max(s.y, static_cast<double>(pl->outerMargin[2])) + s.height + pl->outerMargin[3]);
+            bottom = std::max(bottom, std::max(s.y, static_cast<double>(pl->outerMargin[2])) + s.height + captionHeight(ctx, *s.control) + pl->outerMargin[3]);
         }
     }
     return bottom;
