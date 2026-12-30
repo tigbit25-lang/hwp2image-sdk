@@ -1101,6 +1101,12 @@ double TableRenderer::tightCut(RenderContext& ctx, const model::TableControl& ta
                 const bool restart = !list[k].lineSegs.empty() && goesBack(segs, i, before);
                 before = segs[i].vertPos;
                 if (restart && b <= end + 0.5 && b > target - pad[3]) return storedCut(ctx, table, from, end);
+                // [한글] 행의 첫 줄부터 그렇게 빠듯하고 저장된 배치에 그 행을 나눈 흔적이 없으면 행째로 다음 쪽에 둔다.
+                // When even the row's first line is that tight and the row was not stored split, the whole row moves on.
+                if (k == 0 && i == 0 && c.rowSpan == 1 && !list[k].lineSegs.empty() && top > from + 1 && b <= end + 0.5 &&
+                    b > target - pad[3] && !rowSavedSplit(table, c.row)) {
+                    return top;
+                }
             }
         }
     }
