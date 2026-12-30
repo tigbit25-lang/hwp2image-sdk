@@ -53,7 +53,7 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
     if (control.kind() == model::ControlKind::Footnote || control.kind() == model::ControlKind::Endnote) {
         auto it = ctx.noteNumbers.find(&control);
         int32_t n = it != ctx.noteNumbers.end() ? it->second : 1;
-        return RenderContext::formatNumber(n, 0) + u")";
+        return RenderContext::formatNote(n, ctx.noteShapeOf(control));
     }
     const auto* g = dynamic_cast<const model::GenericControl*>(&control);
     if (g == nullptr) return u"";
@@ -64,12 +64,10 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
         return RenderContext::formatNumber(ctx.objectNumber(control), g->numberFormat);
     }
     if (g->numberType == 1 || g->numberType == 2) {
-        const model::NoteShape& ns = g->numberType == 2 || ctx.inEndnote ? ctx.endnoteShape : ctx.footnoteShape;
-        std::u16string s;
-        if (ns.prefix != 0) s.push_back(ns.prefix);
-        s += RenderContext::formatNumber(ctx.currentNote, g->numberFormat);
-        if (ns.suffix != 0) s.push_back(ns.suffix);
-        return s;
+        model::NoteShape ns = g->numberType == 2 || ctx.inEndnote ? ctx.endnoteShape : ctx.footnoteShape;
+        // [한글] 번호 컨트롤에 적힌 모양이 우선이고, 없으면(0) 구역의 각주 모양을 따른다.
+        if (g->numberFormat != 0) ns.numberFormat = g->numberFormat;
+        return RenderContext::formatNote(ctx.currentNote, ns);
     }
     return u"";
 }

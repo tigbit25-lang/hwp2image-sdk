@@ -6,6 +6,13 @@ file.
 The SDK's own license (LICENSE, PolyForm Noncommercial 1.0.0) does not apply to the
 third-party material listed here, which stays under its own terms.
 
+## Hancom file format documents
+
+본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
+
+(This product was developed with reference to the HWP document file (.hwp) format
+documents published by Hancom Inc.)
+
 ## Code page 949 table
 
 `engine/src/hwpimg/io/Cp949Table.cpp` holds the Korean Windows code page (949)

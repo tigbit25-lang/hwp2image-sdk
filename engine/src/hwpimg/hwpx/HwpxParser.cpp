@@ -115,6 +115,21 @@ const char* const NUMBER_FORMATS[17] = {"DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL
                                         "CIRCLED_HANGUL_JAMO", "HANGUL_PHONETIC", "IDEOGRAPH", "CIRCLED_IDEOGRAPH",
                                         "DECAGON_CIRCLE", "DECAGON_CIRCLE_HANJA"};
 
+/// Number format by name; footnotes and endnotes also have 0x80 (four symbols in turn) and 0x81 (the user's character).
+// [한글] 번호 모양 이름을 HWP 5.0 의 값(규격 표 134)으로.
+int32_t numberFormat(const std::string& name) {
+    if (name == "SYMBOL") return 0x80;
+    if (name == "USER_CHAR") return 0x81;
+    return indexOf(name, NUMBER_FORMATS, 17, 0);
+}
+
+// [한글] 테두리/글자 선 종류를 HWP 5.0 의 값(규격 표 25: 0 실선 ... 12 물결 이중선)으로.
+int32_t lineShape(const std::string& name) {
+    static const char* names[13] = {"SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE",
+                                    "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLEWAVE"};
+    return indexOf(name, names, 13, 0);
+}
+
 // <hh:paraHead> of a numbering level or bullet.
 // [한글] 번호/글머리표 수준 하나의 머리 정보.
 void readParaHead(const XmlElement& h, model::ParaHead& head) {
@@ -214,6 +229,7 @@ std::unique_ptr<model::Document> HwpxParser::parse(const std::vector<uint8_t>& d
     if (doc->sections.empty()) {
         throw HwpException(ErrorCode::CorruptFile, "HWPX has no sections");
     }
+    model::finishSections(*doc);
     return doc;
 }
 
@@ -290,6 +306,10 @@ void HwpxParser::parseHeader(const XmlElement& head) {
         }
     }
     model::DocInfo& info = doc_.docInfo;
+    if (const XmlElement* begin = head.find("beginNum")) {
+        static const char* names[6] = {"page", "footnote", "endnote", "pic", "tbl", "equation"};
+        for (int32_t i = 0; i < 6; i++) info.beginNumbers[i] = begin->attrInt(names[i], 1);
+    }
     const XmlElement* refList = head.find("refList");
     if (refList == nullptr) return;
 
@@ -400,21 +420,39 @@ void HwpxParser::parseHeader(const XmlElement& head) {
                 if (type == "BOTTOM") attr |= 1LL << 2;
                 else if (type == "CENTER") attr |= 2LL << 2;
                 else if (type == "TOP") attr |= 3LL << 2;
+                attr |= static_cast<int64_t>(lineShape(u->attr("shape"))) << 4;
                 cs.underlineColor = parseColor(u->attr("color"), 0);
             }
             if (const XmlElement* s = c->child("strikeout")) {
                 std::string shape = s->attr("shape");
-                if (!shape.empty() && shape != "NONE" && shape != "3D") attr |= 1LL << 18;
+                if (!shape.empty() && shape != "NONE" && shape != "3D") {
+                    attr |= 1LL << 18;
+                    attr |= static_cast<int64_t>(lineShape(shape)) << 26;
+                }
                 cs.strikeColor = parseColor(s->attr("color"), 0);
             }
             {
                 // [한글] 강조점: HWP 글자 모양 비트 21-24 와 같은 번호로 넣는다.
-                static const char* marks[13] = {"NONE", "DOT_ABOVE", "RING_ABOVE", "TILDE", "CARON", "SIDE", "COLON",
+                static const char* marks[13] = {"NONE", "DOT_ABOVE", "RING_ABOVE", "CARON", "TILDE", "SIDE", "COLON",
                                                 "GRAVE_ACCENT", "ACUTE_ACCENT", "CIRCUMFLEX", "MACRON", "HOOK_ABOVE",
                                                 "DOT_BELOW"};
                 int64_t mark = indexOf(c->attr("symMark"), marks, 13, 0);
                 attr |= mark << 21;
             }
+            // [한글] 외곽선(8~10), 그림자(11~12), 양각(13), 음각(14)도 HWP 5.0 의 비트 자리에 둔다 (규격 표 35).
+            if (const XmlElement* o = c->child("outline")) {
+                static const char* kinds[7] = {"NONE", "SOLID", "DOT", "THICK", "DASH", "DASH_DOT", "DASH_DOT_DOT"};
+                attr |= static_cast<int64_t>(indexOf(o->attr("type"), kinds, 7, 0)) << 8;
+            }
+            if (const XmlElement* sh = c->child("shadow")) {
+                const std::string type = sh->attr("type");
+                attr |= (type == "DROP" ? 1LL : type == "CONTINUOUS" || type == "CONT" ? 2LL : 0LL) << 11;
+                cs.shadowColor = parseColor(sh->attr("color"), 0xB2B2B2);
+                cs.shadowX = sh->attrInt("offsetX", 10);
+                cs.shadowY = sh->attrInt("offsetY", 10);
+            }
+            if (c->child("emboss") != nullptr) attr |= 1LL << 13;
+            if (c->child("engrave") != nullptr) attr |= 1LL << 14;
             if (c->child("supscript") != nullptr) attr |= 1LL << 15;
             if (c->child("subscript") != nullptr) attr |= 1LL << 16;
             // [한글] 글꼴에 어울리는 빈칸(HWP 글자 모양 비트 25)과 커닝(비트 30)도 같은 비트에 둔다.
@@ -899,6 +937,10 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
             if (vis->attr("hideFirstPageNum") == "1") sec->firstPageHide |= 32;
         }
         sec->outlineNumberingId = el.attrInt("outlineShapeIDRef", 0);
+        if (const XmlElement* start = el.child("startNum")) {
+            static const char* names[4] = {"page", "pic", "tbl", "equation"};
+            for (int32_t i = 0; i < 4; i++) sec->startNumbers[i] = start->attrInt(names[i], 0);
+        }
         // Master pages live in their own parts (Contents/masterpageN.xml).
         for (const XmlElement* mp : el.childrenNamed("masterPage")) {
             std::string id = mp->attr("idRef");
@@ -941,6 +983,14 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
                 std::u16string suf = toU16(af->attr("suffixChar"));
                 ns.prefix = pre.empty() ? 0 : pre[0];
                 ns.suffix = suf.empty() ? 0 : suf[0];
+                const std::u16string user = toU16(af->attr("userChar"));
+                ns.userChar = user.empty() ? 0 : user[0];
+                ns.numberFormat = numberFormat(af->attr("type"));
+            }
+            if (const XmlElement* nb = pr->child("numbering")) {
+                const std::string type = nb->attr("type");
+                ns.numbering = type == "ON_SECTION" ? 1 : type == "ON_PAGE" ? 2 : 0;
+                ns.startNumber = nb->attrInt("newNum", 1);
             }
             if (const XmlElement* nl = pr->child("noteLine")) {
                 ns.lineLength = nl->attrInt("length", ns.lineLength);
@@ -1250,6 +1300,10 @@ void HwpxParser::parsePlacement(const XmlElement& el, model::ObjectPlacement& p)
         p.width = sz->attrInt("width", 0);
         p.height = sz->attrInt("height", 0);
         if (sz->attr("protect") == "1") attr |= 1LL << 20;  // 크기 고정
+        static const char* widthRel[5] = {"PAPER", "PAGE", "COLUMN", "PARA", "ABSOLUTE"};
+        static const char* heightRel[3] = {"PAPER", "PAGE", "ABSOLUTE"};
+        p.widthRelTo = indexOf(sz->attr("widthRelTo"), widthRel, 5, 4);
+        p.heightRelTo = indexOf(sz->attr("heightRelTo"), heightRel, 3, 2);
     }
     if (const XmlElement* pos = el.child("pos")) {
         if (pos->attr("treatAsChar") == "1") attr |= 0x1;
@@ -1338,6 +1392,7 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
             p->originalHeight = dim->attrInt("dimheight", 0);
         }
         parseShape(el, p->geometry);
+        model::useCurrentSize(p->placement, p->geometry);
         collectSubLists(el, *p, 0); // caption
         return p;
     }
@@ -1350,6 +1405,7 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
         if (it != binDataIds_.end()) p->binDataId = it->second;
         p->video = true;
         parseShape(el, p->geometry);
+        model::useCurrentSize(p->placement, p->geometry);
         return p;
     }
     if (el.is("container")) {
@@ -1357,6 +1413,7 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
         parsePlacement(el, g->placement);
         g->hasPlacement = true;
         parseShape(el, g->geometry);
+        model::useCurrentSize(g->placement, g->geometry);
         for (const auto& c : el.children) {
             if (c->isText()) continue;
             std::shared_ptr<Control> member = parseObject(*c);
@@ -1389,6 +1446,7 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
         auto it = binDataIds_.find(el.attr("binaryItemIDRef"));
         if (it != binDataIds_.end()) p->binDataId = it->second;
         parseShape(el, p->geometry);
+        model::useCurrentSize(p->placement, p->geometry);
         collectSubLists(el, *p, 0);
         return p;
     }
@@ -1397,6 +1455,7 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
         auto p = std::make_shared<model::PictureControl>();
         parsePlacement(el, p->placement);
         parseShape(el, p->geometry);
+        model::useCurrentSize(p->placement, p->geometry);
         std::string ref = el.attr("chartIDRef");
         if (!ref.empty() && zip_.has(ref)) {
             bool complete = true;
@@ -1443,6 +1502,7 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
             parsePlacement(el, g->placement);
             g->hasPlacement = true;
             parseShape(el, g->geometry);
+            model::useCurrentSize(g->placement, g->geometry);
             if (const XmlElement* dt = el.child("drawText")) {
                 static const char* vAligns[3] = {"TOP", "CENTER", "BOTTOM"};
                 if (const XmlElement* sub = dt->child("subList")) {

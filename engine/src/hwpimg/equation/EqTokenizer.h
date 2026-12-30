@@ -25,6 +25,7 @@ public:
 private:
     static bool isLetter(char16_t c);
     static bool isDigit(char16_t c);
+    static bool isHangul(char16_t c);
 };
 
 } // namespace equation

@@ -89,6 +89,15 @@ public:
     double drawChar(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
                     double scaleX, int32_t argb, double advance = 0);
 
+    /// [한글] 글자 모양만 칠한다 (글자 층에는 넣지 않음). 그림자·양각처럼 같은 글자를 겹쳐 그릴 때 쓴다.
+    /// Fills only the shape of a character, leaving it out of the text layer: for shadows and relief.
+    void fillCharShape(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
+                       double scaleX, int32_t argb);
+    /// [한글] 외곽선 글자: 속은 희고 둘레만 `width` 굵기의 선으로 그린다. 글자는 글자 층에 남는다.
+    /// Draws a character as an outline, `width` HWPUNIT thick, with a white inside.
+    void drawCharOutline(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
+                         double scaleX, int32_t argb, double width, int32_t type, double advance);
+
     /// Intersects the clip with a rectangle; undo with popClip().
     void pushClip(double x, double y, double w, double h);
     void popClip();

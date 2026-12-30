@@ -37,6 +37,11 @@ public:
 private:
     const font::FontSet& fontsFor(int32_t style) const;
     double advance(int32_t codePoint, int32_t style, double size) const;
+    /// False when no font has the character.
+    bool hasGlyph(int32_t codePoint, int32_t style) const;
+    /// Adds one character at (x, y); returns its advance. `stretch` scales it upwards only.
+    double putChar(EqBox& box, int32_t codePoint, int32_t style, double x, double y, double size, double stretch) const;
+    static void strokes(EqBox& box, const char* path, double x, double y, double size, double stretch);
     /// Ink extent of a glyph above/below its baseline, in em (from the outline).
     void glyphExtent(int32_t codePoint, double& top, double& bottom) const;
 
@@ -48,6 +53,10 @@ private:
     EqBox bigOperator(const EqNode& node, double size);
     EqBox fence(const EqNode& node, double size, int32_t depth);
     EqBox matrix(const EqNode& node, double size, int32_t depth);
+    EqBox relation(const EqNode& node, double size, int32_t depth);
+    EqBox ladder(const EqNode& node, double size, int32_t depth);
+    EqBox longDivision(const EqNode& node, double size, int32_t depth);
+    EqBox enlarged(const EqNode& node, double size, int32_t depth);
     EqBox decoration(const EqNode& node, double size, int32_t depth);
     /// A delimiter spanning [top, bottom] (y down, relative to the baseline).
     EqBox delimiter(const std::u16string& d, double top, double bottom, double size, bool left);

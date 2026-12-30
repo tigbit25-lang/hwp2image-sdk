@@ -21,7 +21,7 @@ const Entry GREEK_LOWER[] = {
     {u"gamma", u"\u03B3", EqSymbols::ORD},
     {u"delta", u"\u03B4", EqSymbols::ORD},
     {u"epsilon", u"\u03B5", EqSymbols::ORD},
-    {u"varepsilon", u"\u03F5", EqSymbols::ORD},
+    {u"varepsilon", u"\u03B5", EqSymbols::ORD},
     {u"zeta", u"\u03B6", EqSymbols::ORD},
     {u"eta", u"\u03B7", EqSymbols::ORD},
     {u"theta", u"\u03B8", EqSymbols::ORD},
@@ -42,6 +42,7 @@ const Entry GREEK_LOWER[] = {
     {u"tau", u"\u03C4", EqSymbols::ORD},
     {u"upsilon", u"\u03C5", EqSymbols::ORD},
     {u"phi", u"\u03C6", EqSymbols::ORD},
+    {u"varupsilon", u"\u03D2", EqSymbols::ORD},
     {u"varphi", u"\u03D5", EqSymbols::ORD},
     {u"chi", u"\u03C7", EqSymbols::ORD},
     {u"psi", u"\u03C8", EqSymbols::ORD},
@@ -85,9 +86,10 @@ const Entry NAMED[] = {
     {u"LITER", u"\u2113", EqSymbols::ORD},
     {u"WP", u"\u2118", EqSymbols::ORD},
     {u"IMAG", u"\u2111", EqSymbols::ORD},
-    {u"REIMAGE", u"\u211C", EqSymbols::ORD},
     {u"ANGSTROM", u"\u00C5", EqSymbols::ORD},
-    {u"OHM", u"\u03A9", EqSymbols::ORD},
+    {u"OHM", u"\u2126", EqSymbols::ORD},
+    {u"IMATH", u"\u0131", EqSymbols::ORD},
+    {u"JMATH", u"\u0237", EqSymbols::ORD},
     {u"MHO", u"\u2127", EqSymbols::ORD},
     {u"CDOTS", u"\u22EF", EqSymbols::ORD},
     {u"LDOTS", u"\u2026", EqSymbols::ORD},
@@ -109,11 +111,12 @@ const Entry NAMED[] = {
     {u"PRIME", u"\u2032", EqSymbols::ORD},
     {u"LSLANT", u"/", EqSymbols::ORD},
     {u"RSLANT", u"\\", EqSymbols::ORD},
-    {u"ATT", u"@", EqSymbols::ORD},
+    {u"ATT", u"\u203B", EqSymbols::ORD},
     {u"HUND", u"\u2030", EqSymbols::ORD},
     {u"THOU", u"\u2031", EqSymbols::ORD},
-    {u"WELL", u"\u266F", EqSymbols::ORD},
-    {u"BASE", u"\u25B3", EqSymbols::ORD},
+    {u"WELL", u"#", EqSymbols::ORD},
+    {u"BASE", u"\u2302", EqSymbols::ORD},
+    {u"BENZENE", u"\u232C", EqSymbols::ORD},
     {u"NABLA", u"\u2207", EqSymbols::ORD},
     {u"TIMES", u"\u00D7", EqSymbols::BIN},
     {u"DIV", u"\u00F7", EqSymbols::BIN},
@@ -124,7 +127,7 @@ const Entry NAMED[] = {
     {u"MP", u"\u2213", EqSymbols::BIN},
     {u"CDOT", u"\u00B7", EqSymbols::BIN},
     {u"CIRC", u"\u2218", EqSymbols::BIN},
-    {u"BULLET", u"\u2219", EqSymbols::BIN},
+    {u"BULLET", u"\u2022", EqSymbols::BIN},
     {u"AST", u"\u2217", EqSymbols::BIN},
     {u"STAR", u"\u2605", EqSymbols::ORD},
     {u"OPLUS", u"\u2295", EqSymbols::BIN},
@@ -132,6 +135,10 @@ const Entry NAMED[] = {
     {u"ODOT", u"\u2299", EqSymbols::BIN},
     {u"OMINUS", u"\u2296", EqSymbols::BIN},
     {u"OSLASH", u"\u2298", EqSymbols::BIN},
+    {u"SQCAP", u"\u2293", EqSymbols::BIN},
+    {u"SQCUP", u"\u2294", EqSymbols::BIN},
+    {u"UPLUS", u"\u228E", EqSymbols::BIN},
+    {u"DSUM", u"\u2214", EqSymbols::BIN},
     {u"NEQ", u"\u2260", EqSymbols::REL},
     {u"NE", u"\u2260", EqSymbols::REL},
     {u"LE", u"\u2264", EqSymbols::REL},
@@ -149,11 +156,11 @@ const Entry NAMED[] = {
     {u"EQUIV", u"\u2261", EqSymbols::REL},
     {u"ASYMP", u"\u224D", EqSymbols::REL},
     {u"DOTEQ", u"\u2250", EqSymbols::REL},
+    {u"IMAGE", u"\u2252", EqSymbols::REL},
+    {u"REIMAGE", u"\u2253", EqSymbols::REL},
     {u"PROPTO", u"\u221D", EqSymbols::REL},
-    {u"UNION", u"\u222A", EqSymbols::BIN},
     {u"CUP", u"\u222A", EqSymbols::BIN},
     {u"SMALLUNION", u"\u222A", EqSymbols::BIN},
-    {u"INTER", u"\u2229", EqSymbols::BIN},
     {u"CAP", u"\u2229", EqSymbols::BIN},
     {u"SMALLINTER", u"\u2229", EqSymbols::BIN},
     {u"SUBSET", u"\u2282", EqSymbols::REL},
@@ -192,8 +199,8 @@ const Entry NAMED[] = {
     {u"DAGGER", u"\u2020", EqSymbols::ORD},
     {u"DDAGGER", u"\u2021", EqSymbols::ORD},
     {u"BIGCIRC", u"\u25CB", EqSymbols::ORD},
-    {u"DIAMOND", u"\u25C7", EqSymbols::ORD},
-    {u"ISO", u"\u22C4", EqSymbols::ORD},
+    {u"DIAMOND", u"\u22C4", EqSymbols::BIN},
+    {u"ISO", u"\u224E", EqSymbols::REL},
     {u"PERP", u"\u22A5", EqSymbols::REL},
     {u"PARALLEL", u"\u2225", EqSymbols::REL},
     {u"LARROW", u"\u2190", EqSymbols::REL},
@@ -248,6 +255,8 @@ const BigEntry BIG[] = {
     {u"SMALLPROD", u"\u220F", false},
     {u"COPROD", u"\u2210", false},
     {u"AMALG", u"\u2210", false},
+    {u"UNION", u"\u22C3", false},
+    {u"INTER", u"\u22C2", false},
     {u"BIGCUP", u"\u22C3", false},
     {u"BIGCAP", u"\u22C2", false},
     {u"BIGSQCUP", u"\u2A06", false},
@@ -271,7 +280,12 @@ const BigEntry BIG[] = {
     {u"OTINT", u"\u2230", true},
 };
 // [한글] 바로 세워 쓰는 함수 이름 (sin, cos, log ...).
-const char16_t* const FUNCTIONS[] = {u"sin", u"cos", u"tan", u"cot", u"sec", u"csc", u"cosec", u"arcsin", u"arccos", u"arctan", u"sinh", u"cosh", u"tanh", u"coth", u"log", u"ln", u"lg", u"exp", u"det", u"dim", u"ker", u"hom", u"arg", u"gcd", u"lcm", u"max", u"min", u"mod", u"lim", u"Lim", u"Pr", u"Exp", u"Max", u"Min", u"Det"};
+const char16_t* const FUNCTIONS[] = {u"sin", u"cos", u"tan", u"cot", u"sec", u"csc", u"cosec", u"arcsin", u"arccos", u"arctan", u"sinh", u"cosh", u"tanh", u"coth", u"log", u"ln", u"lg", u"exp", u"det", u"dim", u"ker", u"hom", u"arg", u"gcd", u"lcm", u"max", u"min", u"mod", u"lim", u"Lim", u"Pr", u"Exp", u"Max", u"Min", u"Det",
+                                     u"arc", u"asin", u"acos", u"atan", u"if", u"for", u"and", u"deg"};
+// [한글] "logx", "sinx" 처럼 변수를 붙여 써도 함수로 알아보는 이름 (긴 이름 먼저).
+const char16_t* const GLUED_FUNCTIONS[] = {u"arcsin", u"arccos", u"arctan", u"cosec", u"sinh", u"cosh", u"tanh",
+                                           u"coth",   u"sin",    u"cos",    u"tan",   u"cot",  u"sec",  u"csc",
+                                           u"log",    u"ln",     u"exp"};
 } // namespace
 
 // [한글] ASCII 영문을 대문자로 (명령어 비교용).
@@ -341,12 +355,21 @@ bool EqSymbols::isFunction(const std::u16string& name) {
     return false;
 }
 
+// [한글] 함수 이름 뒤에 한두 글자 변수가 붙은 낱말이면 함수 이름의 길이, 아니면 0.
+size_t EqSymbols::gluedFunction(const std::u16string& name) {
+    for (const char16_t* f : GLUED_FUNCTIONS) {
+        std::u16string fn(f);
+        if (name.size() > fn.size() && name.size() <= fn.size() + 2 && name.compare(0, fn.size(), fn) == 0) return fn.size();
+    }
+    return 0;
+}
+
 // [한글] 기호 글자 하나의 갈래 (+ - 는 이항 연산, = < > 는 관계, , ; 는 구두점 ...).
 int32_t EqSymbols::classOf(const std::u16string& ch) {
     static const char16_t* const BINS[] = {u"+", u"-", u"\u2212", u"\u00B1", u"\u2213", u"\u00D7", u"\u00F7", u"*", u"+-", u"-+"};
-    static const char16_t* const RELS[] = {u"=", u"<", u">", u"<=", u">=", u"!=", u"==", u"<<", u">>", u"->", u"<-",
+    static const char16_t* const RELS[] = {u"=", u"<", u">", u"<=", u">=", u"!=", u"==", u"<<", u">>", u"->", u"<-", u"<->", u"<<<", u">>>",
                                            u"\u2264", u"\u2265", u"\u2260", u"\u2248", u"\u2261", u"\u2192", u"\u2190",
-                                           u"\u21D2", u"\u21D4", u"\u2208", u"\u2282", u"\u2283", u":"};
+                                           u"\u21D2", u"\u21D4", u"\u2194", u"\u226A", u"\u226B", u"\u22D8", u"\u22D9", u"\u2208", u"\u2282", u"\u2283", u":"};
     for (const char16_t* b : BINS) {
         if (ch == b) return BIN;
     }

@@ -30,6 +30,7 @@ struct EqItem {
     double x2 = 0;         // line end
     double y2 = 0;
     double width = 0;      // line thickness
+    int32_t color = -1;    // 0x00RRGGBB, -1 = the colour of the equation
 };
 
 struct EqBox {

@@ -31,6 +31,7 @@ struct EqToken {
 
     int32_t type = END;
     std::u16string text;
+    bool spaceBefore = false;  // white space stands before the token
 };
 
 } // namespace equation

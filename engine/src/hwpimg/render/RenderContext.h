@@ -111,6 +111,12 @@ public:
 
     /// Text of a number in an HWP number format (0 digits, 1 circled, 2/3 roman, 4/5 latin letters ...).
     static std::u16string formatNumber(int32_t value, int32_t format);
+    /// [한글] 각주·미주 번호의 글자: 앞뒤 장식 문자와 각주 전용 번호 모양(0x80, 0x81)까지 넣는다.
+    /// Number of a note with its decoration; also handles the formats only notes have.
+    static std::u16string formatNote(int32_t value, const model::NoteShape& shape);
+    /// [한글] 각주·미주 컨트롤이 놓인 구역의 각주(미주) 모양.
+    /// Note shape of the section a footnote or endnote control belongs to.
+    const model::NoteShape& noteShapeOf(const model::Control& note);
 
     // Numbering state set by the paginator and the page renderer.
     int32_t pageNumber = 1;
@@ -217,6 +223,9 @@ private:
     std::map<int32_t, bool> hftSpace_;
     std::map<const model::Control*, int32_t> objectNumbers_;
     bool objectNumbersReady_ = false;
+    std::map<const model::Control*, const model::Section*> noteSections_;  // footnotes and endnotes
+    bool noteSectionsReady_ = false;
+    void findNotes(const std::vector<model::Paragraph>& paras, const model::Section& section, int32_t level);
     void countObjectNumbers(const std::vector<model::Paragraph>& paras, int32_t* next);
     std::map<const model::Paragraph*, ParaHeadText> paraHeads_;
     bool paraHeadsReady_ = false;

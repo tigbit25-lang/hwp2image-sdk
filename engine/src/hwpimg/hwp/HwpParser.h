@@ -7,6 +7,7 @@
 // [한글] HWP 5.0 (CFB) 문서를 읽어 문서 모델로 만든다.
 //
 // Reads an HWP 5.0 file (CFB container) into the shared document model.
+// 본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
 #pragma once
 
 #include "hwpimg/hwp/Record.h"

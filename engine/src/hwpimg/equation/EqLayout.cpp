@@ -4,12 +4,14 @@
 
 #include "hwpimg/equation/EqLayout.h"
 
+#include "hwpimg/equation/EqShapes.h"
 #include "hwpimg/equation/EqSymbols.h"
 #include "hwpimg/font/TextPainter.h"
 #include "hwpimg/raster/Path.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace hwpimg {
 namespace equation {
@@ -28,15 +30,17 @@ const double BIN_SPACE = 0.15;
 const double REL_SPACE = 0.18;
 const double PUNCT_SPACE = 0.17;
 const double STROKE = 0.06;
+const double BIGG_HEIGHT = 2.1;  // "bigg /" spans a simple fraction
+const double PI = 3.14159265358979323846;
 const int32_t CURVE_STEPS = 12;
 
-// [한글] 영문자·그리스 소문자 판별 (변수는 기울임으로 그림).
+// [한글] 영문자·그리스 문자 판별 (변수는 기울임으로 그림).
 bool isLatinLetter(int32_t c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-bool isGreekLower(int32_t c) {
-    return c >= 0x03B1 && c <= 0x03C9;
+bool isGreek(int32_t c) {
+    return (c >= 0x0391 && c <= 0x03C9) || c == 0x03D1 || c == 0x03D2 || c == 0x03D5 || c == 0x03D6 || c == 0x03F1;
 }
 
 // [한글] UTF-16 문자열을 코드포인트 배열로.
@@ -66,11 +70,81 @@ double EqLayout::advance(int32_t codePoint, int32_t style, double size) const {
     return font::TextPainter::advance(fontsFor(style), codePoint, size, 1.0);
 }
 
+// [한글] 글꼴 묶음에 글자가 있는지.
+bool EqLayout::hasGlyph(int32_t codePoint, int32_t style) const {
+    int32_t glyph = 0;
+    fontsFor(style).find(codePoint, glyph);
+    return glyph != 0;
+}
+
+// [한글] 획 목록을 (x, y) 기준선에 크기 size 로 그린다. 굵기는 줄기 굵기와 비슷하게 RULE.
+void EqLayout::strokes(EqBox& box, const char* path, double x, double y, double size, double stretch) {
+    double u = size / 100.0, w = RULE * size;
+    double px = 0, py = 0;
+    const char* p = path;
+    while (*p) {
+        char op = *p++;
+        if (op == ' ') continue;
+        double v[4] = {0, 0, 0, 0};
+        int32_t count = op == 'm' || op == 'l' ? 2 : op == 'd' ? 3 : 4;
+        for (int32_t k = 0; k < count; k++) {
+            char* end = nullptr;
+            v[k] = static_cast<double>(std::strtol(p, &end, 10));
+            p = end;
+        }
+        double ax = x + v[0] * u, ay = y - v[1] * u * stretch;
+        if (op == 'm') {
+            px = ax;
+            py = ay;
+        } else if (op == 'l') {
+            box.line(px, py, ax, ay, w);
+            px = ax;
+            py = ay;
+        } else if (op == 'q') {
+            double ex = x + v[2] * u, ey = y - v[3] * u * stretch;
+            curve(box, px, py, ax, ay, ex, ey, w);
+            px = ex;
+            py = ey;
+        } else if (op == 'd') {
+            box.line(ax - v[2] * u, ay, ax + v[2] * u, ay, 2 * v[2] * u);
+        } else if (op == 'o') {
+            double rx = v[2] * u, ry = v[3] * u * stretch;
+            const int32_t steps = 2 * CURVE_STEPS;
+            for (int32_t k = 0; k < steps; k++) {
+                double a = 2 * PI * k / steps, e = 2 * PI * (k + 1) / steps;
+                box.line(ax + rx * std::cos(a), ay + ry * std::sin(a), ax + rx * std::cos(e), ay + ry * std::sin(e), w);
+            }
+        }
+    }
+}
+
+// [한글] 글자 하나를 상자에 넣고 폭을 돌려준다. 획이 정해진 기호는 획으로, 글꼴에 없는 글자는 비슷한 글자로 그린다.
+double EqLayout::putChar(EqBox& box, int32_t c, int32_t style, double x, double y, double size, double stretch) const {
+    // The strokes come first: the font set may stand in a different character for these.
+    if (const EqShape* shape = EqShapes::find(c)) {
+        strokes(box, shape->path, x, y, size, stretch);
+        return shape->width * size / 100.0;
+    }
+    int32_t other = hasGlyph(c, style) ? 0 : EqShapes::similar(c);
+    if (other != 0) return putChar(box, other, style, x, y, size, stretch);
+    EqItem it;
+    it.kind = EqItem::GLYPH;
+    it.codePoint = c;
+    it.style = style;
+    it.x = x;
+    it.y = y;
+    it.size = size;
+    it.scaleY = stretch;
+    box.items.push_back(it);
+    return advance(c, style, size);
+}
+
 // [한글] 글리프의 실제 위/아래 끝 (괄호 크기와 첨자 위치를 정할 때 씀).
 void EqLayout::glyphExtent(int32_t codePoint, double& top, double& bottom) const {
     top = ASCENT;
     bottom = 0;
     int32_t glyph = 0;
+    if (!hasGlyph(codePoint, EqNode::STYLE_ROMAN) && EqShapes::similar(codePoint) != 0) codePoint = EqShapes::similar(codePoint);
     int32_t face = roman_.find(codePoint, glyph);
     if (glyph == 0) return;
     const font::TrueTypeFont& f = roman_.faces()[static_cast<size_t>(face)].font();
@@ -123,6 +197,29 @@ EqBox EqLayout::layout(const EqNode& node, double size, int32_t depth) {
             return matrix(node, size, depth);
         case EqNode::DECORATION:
             return decoration(node, size, depth);
+        case EqNode::SCALE: {
+            // Operator spacing follows the scaled size.
+            double saved = baseSize_;
+            baseSize_ = saved * node.amount;
+            EqBox b = layout(*node.children[0], size * node.amount, depth + 1);
+            baseSize_ = saved;
+            return b;
+        }
+        case EqNode::COLOR: {
+            EqBox b = layout(*node.children[0], size, depth + 1);
+            for (EqItem& it : b.items) {
+                if (it.color < 0) it.color = node.color;
+            }
+            return b;
+        }
+        case EqNode::BIGG:
+            return enlarged(node, size, depth);
+        case EqNode::RELATION:
+            return relation(node, size, depth);
+        case EqNode::LADDER:
+            return ladder(node, size, depth);
+        case EqNode::LONGDIV:
+            return longDivision(node, size, depth);
         default:
             return EqBox();
     }
@@ -136,16 +233,8 @@ EqBox EqLayout::glyphs(const std::u16string& text, int32_t style, double size, b
     double x = 0;
     for (int32_t c : codePoints(text)) {
         int32_t st = style;
-        if (letterItalic) st = (isLatinLetter(c) || isGreekLower(c)) ? EqNode::STYLE_ITALIC : EqNode::STYLE_ROMAN;
-        EqItem it;
-        it.kind = EqItem::GLYPH;
-        it.codePoint = c;
-        it.style = st;
-        it.x = x;
-        it.y = 0;
-        it.size = size;
-        b.items.push_back(it);
-        x += advance(c, st, size);
+        if (letterItalic) st = (isLatinLetter(c) || isGreek(c)) ? EqNode::STYLE_ITALIC : EqNode::STYLE_ROMAN;
+        x += putChar(b, c, st, x, 0, size, 1.0);
         b.italicEnd = st == EqNode::STYLE_ITALIC;
     }
     b.width = x;
@@ -275,16 +364,15 @@ EqBox EqLayout::bigOperator(const EqNode& node, double size) {
     double centre = (gTop - gBottom) / 2 * z;
     double baseY = -AXIS * size + centre;
     EqBox b;
-    EqItem it;
-    it.kind = EqItem::GLYPH;
-    it.codePoint = c;
-    it.style = EqNode::STYLE_ROMAN;
-    it.x = 0.03 * size;
-    it.y = baseY;
-    it.size = z;
-    it.scaleY = stretch;
-    b.items.push_back(it);
-    b.width = advance(c, EqNode::STYLE_ROMAN, z) + 0.06 * size;
+    b.width = putChar(b, c, EqNode::STYLE_ROMAN, 0.03 * size, baseY, z, stretch) + 0.06 * size;
+    if (c == 0x222F || c == 0x2230) {
+        // Closed double and triple integrals: a loop around the signs of the open ones.
+        double w = b.width * 0.42, h = 0.22 * size, cx = b.width / 2, cy = -AXIS * size;
+        curve(b, cx - w, cy, cx - w, cy - h, cx, cy - h, RULE * size);
+        curve(b, cx, cy - h, cx + w, cy - h, cx + w, cy, RULE * size);
+        curve(b, cx + w, cy, cx + w, cy + h, cx, cy + h, RULE * size);
+        curve(b, cx, cy + h, cx - w, cy + h, cx - w, cy, RULE * size);
+    }
     b.ascent = std::max(ASCENT * size, -baseY + gTop * z);
     b.descent = std::max(DESCENT * size, baseY + gBottom * z);
     b.cls = -4;  // big operator
@@ -548,6 +636,7 @@ EqBox EqLayout::matrix(const EqNode& node, double size, int32_t depth) {
                 double dx = (colW[j] - c.width) / 2;
                 if (kind == EqNode::CASES || kind == EqNode::PILE_LEFT) dx = 0;
                 else if (kind == EqNode::PILE_RIGHT) dx = colW[j] - c.width;
+                else if (j < node.aligns.size()) dx = node.aligns[j] == 1 ? 0 : node.aligns[j] == 2 ? colW[j] - c.width : dx;
                 else if (kind == EqNode::EQALIGN) dx = j % 2 == 0 ? colW[j] - c.width : 0;
                 content.place(c, x + dx, base);
             }
@@ -600,6 +689,194 @@ EqBox EqLayout::matrix(const EqNode& node, double size, int32_t depth) {
     b.width = x;
     b.ascent = std::max(content.ascent, -dTop);
     b.descent = std::max(content.descent, dBottom);
+    return b;
+}
+
+// [한글] bigg 기호: 뒤에 오는 기호를 수식 축 가운데에서 분수 높이만큼 크게.
+EqBox EqLayout::enlarged(const EqNode& node, double size, int32_t depth) {
+    const EqNode& c = *node.children[0];
+    if (c.type == EqNode::SYMBOL && c.text.size() == 1 && std::u16string(u"()[]{}|/\u2016\u3008\u3009").find(c.text[0]) != std::u16string::npos) {
+        EqBox d = delimiter(c.text, -(AXIS + BIGG_HEIGHT / 2) * size, (BIGG_HEIGHT / 2 - AXIS) * size, size, c.cls == EqSymbols::OPEN);
+        d.cls = c.cls;
+        return d;
+    }
+    double z = size * BIGG_HEIGHT;
+    EqBox body = layout(c, z, depth + 1);
+    double dy = AXIS * (z - size);
+    EqBox b;
+    b.place(body, 0, dy);
+    b.width = body.width;
+    b.ascent = body.ascent - dy;
+    b.descent = body.descent + dy;
+    b.cls = body.cls;
+    return b;
+}
+
+// [한글] A rel <-> {위} {아래} B: 화살표를 내용 폭만큼 늘이고 위와 아래에 작은 글자를 놓는다.
+EqBox EqLayout::relation(const EqNode& node, double size, int32_t depth) {
+    double ss = size * SCRIPT_SCALE;
+    EqBox over = node.children[0] ? layout(*node.children[0], ss, depth + 1) : EqBox();
+    EqBox under = node.children[1] ? layout(*node.children[1], ss, depth + 1) : EqBox();
+    EqBox b;
+    b.width = std::max(size, std::max(over.width, under.width) + 0.4 * size);
+    double y = -AXIS * size;
+    double rule = RULE * size;
+    double x0 = 0.02 * size, x1 = b.width - 0.02 * size, h = 0.12 * size;
+    const std::u16string& a = node.text;
+    bool twin = a == u"\u21D0" || a == u"\u21D2" || a == u"\u21D4" || a == u"=" || a == u"\u2261";
+    bool left = a == u"\u2190" || a == u"\u2194" || a == u"\u21D0" || a == u"\u21D4";
+    bool right = a == u"\u2192" || a == u"\u2194" || a == u"\u21D2" || a == u"\u21D4";
+    double gap = 0;
+    if (left || right || twin || a.empty()) {
+        double inset = twin && (left || right) ? 0.08 * size : 0;
+        gap = twin ? 0.06 * size : 0;
+        for (int32_t k = twin ? -1 : 1; k <= 1; k += 2) {
+            b.line(x0 + (left ? inset : 0), y + k * gap, x1 - (right ? inset : 0), y + k * gap, rule);
+        }
+        if (left) {
+            b.line(x0, y, x0 + h, y - h, rule);
+            b.line(x0, y, x0 + h, y + h, rule);
+        }
+        if (right) {
+            b.line(x1, y, x1 - h, y - h, rule);
+            b.line(x1, y, x1 - h, y + h, rule);
+        }
+    } else {
+        EqBox g = glyphs(a, EqNode::STYLE_ROMAN, size, false);
+        b.place(g, (b.width - g.width) / 2, 0);
+        gap = 0.2 * size;
+    }
+    b.ascent = -y + gap + h;
+    b.descent = std::max(0.0, y + gap + h);
+    if (!over.items.empty()) {
+        double oy = y - gap - 0.12 * size - over.descent;
+        b.place(over, (b.width - over.width) / 2, oy);
+        b.ascent = -oy + over.ascent;
+    }
+    if (!under.items.empty()) {
+        double uy = y + gap + 0.12 * size + under.ascent;
+        b.place(under, (b.width - under.width) / 2, uy);
+        b.descent = uy + under.descent;
+    }
+    b.cls = EqSymbols::REL;
+    return b;
+}
+
+// [한글] 최대공약수 사다리: 줄마다 나누는 수 옆에 ㄴ 모양 선, 마지막 줄은 몫. sladder 는 끝 칸이 나머지(… 0).
+EqBox EqLayout::ladder(const EqNode& node, double size, int32_t depth) {
+    std::vector<std::vector<EqBox>> cells;
+    size_t cols = 0;
+    for (const auto& r : node.children) {
+        std::vector<EqBox> row;
+        for (const auto& c : r->children) row.push_back(layout(*c, size, depth + 1));
+        cols = std::max(cols, row.size());
+        cells.push_back(row);
+    }
+    EqBox b;
+    if (cols == 0) return b;
+    std::vector<double> colW(cols, 0.0);
+    for (const auto& r : cells) {
+        for (size_t j = 0; j < r.size(); j++) colW[j] = std::max(colW[j], r[j].width);
+    }
+    bool remainders = node.kind == 1 && cols > 2;
+    double rule = RULE * size, pad = 0.15 * size, gap = 0.35 * size;
+    EqBox dots = glyphs(u"\u22EF", EqNode::STYLE_ROMAN, size, false);
+    std::vector<double> colX(cols, 0.0);
+    double x = colW[0] + 2 * pad;
+    double lineEnd = x;
+    for (size_t j = 1; j < cols; j++) {
+        if (remainders && j + 1 == cols) {
+            lineEnd = x - gap + pad;
+            x = lineEnd + dots.width + pad;
+        }
+        colX[j] = x;
+        x += colW[j] + gap;
+    }
+    b.width = x - gap;
+    if (!remainders) lineEnd = b.width;
+    double y = 0;
+    for (size_t i = 0; i < cells.size(); i++) {
+        double asc = ASCENT * size, desc = DESCENT * size;
+        for (const EqBox& c : cells[i]) {
+            asc = std::max(asc, c.ascent);
+            desc = std::max(desc, c.descent);
+        }
+        double base = i == 0 ? 0 : y + asc;
+        bool last = i + 1 == cells.size();
+        // The last row has no divisor: its cells begin under the numbers.
+        size_t skip = last && i > 0 ? 1 : 0;
+        for (size_t k = 0; k < cells[i].size() && k + skip < cols; k++) {
+            const EqBox& c = cells[i][k];
+            size_t j = k + skip;
+            b.place(c, colX[j] + colW[j] - c.width, base);
+            if (remainders && j + 1 == cols && !c.items.empty()) b.place(dots, colX[j] - dots.width - pad / 2, base);
+        }
+        double bottom = base + desc;
+        if (!last) {
+            double lx = colW[0] + pad;
+            b.line(lx, base - asc, lx, bottom, rule);
+            b.line(lx, bottom, lineEnd, bottom, rule);
+        }
+        if (i == 0) b.ascent = asc;
+        y = bottom + 0.12 * size;
+        b.descent = bottom + rule;
+    }
+    return b;
+}
+
+// [한글] 나눗셈 longdiv {나누는 수} {몫} {나뉘는 수 # 곱 # 나머지 ...}: 자릿수를 맞춰 쌓고, 곱 아래마다 줄을 긋는다.
+// 줄 앞에 ~ 가 하나라도 있으면 그 개수만큼 오른쪽으로 민다. 없으면 몫의 자리를 따라 자동으로 맞춘다.
+EqBox EqLayout::longDivision(const EqNode& node, double size, int32_t depth) {
+    EqBox divisor = layout(*node.children[0], size, depth + 1);
+    EqBox quotient = layout(*node.children[1], size, depth + 1);
+    std::vector<EqBox> rows;
+    std::vector<int32_t> shift;
+    bool manual = false;
+    for (const auto& r : node.children[2]->children) {
+        EqNode body;
+        body.type = EqNode::ROW;
+        int32_t spaces = 0;
+        for (const auto& cell : r->children) {
+            for (const auto& c : cell->children) {
+                if (c && c->type == EqNode::SPACE && body.children.empty()) spaces++;
+                else body.children.push_back(c);
+            }
+        }
+        rows.push_back(row(body, size, depth + 1));
+        shift.push_back(spaces);
+        manual = manual || spaces > 0;
+    }
+    EqBox b;
+    double digit = advance('0', EqNode::STYLE_ROMAN, size);
+    double rule = RULE * size, bulge = 0.14 * size, pad = 0.06 * size;
+    double left = divisor.width + bulge + 2 * pad;
+    double lineH = 1.12 * size;
+    double dividendW = rows.empty() ? quotient.width : rows[0].width;
+    double right = left + dividendW;
+    double top = -ASCENT * size - 0.06 * size;
+    b.place(divisor, 0, 0);
+    curve(b, divisor.width + pad, top, divisor.width + pad + 2 * bulge, (top + DESCENT * size) / 2, divisor.width + pad,
+          DESCENT * size, rule);
+    b.line(divisor.width + pad, top, right + pad, top, rule);
+    b.place(quotient, right - quotient.width, top - 0.08 * size - quotient.descent);
+    b.ascent = -top + 0.08 * size + quotient.height();
+    b.descent = DESCENT * size;
+    for (size_t i = 0; i < rows.size(); i++) {
+        double y = static_cast<double>(i) * lineH;
+        double x = left;
+        if (manual) {
+            x = left + shift[i] * digit;
+        } else if (i > 0) {
+            // Product k and the remainder above it end below digit k of the quotient.
+            double end = std::min(right, right - quotient.width + static_cast<double>(i / 2 + 1) * digit);
+            x = end - rows[i].width;
+        }
+        b.place(rows[i], x, y);
+        bool product = i % 2 == 1;
+        if (product) b.line(left, y + DESCENT * size, right + pad, y + DESCENT * size, rule * 0.8);
+        b.descent = y + rows[i].descent + rule;
+    }
+    b.width = right + pad;
     return b;
 }
 

@@ -79,7 +79,10 @@ private:
     std::map<std::string, int32_t> borderFillIds_;
     std::map<std::string, int32_t> tabDefIds_;
     std::map<std::u16string, int32_t> pictureIds_;
-    std::map<int32_t, std::pair<int32_t, int32_t>> columnDefs_;  // para shape id -> (columns, gap)
+    struct Columns {
+        int32_t count, gap, line;
+    };
+    std::map<int32_t, Columns> columnDefs_;  // by para shape id
     int32_t columnWidth_ = 0;
 };
 
