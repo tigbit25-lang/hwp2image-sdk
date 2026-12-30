@@ -6433,6 +6433,93 @@ void testLongFootnoteWithoutRoomMovesWhole() {
           "a long footnote with no room for a line moves whole to the next page");
 }
 
+void testFacingPagesSwapMargins() {
+    // [한글] 맞쪽 편집은 짝수 쪽에서 왼쪽과 오른쪽 여백을 바꾼다. Facing pages swap the side margins on even pages.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    sec.pageDef.marginLeft = 9000;
+    sec.pageDef.marginRight = 4000;
+    sec.pageDef.attr = 1 << 1;
+    sec.paragraphs.push_back(linePara(u"x", 0, 1000, 10000));
+    sec.paragraphs.push_back(linePara(u"y", 0, 1000, 10000));
+    sec.paragraphs[1].breakType = 4;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<layout::PageLayout> pages = layout::Paginator(ctx).paginate();
+    check(pages.size() == 2 && std::fabs(pages[0].bodyX - 9000) < 1 && std::fabs(pages[1].bodyX - 4000) < 1,
+          "facing pages swap their side margins on even pages");
+}
+
+void testStaleFirstLineStartsAtTop() {
+    // [한글] 구역의 첫 줄이 밀어낸 개체 없이 한참 아래에 저장돼 있으면 낡은 배치이므로 쪽 맨 위에서 시작한다.
+    // A section's first line stored far down with nothing pushing it starts at the top.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    sec.paragraphs.push_back(linePara(u"x", 20000, 1000, 10000));
+    sec.paragraphs.push_back(linePara(u"y", 21600, 1000, 10000));
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<layout::PageLayout> pages = layout::Paginator(ctx).paginate();
+    check(pages.size() == 1 && pages[0].lines.size() == 2 && std::fabs(pages[0].lines[0].y - pages[0].bodyY) < 1,
+          "a first line stored far below the top starts at the top");
+}
+
+void testForeignLayoutIsBrokenAgain() {
+    // [한글] 쪽을 나눈 적이 없이 본문 아래로 이어지는 저장 배치는 쓰지 않고 다시 나눈다.
+    // A layout running on past the body was never paginated: it is laid out again.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    const double bodyH = defaultBodyHeight(sec);
+    const int32_t n = static_cast<int32_t>(bodyH * 2.5 / 1600);
+    for (int32_t i = 0; i < n; i++) sec.paragraphs.push_back(linePara(u"x", i * 1600, 1000, 10000));
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<layout::PageLayout> pages = layout::Paginator(ctx).paginate();
+    size_t lines = 0;
+    bool inside = true;
+    for (const layout::PageLayout& p : pages) {
+        lines += p.lines.size();
+        for (const auto& l : p.lines) inside = inside && l.y >= p.bodyY - 1 && l.y + 900 <= p.bodyY + p.bodyHeight;
+    }
+    check(pages.size() == 3 && lines == static_cast<size_t>(n) && inside, "a layout never paginated is laid out again");
+}
+
+void testEndMarkCountsInLastLineHeight() {
+    // [한글] 문단 끝 표시의 글자 크기도 마지막 줄 높이에 든다. The end mark's size counts in the last line's height.
+    model::Document doc;
+    doc.docInfo.charShapes.resize(2);
+    doc.docInfo.charShapes[0].baseSize = 1000;
+    doc.docInfo.charShapes[1].baseSize = 2000;
+    model::Paragraph p;
+    p.text = u"ab";
+    p.charShapeRuns.push_back({0, 0});
+    p.charShapeRuns.push_back({2, 1});
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<model::LineSeg> segs = render::LineBreaker::breakLines(ctx, p, 30000);
+    check(segs.size() == 1 && segs[0].lineHeight == 2000, "the paragraph end mark counts in the last line's height");
+}
+
+void testSplitTableLeavesCaptionRoom() {
+    // [한글] 아래 캡션이 있는 표가 나뉘면 조각마다 캡션 자리를 비운다. 칸 단위로 나누는 표만 그렇다.
+    // Every part of a split table leaves room for the caption below it.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto t = plainTable(3, 10000, 1000, 1LL << 21);
+    t->caption.side = 3;
+    t->caption.gap = 850;
+    t->caption.list = 0;
+    t->lists.push_back({linePara(u"c", 0, 1000, 10000)});
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(std::fabs(render::TableRenderer::captionRoom(ctx, *t) - 1850) < 1, "a split table leaves room for its bottom caption");
+    t->pageBreak = 1;
+    check(render::TableRenderer::captionRoom(ctx, *t) == 0, "a table split between rows leaves no caption room");
+}
+
 void testParaHeads() {
     // Outline numbers count per level and restart deeper levels; bullets show their character.
     model::Document doc;
@@ -8827,6 +8914,11 @@ int main(int argc, char** argv) {
     testRowGrowsForLoneNestedTable();
     testWideTableSkipsCoveredColumn();
     testLongFootnoteWithoutRoomMovesWhole();
+    testFacingPagesSwapMargins();
+    testStaleFirstLineStartsAtTop();
+    testForeignLayoutIsBrokenAgain();
+    testEndMarkCountsInLastLineHeight();
+    testSplitTableLeavesCaptionRoom();
     testParaHeads();
     testMasterPages();
     testVerticalSectionSwapsBody();
