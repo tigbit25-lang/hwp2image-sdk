@@ -45,6 +45,7 @@ bool foreignLayout(const model::Section& section) {
     const model::PageDef& pd = section.pageDef;
     const double bodyH = pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom - pd.marginFooter;
     const int32_t bodyW = pd.paperWidth() - pd.marginLeft - pd.marginRight - pd.marginGutter;
+    if (bodyH <= 0) return false;  // 크기가 없는 종이 / a paper without a size
     int32_t beyond = 0;
     int32_t lines = 0;
     int32_t fromPaper = 0;

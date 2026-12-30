@@ -538,9 +538,11 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         // [한글] 쪽을 넘는 표는 첫 조각의 높이만 저장하므로 합을 견줄 수 없다. 높이 없는 행이 있고 합이 한 쪽보다 길면
         // 마찬가지로 저장 높이와 내용 높이 가운데 큰 값을 쓴다 (n061 449쪽의 한컴 2024 PDF).
         // A table crossing pages stores only its first part's height, so its sum cannot be compared.
-        const bool crossesPages = table.pageBreak == 2 && natural.back() > ctx.bodyHeight && ctx.bodyHeight > 0 &&
-                                  table.placement.height <= ctx.bodyHeight &&
-                                  std::any_of(table.cells.begin(), table.cells.end(), [](const model::TableCell& c) { return c.height <= 0; });
+        // [한글] 저장된 첫 조각의 높이가 어느 행의 끝과 맞아도 그 행 높이가 맞다 (71352 21쪽의 한컴 2024 PDF).
+        // The stored height of the first part falling on the end of a row confirms the heights as well.
+        const bool split = table.pageBreak == 2 && std::any_of(table.cells.begin(), table.cells.end(), [](const model::TableCell& c) { return c.height <= 0; });
+        const bool crossesPages = split && ((natural.back() > ctx.bodyHeight && ctx.bodyHeight > 0 && table.placement.height <= ctx.bodyHeight) ||
+                                            std::any_of(natural.begin() + 1, natural.end(), [&table](double y) { return std::fabs(y - table.placement.height) <= 1; }));
         if (!keepRows && everyRow && (crossesPages || std::fabs(natural.back() - table.placement.height) <= 1)) g.rowY = natural;
     }
     // [한글] 칸 안에서 쪽을 나누는 표(쪽 경계에서 셀 나눔)에서는, 옛 버전이 행을 여러 쪽에 나눠 놓을 때
