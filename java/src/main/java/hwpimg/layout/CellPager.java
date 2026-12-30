@@ -303,6 +303,7 @@ public final class CellPager {
      */
     private static boolean layPage(RenderContext ctx, ArrayList<Paragraph> list, double width, double cellTop,
             double partTop, double partEnd, double padBottom, Progress at, PartMap parts) {
+        if (at.segs.isEmpty()) at.segs = linesOf(ctx, list, width);
         double[] last = {-1}; // 이 조각에 놓은 마지막 줄의 저장 위치
         if (at.inner != null) {
             if (!layInner(ctx, partTop + Math.max(0, at.inner.placement.outerMargin[2]), partTop, partEnd, padBottom, at,
@@ -315,13 +316,20 @@ public final class CellPager {
         for (; at.para < list.size(); at.para++, at.line = 0) {
             Paragraph para = list.get(at.para);
             while (at.tops.size() <= at.para) at.tops.add(new DoubleList());
-            for (; at.line < para.lineSegs.size(); at.line++) {
-                LineSeg seg = para.lineSegs.get(at.line);
+            for (; at.line < at.segs.get(at.para).size(); at.line++) {
+                LineSeg seg = at.segs.get(at.para).get(at.line);
                 // 같은 높이에 나란히 저장된 조각(개체를 피해 나뉜 한 줄)은 되돌아간 줄이 아니다.
                 // Pieces of one line beside an object share a position and are not a restart.
                 boolean piece = at.line > 0 && seg.vertPos == last[0] && seg.columnStart != lastStart;
                 if (seg.vertPos <= last[0] && !piece) {
-                    return !at.byLines || partEnd - padBottom - at.bottom <= seg.lineHeight + RESTART_SLACK;
+                    // [한글] 그 문단에 달린 표나 그림이 남은 자리에 들어가지 않아 문단째 넘어간 때도 있다 (issue1949).
+                    // The paragraph also moves on when an object anchored to it does not fit here.
+                    double held = 0;
+                    for (Control c : para.controls) {
+                        ObjectPlacement pl = Document.isObjectKind(c.kind()) ? LineLayout.placementOf(c) : null;
+                        if (at.line == 0 && pl != null && !pl.treatAsChar() && pl.textWrap() <= 1) held += pl.height;
+                    }
+                    return !at.byLines || partEnd - padBottom - at.bottom <= seg.lineHeight + held + RESTART_SLACK;
                 }
                 double y = partTop + seg.vertPos;
                 if (y + seg.lineHeight > partEnd + 1) return false;
@@ -378,7 +386,9 @@ public final class CellPager {
         for (int i = 0; i < table.cells.size(); i++) {
             TableCell c = table.cells.get(i);
             ArrayList<Paragraph> list = listOf(table, c);
-            if (c.vertAlign == 0) continue;
+            // [한글] 반복을 켠 한 칸 너비 표는 첫 행 뒤의 칸을 조각마다 가운데로 옮기지 않는다 (issue1949, 1770, 9009).
+            // One-column tables with a repeat flag keep the later rows' parts at the top.
+            if (c.vertAlign == 0 || (table.repeatHeader && c.row > 0 && table.cols == 1)) continue;
             int[] pad = TableRenderer.padding(table, c);
             double cellTop = rowY.get(c.row);
             double cellBottom = rowY.get(c.row + c.rowSpan);
@@ -402,7 +412,7 @@ public final class CellPager {
                 if (t.isEmpty()) continue;
                 for (int l = 0; l < t.size(); l++) {
                     int n = partOf(ends, t.get(l));
-                    content[n] = Math.max(content[n], t.get(l) + list.get(k).lineSegs.get(l).lineHeight);
+                    content[n] = Math.max(content[n], t.get(l) + state[i].segs.get(k).get(l).lineHeight);
                 }
                 TableControl held = splittableIn(list.get(k));
                 int first = partOf(ends, t.get(0));
@@ -445,8 +455,6 @@ public final class CellPager {
      * 이 방식에 맞지 않는 표이면 아무것도 바꾸지 않고 false. 맞으면 줄 자리, 칸 속 표 조각, 행 높이, 조각 끝을 ctx 에 적는다.
      * Plans the parts of the table; false (nothing changed) when the table is not of this kind.
      */
-    // [한글] 반복을 켠 한 칸 너비 표는 첫 행 뒤의 칸을 조각마다 가운데로 옮기지 않는다 (issue1949, 1770, 9009).
-    // One-column tables with a repeat flag keep the later rows' parts at the top.
     // 나뉘지 않은 칸은 보통 표처럼 그릴 때 정렬한다 (TableRenderer.drawSlice).
     // A cell inside one part is aligned when it is drawn, as in any other table.
     // 조각마다 내용의 아래 끝

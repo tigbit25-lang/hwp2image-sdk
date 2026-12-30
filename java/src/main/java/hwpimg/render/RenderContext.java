@@ -944,9 +944,10 @@ public final class RenderContext {
             // [한글] 네 가지 기호가 차례로 나온다. 규격은 기호 이름을 적지 않아 흔히 쓰는 *, †, ‡, § 로 하고, 한 바퀴를
             // 돌 때마다 같은 기호를 하나씩 더 쓴다.
             // Four symbols in turn. The specification does not name them; the usual ones are used, doubled on each round.
-            out.append(Math.min(10, (value - 1) / 4 + 1));
+            char symbol = "*\u2020\u2021\u00A7".charAt((value - 1) % 4);
+            for (int k = Math.min(10, (value - 1) / 4 + 1); k > 0; k--) out.append(symbol);
         } else if (shape.numberFormat == 0x81 && shape.userChar != 0) {
-            out.append(Math.min(20, value));
+            for (int k = Math.min(20, value); k > 0; k--) out.append(shape.userChar);
         } else {
             out.append(formatNumber(value, shape.numberFormat < 0x80 ? shape.numberFormat : 0));
         }

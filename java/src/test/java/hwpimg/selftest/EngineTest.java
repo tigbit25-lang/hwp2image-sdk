@@ -7455,6 +7455,27 @@ public final class EngineTest {
         check(((attr >> 16) & 7) == 5, "HWP 3.x widow and block protection flags reach the paragraph shape");
     }
 
+    private static void testNoteSymbolsAndRepeatedBoxes() {
+        // [한글] 각주 기호 번호는 넷마다 하나씩 더 겹치고, 사용자 기호는 번호만큼 되풀이된다.
+        NoteShape shape = new NoteShape();
+        shape.prefix = 0;
+        shape.suffix = 0;
+        shape.numberFormat = 0x80;
+        check(RenderContext.formatNote(5, shape).equals("**") && RenderContext.formatNote(2, shape).equals("\u2020"),
+                "footnote symbols double on each round");
+        shape.numberFormat = 0x81;
+        shape.userChar = '#';
+        check(RenderContext.formatNote(3, shape).equals("###"), "a custom footnote symbol repeats by the number");
+        // 같은 수식 상자를 두 번 놓아도 서로 다른 자리에 남는다. A box placed twice keeps both places.
+        EqBox one = new EqBox();
+        one.line(0, 0, 1, 1, 1);
+        EqBox all = new EqBox();
+        all.place(one, 10, 0);
+        all.place(one, 20, 0);
+        check(all.items.size() == 2 && all.items.get(0).x == 10 && all.items.get(1).x == 20,
+                "an equation box placed twice keeps both places");
+    }
+
     private static void testSectionStartNumbersAndRelativeSizes() {
         // [한글] 구역의 시작 번호는 새 번호 컨트롤이 되고, 비율로 적힌 개체 크기는 길이가 된다.
         Document doc = new Document();
@@ -7807,6 +7828,7 @@ public final class EngineTest {
         testTableSplitCellByCell();
         testHwp3LineEdgeAndInnerTextBox();
         testHwp3NotesAndProtection();
+        testNoteSymbolsAndRepeatedBoxes();
         testSectionStartNumbersAndRelativeSizes();
         testNewNumberRestartsFootnotes();
         testPageNumberStartsAtZero();
