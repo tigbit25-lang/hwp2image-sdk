@@ -343,6 +343,9 @@ bool CellPager::plan(render::RenderContext& ctx, const model::TableControl& tabl
     // The stored height of such a table is its first part's: a little less than the room, it ends the part.
     const double saved = table.placement.height;
     if (byLines && saved > 0 && saved < firstRoom && firstRoom - saved <= ROW_OVERHANG) firstRoom = saved;
+    // [한글] 저장된 높이가 이 쪽에 남은 자리의 두 배를 넘으면 한컴은 표를 다음 쪽에서 시작했다 (issue9060 151쪽).
+    // A stored first part over twice the room left here started on the next page.
+    if (byLines && saved > firstRoom * 2 && saved <= laterRoom + ROW_OVERHANG) return false;
     const render::TableGeometry& g = render::TableRenderer::geometry(ctx, table);
     std::vector<double> heights = storedRows(table, !byLines);
     const size_t rows = heights.size();
