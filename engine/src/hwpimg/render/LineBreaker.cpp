@@ -174,6 +174,9 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     const double condense = ps.minSpace() / 100.0;
     const int32_t latinUnit = ps.latinBreakUnit();
     const int32_t otherUnit = ps.nonLatinBreakUnit();
+    // [한글] '한 줄로 입력' 문단은 아무리 길어도 나누지 않는다. 그릴 때 줄 너비에 맞게 좁힌다 (LineLayout, issue9085의 한컴 2024 PDF).
+    // A one-line paragraph is never broken; it is narrowed to the line when drawn.
+    const bool oneLine = ps.oneLine() || para.oneLine;
     const RenderContext::ParaHeadText* head = ctx.paraHead(para);
     double headWidth = head != nullptr ? ctx.paraHeadWidth(para, *head) : 0.0;
     while (true) {
@@ -210,7 +213,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
             }
             bool space = c == ' ' || c == 0x3000;
             if (!space && k > lineStart && canBreakBefore(para.text, k, latinUnit, otherUnit)) lastBreak = k;
-            if (!space && k > lineStart && w + widths[k] - shrink > avail + 0.5) {
+            if (!oneLine && !space && k > lineStart && w + widths[k] - shrink > avail + 0.5) {
                 // [한글] 나눌 자리가 없어 글자 단위로 자를 때, 줄 맨 앞에 올 수 없는 글자(닫는 괄호 등)는
                 // 다음 줄로 넘기지 않고 이 줄 끝에 붙인다 (한컴 2024: 글자 사이를 좁혀 한 줄에 넣는다).
                 // Forced in-word breaks keep a closing mark on this line; the line is squeezed.

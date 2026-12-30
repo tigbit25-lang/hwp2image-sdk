@@ -107,6 +107,9 @@ struct ParaShape {
     bool snapToGrid() const { return ((attr1 >> 8) & 0x1) != 0; }
     // Minimum space, percent (0..75) a space may shrink by to keep a line.
     int32_t minSpace() const { return std::min(75, static_cast<int32_t>((attr1 >> 9) & 0x7F)); }
+    /// [한글] 한 줄로 입력(문단 모양 속성2 비트 0-1): 줄을 나누지 않고 글자 사이를 좁혀 한 줄에 넣는다.
+    /// The paragraph is kept on one line by narrowing its characters.
+    bool oneLine() const { return (attr2 & 0x3) == 1; }
     /// Paragraph head: 0 none, 1 outline (the section's numbering), 2 numbering, 3 bullet.
     int32_t headingType() const { return static_cast<int32_t>((attr1 >> 23) & 0x3); }
     /// Level of an outline or numbered paragraph, 0..9.

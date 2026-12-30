@@ -1559,6 +1559,11 @@ void HwpParser::parseTable(const Record& ctrl, model::TableControl& table) {
         i++;
         cell.listIndex = static_cast<int32_t>(table.lists.size());
         table.lists.push_back(parseParagraphRun(ch, i, count > 0 ? count : -1));
+        // [한글] 목록 헤더 속성 19-20번 비트: 문단의 줄바꿈 (1 자간을 조종하여 한 줄을 유지).
+        // Bits 19-20 of the list header: 1 keeps each paragraph on one line.
+        if (((listAttr >> 19) & 0x3) == 1) {
+            for (model::Paragraph& para : table.lists.back()) para.oneLine = true;
+        }
         table.cells.push_back(cell);
     }
     keepCountedMargins(table, doubtful);

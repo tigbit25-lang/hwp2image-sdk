@@ -104,6 +104,9 @@ struct Paragraph {
     /// 저장된 줄 나눔(lineSegs)이 글자와 더 이상 맞지 않음: 인쇄하지 않는 누름틀 안내문을
     /// 뺐을 때처럼. 이때는 줄을 새로 나눈다 (한컴도 인쇄할 때 다시 흘린다).
     bool reflow = false;
+    /// [한글] 칸의 줄바꿈 설정이 '한 줄 유지'(자간을 조종하여 한 줄을 유지)인 칸 속 문단.
+    /// In a cell set to keep each paragraph on one line.
+    bool oneLine = false;
 
     /// Highlighter colour at a text index, or -1.
     int32_t highlightAt(int32_t index) const {

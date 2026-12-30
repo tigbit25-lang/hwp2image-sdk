@@ -457,6 +457,8 @@ void HwpxParser::parseHeader(const XmlElement& head) {
                 if (b->attr("keepWithNext") == "1") ps.attr1 |= 1LL << 17;
                 if (b->attr("keepLines") == "1") ps.attr1 |= 1LL << 18;
                 if (b->attr("pageBreakBefore") == "1") ps.attr1 |= 1LL << 19;
+                // [한글] 한 줄로 입력: 속성2 비트 0-1 (표 45). Keep on one line: bits 0-1 of attribute 2.
+                if (b->attr("lineWrap") == "SQUEEZE") ps.attr2 |= 1;
             }
             ps.attr1 |= static_cast<int64_t>(std::max(0, std::min(127, p->attrInt("condense", 0)))) << 9;
             // [한글] 편집 용지의 줄 격자 사용: HWP 5.0 의 8번 비트. Snap to the line grid (bit 8).
@@ -1563,6 +1565,9 @@ void HwpxParser::parseTable(const XmlElement& tbl, model::TableControl& table) {
                 const std::string dir = sub->attr("textDirection");
                 cell.textDirection = dir == "VERTICAL" ? 1 : dir == "VERTICALALL" ? 2 : 0;
                 table.lists.push_back(parseParagraphs(*sub));
+                if (sub->attr("lineWrap") == "SQUEEZE") {
+                    for (model::Paragraph& p : table.lists.back()) p.oneLine = true;
+                }
             } else {
                 table.lists.push_back(std::vector<model::Paragraph>());
             }
