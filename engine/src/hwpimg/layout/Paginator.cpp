@@ -1322,9 +1322,10 @@ bool Paginator::planCells(const model::TableControl& table, const PageLayout& pa
                 }
             }
         }
-        // [한글] 글자처럼 놓인 큰 표가 든 칸이 있을 때만: 글만 든 표는 보통 방법이 한컴에 더 가깝다 (8141, kps-ai).
-        // Only for cells holding large inline tables; plain text cells are closer to Hancom with the usual split.
-        if (!inlineTable) return false;
+        // [한글] 가운데로 정렬한 한 칸짜리 표는 큰 표가 들었을 때만: 글만 들었으면 보통 방법이 한컴과 같다 (kps-ai, 3637).
+        // A one-cell table aligned to the middle only when it holds a large inline table; with text alone the usual
+        // split matches Hancom.
+        if (!inlineTable && table.cells.size() == 1 && table.cells[0].vertAlign != 0) return false;
     }
     const double below = render::TableRenderer::partGap(table) + std::max(0, margin[3]);
     const double gap = header > 0 || gapped ? std::max(0, margin[2]) : 0;  // placePending 의 gap 과 같다
