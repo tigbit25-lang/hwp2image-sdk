@@ -2408,6 +2408,12 @@ double Paginator::ownFloatRoom(const model::Paragraph& para, double room) const 
         if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() != 1) continue;
         double extent = static_cast<double>(pl->vertOffset + pl->outerMargin[2] + pl->height + pl->outerMargin[3]);
         if (extent > 0 && room >= extent - 100 && room <= extent + 2000) best = std::max(best, extent);
+        // [한글] 위나 아래에 캡션이 달린 개체는 캡션 높이만큼 자리를 더 차지한다 (prism-1140100 65쪽의 한컴 2024 PDF).
+        // A caption above or below the object takes its room as well.
+        const model::Caption& cap = c->caption;
+        if (cap.list < 0 || cap.list >= static_cast<int32_t>(c->lists.size()) || cap.side < 2) continue;
+        const double whole = extent + cap.gap + render::ParagraphRenderer::listHeight(ctx_, c->lists[static_cast<size_t>(cap.list)], pl->width);
+        if (extent > 0 && room >= whole - 600 && room <= whole + 2000) best = std::max(best, whole);
     }
     return best;
 }
