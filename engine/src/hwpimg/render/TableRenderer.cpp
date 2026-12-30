@@ -1418,7 +1418,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                         }
                     }
                 }
-                if (s.y < cutAt && s.y + s.height > cutAt && (s.y > from + 1 || (topPicture && from <= 0))) cutAt = s.y;
+                if (s.y < cutAt && s.y + s.height > cutAt && (s.y > from + 1 || (topPicture && from <= 0))) cutAt = std::max(s.y, from + 2);
             }
         }
     }

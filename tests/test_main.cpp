@@ -6520,6 +6520,95 @@ void testSplitTableLeavesCaptionRoom() {
     check(render::TableRenderer::captionRoom(ctx, *t) == 0, "a table split between rows leaves no caption room");
 }
 
+/// 그림 하나만 떠 있는 한 칸짜리 표. A one-cell table holding only a floating picture.
+std::shared_ptr<model::TableControl> pictureTable(int32_t rowHeight, int32_t pictureHeight, int32_t captionHeight) {
+    auto t = plainTable(1, 20000, rowHeight, PARA_TOP_BOTTOM);
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = PARA_TOP_BOTTOM;
+    pic->placement.width = 10000;
+    pic->placement.height = pictureHeight;
+    if (captionHeight > 0) {
+        pic->caption.side = 3;
+        pic->caption.gap = 850;
+        pic->caption.list = 0;
+        pic->lists.push_back({linePara(u"c", 0, captionHeight, 10000)});
+    }
+    model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 1000, 20000);
+    p.controls.push_back(pic);
+    t->lists.push_back({p});
+    t->cells[0].listIndex = 0;
+    return t;
+}
+
+void testCellPictureCaptionTakesRoom() {
+    // [한글] 칸 속 그림의 캡션도 칸 높이에 든다. The caption of a picture in a cell counts for the row's height.
+    model::Document doc;
+    doc.sections.resize(1);
+    font::FontManager fonts;
+    auto plain = pictureTable(1000, 8000, 0);
+    auto captioned = pictureTable(1000, 8000, 2000);
+    render::RenderContext ctx(doc, fonts);
+    const double a = render::TableRenderer::geometry(ctx, *plain).rowY.back();
+    const double b = render::TableRenderer::geometry(ctx, *captioned).rowY.back();
+    check(std::fabs(a - 8000) < 1 && std::fabs(b - a - 2850) < 1, "a caption in a cell takes room below its picture");
+}
+
+void testCellPictureIsNotCutInHalf() {
+    // [한글] 칸 맨 위의 그림은 쪽 끝에서 반으로 잘리지 않는다: 표가 다음 쪽에서 시작한다.
+    // A picture at the top of a cell is not cut in half at the page's end: the table starts on the next page.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    const int32_t bodyH = static_cast<int32_t>(defaultBodyHeight(sec));
+    model::Paragraph filler = linePara(u"abcd", 0, bodyH - 10000, 20000);
+    splitLine(filler, 4);
+    sec.paragraphs.push_back(filler);
+    model::Paragraph owner = linePara(std::u16string(1, model::OBJECT_CHAR), bodyH - 10000, 1000, 20000);
+    owner.controls.push_back(pictureTable(20000, 20000, 0));
+    sec.paragraphs.push_back(owner);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<layout::PageLayout> pages = layout::Paginator(ctx).paginate();
+    check(pages.size() == 2 && pages[0].blocks.empty() && pages[1].blocks.size() == 1 && pages[1].blocks[0].sliceTop <= 0,
+          "a picture in a cell is not cut at the page's end");
+}
+
+void testSavedSplitPictureRowShrinks() {
+    // [한글] 쪽 끝에서 나뉘어 저장된 그림 한 칸 표의 행은 그림 높이다 (저장된 칸 높이에는 앞 쪽의 빈 자리가 들어 있다).
+    // The row of a one-picture table saved split takes the picture's height.
+    model::Document doc;
+    doc.sections.resize(1);
+    font::FontManager fonts;
+    auto split = pictureTable(30000, 20000, 0);
+    split->placement.height = 12000;
+    auto whole = pictureTable(30000, 20000, 0);
+    render::RenderContext ctx(doc, fonts);
+    ctx.bodyHeight = 60000;
+    check(std::fabs(render::TableRenderer::geometry(ctx, *split).rowY.back() - 20000) < 1 &&
+              std::fabs(render::TableRenderer::geometry(ctx, *whole).rowY.back() - 30000) < 1,
+          "a picture row saved split takes the picture's height");
+}
+
+void testLineBreaksBesideInlinePicture() {
+    // [한글] 글자처럼 놓인 그림 앞뒤에서는 낱말 중간이라도 줄을 나눈다. A line may break beside an inline picture.
+    model::Document doc;
+    doc.docInfo.charShapes.resize(1);
+    doc.docInfo.charShapes[0].baseSize = 1000;
+    model::Paragraph p;
+    p.text = u"word";
+    p.text += model::OBJECT_CHAR;
+    p.charShapeRuns.push_back({0, 0});
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = 1;
+    pic->placement.width = 9500;
+    pic->placement.height = 3000;
+    p.controls.push_back(pic);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<model::LineSeg> segs = render::LineBreaker::breakLines(ctx, p, 10000);
+    check(segs.size() == 2 && segs[1].textStart == 4, "a line breaks before an inline picture that does not fit");
+}
+
 void testParaHeads() {
     // Outline numbers count per level and restart deeper levels; bullets show their character.
     model::Document doc;
@@ -8919,6 +9008,10 @@ int main(int argc, char** argv) {
     testForeignLayoutIsBrokenAgain();
     testEndMarkCountsInLastLineHeight();
     testSplitTableLeavesCaptionRoom();
+    testCellPictureCaptionTakesRoom();
+    testCellPictureIsNotCutInHalf();
+    testSavedSplitPictureRowShrinks();
+    testLineBreaksBesideInlinePicture();
     testParaHeads();
     testMasterPages();
     testVerticalSectionSwapsBody();
