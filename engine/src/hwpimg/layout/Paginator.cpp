@@ -2001,7 +2001,21 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             if (!columnLines && !pages_.back().blocks.empty()) {
                 repeated = pages_.back().blocks.back().headerHeight;
             }
-            if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + repeated + 2000 > prevBottom_) {
+            // [한글] 저장 위치가 저장된 나머지 높이(표 전체 - 저장된 첫 조각)와 꼭 맞으면, 우리 첫 조각이 저장된 것보다 짧아 나머지가 길어진
+            // 것이다. 차이가 커도 나머지 아래로 민다.
+            // A position explained by the stored rest of the table: our first part was shorter, so the line goes below our longer rest.
+            auto belowStoredRest = [&]() {
+                const PageLayout& pg = pages_.back();
+                if (!pg.lines.empty() || pg.blocks.size() != 1 || columnCount_ != 1) return false;
+                const PageLayout::Block& last = pg.blocks.front();
+                if (last.sliceTop <= 0 || last.control == nullptr || last.control->kind() != model::ControlKind::Table) return false;
+                const auto& t = static_cast<const model::TableControl&>(*last.control);
+                const double total = render::TableRenderer::geometry(ctx_, t).rowY.back();
+                const double margins = std::max(0, t.placement.outerMargin[2]) + std::max(0, t.placement.outerMargin[3]);
+                return (last.sliceBottom < 0 || last.sliceBottom >= total - 1) && last.sliceTop < t.placement.height && t.placement.height < total - 1 &&
+                       std::fabs(seg.vertPos - (total - t.placement.height + margins)) <= 3;
+            };
+            if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && (vp + repeated + 2000 > prevBottom_ || belowStoredRest())) {
                 shift_ += prevBottom_ - vp;
                 vp = prevBottom_;
             }
@@ -2273,7 +2287,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 if (pages_.back().lines.empty() && !pages_.back().blocks.empty()) {
                     carriedHeader = pages_.back().blocks.back().headerHeight;
                 }
-                if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + carriedHeader + 2000 > prevBottom_) {
+                if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && (vp + carriedHeader + 2000 > prevBottom_ || belowStoredRest())) {
                     shift_ += prevBottom_ - vp;
                     vp = prevBottom_;
                 }
