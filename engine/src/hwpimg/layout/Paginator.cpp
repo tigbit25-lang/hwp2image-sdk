@@ -631,6 +631,11 @@ double Paginator::placePending(bool columnOnly) {
     // Columns after the first of a region that starts part way down begin at its top.
     double used = column_ > 0 ? regionTop_ : 0;
     bool fresh = true;
+    // [한글] 바로 앞에 통째로 놓은 표. 가로로 겹치지 않는 다음 표는 그 아래가 아니라 옆에 놓는다.
+    // The table just placed whole: the next one goes beside it, not below, when they do not meet sideways.
+    const model::TableControl* beside = nullptr;
+    double besideX = 0;
+    double besideTop = 0;
     while (!pending_.empty()) {
         Pending p = pending_.front();
         if (columnOnly && p.columnOffset < 0) break;
@@ -662,6 +667,17 @@ double Paginator::placePending(bool columnOnly) {
             used = hadUsed;
         };
         double gap = 0;
+        const double lowest = used;
+        if (beside != nullptr && !p.ownPage && p.sliceTop <= 0 && p.columnOffset < 0 &&
+            (p.x >= besideX + beside->placement.width || p.x + p.table->placement.width <= besideX) &&
+            besideTop + g.rowY.back() <= pg.bodyHeight) {
+            used = besideTop;
+            fresh = besideTop <= 0;
+        }
+        const double startUsed = used;
+        const bool whole = p.sliceTop <= 0;
+        const model::TableControl* placed = p.table;
+        const double placedX = p.x;
         if (!fresh) {
             gap = p.table->placement.outerMargin[2];
             if (p.ownPage && used + gap + g.rowY.back() > pg.bodyHeight) break;
@@ -917,8 +933,12 @@ double Paginator::placePending(bool columnOnly) {
             textAsBefore();
             break;
         }
-        used = prevBottom_ + p.table->placement.outerMargin[3];
+        used = std::max(lowest, prevBottom_ + p.table->placement.outerMargin[3]);
+        prevBottom_ = std::max(prevBottom_, lowest);
         fresh = false;
+        beside = whole ? placed : nullptr;
+        besideX = placedX;
+        besideTop = startUsed;
         textAsBefore();
     }
     return used;
