@@ -673,8 +673,8 @@ double ParagraphRenderer::inlineOverflow(RenderContext& ctx, const model::Paragr
 
 // [한글] 문단 하나의 떠 있는 개체 기준 위치 (floatTops 의 한 문단 판).
 double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragraph& para, double top,
-                                         double prevEnd) {
-    if (ctx.synthesized(para) || para.lineSegs.empty()) return top;
+                                         double prevEnd, bool stored) {
+    if ((!stored && ctx.synthesized(para)) || para.lineSegs.empty()) return top;
     double extent = 0;  // room the stored layout left above the first line for such objects
     for (const auto& c : para.controls) {
         if (!model::isObjectKind(c->kind())) continue;
@@ -731,7 +731,10 @@ double ParagraphRenderer::cellFloatTop(RenderContext& ctx, const std::vector<mod
     const model::LineSeg& last = paras[k - 1].lineSegs.back();
     const double prevEnd = tops[k - 1].back() + last.lineHeight + std::max(0, last.lineSpacing) + ctx.paraShape(paras[k - 1].paraShapeId).spacingAfter;
     const double before = ctx.paraShape(paras[k].paraShapeId).spacingBefore;
-    return before > 0 && std::abs(tops[k][0] - prevEnd - before) <= 1 ? prevEnd : tops[k][0];
+    if (before > 0 && std::abs(tops[k][0] - prevEnd - before) <= 1) return prevEnd;
+    // [한글] 저장된 첫 줄이 자기 표 아래로 내려가 있으면 표는 앞 문단 끝에 놓인다 (issue1949의 5.1.7.3 표).
+    // A first line stored below its own object: the object starts where the paragraph before ended.
+    return tops[k][0] - prevEnd > 1000 ? floatAnchorTop(ctx, paras[k], tops[k][0], prevEnd, true) : tops[k][0];
 }
 
 // [한글] 목록의 문단마다 떠 있는 개체를 놓을 기준 위치: 보통 첫 줄 위, 저장된 배치가 첫 줄을 자기 표 아래에 둔 경우엔 문단이 시작한 곳.

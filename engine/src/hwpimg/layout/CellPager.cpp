@@ -227,7 +227,16 @@ bool CellPager::layPage(render::RenderContext& ctx, const std::vector<model::Par
             // 같은 높이에 나란히 저장된 조각(개체를 피해 나뉜 한 줄)은 되돌아간 줄이 아니다.
             // Pieces of one line beside an object share a position and are not a restart.
             const bool piece = at.line > 0 && seg.vertPos == last && seg.columnStart != lastStart;
-            if (seg.vertPos <= last && !piece) return !at.byLines || partEnd - padBottom - at.bottom <= seg.lineHeight + RESTART_SLACK;
+            if (seg.vertPos <= last && !piece) {
+                // [한글] 그 문단에 달린 표나 그림이 남은 자리에 들어가지 않아 문단째 넘어간 때도 있다 (issue1949).
+                // The paragraph also moves on when an object anchored to it does not fit here.
+                double held = 0;
+                for (const auto& c : para.controls) {
+                    const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
+                    if (at.line == 0 && pl != nullptr && !pl->treatAsChar() && pl->textWrap() <= 1) held += pl->height;
+                }
+                return !at.byLines || partEnd - padBottom - at.bottom <= seg.lineHeight + held + RESTART_SLACK;
+            }
             const double y = partTop + seg.vertPos;
             if (y + seg.lineHeight > partEnd + 1) return false;
             at.tops[at.para].push_back(y);
@@ -280,7 +289,9 @@ void CellPager::alignParts(render::RenderContext& ctx, const model::TableControl
     for (size_t i = 0; i < table.cells.size(); i++) {
         const model::TableCell& c = table.cells[i];
         const std::vector<model::Paragraph>& list = *listOf(table, c);
-        if (c.vertAlign == 0) continue;
+        // [한글] 반복을 켠 한 칸 너비 표는 첫 행 뒤의 칸을 조각마다 가운데로 옮기지 않는다 (issue1949, 1770, 9009).
+        // One-column tables with a repeat flag keep the later rows' parts at the top.
+        if (c.vertAlign == 0 || (table.repeatHeader && c.row > 0 && table.cols == 1)) continue;
         const int32_t* pad = render::TableRenderer::padding(table, c);
         const double cellTop = rowY[static_cast<size_t>(c.row)];
         const double cellBottom = rowY[static_cast<size_t>(c.row + c.rowSpan)];

@@ -1309,23 +1309,20 @@ bool Paginator::planCells(const model::TableControl& table, const PageLayout& pa
     // 제목 칸이 없는데 반복을 켠 표는 이어지는 조각을 위 바깥 여백만큼 내려 놓을 수 있다 (placePending).
     // A repeat flag without title cells may lower the continued parts by the top outer margin.
     const bool gapped = table.repeatHeader && header <= 0 && margin[2] > 0;
-    if (gapped) {
+    if (gapped && table.cells.size() == 1 && table.cells[0].vertAlign != 0) {
+        // [한글] 가운데로 정렬한 한 칸짜리 표는 큰 표가 들었을 때만: 글만 들었으면 보통 방법이 한컴과 같다 (kps-ai, 3637).
+        // A one-cell table aligned to the middle only when it holds a large inline table; with text alone the usual
+        // split matches Hancom.
         bool inlineTable = false;
-        // 칸 속에 떠 있는 표가 있으면 전처럼 둔다 (inner-table-01: 저장된 줄이 그 표보다 먼저 만들어졌다).
-        // Cells holding tables that are not inline are left to the usual split.
         for (const std::vector<model::Paragraph>& list : table.lists) {
             for (const model::Paragraph& p : list) {
                 for (const auto& c : p.controls) {
                     const model::ObjectPlacement* pl = c->kind() == model::ControlKind::Table ? render::LineLayout::placementOf(*c) : nullptr;
-                    if (pl != nullptr && !pl->treatAsChar()) return false;
-                    inlineTable = inlineTable || (pl != nullptr && pl->height > 5000);
+                    inlineTable = inlineTable || (pl != nullptr && pl->treatAsChar() && pl->height > 5000);
                 }
             }
         }
-        // [한글] 가운데로 정렬한 한 칸짜리 표는 큰 표가 들었을 때만: 글만 들었으면 보통 방법이 한컴과 같다 (kps-ai, 3637).
-        // A one-cell table aligned to the middle only when it holds a large inline table; with text alone the usual
-        // split matches Hancom.
-        if (!inlineTable && table.cells.size() == 1 && table.cells[0].vertAlign != 0) return false;
+        if (!inlineTable) return false;
     }
     const double below = render::TableRenderer::partGap(table) + std::max(0, margin[3]);
     const double gap = header > 0 || gapped ? std::max(0, margin[2]) : 0;  // placePending 의 gap 과 같다
