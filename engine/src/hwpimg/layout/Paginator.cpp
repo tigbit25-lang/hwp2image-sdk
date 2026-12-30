@@ -644,6 +644,23 @@ double Paginator::placePending(bool columnOnly) {
             pending_.push_back(p);
         }
         const render::TableGeometry& g = render::TableRenderer::geometry(ctx_, *p.table);
+        // [한글] 글 앞이나 글 뒤에 놓인 표의 이어지는 조각은 글 자리를 차지하지 않는다: 새 쪽의 글은 그 조각과 겹쳐 쪽 맨 위에서
+        // 시작한다 (sample1-repro의 한컴 2020 PDF).
+        // A continued part of a table in front of or behind the text takes no room from the text of its page.
+        const bool overText = p.table->placement.textWrap() >= 2 && !parallel_ && columnCount_ == 1;
+        const bool hadContent = columnHasContent_;
+        const bool hadSlice = afterSlice_;
+        const double hadBottom = prevBottom_;
+        const double hadTop = prevTop_;
+        const double hadUsed = used;
+        const auto textAsBefore = [&]() {
+            if (!overText) return;
+            columnHasContent_ = hadContent;
+            afterSlice_ = hadSlice;
+            prevBottom_ = hadBottom;
+            prevTop_ = hadTop;
+            used = hadUsed;
+        };
         double gap = 0;
         if (!fresh) {
             gap = p.table->placement.outerMargin[2];
@@ -676,10 +693,12 @@ double Paginator::placePending(bool columnOnly) {
             if (!afterSlice_) {
                 p.sliceTop = plannedEnd;
                 pending_.insert(pending_.begin(), p);
+                textAsBefore();
                 break;
             }
             used = prevBottom_ + p.table->placement.outerMargin[3];
             fresh = false;
+            textAsBefore();
             continue;
         }
         // Title rows repeat above the continued rows when the table asks and they leave room.
@@ -895,10 +914,12 @@ double Paginator::placePending(bool columnOnly) {
                 fresh = true;
                 continue;
             }
+            textAsBefore();
             break;
         }
         used = prevBottom_ + p.table->placement.outerMargin[3];
         fresh = false;
+        textAsBefore();
     }
     return used;
 }
@@ -949,7 +970,11 @@ void Paginator::newPage() {
     if (keep > 0 && keep < columnCount_) column_ = keep;
     // Pages that only carry the rest of a split table (not when a waiting table was put off so
     // that text fills this page first).
-    while (!pending_.empty() && deferredPage_ != pages_.size()) {
+    // [한글] 글 앞·글 뒤 표만 남았으면 글이 이 쪽부터 이어진다. Tables over or behind the text leave the page to it.
+    const auto holdsText = [&]() {
+        return columnCount_ > 1 || parallel_ || std::any_of(pending_.begin(), pending_.end(), [](const Pending& p) { return p.table->placement.textWrap() < 2; });
+    };
+    while (!pending_.empty() && deferredPage_ != pages_.size() && holdsText()) {
         finishPage();
         addPage();
         if (pages_.size() > static_cast<size_t>(MAX_PAGES)) break;
