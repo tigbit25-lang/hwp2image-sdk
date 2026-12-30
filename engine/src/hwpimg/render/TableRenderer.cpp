@@ -1650,6 +1650,38 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
     return rowBottom;
 }
 
+namespace {
+// [한글] `at` 이 칸 속 셀 나눔 표의 행 경계에서 그 칸을 자르면 그 표의 아래 바깥 여백과 칸 아래 여백의 합, 아니면 -1.
+// When `at` cuts a cell at a row edge of a table inside it: that table's bottom outer margin plus the cell's padding, else -1.
+double nestedCutGap(RenderContext& ctx, const model::TableControl& table, double at) {
+    const TableGeometry& g = TableRenderer::geometry(ctx, table);
+    const int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    const int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    double gap = -1;
+    for (const model::TableCell& c : table.cells) {
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const double top = g.rowY[static_cast<size_t>(std::min(c.row, nRows))];
+        const double bottom = g.rowY[static_cast<size_t>(std::min(c.row + c.rowSpan, nRows))];
+        if (top >= at - 1 || bottom <= at + 1) continue;
+        const int32_t* pad = TableRenderer::padding(table, c);
+        const double innerW = std::max(0.0, g.colX[static_cast<size_t>(std::min(c.col + c.colSpan, nCols))] -
+                                                g.colX[static_cast<size_t>(std::min(c.col, nCols))] - pad[0] - pad[1]);
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        const std::vector<double> anchors = ParagraphRenderer::floatTops(ctx, list, innerW, ParagraphRenderer::lineTops(ctx, list, innerW));
+        for (size_t k = 0; k < list.size(); k++) {
+            for (const ParagraphRenderer::FloatSpot& f : ParagraphRenderer::floatSpots(ctx, list[k], top + pad[2] + anchors[k], 0, innerW)) {
+                if (f.control->kind() != model::ControlKind::Table || f.y >= at - 1 || f.y + f.height <= at + 1) continue;
+                const auto& inner = static_cast<const model::TableControl&>(*f.control);
+                const std::vector<double>& rows = TableRenderer::geometry(ctx, inner).rowY;
+                if (std::none_of(rows.begin(), rows.end(), [&](double y) { return std::fabs(f.y + y - at) <= 1; })) continue;
+                gap = std::max(gap, static_cast<double>(std::max(0, inner.placement.outerMargin[3]) + pad[3]));
+            }
+        }
+    }
+    return gap;
+}
+}  // namespace
+
 double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& table, double sliceBottom,
                                double partBottom, double limit) {
     // [한글] 셀 단위로 나뉘는 표(pageBreak 2)가 행 안에서 끊겨 다음 쪽으로 이어지면, 한컴 2024는 이 조각의
@@ -1695,6 +1727,14 @@ double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& ta
         }
     }
     double fill = insideRow && limit - gap > partBottom ? limit - gap - partBottom : 0;
+    // [한글] 글 앞·글 뒤에 놓인 표의 칸 속 표가 행 경계에서 나뉘면, 한컴 2024는 그 조각을 쪽 끝까지 늘리지 않고 칸 속 표의
+    // 아래 바깥 여백과 칸 아래 여백에서 끝낸다 (pr9349-cell-floats 의 한컴 2024 PDF).
+    // A table in front of or behind the text whose cell is cut at a row edge of the table inside it is not filled down to
+    // the page end: the part ends below that table's outer margin and the cell's padding.
+    if (fill > 0 && insideRow && table.placement.textWrap() >= 2) {
+        const double gapBelow = nestedCutGap(ctx, table, sliceBottom);
+        if (gapBelow >= 0) return std::min(fill, gapBelow);
+    }
     // [한글] 한컴이 쪽에 나뉜 채 저장한 표는 표 높이로 첫 쪽 조각의 높이를 저장한다 (칸 높이 합보다 작음). 한컴 2024는
     // 첫 쪽 조각을 그 저장 높이까지만 늘린다 (시험 문서 F3과 n029 여러 표의 PDF: 쪽 끝보다 1.4pt 위에서 끝남).
     // 저장 높이가 이 조각 끝보다 아래이고 표 전체보다 작을 때만 (첫 조각) 그 높이를 넘지 않게 한다.
@@ -2677,7 +2717,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                     }
                 }
             }
-            if (c->vertAlign == 1 && fill > 0 && sliceTop <= g.rowY[static_cast<size_t>(cr0)] + 1) {
+            if (c->vertAlign == 1 && fill > 0 && table.placement.textWrap() < 2 && sliceTop <= g.rowY[static_cast<size_t>(cr0)] + 1) {
                 nestedCentre = nestedCentreOffset(ctx, list, tops, innerW, contentTop, sliceBottom, fill - pad[3]);
                 top += nestedCentre;
                 clipBottom = std::min(clipBottom + nestedCentre, cy + ch);

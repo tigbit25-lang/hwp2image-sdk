@@ -162,6 +162,8 @@ struct ObjectPlacement {
     int32_t outerMargin[4] = {0, 0, 0, 0}; // left, right, top, bottom
 
     bool treatAsChar() const { return (attr & 0x1) != 0; }
+    // [한글] '줄 간격에 영향': 글자처럼 놓인 개체의 높이도 퍼센트 줄 간격에 들어간다. The height of the inline object counts for percent spacing.
+    bool affectsLineSpacing() const { return (attr & 0x4) != 0; }
     int32_t vertRelTo() const { return static_cast<int32_t>((attr >> 3) & 0x3); }  // 0 paper,1 page,2 para
     int32_t vertAlign() const { return static_cast<int32_t>((attr >> 5) & 0x7); }
     int32_t horzRelTo() const { return static_cast<int32_t>((attr >> 8) & 0x3); }  // 0 paper,1 page,2 column,3 para

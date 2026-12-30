@@ -1253,6 +1253,7 @@ void HwpxParser::parsePlacement(const XmlElement& el, model::ObjectPlacement& p)
     }
     if (const XmlElement* pos = el.child("pos")) {
         if (pos->attr("treatAsChar") == "1") attr |= 0x1;
+        if (pos->attr("affectLSpacing") == "1") attr |= 0x4;
         if (pos->attr("flowWithText") == "1") attr |= 1LL << 13;
         if (pos->attr("allowOverlap") == "1") attr |= 1LL << 14;
         attr |= static_cast<int64_t>(indexOf(pos->attr("vertRelTo"), vertRel, 3, 2)) << 3;

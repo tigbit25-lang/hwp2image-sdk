@@ -240,7 +240,7 @@ bool RenderContext::tallInlineObject(const model::Paragraph& para) {
     for (const auto& c : para.controls) {
         if (!model::isObjectKind(c->kind())) continue;
         const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
-        if (pl != nullptr && pl->treatAsChar() && pl->height > tallest * 2 + 2000) return true;
+        if (pl != nullptr && pl->treatAsChar() && pl->height > tallest * 1.5 + 500) return true;
     }
     return false;
 }

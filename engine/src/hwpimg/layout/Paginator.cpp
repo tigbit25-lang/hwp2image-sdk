@@ -77,6 +77,22 @@ bool foreignLayout(const model::Section& section) {
     if (covered * 3 >= total && covered > 0) return true;
     return past && lines >= 20 && fromPaper * 10 > lines * 9;
 }
+// [한글] 글자처럼 놓인 표의 칸 속에 '쪽 영역 안으로 제한'하지 않은 어울림·위아래 개체가 있는지. 그런 개체는 칸을 벗어나 본문 줄을
+// 밀어낸다 (ta-pic-001-r 의 한컴 2024 PDF: 첫 줄이 그 그림 아래에 온다).
+// Whether an inline table holds an object that is not restricted to the page body: it leaves its cell and pushes the
+// body lines down.
+bool holdsLooseFloat(const model::Control& table) {
+    if (table.kind() != model::ControlKind::Table) return false;
+    for (const std::vector<model::Paragraph>& list : table.lists) {
+        for (const model::Paragraph& p : list) {
+            for (const auto& c : p.controls) {
+                const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
+                if (pl != nullptr && !pl->treatAsChar() && pl->textWrap() < 2 && !pl->flowWithText()) return true;
+            }
+        }
+    }
+    return false;
+}
 void rebreakAll(render::RenderContext& ctx, const std::vector<model::Paragraph>& paras) {
     for (const model::Paragraph& p : paras) {
         ctx.rebreakLines(p);
@@ -323,7 +339,7 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
             for (size_t i = 0; i < section.paragraphs.size() && i < 20; i++) {
                 for (const auto& c : section.paragraphs[i].controls) {
                     const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
-                    floating = floating || (pl != nullptr && !pl->treatAsChar() && (i == 0 || pl->vertRelTo() < 2));
+                    floating = floating || (pl != nullptr && !pl->treatAsChar() && (i == 0 || pl->vertRelTo() < 2)) || (i == 0 && holdsLooseFloat(*c));
                 }
             }
             if (!floating && p.lineSegs[0].vertPos > ctx_.paraShape(p.paraShapeId).spacingBefore + 3000) flowAll_ = true;

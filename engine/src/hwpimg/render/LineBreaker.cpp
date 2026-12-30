@@ -145,7 +145,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                                 cap.gap;
                     }
                     heights[k] = objH + pl->outerMargin[2] + pl->outerMargin[3];
-                    isObject[k] = true;
+                    isObject[k] = !pl->affectsLineSpacing();
                 } else {
                     heights[k] = 0;
                 }
