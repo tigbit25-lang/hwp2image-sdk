@@ -822,7 +822,41 @@ void testEquations() {
     check(gr->type == EqNode::ROW && gr->children.size() == 5 && gr->children[2]->text == u"\u03A3" &&
               gr->children[4]->text == u"\u03A3",
           "equation: Greek letters by case");
+    // [한글] 한글 수식 규격(1.3)의 명령과 예제.
+    auto term = EqParser::parse(u"10a^3 over 2^k x");
+    check(term->type == EqNode::ROW && term->children.size() == 2 && term->children[0]->type == EqNode::FRACTION &&
+              term->children[0]->children[0]->children.size() == 2 && term->children[0]->children[1]->type == EqNode::SCRIPT,
+          "equation: letters and digits without a space are one term of a fraction");
+    auto limits = EqParser::parse(u"lim_N->inf 1");
+    check(limits->children.size() == 2 && limits->children[0]->type == EqNode::SCRIPT &&
+              limits->children[0]->children[1]->children.size() == 3,
+          "equation: a limit runs to the next space");
+    auto lg = EqParser::parse(u"logx");
+    check(lg->children.size() == 2 && lg->children[0]->type == EqNode::FUNCTION && lg->children[1]->text == u"x",
+          "equation: logx is log x");
+    auto col = EqParser::parse(u"COLOR {255,0,128} {3}");
+    check(col->type == EqNode::COLOR && col->color == 0xFF0080, "equation: colour command");
+    auto rel = EqParser::parse(u"A REL <-> {+2} {-5} B");
+    check(rel->children.size() == 3 && rel->children[1]->type == EqNode::RELATION && rel->children[1]->text == u"\u2194" &&
+              rel->children[1]->children[1],
+          "equation: relation arrow with text above and below");
+    auto cols = EqParser::parse(u"matrix{col{a#b} rcol{1#2}}");
+    check(cols->type == EqNode::MATRIX && cols->children.size() == 2 && cols->children[0]->children.size() == 2 &&
+              cols->aligns.size() == 2 && cols->aligns[1] == 2,
+          "equation: matrix written by columns");
+    check(EqParser::parse(u"image")->text == u"\u2252" && EqParser::parse(u"ATT")->text == u"\u203B" &&
+              EqParser::parse(u"deg")->type == EqNode::FUNCTION && EqParser::parse(u"DEG")->text == u"\u00B0",
+          "equation: symbols of the published table");
     // Malformed scripts must not crash or loop.
+    for (const char16_t* bad : {u"LONGDIV", u"LADDER {", u"SLADDER{&&#&}", u"matrix{col", u"matrix{col{col{col}}}", u"COLOR {1", u"scale",
+                                u"scale 0 scale 9999999999 x", u"REL", u"bigg", u"x LSUB", u"LSUP", u"over", u"_", u"a over"}) {
+        font::FontManager some;
+        auto set = some.resolve(u"\uBC14\uD0D5", false, false);
+        equation::EqLayout(*set, *set, *set).layout(*EqParser::parse(bad), 1000, 0);
+    }
+    std::u16string deep;
+    for (int32_t k = 0; k < 3000; k++) deep += u"scale 90 matrix{col{";
+    EqParser::parse(deep);
     EqParser::parse(u"}}}{{ LEFT RIGHT over over ^ _ sqrt root of matrix{ # & } RIGHT (");
     EqParser::parse(u"");
 
@@ -6011,7 +6045,7 @@ void testHwpxTableLinesInPageCoordinates(const std::string& dir) {
 
 /// [한글] 문단 하나(그리기 글상자 하나와 글 두 줄)짜리 HWP 3.x 문서를 만든다. 둘째 줄은 개체 옆에서 좁아졌다.
 /// An HWP 3.x document of one paragraph: a drawing with a text box, and two lines, the second narrowed.
-std::vector<uint8_t> smallHwp3() {
+std::vector<uint8_t> smallHwp3(uint8_t paraFlags = 0) {
     auto u16 = [](std::vector<uint8_t>& v, uint32_t x) { v.push_back(x & 0xFF); v.push_back((x >> 8) & 0xFF); };
     auto u32 = [&](std::vector<uint8_t>& v, uint32_t x) { u16(v, x & 0xFFFF); u16(v, x >> 16); };
     auto zeros = [](std::vector<uint8_t>& v, size_t n) { v.insert(v.end(), n, 0); };
@@ -6058,10 +6092,16 @@ std::vector<uint8_t> smallHwp3() {
     u16(di, 2000);  // 왼쪽, 오른쪽 여백: 단 폭 10882
     u16(di, 2000);
     di.resize(128, 0);
+    di[100] = 5;    // 각주 시작 번호
+    di[104] = 100;  // 본문과 구분선, 구분선과 각주, 각주와 각주 사이
+    di[106] = 50;
+    di[108] = 25;
     out.insert(out.end(), di.begin(), di.end());
     zeros(out, 1008);
     zeros(out, 7 * 2 + 2);  // 글꼴 이름과 스타일 없음
+    const size_t bodyPara = out.size();
     paraHead(out, 4 + 4 + 1, 2);
+    out[bodyPara + 6] = paraFlags;
     const uint32_t lines[2][7] = {{0, 0, 250, 0, 0, 0, 10881}, {6, 0, 250, 400, 0, 0, 7000}};
     for (const auto& l : lines) {
         for (uint32_t v : l) u16(out, v);
@@ -6096,6 +6136,49 @@ void testHwp3LineEdgeAndInnerTextBox() {
         }
     }
     check(text, "an HWP 3.x text box stored inside the object header keeps its text");
+}
+
+void testHwp3NotesAndProtection() {
+    // [한글] 한글 3.x 규격 표 3 의 각주 설정과 표 11 의 문단 보호 플래그.
+    std::unique_ptr<model::Document> doc = hwp3::Hwp3Parser::parse(smallHwp3(0x40 | 0x08));
+    const model::NoteShape& fn = doc->sections[0].footnoteShape;
+    check(fn.aboveLine == 400 && fn.belowLine == 200 && fn.betweenNotes == 100, "HWP 3.x footnote gaps come from their own fields");
+    check(fn.suffix == 0, "an HWP 3.x footnote number without ')' has no suffix");
+    const model::Paragraph& para = doc->sections[0].paragraphs[0];
+    auto nn = std::dynamic_pointer_cast<model::GenericControl>(para.controls[0]);
+    check(nn && nn->kind() == model::ControlKind::NewNumber && nn->numberType == 1 && nn->newNumber == 5,
+          "HWP 3.x footnotes begin at the stored number");
+    int64_t attr = doc->docInfo.paraShapes[static_cast<size_t>(para.paraShapeId)].attr1;
+    check(((attr >> 16) & 7) == 7, "HWP 3.x widow and block protection flags reach the paragraph shape");
+}
+
+void testSectionStartNumbersAndRelativeSizes() {
+    // [한글] 구역의 시작 번호는 새 번호 컨트롤이 되고, 비율로 적힌 개체 크기는 길이가 된다.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    sec.pageDef.width = 60000;
+    sec.pageDef.height = 80000;
+    sec.pageDef.marginLeft = 5000;
+    sec.pageDef.marginRight = 5000;
+    model::Paragraph p = linePara(u"x", 0, 1000, 50000);
+    auto shape = std::make_shared<model::GenericControl>(model::ControlKind::Shape, 0);
+    shape->hasPlacement = true;
+    shape->placement.width = 5000;  // 50 %
+    shape->placement.widthRelTo = 1;
+    shape->placement.height = 2500;  // 25 %
+    shape->placement.heightRelTo = 0;
+    p.controls.push_back(shape);
+    sec.paragraphs.push_back(p);
+    auto def = std::make_shared<model::SectionDefControl>();
+    def->startNumbers[0] = 11;
+    sec.sectionDef = def;
+    model::finishSections(doc);
+    auto nn = std::dynamic_pointer_cast<model::GenericControl>(sec.paragraphs[0].controls[0]);
+    check(nn && nn->kind() == model::ControlKind::NewNumber && nn->numberType == 0 && nn->newNumber == 11,
+          "the page number a section starts with is applied");
+    check(shape->placement.width == 25000 && shape->placement.height == 20000 && shape->placement.widthRelTo == 4,
+          "object sizes in percent of the page and paper become lengths");
 }
 
 void testNewNumberRestartsFootnotes() {
@@ -8699,6 +8782,8 @@ int main(int argc, char** argv) {
     testProtectedTableKeepsRows();
     testTableSplitCellByCell();
     testHwp3LineEdgeAndInnerTextBox();
+    testHwp3NotesAndProtection();
+    testSectionStartNumbersAndRelativeSizes();
     testNewNumberRestartsFootnotes();
     testPageNumberStartsAtZero();
     testPageHideInsideGroupedTextBox();

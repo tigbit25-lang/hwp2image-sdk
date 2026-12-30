@@ -382,6 +382,7 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
         // [한글] 각주 사이는 '각주 사이' 간격만큼 띄우고, 구분선은 첫 각주에서 '구분선 아래' 간격만큼 위에 그린다.
         // Notes stand 'betweenNotes' apart; the separator is 'belowLine' above the first one.
         const model::NoteShape& ns = page.noteShape;
+        ctx.footnoteShape = ns;  // [한글] 각주 번호의 모양은 이 쪽이 속한 구역의 것이다.
         double total = ns.betweenNotes * static_cast<double>(page.notes.size() - 1);
         for (const layout::PageLayout::Note& n : page.notes) total += partHeight(n);
         double y = page.bodyY + page.bodyHeight - total;

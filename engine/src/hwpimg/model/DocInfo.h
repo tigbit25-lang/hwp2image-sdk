@@ -53,6 +53,9 @@ struct CharShape {
     int32_t underlineColor = 0;
     int32_t shadeColor = -1;
     int32_t shadowColor = 0;
+    // Shadow distance in percent of the character size, right and down (-100..100).
+    int32_t shadowX = 10;
+    int32_t shadowY = 10;
     int32_t strikeColor = 0;
     int32_t borderFillId = 0;
 
@@ -60,9 +63,14 @@ struct CharShape {
     bool bold() const { return (attr & 0x2) != 0; }
     int32_t underlineType() const { return static_cast<int32_t>((attr >> 2) & 0x3); } // 0 none,1 below,3 above
     int32_t underlineShape() const { return static_cast<int32_t>((attr >> 4) & 0xF); }
+    int32_t outlineType() const { return static_cast<int32_t>((attr >> 8) & 0x7); }  // 0 none
+    int32_t shadowType() const { return static_cast<int32_t>((attr >> 11) & 0x3); }   // 0 none, 1 apart, 2 joined
+    bool emboss() const { return (attr & (1LL << 13)) != 0; }
+    bool engrave() const { return (attr & (1LL << 14)) != 0; }
+    int32_t strikeShape() const { return static_cast<int32_t>((attr >> 26) & 0xF); }
     bool superscript() const { return (attr & (1LL << 15)) != 0; }
     bool subscript() const { return (attr & (1LL << 16)) != 0; }
-    // 강조점 종류 (0 없음, 1 위 점, 2 위 고리, 3 물결, 4 ˇ, 5 옆 점, 6 쌍점, 7~11 악센트, 12 아래 점)
+    // 강조점 종류 (0 없음, 1 위 점, 2 위 고리, 3 ˇ, 4 물결, 5 옆 점, 6 쌍점, 7~11 악센트, 12 아래 점)
     int32_t emphasisMark() const { return static_cast<int32_t>((attr >> 21) & 0xF); }
     // [한글] 글꼴에 어울리는 빈칸: 켜면 빈칸이 글꼴의 빈칸 폭, 끄면(기본) 글자 크기의 절반 폭이다.
     bool useFontSpace() const { return (attr & (1LL << 25)) != 0; }
@@ -220,6 +228,9 @@ struct DocInfo {
     std::vector<BinDataItem> binData;
     std::vector<Numbering> numberings;  // ParaShape::numberingId - 1
     std::vector<Bullet> bullets;        // ParaShape::numberingId - 1
+    /// [한글] 문서의 시작 번호: 쪽, 각주, 미주, 그림, 표, 수식.
+    /// Numbers the document starts at: page, footnote, endnote, picture, table, equation.
+    int32_t beginNumbers[6] = {1, 1, 1, 1, 1, 1};
 };
 
 } // namespace model

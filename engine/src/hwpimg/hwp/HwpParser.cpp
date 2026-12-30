@@ -100,6 +100,7 @@ std::unique_ptr<model::Document> HwpParser::parse(const std::vector<uint8_t>& da
     if (doc->sections.empty()) {
         throw HwpException(ErrorCode::CorruptFile, "No BodyText sections");
     }
+    model::finishSections(*doc);
     return doc;
 }
 
@@ -228,6 +229,14 @@ void HwpParser::parseDocInfo() {
     for (const auto& rec : records) {
         ByteReader r(buf_, rec->offset, rec->size);
         switch (rec->tag) {
+        case HwpTag::DOCUMENT_PROPERTIES: {
+            // [한글] 구역 수 다음에 문서의 시작 번호 여섯 개 (규격 표 14): 쪽, 각주, 미주, 그림, 표, 수식.
+            if (r.remaining() >= 14) {
+                r.readU16();
+                for (int32_t& n : info.beginNumbers) n = r.readU16();
+            }
+            break;
+        }
         case HwpTag::ID_MAPPINGS: {
             r.readI32(); // bin data count
             for (int32_t i = 0; i < model::LANG_COUNT; i++) {
@@ -339,8 +348,8 @@ void HwpParser::parseDocInfo() {
                 cs.baseSize = r.readI32();
                 if (cs.baseSize > 409600) cs.baseSize = 1000;  // 4096pt 를 넘는 깨진 값. A damaged value.
                 cs.attr = r.readU32();
-                r.readI8();
-                r.readI8();
+                cs.shadowX = r.readI8();
+                cs.shadowY = r.readI8();
                 cs.textColor = static_cast<int32_t>(r.readU32());
                 cs.underlineColor = static_cast<int32_t>(r.readU32());
                 cs.shadeColor = static_cast<int32_t>(r.readU32());
@@ -755,6 +764,8 @@ void HwpParser::parsePlacement(const Record& ctrl, model::ObjectPlacement& p) {
     if (r.remaining() >= 8) {
         for (int32_t i = 0; i < 4; i++) p.outerMargin[i] = r.readI16();
     }
+    p.widthRelTo = std::min<int32_t>(4, static_cast<int32_t>((p.attr >> 15) & 0x7));
+    p.heightRelTo = std::min<int32_t>(2, static_cast<int32_t>((p.attr >> 18) & 0x3));
 }
 
 // [한글] 컨트롤 하나를 ID 로 나눠 읽는다: 구역/단 정의, 표, 그리기 개체, 머리말/꼬리말, 각주/미주, 번호, 쪽 감추기, 필드 등.
@@ -789,6 +800,10 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                     sec->lineGrid = r.readU16();
                     r.skip(6);  // character grid, default tab
                     sec->outlineNumberingId = r.readU16();
+                    // [한글] 구역의 시작 번호 (규격 표 129): 쪽, 그림, 표, 수식. 0 이면 앞 구역에 이어서 센다.
+                    if (r.remaining() >= 8) {
+                        for (int32_t& n : sec->startNumbers) n = r.readU16();
+                    }
                 }
             }
         }
@@ -804,10 +819,11 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
                 int64_t attr = r.readU32();
                 ns.placement = static_cast<int32_t>((attr >> 8) & 0x3);
                 ns.numberFormat = static_cast<int32_t>(attr & 0xFF);
-                r.readU16();  // user symbol
+                ns.userChar = static_cast<char16_t>(r.readU16());
                 ns.prefix = static_cast<char16_t>(r.readU16());
                 ns.suffix = static_cast<char16_t>(r.readU16());
-                r.readU16();  // start number
+                ns.startNumber = r.readU16();
+                ns.numbering = static_cast<int32_t>((attr >> 10) & 0x3);
                 ns.lineLength = r.readI32();
                 ns.aboveLine = r.readU16();
                 ns.belowLine = r.readU16();
@@ -883,11 +899,14 @@ std::shared_ptr<Control> HwpParser::parseControl(const Record& ctrl) {
         }
         // The object placement (position on the page) lives in the CTRL_HEADER.
         if (shape->kind() == ControlKind::Picture) {
-            parsePlacement(ctrl, static_cast<model::PictureControl&>(*shape).placement);
+            auto& pic = static_cast<model::PictureControl&>(*shape);
+            parsePlacement(ctrl, pic.placement);
+            model::useCurrentSize(pic.placement, pic.geometry);
         } else {
             auto& g = static_cast<model::GenericControl&>(*shape);
             parsePlacement(ctrl, g.placement);
             g.hasPlacement = true;
+            model::useCurrentSize(g.placement, g.geometry);
             model::adoptCurrentSize(g);
         }
         return shape;

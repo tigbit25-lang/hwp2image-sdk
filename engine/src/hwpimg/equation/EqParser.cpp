@@ -7,6 +7,9 @@
 #include "hwpimg/equation/EqSymbols.h"
 #include "hwpimg/equation/EqTokenizer.h"
 
+#include <algorithm>
+#include <cstddef>
+
 namespace hwpimg {
 namespace equation {
 
@@ -46,7 +49,7 @@ struct Pair {
 const Pair SYMBOL_MAP[] = {
     {u"-", u"\u2212"}, {u"<=", u"\u2264"}, {u">=", u"\u2265"}, {u"!=", u"\u2260"}, {u"==", u"\u2261"},
     {u"<<", u"\u226A"}, {u">>", u"\u226B"}, {u"->", u"\u2192"}, {u"<-", u"\u2190"}, {u"+-", u"\u00B1"},
-    {u"-+", u"\u2213"}, {u"'", u"\u2032"}, {u"*", u"\u2217"}, {u"\uE04D", u"|"},
+    {u"-+", u"\u2213"}, {u"<->", u"\u2194"}, {u"<<<", u"\u22D8"}, {u">>>", u"\u22D9"}, {u"'", u"\u2032"}, {u"*", u"\u2217"}, {u"\uE04D", u"|"},
 };
 
 } // namespace
@@ -114,6 +117,7 @@ std::shared_ptr<EqNode> EqParser::parseRow(bool cells, int32_t depth) {
     auto row = EqNode::make(EqNode::ROW);
     int32_t saved = style_;
     std::vector<std::shared_ptr<EqNode>>& items = row->children;
+    size_t termStart = 0;  // first item of the letters and digits written without a space ("10a^3")
     while (true) {
         const EqToken& t = peek();
         if (t.type == EqToken::END || t.type == EqToken::RBRACE) break;
@@ -137,16 +141,57 @@ std::shared_ptr<EqNode> EqParser::parseRow(bool cells, int32_t depth) {
                 attachScript(items, 2, depth);
                 continue;
             }
+            if (up == u"LSUB" || up == u"LSUP") {
+                // x LSUB y: the script stands before x.
+                next();
+                std::shared_ptr<EqNode> base;
+                if (!items.empty()) {
+                    base = items.back();
+                    items.pop_back();
+                }
+                std::shared_ptr<EqNode> arg = parseArgument(depth + 1);
+                auto s = EqNode::make(EqNode::SCRIPT);
+                s->children.assign(3, nullptr);
+                s->children[0] = EqNode::make(EqNode::ROW);
+                s->children[up == u"LSUB" ? 1 : 2] = arg ? arg : EqNode::make(EqNode::ROW);
+                auto both = EqNode::make(EqNode::ROW);
+                both->children.push_back(s);
+                if (base) both->children.push_back(base);
+                items.push_back(both);
+                continue;
+            }
+            if (up == u"SCALE") {
+                // The size applies to the rest of the group.
+                next();
+                double percent = 100;
+                if (peek().type == EqToken::NUMBER) {
+                    percent = 0;
+                    for (char16_t c : next().text) {
+                        if (c < u'0' || c > u'9') break;
+                        percent = std::min(1000.0, percent * 10 + (c - u'0'));
+                    }
+                }
+                auto n = EqNode::make(EqNode::SCALE);
+                n->amount = std::max(10.0, percent) / 100.0;
+                if (depth < MAX_DEPTH) n->children.push_back(parseRow(cells, depth + 1));
+                else n->children.push_back(EqNode::make(EqNode::ROW));
+                items.push_back(n);
+                continue;
+            }
             if (up == u"OVER" || up == u"ATOP" || up == u"CHOOSE") {
                 next();
                 std::shared_ptr<EqNode> num;
-                if (!items.empty()) {
+                if (termStart + 1 < items.size()) {
+                    num = EqNode::make(EqNode::ROW);
+                    num->children.assign(items.begin() + static_cast<std::ptrdiff_t>(termStart), items.end());
+                    items.resize(termStart);
+                } else if (!items.empty()) {
                     num = items.back();
                     items.pop_back();
                 } else {
                     num = EqNode::make(EqNode::ROW);
                 }
-                std::shared_ptr<EqNode> den = parseArgument(depth + 1);
+                std::shared_ptr<EqNode> den = parseTerm(depth + 1);
                 if (!den) den = EqNode::make(EqNode::ROW);
                 auto f = EqNode::make(EqNode::FRACTION);
                 f->kind = up == u"OVER" ? 0 : 1;
@@ -161,11 +206,16 @@ std::shared_ptr<EqNode> EqParser::parseRow(bool cells, int32_t depth) {
                 } else {
                     items.push_back(f);
                 }
+                termStart = items.size() - 1;
                 continue;
             }
         }
+        bool glued = !t.spaceBefore && (t.type == EqToken::WORD || t.type == EqToken::NUMBER) && !items.empty() &&
+                     isTerm(*items.back());
         std::shared_ptr<EqNode> atom = parseAtom(depth + 1);
-        if (atom) items.push_back(atom);
+        if (!atom) continue;
+        items.push_back(atom);
+        if (!glued || !isTerm(*atom)) termStart = items.size() - 1;
     }
     style_ = saved;
     return row;
@@ -174,7 +224,11 @@ std::shared_ptr<EqNode> EqParser::parseRow(bool cells, int32_t depth) {
 // [한글] 바로 앞 항목에 위(slot 0)/아래(slot 1) 첨자를 붙인다. 앞 항목이 없으면 빈 항목에 붙인다.
 void EqParser::attachScript(std::vector<std::shared_ptr<EqNode>>& items, int32_t slot, int32_t depth) {
     next();
-    std::shared_ptr<EqNode> arg = parseArgument(depth + 1);
+    const EqNode* target = items.empty() ? nullptr : items.back().get();
+    if (target && target->type == EqNode::SCRIPT) target = target->children[0].get();
+    bool limit = target && (target->type == EqNode::BIGOP ||
+                            (target->type == EqNode::FUNCTION && EqSymbols::upper(target->text) == u"LIM"));
+    std::shared_ptr<EqNode> arg = limit ? parseLimit(depth + 1) : parseArgument(depth + 1);
     if (!arg) arg = EqNode::make(EqNode::ROW);
     if (items.empty()) items.push_back(EqNode::make(EqNode::ROW));
     std::shared_ptr<EqNode> base = items.back();
@@ -187,6 +241,57 @@ void EqParser::attachScript(std::vector<std::shared_ptr<EqNode>>& items, int32_t
         base = s;
     }
     base->children[static_cast<size_t>(slot)] = arg;
+}
+
+// [한글] 큰 연산자와 lim 의 한계값. 중괄호 없이 쓰면 다음 빈칸까지가 한 항이다 (sum_n=1^N, lim_N->inf).
+std::shared_ptr<EqNode> EqParser::parseLimit(int32_t depth) {
+    bool braces = peek().type == EqToken::LBRACE;
+    std::shared_ptr<EqNode> first = parseArgument(depth);
+    if (!first || braces) return first;
+    auto row = EqNode::make(EqNode::ROW);
+    row->children.push_back(first);
+    while (true) {
+        const EqToken& t = peek();
+        if (t.spaceBefore || (t.type != EqToken::SYMBOL && t.type != EqToken::NUMBER && t.type != EqToken::WORD)) break;
+        if (t.type == EqToken::SYMBOL && (t.text == u"(" || t.text == u")" || t.text == u"[" || t.text == u"]")) break;
+        if (t.type == EqToken::WORD) {
+            std::u16string up = EqSymbols::upper(t.text);
+            if (up == u"FROM" || up == u"TO" || up == u"SUB" || up == u"SUP" || up == u"OVER" || up == u"RIGHT") break;
+        }
+        std::shared_ptr<EqNode> a = parseAtom(depth);
+        if (a) row->children.push_back(a);
+    }
+    return row->children.size() == 1 ? first : row;
+}
+
+// [한글] 빈칸 없이 이어 쓴 글자와 숫자의 항인지 (첨자가 붙은 것 포함).
+bool EqParser::isTerm(const EqNode& node) {
+    if (node.type == EqNode::SCRIPT) return node.children[0] && node.children[0]->type == EqNode::TEXT;
+    return node.type == EqNode::TEXT;
+}
+
+// [한글] 분모: 중괄호가 없으면 빈칸 없이 이어 쓴 글자, 숫자, 첨자까지 한 항이다 (1 over 2^k, b over 2a).
+std::shared_ptr<EqNode> EqParser::parseTerm(int32_t depth) {
+    std::shared_ptr<EqNode> first = parseArgument(depth);
+    if (!first || first->type != EqNode::TEXT) return first;
+    auto row = EqNode::make(EqNode::ROW);
+    row->children.push_back(first);
+    while (!peek().spaceBefore) {
+        int32_t type = peek().type;
+        if (type == EqToken::SUP || type == EqToken::SUB) {
+            attachScript(row->children, type == EqToken::SUB ? 1 : 2, depth);
+            continue;
+        }
+        if (type != EqToken::NUMBER && type != EqToken::WORD) break;
+        size_t mark = pos_;
+        std::shared_ptr<EqNode> a = parseAtom(depth);
+        if (!a || !isTerm(*a)) {
+            pos_ = mark;
+            break;
+        }
+        row->children.push_back(a);
+    }
+    return row->children.size() == 1 ? row->children[0] : row;
 }
 
 // [한글] 명령의 인수 하나: { ... } 묶음이나 원자 하나.
@@ -334,8 +439,41 @@ std::shared_ptr<EqNode> EqParser::parseWord(const std::u16string& w, int32_t dep
         return fence;
     }
     if (up == u"COLOR") {
-        parseArgument(depth + 1);  // colour values are not used
-        return nullptr;
+        auto n = EqNode::make(EqNode::COLOR);
+        n->color = parseColor();
+        std::shared_ptr<EqNode> body = parseArgument(depth + 1);
+        n->children.push_back(body ? body : EqNode::make(EqNode::ROW));
+        return n;
+    }
+    if (up == u"BIGG") {
+        auto n = EqNode::make(EqNode::BIGG);
+        std::shared_ptr<EqNode> body = parseArgument(depth + 1);
+        n->children.push_back(body ? body : EqNode::make(EqNode::ROW));
+        return n;
+    }
+    if (up == u"REL" || up == u"BUILDREL") {
+        auto n = EqNode::make(EqNode::RELATION);
+        std::shared_ptr<EqNode> arrow = parseArgument(depth + 1);
+        n->text = arrow ? arrow->text : u"";
+        n->cls = EqSymbols::REL;
+        n->children.push_back(parseArgument(depth + 1));
+        n->children.push_back(up == u"REL" ? parseArgument(depth + 1) : nullptr);
+        return n;
+    }
+    if (up == u"LADDER" || up == u"SLADDER") {
+        std::shared_ptr<EqNode> n = parseMatrix(EqNode::MATRIX_PLAIN, depth);
+        n->type = EqNode::LADDER;
+        n->kind = up == u"LADDER" ? 0 : 1;
+        return n;
+    }
+    if (up == u"LONGDIV") {
+        auto n = EqNode::make(EqNode::LONGDIV);
+        for (int32_t k = 0; k < 2; k++) {
+            std::shared_ptr<EqNode> a = parseArgument(depth + 1);
+            n->children.push_back(a ? a : EqNode::make(EqNode::ROW));
+        }
+        n->children.push_back(parseMatrix(EqNode::MATRIX_PLAIN, depth));
+        return n;
     }
     if (up == u"QUAD" || up == u"QQUAD") {
         auto n = EqNode::make(EqNode::SPACE);
@@ -361,7 +499,18 @@ std::shared_ptr<EqNode> EqParser::parseWord(const std::u16string& w, int32_t dep
         return n;
     }
     int32_t cls = 0;
-    if (EqSymbols::lookup(w, value, cls)) {
+    bool symbol = EqSymbols::lookup(w, value, cls);
+    size_t glued = symbol ? 0 : EqSymbols::gluedFunction(w);
+    if (glued > 0) {  // "logx" = log x
+        auto n = EqNode::make(EqNode::ROW);
+        n->children.push_back(EqNode::make(EqNode::FUNCTION));
+        n->children[0]->text = w.substr(0, glued);
+        n->children.push_back(EqNode::make(EqNode::TEXT));
+        n->children[1]->text = w.substr(glued);
+        n->children[1]->style = style_;
+        return n;
+    }
+    if (symbol) {
         auto n = EqNode::make(EqNode::SYMBOL);
         n->text = value;
         n->cls = cls;
@@ -432,6 +581,54 @@ std::u16string EqParser::parseDelimiter() {
     return u"";
 }
 
+// [한글] 색 { R, G, B } 를 읽는다. 값이 없으면 -1 (수식 색).
+int32_t EqParser::parseColor() {
+    while (peek().type == EqToken::SPACE) next();
+    if (peek().type != EqToken::LBRACE) return -1;
+    next();
+    int32_t part[3] = {0, 0, 0};
+    int32_t count = 0;
+    while (peek().type != EqToken::RBRACE && peek().type != EqToken::END) {
+        EqToken t = next();
+        if (t.type != EqToken::NUMBER || count >= 3) continue;
+        int32_t v = 0;
+        for (char16_t c : t.text) {
+            if (c < u'0' || c > u'9') break;
+            v = std::min(255, v * 10 + (c - u'0'));
+        }
+        part[count++] = v;
+    }
+    if (peek().type == EqToken::RBRACE) next();
+    return count == 3 ? (part[0] << 16) | (part[1] << 8) | part[2] : -1;
+}
+
+// [한글] 열 단위 행렬 { col {a # b} lcol {c # d} }: col 가운데, lcol 왼쪽, rcol 오른쪽 맞춤.
+std::shared_ptr<EqNode> EqParser::parseColumns(std::shared_ptr<EqNode> m, int32_t depth) {
+    std::vector<std::shared_ptr<EqNode>> columns;
+    size_t rows = 0;
+    while (peek().type != EqToken::RBRACE && peek().type != EqToken::END) {
+        bool center = atWord(u"COL"), left = atWord(u"LCOL"), right = atWord(u"RCOL");
+        if (!center && !left && !right) {
+            next();  // separators between the columns
+            continue;
+        }
+        next();
+        m->aligns.push_back(left ? 1 : right ? 2 : 0);
+        columns.push_back(depth < MAX_DEPTH ? parseMatrix(EqNode::MATRIX_PLAIN, depth + 1) : EqNode::make(EqNode::MATRIX));
+        rows = std::max(rows, columns.back()->children.size());
+    }
+    if (peek().type == EqToken::RBRACE) next();
+    for (size_t i = 0; i < rows; i++) {
+        auto row = EqNode::make(EqNode::ROW);
+        for (const auto& c : columns) {
+            bool there = i < c->children.size() && !c->children[i]->children.empty();
+            row->children.push_back(there ? c->children[i]->children[0] : EqNode::make(EqNode::ROW));
+        }
+        m->children.push_back(row);
+    }
+    return m;
+}
+
 // [한글] 행렬 { a & b # c & d }: & 는 칸, # 는 줄을 나눈다.
 std::shared_ptr<EqNode> EqParser::parseMatrix(int32_t kind, int32_t depth) {
     auto m = EqNode::make(EqNode::MATRIX);
@@ -439,6 +636,7 @@ std::shared_ptr<EqNode> EqParser::parseMatrix(int32_t kind, int32_t depth) {
     while (peek().type == EqToken::SPACE) next();
     if (peek().type != EqToken::LBRACE) return m;
     next();
+    if (atWord(u"COL") || atWord(u"LCOL") || atWord(u"RCOL")) return parseColumns(m, depth);
     auto row = EqNode::make(EqNode::ROW);
     while (true) {
         auto cell = parseRow(true, depth + 1);
