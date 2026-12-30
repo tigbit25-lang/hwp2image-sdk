@@ -631,6 +631,14 @@ double Paginator::placePending(bool columnOnly) {
         Pending p = pending_.front();
         if (columnOnly && p.columnOffset < 0) break;
         PageLayout& pg = pages_.back();
+        // [한글] 앞 쪽에 들어가지 않아 이 쪽에서 시작하는 긴 표도 칸마다 쪽을 나눌 수 있다 (planCells, m045 397쪽).
+        // A long table starting on this page because it did not fit before may be split cell by cell as well.
+        if (fresh && used <= 0 && p.sliceTop <= 0 && pending_.size() == 1 &&
+            render::TableRenderer::geometry(ctx_, *p.table).rowY.back() > pg.bodyHeight + 1) {
+            pending_.clear();
+            planCells(*p.table, pg, pg.bodyY);
+            pending_.push_back(p);
+        }
         const render::TableGeometry& g = render::TableRenderer::geometry(ctx_, *p.table);
         double gap = 0;
         if (!fresh) {
