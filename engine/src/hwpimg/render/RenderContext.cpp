@@ -271,6 +271,18 @@ bool RenderContext::storedLinesUsable(const model::Paragraph& para, const model:
     }
     if (static_cast<int32_t>(segs.size()) < breaks + 1) return false;
     if (tallInlineObject(para)) return false;
+    // [한글] 줄 너비를 거의 다 쓰는 글자처럼 놓인 표와 여러 글자가 한 줄에 저장돼 있으면, 글을 넣기 전의 줄 정보다 (표는 글
+    // 다음 줄로 내려간다, issue8801의 한컴 PDF).
+    // One stored line holding both text and an inline table about as wide as the line predates that text.
+    if (segs.size() == 1 && segs[0].segmentWidth > 0) {
+        int32_t before = 0;
+        for (char16_t ch : para.text) before += ch > u' ' && ch != model::OBJECT_CHAR && ch != model::FIELD_CHAR ? 1 : 0;
+        for (const auto& c : para.controls) {
+            if (before < 5 || c->kind() != model::ControlKind::Table) continue;
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
+            if (pl != nullptr && pl->treatAsChar() && pl->width + before * 300.0 > segs[0].segmentWidth * 1.03) return false;
+        }
+    }
     for (size_t j = 0; j < segs.size(); j++) {
         int32_t from = segs[j].textStart;
         int32_t to = j + 1 < segs.size() ? segs[j + 1].textStart : n;

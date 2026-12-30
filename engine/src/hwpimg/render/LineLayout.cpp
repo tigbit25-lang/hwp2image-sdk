@@ -168,6 +168,13 @@ double LineLayout::charWidth(const CharStyle& style, int32_t codePoint) {
 // [한글] 한 줄(LineSeg)의 글자와 개체를 가로로 배치해 항목 목록을 만든다.
 // 정렬(양쪽/왼쪽/가운데/오른쪽/배분/나눔), 탭(정의된 탭과 기본 탭, 채움선), 자간, 들여쓰기·내어쓰기,
 // 문단 머리, 필드 글자, 글자처럼 취급한 개체의 자리를 반영한다.
+double LineLayout::firstIndent(RenderContext& ctx, const model::Paragraph& para, double width) {
+    const double indent = std::max(0, ctx.paraShape(para.paraShapeId).indent);
+    if (indent <= 0) return 0;
+    const double size = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
+    return width - indent < size * 1.2 ? 0 : indent;
+}
+
 std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model::Paragraph& para,
                                                  const std::vector<model::LineSeg>& segs, int32_t segIndex,
                                                  double areaWidth) {
@@ -182,7 +189,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
     const model::ParaShape& ps = ctx.paraShape(para.paraShapeId);
     bool firstLine = segIndex == 0;
     bool lastLine = segIndex + 1 == static_cast<int32_t>(segs.size());
-    double indentOff = firstLine ? std::max(0, ps.indent) : std::max(0, -ps.indent);
+    double indentOff = firstLine ? firstIndent(ctx, para, seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth) : std::max(0, -ps.indent);
     const RenderContext::ParaHeadText* head = ctx.paraHead(para);
     if (!firstLine && head != nullptr && head->head != nullptr && head->head->autoIndent) {
         // Automatic hanging indent: later lines start under the text after the number.
