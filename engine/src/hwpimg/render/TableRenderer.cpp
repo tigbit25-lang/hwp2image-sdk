@@ -1950,7 +1950,12 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
                     // 묶지 않는다: 한컴 2024는 늘린 끝에서 시작하고 그 줄을 다음 조각 맨 위에 내려 그린다
                     // (carryCrossing). 첫 조각은 carry 를 넘기지 않으므로 전처럼 그 줄 아래 끝보다 위에서 시작한다.
                     // With a carry list the start is not held above the line; carryCrossing moves the line.
-                    if (carry == nullptr) top = std::min(top, b - 1);
+                    // [한글] 글자처럼 놓인 개체의 줄은 내려 그리지 않으므로 그 줄 위 끝보다 아래에서 시작하면 개체가 가려진다 (n084의 그림).
+                    // The line of an inline object is not moved, so starting below its top would hide the object.
+                    // 남은 행에 그 줄이 넉넉히(2000 이상 남게) 들어가면 다음 조각 맨 위에 놓이므로 괜찮다 (10235). It is fine while the rest of the row still holds the line.
+                    const bool stillFits = segs[i].lineHeight + 2000 <= rowBottom - std::min(end + fill, rowBottom);
+                    if (holdsObjectPara(list[k]) && segs[i].lineHeight > 3000 && !stillFits) top = std::min(top, std::max(end, a));
+                    else if (carry == nullptr) top = std::min(top, b - 1);
                     if (firstA < 0 || a < firstA) {
                         firstA = a;
                         lead = i == 0 && k > 0 && !list[k - 1].lineSegs.empty() && segs[i].vertPos > 0 && segs[i].vertPos <= 1000 &&
