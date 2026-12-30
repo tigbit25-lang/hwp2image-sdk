@@ -313,6 +313,21 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
         // Positions that run on past the page were never paginated, so they are not used.
         flowAll_ = restarts >= 3 || neverPaged_;
         flowRestarts_ = flowAll_;
+        // [한글] 구역의 첫 줄은 언제나 쪽 맨 위에 온다. 저장된 첫 줄이 그보다 한참 아래인데 밀어낸 개체가 없으면 다른 문서에서
+        // 잘라 온 낡은 배치이므로 여기서 다시 배치한다 (issue5872의 한컴 2024 PDF).
+        // The first line of a section stands at the top. Stored well below it with no object to push it down, the
+        // layout was cut out of another document and is laid out here.
+        if (!flowAll_ && !section.paragraphs.empty() && !section.paragraphs[0].lineSegs.empty()) {
+            const model::Paragraph& p = section.paragraphs[0];
+            bool floating = false;
+            for (size_t i = 0; i < section.paragraphs.size() && i < 20; i++) {
+                for (const auto& c : section.paragraphs[i].controls) {
+                    const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
+                    floating = floating || (pl != nullptr && !pl->treatAsChar() && (i == 0 || pl->vertRelTo() < 2));
+                }
+            }
+            if (!floating && p.lineSegs[0].vertPos > ctx_.paraShape(p.paraShapeId).spacingBefore + 3000) flowAll_ = true;
+        }
         // A stored layout made for another paper width (the first line of a one-column
         // section much narrower or wider than the body, with nothing wrapped beside it) is
         // stale; Hancom lays such a section out again, and so is it flowed here.
