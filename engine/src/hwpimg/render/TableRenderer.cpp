@@ -220,6 +220,15 @@ const int32_t* TableRenderer::padding(const model::TableControl& table, const mo
 }
 
 namespace {
+/// [한글] 글 없이 개체 문자(와 공백)만 있는 문단인지 (칸 속 표를 감싸는 문단).
+bool onlyObjects(const model::Paragraph& para) {
+    bool any = false;
+    for (char16_t ch : para.text) {
+        if (ch == model::OBJECT_CHAR) any = true;
+        else if (ch != u' ' && ch != u'\t' && ch != u'\r' && ch != u'\n') return false;
+    }
+    return any;
+}
 // [한글] 행 높이를 정할 때 세는 칸 속 개체. An object of a cell that counts for its row's height.
 bool holdsInCell(const model::Control& c, bool all) {
     if (!model::isObjectKind(c.kind())) return false;
@@ -747,6 +756,24 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         }
         for (size_t i = 0; i < add.size(); i++) g.rowY[i] += add[i];
     }
+    // [한글] 그림만 담은 한 행짜리 표가 쪽 끝에서 나뉘어 저장되면, 저장된 칸 높이에는 앞 쪽에 남긴 빈 자리까지 들어 있다. 그림이 다음
+    // 쪽에 통째로 놓이면 행은 그림과 캡션의 높이다 (간장 기증자 보고서 24쪽의 한컴 PDF와 저장된 줄 위치).
+    // A one-row table holding only a picture, saved split at the page's end, stores a cell height that includes the empty room left
+    // on the first page: the row takes the height of the picture and its caption.
+    if (nRows == 1 && table.cells.size() == 1 && table.pageBreak == 2 && !table.placement.treatAsChar() && table.placement.height > 0 &&
+        table.placement.height < g.rowY.back() - 1000 && ctx.bodyHeight > 0) {
+        const model::TableCell& c = table.cells.front();
+        if (c.listIndex >= 0 && c.listIndex < static_cast<int32_t>(table.lists.size())) {
+            const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+            const int32_t* pad = padding(table, c);
+            const double innerW = std::max(0.0, g.colX.back() - g.colX.front() - pad[0] - pad[1]);
+            const bool picture = list.size() == 1 && onlyObjects(list.front()) && list.front().controls.size() == 1 &&
+                                 list.front().controls.front()->kind() != model::ControlKind::Table;
+            const double held = picture ? heldExtent(ctx, list, innerW, false) : 0;
+            const double need = held + pad[2] + pad[3];
+            if (held > table.placement.height && need < g.rowY.back() - 1 && need <= ctx.bodyHeight) g.rowY.back() = need;
+        }
+    }
     return ctx.tableGeometries.emplace(&table, std::move(g)).first->second;
 }
 
@@ -862,15 +889,6 @@ bool holdsObjectPara(const model::Paragraph& para) {
     return false;
 }
 
-/// [한글] 글 없이 개체 문자(와 공백)만 있는 문단인지 (칸 속 표를 감싸는 문단).
-bool onlyObjects(const model::Paragraph& para) {
-    bool any = false;
-    for (char16_t ch : para.text) {
-        if (ch == model::OBJECT_CHAR) any = true;
-        else if (ch != u' ' && ch != u'\t' && ch != u'\r' && ch != u'\n') return false;
-    }
-    return any;
-}
 } // namespace
 
 // [한글] 앞 쪽에서 이어진 칸의 줄이 이 조각에서 아래로 내려오는 양. 조각의 첫 줄은 조각 위 끝에서 칸 위 여백만큼 아래에
