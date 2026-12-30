@@ -130,6 +130,9 @@ std::vector<PageLayout> Paginator::paginate() {
         if (doc.sections[s].endnoteShape.placement == 1 || s + 1 == doc.sections.size()) {
             placeEndnotes(doc.sections[s].endnoteShape);
         }
+        // [한글] 다단 구역이면 남은 단부터 채운다 (n029 325쪽).
+        // In a section of several columns the rest fills the remaining columns of this page first.
+        while (!pages_.empty() && !parallel_ && !pending_.empty() && pending_.front().columnOffset >= 0 && column_ + 1 < columnCount_) nextColumn();
         // [한글] 구역 끝에서 아직 다 놓지 못한 표 조각은 이 구역의 쪽 모양으로 마저 놓는다.
         // 다음 구역(가로 쪽 등 쪽 크기가 다를 수 있다)의 쪽으로 넘기면 쪽 높이가 달라져 쪽수가 바뀐다.
         // A table still continuing at the end of a section goes on on pages of that section, not on
