@@ -94,6 +94,22 @@ bool holdsLooseFloat(const model::Control& table) {
     }
     return false;
 }
+// [한글] 줄에 글자처럼 놓인 개체가 있는지. Whether a line holds an object set as a character.
+bool holdsInlineObject(const model::Paragraph& para, int32_t from, int32_t to) {
+    std::vector<const model::Control*> objects;
+    std::vector<const model::Control*> fields;
+    render::LineLayout::inlineControls(para, objects, fields);
+    size_t index = 0;
+    for (int32_t k = 0; k < to && k < static_cast<int32_t>(para.text.size()); k++) {
+        const char16_t ch = para.text[static_cast<size_t>(k)];
+        if (ch == model::OBJECT_CHAR) {
+            const model::ObjectPlacement* pl = index < objects.size() ? render::LineLayout::placementOf(*objects[index]) : nullptr;
+            index++;
+            if (k >= from && pl != nullptr && pl->treatAsChar()) return true;
+        }
+    }
+    return false;
+}
 void rebreakAll(render::RenderContext& ctx, const std::vector<model::Paragraph>& paras) {
     for (const model::Paragraph& p : paras) {
         ctx.rebreakLines(p);
@@ -2274,8 +2290,8 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             // (Empty lines stored past the bottom before more text stay on their page, where
             // they print nothing, as Hancom keeps them; the document's last one still moves.)
             bool below = runOn_ ? vp > pages_.back().bodyHeight + BACKWARD_TOLERANCE
-                                : vp >= pages_.back().bodyHeight && overflowing_.count(&seg) != 0 &&
-                                      !(blankPara && segs.size() == 1 && &para != lastPara_);
+                                : vp >= pages_.back().bodyHeight &&
+                                      (overflowing_.count(&seg) != 0 ? !(blankPara && segs.size() == 1 && &para != lastPara_) : holdsInlineObject(para, seg.textStart, j + 1 < segs.size() ? segs[j + 1].textStart : static_cast<int32_t>(para.text.size())));
             // [한글] 쪽 아래 끝을 넘는 글 줄 다음 줄이 새 쪽 맨 위에서 이 줄 한 줄 몫(줄 높이 + 줄 간격)만큼
             // 아래에 저장돼 있으면, 저장한 쪽 나눔은 이 줄을 이미 다음 쪽 맨 위에 둔 것이다 (이 줄 자리만
             // 옛 값으로 남음). 한컴 2024도 이 줄을 다음 쪽으로 넘긴다.
@@ -2359,6 +2375,12 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                         pages_.back().lines.pop_back();
                         nextColumn();
                         pushed = belowFloats(0, advance);
+                        // [한글] 그 쪽도 이 문단의 다른 표가 채웠으면 다음 쪽으로 더 간다 (44529의 한컴 2020 PDF: 표 셋이 세 쪽).
+                        // Another table of the paragraph may fill that page too: then it goes on further.
+                        for (int32_t tries = 0; tries < 8 && pushed > 1 && pushed + advance > pages_.back().bodyHeight - notesHeight_; tries++) {
+                            nextColumn();
+                            pushed = belowFloats(0, advance);
+                        }
                         moved.x = columnX();
                         moved.width = columnWidth();
                         pages_.back().lines.push_back(moved);
