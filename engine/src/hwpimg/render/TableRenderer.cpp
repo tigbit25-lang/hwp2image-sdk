@@ -1065,6 +1065,17 @@ bool TableRenderer::oneCellPart(RenderContext& ctx, const model::TableControl& t
     return true;
 }
 
+namespace {
+// [한글] 저장된 줄 위치가 되돌아갔는가. 첫 줄만 앞 쪽에 있던 문단은 둘째 줄도 같은 0에서 다시 시작한다. 단, 개체를 피해
+// 나란히 나뉜 조각은 시작 x가 다르다.
+// Whether a stored line starts over. A paragraph with only its first line on the page before has its second line at the
+// same position; pieces of one line beside an object differ in their start.
+bool goesBack(const std::vector<model::LineSeg>& segs, size_t i, int32_t before) {
+    return segs[i].vertPos < before ||
+           (i > 0 && segs[i].vertPos == segs[i - 1].vertPos && segs[i].columnStart == segs[i - 1].columnStart);
+}
+} // namespace
+
 double TableRenderer::tightCut(RenderContext& ctx, const model::TableControl& table, double from, double end, double target) {
     const TableGeometry& g = geometry(ctx, table);
     const int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
@@ -1087,7 +1098,7 @@ double TableRenderer::tightCut(RenderContext& ctx, const model::TableControl& ta
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 const double b = top + pad[2] + tops[k][i] + segs[i].lineHeight;
-                const bool restart = !list[k].lineSegs.empty() && segs[i].vertPos < before;
+                const bool restart = !list[k].lineSegs.empty() && goesBack(segs, i, before);
                 before = segs[i].vertPos;
                 if (restart && b <= end + 0.5 && b > target - pad[3]) return storedCut(ctx, table, from, end);
             }
@@ -1121,7 +1132,7 @@ double TableRenderer::storedCut(RenderContext& ctx, const model::TableControl& t
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 const double a = top + pad[2] + tops[k][i];
                 if (a + segs[i].lineHeight > at - 3000 && holdsFloat(list[k])) return at;
-                lines.push_back({a, a + segs[i].lineHeight, !list[k].lineSegs.empty() && segs[i].vertPos < before});
+                lines.push_back({a, a + segs[i].lineHeight, !list[k].lineSegs.empty() && goesBack(segs, i, before)});
                 before = segs[i].vertPos;
             }
         }
