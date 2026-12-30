@@ -36,6 +36,9 @@ public:
     int32_t shadeColor = 0;      // ARGB, alpha 0 = none
     int32_t emphasis = 0;        // 강조점 종류 (HWP 글자 모양 비트 21-24): 0 없음, 1 점, 2 고리, 3 물결, 4 ˇ, 5 옆점, 6 쌍점, ...
     double ascent = 0.86;        // [한글] 글꼴 어센트 (글자 크기 배수). '위쪽' 세로 정렬 문단에서 쓴다. Em ascent of the face.
+    bool bold = false;
+    // [한글] metrics 가 이 글꼴 자신의 폭 표인지. Whether metrics is the face's own table.
+    bool ownWidths = false;
     int32_t metrics = -1;        // HancomMetrics font index, -1 = use the font's own advances
 };
 

@@ -4,6 +4,7 @@
 
 #include "hwpimg/render/Device.h"
 
+#include "hwpimg/font/SymbolShapes.h"
 #include "hwpimg/font/TextPainter.h"
 #include "hwpimg/raster/Rasterizer.h"
 
@@ -305,10 +306,15 @@ double Device::drawChar(const font::FontSet& fonts, int32_t codePoint, double x,
             double inner = TextPainter::advance(fonts, syllable, small * scale_, scaleX) / scale_;
             drawChar(fonts, syllable, x + (em - inner) / 2, baseline - size * TextPainter::BOXED_RISE, small,
                      scaleX, argb);
-            sink_->fillPath(codePoint == font::FontSet::SEAL_MARK ? TextPainter::circlePath(x, baseline, size, scaleX)
+            sink_->fillPath(font::FontSet::inCircle(codePoint) ? TextPainter::circlePath(x, baseline, size, scaleX)
                                                                   : TextPainter::boxPath(x, baseline, size, scaleX),
                             raster::Rasterizer::NONZERO, argb);
             return em;
+        }
+        // [한글] 글꼴에 없는 기호는 도형으로 그린다.
+        if (fonts.drawsShape(codePoint)) {
+            sink_->fillPath(font::SymbolShapes::path(codePoint, x, baseline, size, scaleX), raster::Rasterizer::NONZERO, argb);
+            return font::SymbolShapes::width(codePoint) * size / 1000.0 * scaleX;
         }
         int32_t glyph = 0;
         int32_t faceIndex = fonts.find(codePoint, glyph);

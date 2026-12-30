@@ -122,19 +122,24 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
     }
     CharStyle s;
     std::u16string face;
+    int32_t faceType = 0;
+    std::u16string substitute;
     const std::vector<model::FaceName>& faces = info.faceNames[lang];
     int32_t faceId = cs.faceIds[lang];
     if (faceId >= 0 && faceId < static_cast<int32_t>(faces.size())) {
         const model::FaceName& fn = faces[static_cast<size_t>(faceId)];
         face = fn.name;
+        faceType = fn.type;
+        substitute = fn.substituteName;
         // [한글] 한컴 2024에 없는 옛 HCI 글꼴(HCI Poppy 등)은 문서가 대체 글꼴을 적어 두었으면 한컴이
         // 그 글꼴로 줄을 나누고 그린다 (한컴 2024 PDF에는 HCI 글꼴이 하나도 들어 있지 않고, 대체 글꼴
         // 너비로 글자 위치가 맞는다). 영문 갈래에만 쓴다(대체 글꼴은 한글이 없는 영문 글꼴일 수 있음).
         // 대체 글꼴이 없거나 너비 표에 없는 글꼴이면 전처럼 둔다.
         // Old HCI faces missing from Hancom 2024 use the substitute the document names.
         if (!ownFace && lang == model::LANG_LATIN && face.compare(0, 4, u"HCI ") == 0 &&
-            font::HancomMetrics::find(fn.substituteName, cs.bold()) >= 0) {
+            font::HancomMetrics::find(fn.substituteName) >= 0) {
             face = fn.substituteName;
+            faceType = 0;
         }
     }
     if (face.empty() && !info.faceNames[model::LANG_HANGUL].empty()) {
@@ -143,7 +148,9 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
         if (hid >= 0 && hid < static_cast<int32_t>(hf.size())) face = hf[static_cast<size_t>(hid)].name;
     }
     s.fonts = fonts_.resolve(face, cs.bold(), cs.italic());
-    s.metrics = font::HancomMetrics::find(face, cs.bold());
+    s.metrics = font::HancomMetrics::find(face, faceType, substitute);
+    s.ownWidths = font::HancomMetrics::ownWidths(face, s.metrics);
+    s.bold = cs.bold();
     // [한글] 한컴 2024 PDF 에서 잰 어센트: 맑은 고딕과 함초롬 글꼴은 1.07, 휴먼명조 등 한컴 글꼴은 0.86.
     // Ascents measured in Hancom 2024 PDFs.
     if (face.find(u"\uB9D1\uC740") == 0 || face.find(u"\uD568\uCD08\uB86C") == 0 || face == u"Malgun Gothic") s.ascent = 1.07;
@@ -193,7 +200,8 @@ const CharStyle& RenderContext::styleFor(int32_t charShapeId, int32_t codePoint)
                 const std::vector<model::FaceName>& hf = info.faceNames[model::LANG_HANGUL];
                 if (hid >= 0 && hid < static_cast<int32_t>(hf.size())) {
                     hft = font::HancomMetrics::oldHancomFont(
-                        font::HancomMetrics::find(hf[static_cast<size_t>(hid)].name, cs.bold()));
+                        font::HancomMetrics::find(hf[static_cast<size_t>(hid)].name, hf[static_cast<size_t>(hid)].type,
+                                                  hf[static_cast<size_t>(hid)].substituteName));
                 }
             }
             it = hftSpace_.emplace(charShapeId, hft).first;
@@ -276,10 +284,19 @@ const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragrap
         auto u = usable_.find(&para);
         if (u == usable_.end()) {
             bool ok = storedLinesUsable(para, doc_.docInfo);
-            if (ok && storedLinesDangling(para)) ok = false;
+            if (ok && (storedLinesDangling(para) || storedLinesTooWide(para))) ok = false;
             u = usable_.emplace(&para, ok).first;
         }
-        if (u->second) return para.lineSegs;
+        if (u->second) {
+            const int32_t line = lineBesidePageObject(para);
+            if (line < 0) return para.lineSegs;
+            auto fixed = brokenLines_.find(&para);
+            if (fixed != brokenLines_.end()) return fixed->second;
+            std::vector<model::LineSeg> copy = para.lineSegs;
+            copy[static_cast<size_t>(line)].columnStart = copy[static_cast<size_t>(line) + 1].columnStart;
+            copy[static_cast<size_t>(line)].segmentWidth = copy[static_cast<size_t>(line) + 1].segmentWidth;
+            return brokenLines_.emplace(&para, std::move(copy)).first->second;
+        }
     }
     auto it = brokenLines_.find(&para);
     if (it != brokenLines_.end()) return it->second;
@@ -303,6 +320,35 @@ const std::vector<model::LineSeg>& RenderContext::lineSegs(const model::Paragrap
     return brokenLines_.emplace(&para, LineBreaker::breakLines(*this, para, width)).first->second;
 }
 
+// [한글] 문단이 다음 쪽으로 넘어간 첫 줄에 쪽 기준으로 놓인 어울림 개체가 적혀 있으면, 저장된 그 줄의 너비는 개체를 놓기
+// 전의 전체 너비다. 한컴은 다음 줄들처럼 개체 옆 너비에 놓는다. 그런 줄의 번호, 없으면 -1.
+// The first line on a new page that holds the anchor of an object placed from the page with text around
+// it: its stored width is the one before the object was placed. Hancom sets it beside the object like the
+// lines after it. Returns that line, or -1.
+int32_t RenderContext::lineBesidePageObject(const model::Paragraph& para) const {
+    const std::vector<model::LineSeg>& segs = para.lineSegs;
+    if (segs.size() < 3 || para.controls.empty()) return -1;
+    std::vector<const model::Control*> objects;
+    std::vector<const model::Control*> fields;
+    for (size_t j = 1; j + 1 < segs.size(); j++) {
+        if (segs[j].vertPos >= segs[j - 1].vertPos || segs[j + 1].vertPos <= segs[j].vertPos ||
+            segs[j + 1].segmentWidth >= segs[j].segmentWidth * 0.9) {
+            continue;
+        }
+        if (objects.empty()) LineLayout::inlineControls(para, objects, fields);
+        size_t idx = 0;
+        for (size_t k = 0; k < para.text.size() && static_cast<int32_t>(k) < segs[j + 1].textStart; k++) {
+            if (para.text[k] != model::OBJECT_CHAR) continue;
+            if (idx >= objects.size()) break;
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*objects[idx++]);
+            if (static_cast<int32_t>(k) >= segs[j].textStart && pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 0 &&
+                (pl->vertRelTo() == 0 || pl->vertRelTo() == 1)) {
+                return static_cast<int32_t>(j);
+            }
+        }
+    }
+    return -1;
+}
 
 // [한글] 저장된 줄 가운데 글이 끝난 자리에서 시작하는 빈 줄이 있는지 (앞 줄이 강제 줄바꿈으로 끝나지 않았는데).
 // 글을 고친 뒤 줄 정보를 다시 만들지 않고 저장한 문서에서 나온다. 한컴 2024는 이런 문단의 줄을 다시 나눈다
@@ -321,8 +367,45 @@ bool RenderContext::storedLinesDangling(const model::Paragraph& para) {
     return false;
 }
 
+// [한글] 저장된 줄의 글이 빈칸을 '공백 최소값'까지 좁혀도 줄 너비를 12.5% 넘게 넘는지. 한컴 2024는 조금 넘치는 줄은 저장된
+// 자리를 지켜 글자를 좁혀 찍고, 크게 넘치면 문단의 줄을 다시 나눈다 (PDF에서 잼: 1.11 배까지는 저장된 자리, 1.14 배
+// 부터는 다시 나눔). 두세 글자만 들어가는 좁은 칸은 1.15 배여도 지키므로 열 글자보다 좁은 줄은 보지 않는다. 자기 폭 표가
+// 없는 글꼴이 섞이거나(폭을 어림한 것이므로 저장된 줄을 믿는다) 옛한글 자모, 개체, 탭, 필드가 든 문단과 양쪽 정렬이 아닌 문단도 보지 않는다.
+// True when a stored line's text is over 1.125 times its width even with its spaces at their minimum:
+// Hancom 2024 squeezes a line a little over and breaks the paragraph again beyond that. Lines
+// narrower than ten characters keep their breaks, and so do faces whose widths are only estimated.
+static bool conjoiningJamo(char16_t c) {
+    return (c >= 0x1100 && c <= 0x11FF) || (c >= 0xA960 && c <= 0xA97F) || (c >= 0xD7B0 && c <= 0xD7FF) || c == 0x302E || c == 0x302F;
+}
+
+bool RenderContext::storedLinesTooWide(const model::Paragraph& para) {
+    const std::vector<model::LineSeg>& segs = para.lineSegs;
+    if (segs.size() < 2 || !para.controls.empty() || verticalText || paraHead(para) != nullptr) return false;
+    const model::ParaShape& ps = paraShape(para.paraShapeId);
+    if (ps.align() != model::Align::Justify) return false;
+    const double least = 1 - ps.minSpace() / 100.0;
+    const int32_t n = static_cast<int32_t>(para.text.size());
+    bool wide = false;
+    for (size_t j = 0; j < segs.size(); j++) {
+        int32_t from = segs[j].textStart;
+        int32_t to = j + 1 < segs.size() ? segs[j + 1].textStart : n;
+        while (to > from && para.text[static_cast<size_t>(to - 1)] <= u' ') to--;
+        double used = 0;
+        for (int32_t i = from; i < to; i++) {
+            const char16_t c = para.text[static_cast<size_t>(i)];
+            if (c < u' ' || c == model::OBJECT_CHAR || c == model::FIELD_CHAR || (c >= 0xD800 && c < 0xF900)) return false;
+            const CharStyle& st = styleFor(para.charShapeAt(i), c);
+            if (st.metrics < 0 || !st.ownWidths || conjoiningJamo(c)) return false;
+            used += LineLayout::charWidth(st, c) * (c == u' ' ? least : 1.0);
+        }
+        const double avail = segs[j].segmentWidth;
+        if (to > from && avail >= styleFor(para.charShapeAt(from), 0xAC00).size * 10 && used > avail * 1.125) wide = true;
+    }
+    return wide;
+}
+
 bool RenderContext::storedLinesFit(const model::Paragraph& para) {
-    return !para.lineSegs.empty() && storedLinesUsable(para, doc_.docInfo) && !storedLinesDangling(para);
+    return !para.lineSegs.empty() && storedLinesUsable(para, doc_.docInfo) && !storedLinesDangling(para) && !storedLinesTooWide(para);
 }
 
 // [한글] 이 문단의 줄이 직접 나눈(합성한) 것인지. 쪽 나눔 규칙 일부가 이 구분에 따라 달라진다.
@@ -383,6 +466,7 @@ void RenderContext::countParaHeads(const std::vector<model::Paragraph>& paras, i
                 const model::Bullet& b = info.bullets[static_cast<size_t>(id) - 1];
                 ParaHeadText& h = paraHeads_[&para];
                 h.text = std::u16string(1, bulletChar(b.bulletChar));
+                h.symbolBullet = b.bulletChar >= 0xF000 && b.bulletChar <= 0xF0FF;
                 h.head = &b.head;
             }
         } else if (type == 1 || type == 2) {
@@ -458,6 +542,9 @@ double RenderContext::paraHeadWidth(const model::Paragraph& para, const ParaHead
     const CharStyle& st = paraHeadStyle(para, head);
     double w = 0;
     for (char16_t c : head.text) w += LineLayout::advance(st, c, st.size);
+    // [한글] 기호 글꼴(Wingdings)의 글머리표는 글자 모양과 관계없이 한 칸(1em)을 차지한다 (한컴 2024 PDF에서 잼).
+    // A bullet from a symbol font takes a full em whatever its glyph.
+    if (head.symbolBullet) w = st.size * st.scaleX;
     if (head.head == nullptr) return w;
     w += head.head->widthAdjust;
     w += head.head->textOffsetPercent ? st.size * head.head->textOffset / 100.0 : head.head->textOffset;

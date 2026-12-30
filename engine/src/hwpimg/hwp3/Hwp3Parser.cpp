@@ -197,7 +197,7 @@ std::unique_ptr<model::Document> Hwp3Parser::parse(const std::vector<uint8_t>& d
     case 0: fn.lineLength = 14173; break;
     case 1: fn.lineLength = columnWidth / 3; break;
     case 3: fn.lineType = 0; break;
-    default: fn.lineLength = -1; break;
+    default: fn.lineLength = -4; break;
     }
     if (u16At(di, 102) != 0) fn.belowLine = u16At(di, 102) * 4;
     if (u16At(di, 104) != 0) fn.betweenNotes = u16At(di, 104) * 4;

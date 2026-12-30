@@ -47,6 +47,14 @@ public:
     /// [한글] 한컴 사용자 영역의 도장 표시. 한컴 2024는 원 안에 "인"을 그린다 (유니코드 ㊞ U+329E 는 한자 印 이다).
     /// Hancom's seal mark: the syllable "in" inside a circle.
     static constexpr int32_t SEAL_MARK = 0xF012B;
+    /// [한글] 원 안에 "우"를 그리는 우편번호 표시. The postcode mark: the syllable "u" inside a circle.
+    static constexpr int32_t CIRCLED_WOO = 0xF0095;
+    /// [한글] 네모가 아니라 원 안에 그리는 표시인지. True for the marks drawn in a circle, not a square.
+    static bool inCircle(int32_t codePoint) { return codePoint == SEAL_MARK || codePoint == CIRCLED_WOO; }
+
+    /// [한글] 글꼴에 없어 SymbolShapes 의 도형으로 그릴 글자인지.
+    /// True when `codePoint` is drawn as a shape because no font has it.
+    bool drawsShape(int32_t codePoint) const;
 
     /// True when `codePoint` is drawn as a boxed syllable because no font has its glyph.
     bool drawsBoxed(int32_t codePoint) const;

@@ -68,7 +68,7 @@ private:
     void enterPage(int32_t keepColumn);
     double turnedPictureTop(const model::Paragraph& para, const model::Control& c, const model::ObjectPlacement& pl,
                             double paraTop, double y);
-    void startColumnRegion(const model::Paragraph& para, bool sectionGap = false);
+    void startColumnRegion(const model::Paragraph& para);
     void finishPage();
     void applyLastMaster(PageLayout& page);
     static int32_t pageParity(const PageLayout& page);
@@ -188,6 +188,7 @@ private:
     // where they started on it, and the later pages set aside while an earlier page takes the
     // next column.
     bool parallel_ = false;
+    bool balanced_ = false;  // [한글] 배분 다단. Balanced newspaper columns.
     size_t regionStartPage_ = 0;
     double regionFirstTop_ = 0;
     std::vector<PageLayout> parked_;

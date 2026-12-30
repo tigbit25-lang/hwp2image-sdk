@@ -163,6 +163,9 @@ public final class HwpParser {
         return doc;
     }
 
+    // [한글] 한컴 사용자 영역 글자를 U+A000~ 로 적은 옛 문서(5.0.1.5 까지)인지.
+    private boolean oldPrivateUse = false;
+
     // [한글] FileHeader 스트림은 있는데 서명이 깨져 있으면 형식 오류가 아니라 손상(CORRUPT_FILE)이다
     // (FileHeader 가 없을 때와 같다). 한글 문서의 CFB 구조 안에서 스트림 내용만 덮어써진 경우다.
     private void readFileHeader(String password) {
@@ -176,6 +179,7 @@ public final class HwpParser {
         long flags = r.readU32();
         doc.version = String.valueOf((version >> 24) & 0xFF) + "." + String.valueOf((version >> 16) & 0xFF) + "."
                 + String.valueOf((version >> 8) & 0xFF) + "." + String.valueOf(version & 0xFF);
+        oldPrivateUse = version < 0x05000106L;
         compressed = (flags & 0x1) != 0;
         distribution = (flags & 0x4) != 0;
         if ((flags & 0x2) != 0) {
@@ -314,6 +318,7 @@ public final class HwpParser {
                         try {
                             int attr = r.readU8();
                             f.name = r.readHwpString();
+                            f.type = attr & 0x03;
                             if ((attr & 0x80) != 0 && r.hasRemaining()) {
                                 f.substituteType = r.readU8();
                                 f.substituteName = r.readHwpString();
@@ -401,6 +406,7 @@ public final class HwpParser {
                                 cs.offsets[i] = r.readI8();
                             }
                             cs.baseSize = r.readI32();
+                            if (cs.baseSize > 409600) cs.baseSize = 1000; // 4096pt 를 넘는 깨진 값. A damaged value.
                             cs.attr = r.readU32();
                             r.readI8();
                             r.readI8();
@@ -696,6 +702,15 @@ public final class HwpParser {
                     continue;
                 }
                 if (ch >= 32) {
+                    if (oldPrivateUse && ch >= 0xA000 && ch <= 0xA8FF) {
+                        // [한글] 5.0.1.5 까지의 문서는 한컴 사용자 영역 글자(U+F0000~)를 U+A000~ 로 적었다.
+                        // Documents up to 5.0.1.5 stored Hancom's private-use characters (U+F0000..) at U+A000..
+                        chars.append(Character.toChars(0xF0000 + (ch - 0xA000)));
+                        rawPos.add(pos);
+                        rawPos.add(pos);
+                        pos++;
+                        continue;
+                    }
                     chars.append((char) ch);
                     rawPos.add(pos);
                     pos++;
@@ -1560,7 +1575,8 @@ public final class HwpParser {
         // attributes (bits 0-1 side), width, gap and the longest line width.
         if (header.size < 18) return;
         ByteReader r = new ByteReader(buf, header.offset, header.size);
-        r.seek(8);
+        r.seek(4);
+        control.caption.vertAlign = (int) ((r.readU32() >> 5) & 0x3);
         long attr = r.readU32();
         control.caption.list = listIndex;
         control.caption.side = (int) (attr & 0x3);
@@ -1725,16 +1741,22 @@ public final class HwpParser {
      * lines add up to the stored table height, those margins are real and are kept.
      */
     private static void keepCountedMargins(TableControl table, ArrayList<DoubtfulMargins> doubtful) {
-        if (doubtful.isEmpty() || doubtful.size() != table.cells.size() || table.rows <= 0) return;
+        if (doubtful.isEmpty() || table.rows <= 0) return;
         int[] rows = new int[table.rows];
-        for (DoubtfulMargins d : doubtful) {
-            TableCell cell = table.cells.get(d.cell);
+        int next = 0;
+        for (int i = 0; i < table.cells.size(); i++) {
+            TableCell cell = table.cells.get(i);
+            // 여백이 의심스럽지 않은 칸은 저장 높이와 내용 높이 가운데 큰 값을 센다 (m043 답안표의 빈 행 두 개).
+            // Cells whose margins are not in doubt count with the larger of their stored and content heights.
+            final boolean sure = next >= doubtful.size() || doubtful.get(next).cell != i;
+            final int[] pad = sure ? cell.padding : doubtful.get(next).padding;
+            if (!sure) next++;
             if (cell.rowSpan != 1 || cell.row < 0 || cell.row >= table.rows) continue;
             int text = 0;
             for (Paragraph p : table.lists.get(cell.listIndex)) {
                 if (!p.lineSegs.isEmpty()) text = Math.max(text, Lists.back(p.lineSegs).vertPos + Lists.back(p.lineSegs).lineHeight);
             }
-            rows[cell.row] = Math.max(rows[cell.row], text + d.padding[2] + d.padding[3]);
+            rows[cell.row] = Math.max(rows[cell.row], Math.max(text + pad[2] + pad[3], sure ? cell.height : 0));
         }
         long total = 0;
         for (int row : rows) total += row;

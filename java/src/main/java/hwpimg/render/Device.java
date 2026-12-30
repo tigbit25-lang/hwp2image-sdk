@@ -7,6 +7,7 @@ package hwpimg.render;
 import hwpimg.font.FontFace;
 import hwpimg.font.FontSet;
 import hwpimg.font.GlyphCache;
+import hwpimg.font.SymbolShapes;
 import hwpimg.font.TextPainter;
 import hwpimg.raster.AlphaMask;
 import hwpimg.raster.Bitmap;
@@ -399,9 +400,14 @@ public final class Device {
                 double inner = TextPainter.advance(fonts, syllable, small * scale, scaleX) / scale;
                 drawChar(fonts, syllable, x + (em - inner) / 2, baseline - size * TextPainter.BOXED_RISE, small,
                         scaleX, argb, 0);
-                sink.fillPath(codePoint == hwpimg.font.FontSet.SEAL_MARK ? TextPainter.circlePath(x, baseline, size, scaleX)
+                sink.fillPath(FontSet.inCircle(codePoint) ? TextPainter.circlePath(x, baseline, size, scaleX)
                         : TextPainter.boxPath(x, baseline, size, scaleX), Rasterizer.NONZERO, argb);
                 return em;
+            }
+            // [한글] 글꼴에 없는 기호는 도형으로 그린다.
+            if (fonts.drawsShape(codePoint)) {
+                sink.fillPath(SymbolShapes.path(codePoint, x, baseline, size, scaleX), Rasterizer.NONZERO, argb);
+                return SymbolShapes.width(codePoint) * size / 1000.0 * scaleX;
             }
             int[] glyph = {0};
             int faceIndex = fonts.find(codePoint, glyph);

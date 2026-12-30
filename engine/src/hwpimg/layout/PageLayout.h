@@ -84,6 +84,7 @@ public:
     int32_t pageNumber = 1;      // number shown on the page
     int32_t hideFlags = 0;       // PageHide flags: 1 header, 2 footer, 32 page number
     model::PageDef pageDef;
+    model::NoteShape noteShape;  // spacing and separator of `notes`
     double bodyX = 0;
     double bodyY = 0;
     double bodyWidth = 0;

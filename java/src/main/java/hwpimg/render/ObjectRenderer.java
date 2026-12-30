@@ -71,7 +71,11 @@ public final class ObjectRenderer {
             if (!top) return;
             double cw = cap.width > 0 ? cap.width : w / 3;
             double cx = cap.side == 0 ? x - cap.gap - cw : x + w + cap.gap;
-            ParagraphRenderer.drawList(ctx, dev, list, cx, y, cw);
+            // [한글] 옆에 단 캡션은 개체 높이 안에서 위·가운데·아래로 정렬한다 (n041의 한컴 2024 PDF).
+            // A caption beside the object is aligned within the object's height.
+            final double room = Math.max(0.0, h - ParagraphRenderer.listHeight(ctx, list, cw));
+            final double cy = y + (cap.vertAlign == 1 ? room / 2 : cap.vertAlign == 2 ? room : 0);
+            ParagraphRenderer.drawList(ctx, dev, list, cx, cy, cw);
         }
     }
 
@@ -195,7 +199,7 @@ public final class ObjectRenderer {
         double size = box[3] / (n + (n - 1) * (spacing - 1));
         CharStyle st = new CharStyle();
         st.fonts = ctx.fonts().resolve(g.textArtFont, g.textArtBold, false);
-        st.metrics = HancomMetrics.find(g.textArtFont, g.textArtBold);
+        st.metrics = HancomMetrics.find(g.textArtFont);
         st.size = size;
         BorderFill f = g.geometry.fill;
         int color = (f.fillType & 1) != 0 && f.backgroundColor != -1 ? f.backgroundColor : g.geometry.lineType != 0

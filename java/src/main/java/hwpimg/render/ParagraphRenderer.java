@@ -321,7 +321,9 @@ public final class ParagraphRenderer {
                             if (cell > st.size * st.scaleX * it.squeeze * 0.8 && own < cell * 0.7) gx += cell - own;
                         }
                         if ((it.codePoint >= 0xAC00 && it.codePoint <= 0xD7A3) || it.codePoint == 0xB7
-                                || it.codePoint == 0xD7 || it.codePoint == 0xF7) {
+                                || it.codePoint == 0x387 || it.codePoint == 0xD7 || it.codePoint == 0xF7
+                                || it.codePoint == 0x2024 || it.codePoint == 0x2027 || it.codePoint == 0xFF5E
+                                || it.codePoint == 0x223C) {
                             // [한글] 한컴 글꼴의 한글과 가운뎃점, 곱하기·나누기 표는 칸(대개 1em) 가운데에 있다. 칸보다 좁은 내장 글꼴의 글자를 칸
                             // 왼쪽에 붙이면 글이 0.02~0.04em 왼쪽으로 치우친다 (한컴 2024 PDF의 글자 위치와 비교).
                             // Hangul and the middle dot sit in the middle of their cell, which is wider than the embedded glyph's own.
@@ -329,13 +331,31 @@ public final class ParagraphRenderer {
                             double own = TextPainter.advance(st.fonts, it.codePoint, st.size, st.scaleX * it.squeeze);
                             gx += (cell - own) / 2;
                         }
-                        if (it.codePoint == 0xF0854) {
+                        if (it.codePoint == 0x3008 || it.codePoint == 0x300A || it.codePoint == 0x300C || it.codePoint == 0x300E
+                                || it.codePoint == 0x3010 || it.codePoint == 0x3014 || it.codePoint == 0xFF08) {
+                            // [한글] 여는 묶음표는 칸 오른쪽 끝에 붙는다. 내장 글꼴의 너비가 칸과 많이 다르면(고딕은 좁고 명조는 넓다)
+                            // 오른쪽을 맞춘다.
+                            // An opening bracket belongs at the right end of its cell; a glyph much narrower or wider than
+                            // the cell is aligned there.
+                            final double cell = LineLayout.advance(st, it.codePoint, st.size) * it.squeeze;
+                            final double own = TextPainter.advance(st.fonts, it.codePoint, st.size, st.scaleX * it.squeeze);
+                            if (Math.abs(cell - own) > st.size * st.scaleX * it.squeeze * 0.2) gx += cell - own;
+                        }
+                        if (it.codePoint == 0xF0854 || it.codePoint == 0xF0850) {
                             // [한글] 반각 여는 겹낫표: 전각 글자의 모양이 칸 오른쪽 절반에 있으므로 반 칸 왼쪽에 그린다.
                             // The half-width opening bracket is the right half of the full-width glyph.
                             gx += LineLayout.advance(st, it.codePoint, st.size) * it.squeeze
                                     - TextPainter.advance(st.fonts, it.codePoint, st.size, st.scaleX * it.squeeze);
                         }
-                        dev.drawChar(st.fonts, it.codePoint, gx, base, st.size, st.scaleX * it.squeeze, color,
+                        double glyphScale = st.scaleX * it.squeeze;
+                        if (it.codePoint == '~') {
+                            // [한글] 한컴의 물결표는 칸(0.55em) 안에 들어간다. 내장 글꼴의 넓은 물결표는 칸에 맞춰 좁힌다.
+                            // Hancom's tilde fits its cell; the embedded fonts' wider one is narrowed to it.
+                            final double cell = LineLayout.advance(st, it.codePoint, st.size) * it.squeeze;
+                            final double own = TextPainter.advance(st.fonts, it.codePoint, st.size, glyphScale);
+                            if (own > cell && cell > 0) glyphScale *= cell / own;
+                        }
+                        dev.drawChar(st.fonts, it.codePoint, gx, base, st.size, glyphScale, color,
                                 it.width);
                         if (change == 1 && !st.underline) {
                             double uy = base + st.size * 0.12;
@@ -399,8 +419,8 @@ public final class ParagraphRenderer {
                             break;
                         }
                         boolean note = isNote(it.control);
-                        double size = note ? st.size * 0.6 : st.size;
-                        double base = baseline + st.baselineShift - (note ? st.size * 0.35 : 0);
+                        double size = note ? st.size * LineLayout.NOTE_MARK_SIZE : st.size;
+                        double base = baseline + st.baselineShift - (note ? st.size * LineLayout.NOTE_MARK_RISE : 0);
                         double pen = x;
                         for (int k2 = 0; k2 < it.fieldText.length(); k2++) {
                             char c = it.fieldText.charAt(k2);
@@ -593,6 +613,14 @@ public final class ParagraphRenderer {
         Lists.sort(chosen, (a,
                 b) -> LineLayout.placementOf(a.control).zOrder < LineLayout.placementOf(b.control).zOrder);
         for (FloatSpot s : chosen) {
+            // [한글] 바탕쪽의 어울림 그림이 종이 옆으로 삐져나가면 한컴 2024는 그리지 않는다 (m045, m046 의 옆 색인).
+            // 글 앞, 글 뒤, 위아래 배치의 바탕쪽 개체는 그대로 그린다.
+            // Hancom leaves out a square-wrapped master-page object that runs past the side of the paper.
+            ObjectPlacement pl = LineLayout.placementOf(s.control);
+            if (ctx.masterPage && pl.textWrap() == 0 && pl.horzRelTo() == 0
+                    && (s.x < -1 || s.x + pl.width > ctx.paperWidth + 1)) {
+                continue;
+            }
             ObjectRenderer.draw(ctx, dev, s.control, s.x, s.y);
         }
     }
@@ -1279,6 +1307,24 @@ public final class ParagraphRenderer {
                 double top = anchors.get(k) + pl.vertOffset + pl.outerMargin[2];
                 if (inCell) top = Math.max(0.0, top);
                 bottom = Math.max(bottom, top + pl.height + pl.outerMargin[3]);
+            }
+        }
+        return bottom;
+    }
+
+    /**
+     * [한글] 어울림·위아래 배치(textWrap 0, 1)로 문단 기준에 놓인 개체가 목록 맨 위에서 닿는 깊이.
+     * How far objects with text around them, or above and below them, reach from the top of the list.
+     */
+    public static double flowingExtent(RenderContext ctx, ArrayList<Paragraph> paras, double width) {
+        ArrayList<DoubleList> tops = lineTops(ctx, paras, width, null);
+        DoubleList anchors = floatTops(ctx, paras, width, tops);
+        double bottom = 0;
+        for (int k = 0; k < paras.size(); k++) {
+            for (FloatSpot s : floatSpots(ctx, paras.get(k), anchors.get(k), 0, width)) {
+                ObjectPlacement pl = LineLayout.placementOf(s.control);
+                if (pl.vertRelTo() != 2 || !pl.flowWithText() || (pl.textWrap() != 0 && pl.textWrap() != 1)) continue;
+                bottom = Math.max(bottom, Math.max(s.y, (double) pl.outerMargin[2]) + s.height + pl.outerMargin[3]);
             }
         }
         return bottom;

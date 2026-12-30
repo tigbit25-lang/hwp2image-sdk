@@ -176,6 +176,7 @@ struct Caption {
     int32_t side = 3;    // 0 left, 1 right, 2 top, 3 bottom
     int32_t width = 0;   // left/right captions: width (HWPUNIT)
     int32_t gap = 850;   // between the caption and the object
+    int32_t vertAlign = 0;  // left/right captions: 0 top, 1 centre, 2 bottom
 };
 
 class Control {
@@ -218,7 +219,7 @@ struct PageDef {
 /// Footnote or endnote shape: separator line and spacing (HWPUNIT).
 struct NoteShape {
     int32_t placement = 0;     // endnotes: 0 end of document, 1 end of section
-    int32_t lineLength = -1;   // separator length; larger than the column = the column width
+    int32_t lineLength = -1;   // separator length; -1 = 5 cm, -2 = 2 cm, -3 = a third of the column, -4 = the column
     int32_t lineType = 1;      // border line type (0 none)
     int32_t lineWidth = 1;     // border width index
     int32_t lineColor = 0;     // COLORREF
@@ -228,6 +229,14 @@ struct NoteShape {
     int32_t numberFormat = 0;  // number shape (0 digits, ...)
     char16_t prefix = 0;       // decoration around the number in the note (0 = none)
     char16_t suffix = u')';
+
+    /// [한글] 단 너비가 width 일 때 구분선의 길이. -1(5 cm)은 단 너비와 상관없이 5 cm 다 (한컴 2024 PDF에서 잼).
+    /// Separator length in a column of `width`, never longer than the column.
+    double separatorLength(double width) const {
+        double length = lineLength > 0 ? lineLength : lineLength == -2 ? 5669 : lineLength == -3 ? width / 3
+                        : lineLength == -4 ? width : 14173;
+        return length < width ? length : width;
+    }
 };
 
 /// Page border and background of a section (쪽 테두리/배경), for both odd and even pages.

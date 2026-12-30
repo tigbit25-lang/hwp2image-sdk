@@ -156,6 +156,10 @@ public final class BorderPainter {
                 }
             }
         } else {
+            // [한글] 원래 크기가 상자보다 큰 쪽은 상자 크기로 줄인다 (m043 보기 상자의 한컴 2024 PDF).
+            // A side larger than the box is reduced to the box.
+            iw = Math.min(iw, w);
+            ih = Math.min(ih, h);
             // Original size: 6-8 centred horizontally, 9-11 left, 12-14 right; centre, top, bottom.
             int col = mode <= 8 ? 1 : mode <= 11 ? 0 : 2;
             int row = (mode - 6) % 3; // 0 centre, 1 top, 2 bottom

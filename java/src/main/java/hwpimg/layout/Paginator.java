@@ -130,6 +130,7 @@ public final class Paginator {
     // where they started on it, and the later pages set aside while an earlier page takes the
     // next column.
     private boolean parallel = false;
+    private boolean balanced = false; // [한글] 배분 다단. Balanced newspaper columns.
     private int regionStartPage = 0;
     private double regionFirstTop = 0;
     private ArrayList<PageLayout> parked = new ArrayList<>();
@@ -243,6 +244,7 @@ public final class Paginator {
         finishPage();
         flushParked();
         parallel = false;
+        balanced = false;
         while (!pending.isEmpty() || !carriedNotes.isEmpty() || !pendingObjects.isEmpty()) {
             addPage();
             finishPage();
@@ -391,6 +393,7 @@ public final class Paginator {
         columnGaps.clear();
         flushParked();
         parallel = false;
+        balanced = false;
         // A stored layout whose positions run far past the page height was never paginated
         // (written by another program); such positions are wrapped onto pages here.
         runOn = false;
@@ -416,8 +419,21 @@ public final class Paginator {
             // not laid out at all: such sections are flowed here.
             int restarts = 0;
             Paragraph prev = null;
+            // [한글] 다단 나누기로 새 단 구역을 여는 문단과 배분 다단에서 다음 단으로 넘어가는 문단은 원래 0에서 다시 시작하므로 세지 않는다.
+            // Text opening a region with a column-region break, or going on in the next of balanced columns, restarts at 0 by itself.
+            boolean inBalanced = false;
             for (Paragraph p : section.paragraphs) {
+                final boolean region = (p.breakType & 2) != 0;
+                for (Control c : p.controls) {
+                    if (c.kind() != ControlKind.COLUMN_DEF) continue;
+                    GenericControl g = c instanceof GenericControl ? (GenericControl) c : null;
+                    inBalanced = g != null && g.columnType == 1 && g.columnCount > 1;
+                }
                 if (p.lineSegs.isEmpty()) continue;
+                if (region || inBalanced) {
+                    prev = p;
+                    continue;
+                }
                 if (prev != null && p.lineSegs.get(0).vertPos == 0 && prev.lineSegs.get(0).vertPos == 0
                         && (p.breakType & 13) == 0) {
                     LineSeg l = Lists.back(prev.lineSegs);
@@ -571,6 +587,14 @@ public final class Paginator {
         if (columnCount < 2 || columnLineType <= 0) return;
         PageLayout pg = Lists.back(pages);
         double top = pg.bodyY + regionTop;
+        // [한글] 구역 맨 위에 여러 단에 걸쳐 놓인 위아래 배치 개체(시험지 제목 상자)가 있으면 선은 그 아래에서 시작한다.
+        // Below a top-and-bottom object lying across the columns at the top of the region.
+        for (PageLayout.Block b : pg.blocks) {
+            ObjectPlacement pl = b.control != null ? LineLayout.placementOf(b.control) : null;
+            if (pl == null || pl.treatAsChar() || pl.textWrap() != 1 || pl.width <= columnWidth() * 1.2) continue;
+            if (b.sliceBottom >= 0 || Math.abs(b.y - pl.outerMargin[2] - top) > 100) continue;
+            top = b.y + blockHeight(b.control, pl) + pl.outerMargin[3];
+        }
         double bottom = top;
         for (PageLayout.Line l : pg.lines) {
             if (l.para == null || l.noteNumber > 0 || l.y < top - 0.5) continue;
@@ -633,6 +657,10 @@ public final class Paginator {
         page.sectionIndex = sectionIndex;
         page.pageNumber = nextPageNumber++;
         page.pageDef = pageDef.copy();
+        ArrayList<Section> sections = ctx.document().sections;
+        if (sectionIndex >= 0 && sectionIndex < sections.size()) {
+            page.noteShape = sections.get(sectionIndex).footnoteShape.copy();
+        }
         // [한글] 구역의 첫 쪽에만 그리는 테두리·배경은 다음 쪽부터 감춘다 (구역 첫 쪽은 startSection 이 되돌린다).
         // Border or background shown on the section's first page only.
         if (sectionDef != null) page.hideFlags |= sectionDef.firstPageOnly;
@@ -730,14 +758,10 @@ public final class Paginator {
                 gap = p.table.placement.outerMargin[2];
                 if (p.ownPage && used + gap + g.rowY.back() > pg.bodyHeight) break;
                 if (used + gap + 1000 > pg.bodyHeight) break;
-            } else if (p.table.pageBreak == 2 && p.sliceTop > 0
-                    && (TableRenderer.headerHeight(ctx, p.table) > 0
-                        || (p.table.repeatHeader && p.table.cells.size() > 1 && !Lists.binarySearch(g.rowY, p.sliceTop)))) {
-                // [한글] 칸 단위로 나뉘는 표(pageBreak 2)가 제목 행을 반복하며 새 쪽에서 이어지면, 한컴 2024는 그
-                // 조각을 본문 위에서 표의 위 바깥 여백만큼 내려 놓는다 (제목 행이 없으면 본문 맨 위).
-                // A continued part that repeats title rows starts the top outer margin below the body top.
-                // 제목 행 반복을 켜 두고 제목 칸은 없는 표도 행 안에서 이어지면 같다.
-                // So does a table with the repeat flag but no title cells when it continues inside a row.
+            } else if (p.sliceTop > 0) {
+                // [한글] 새 쪽에서 이어지는 표 조각은 제목 행이 있든 없든 본문 위에서 표의 위 바깥 여백만큼 내려 놓는다
+                // (한컴 2024 PDF 70여 개 문서의 이어지는 조각에서 잼).
+                // A continued part starts the table's top outer margin below the body top.
                 gap = Math.max(0, p.table.placement.outerMargin[2]);
             }
             // [한글] 칸마다 쪽을 나눈 표는 정해 둔 조각을 차례로 놓는다 (CellPager).
@@ -776,6 +800,15 @@ public final class Paginator {
             double nested = TableRenderer.nestedHeader(ctx, p.table, p.sliceTop).height;
             header += nested;
             // Footnotes carried over from the previous page keep their place at the bottom.
+            // [한글] 남은 행이 위 바깥 여백 때문에만 쪽을 넘으면 그 여백을 들어가는 만큼으로 줄인다. 여백 몇 pt 때문에 마지막 행만
+            // 다음 쪽으로 넘기지 않는다. 남은 것이 없는 조각은 여백도 두지 않는다.
+            // When only the outer margin above keeps the rest of the table off this page, the margin gives way.
+            if (fresh && p.sliceTop > 0 && gap > 0) {
+                final double rest = g.rowY.back() - p.sliceTop;
+                final double free = pg.bodyHeight - used - header - notesHeight - rest;
+                if (rest <= 1) gap = 0;
+                else if (free >= -1 && free < gap) gap = Math.max(0.0, free);
+            }
             double space = pg.bodyHeight - used - gap - header - notesHeight;
             // [한글] 남은 줄은 이 쪽에 다 들어가는데 행의 남은 저장 높이가 쪽 끝을 넘으면, 표는 쪽 끝에서 끝난다 (빈 조각만
             // 있는 쪽을 만들지 않는다).
@@ -811,8 +844,9 @@ public final class Paginator {
             // 반복해 조각을 위 바깥 여백만큼 내려 놓았으면(위의 gap) 그 여백은 이미 뺐으므로 아래 여백만 남긴다.
             double margin = Math.max(0, p.table.placement.outerMargin[3]);
             if (p.table.pageBreak == 1) {
-                margin += Math.max(0, p.table.placement.outerMargin[2]) + ROW_SPLIT_RESERVE;
-            } else if (gap <= 0) {
+                margin += ROW_SPLIT_RESERVE;
+            }
+            if (gap <= 0) {
                 margin += Math.max(0, p.table.placement.outerMargin[2]);
             }
             if (margin > 0 && g.rowY.back() - p.sliceTop > space) {
@@ -1092,20 +1126,15 @@ public final class Paginator {
     }
 
     private void startColumnRegion(Paragraph para) {
-        startColumnRegion(para, false);
-    }
-
-    private void startColumnRegion(Paragraph para, boolean sectionGap) {
         // A new column definition starts below everything already on the page (in every column of
         // the previous one); its stored positions start again at 0 there.
-        // [한글] sectionGap: 나누기 표시 없이 문단 안에서 단 정의가 바뀌면, 한컴 2024는 새 구역을 앞 줄의
-        // 아래 끝(줄 간격은 빼고)에서 구역 정의의 '단 사이 간격'(서로 다른 단 구역 사이 간격)만큼 아래에서
-        // 시작한다. 다단 나누기로 시작하는 구역은 전처럼 앞 줄의 줄 간격 아래에서 시작한다.
-        // With sectionGap (a column definition changed without a break) the region starts the
-        // section's column-region spacing below the previous lines' bottoms, not their line spacing.
+        // [한글] 한컴 2024는 새 구역을 앞 줄의 아래 끝(줄 간격은 빼고)에서 구역 정의의 '단 사이 간격'(서로 다른 단 구역
+        // 사이 간격)만큼 아래에서 시작한다. 다단 나누기로 시작하든 문단 안에서 단 정의가 바뀌든 같다 (PDF에서 잼).
+        // The region starts the section's column-region spacing below the previous lines' bottoms, not
+        // their line spacing, whether a break or a changed column definition starts it.
         closeColumnRegion();
         PageLayout pg = Lists.back(pages);
-        boolean regionGap = sectionGap && sectionDef != null;
+        boolean regionGap = sectionDef != null;
         double top = column == 0 && !regionGap ? nextLineY : 0;
         if (!columnHasContent) {
             top = 0;
@@ -1143,7 +1172,10 @@ public final class Paginator {
         flow = top;
         // Stored positions that start again above the content go below it.
         if (!segs.isEmpty() && !ctx.synthesized(para) && segs.get(0).vertPos + shift + BACKWARD_TOLERANCE < top) {
-            shift = top - segs.get(0).vertPos;
+            // [한글] 구역 첫 문단의 위 간격은 지킨다 (저장된 첫 줄 위치에 들어 있다).
+            // The first paragraph keeps its spacing before, which its stored position includes.
+            shift = top - segs.get(0).vertPos
+                    + Math.min(Math.max(0, segs.get(0).vertPos), Math.max(0, ctx.paraShape(para.paraShapeId).spacingBefore));
         }
     }
 
@@ -1336,6 +1368,7 @@ public final class Paginator {
             note.number = num;
             // Footnotes take the bottom of the page: text flowed here stops above them.
             NoteShape ns = ctx.document().sections.get(sectionIndex).footnoteShape;
+            if (Lists.back(pages).notes.isEmpty()) Lists.back(pages).noteShape = ns.copy();
             notesHeight += Lists.back(pages).notes.isEmpty() ? ns.aboveLine + ns.belowLine : ns.betweenNotes;
             if (!c[0].lists.isEmpty()) {
                 notesHeight += ParagraphRenderer.listHeight(ctx, c[0].lists.get(0), Lists.back(pages).bodyWidth);
@@ -1509,7 +1542,8 @@ public final class Paginator {
         double full = notesHeight - before;
         double text = noteHeight(c, 0);
         double avail = room - before - (full - text); // room for the note's own lines
-        double cut = 0;
+        double cut = 0; // where the rest starts
+        double cutBottom = 0; // bottom of the last line kept, without its line spacing
         // [한글] 짧은 각주도 쪽 끝에서 나눠 다음 쪽으로 잇는다 (한컴 2024).
         // Short notes split at the page end too.
         if (!c.lists.isEmpty() && avail > 0) {
@@ -1519,10 +1553,10 @@ public final class Paginator {
             for (int k = 0; k < list.size(); k++) {
                 ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), width);
                 for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
-                    if (tops.get(k).get(i) + segs.get(i).lineHeight <= avail) {
-                        cut = Math.max(cut, tops.get(k).get(i) + segs.get(i).lineHeight
-                                + Math.max(0, segs.get(i).lineSpacing));
-                    }
+                    final double bottom = tops.get(k).get(i) + segs.get(i).lineHeight;
+                    if (bottom > avail) continue;
+                    cut = Math.max(cut, bottom + Math.max(0, segs.get(i).lineSpacing));
+                    cutBottom = Math.max(cutBottom, bottom);
                 }
             }
             if (cut >= text - 1) {
@@ -1532,13 +1566,15 @@ public final class Paginator {
         Lists.back(pages).notes.remove(Lists.back(pages).notes.size() - 1);
         notesHeight = before;
         if (cut > 0) {
-            n.sliceBottom = cut;
+            // [한글] 나뉜 각주도 이 쪽에 남는 마지막 줄의 아래(줄 간격 제외)를 본문 영역 맨 아래에 맞춘다 (한컴 2024 PDF에서 잼).
+            // The last line kept rests on the bottom of the body without its line spacing.
+            n.sliceBottom = cutBottom;
             PageLayout.Note rest = n.copy();
             rest.sliceTop = cut;
             rest.sliceBottom = -1;
             NoteShape ns = ctx.document().sections.get(sectionIndex).footnoteShape;
             notesHeight += Lists.back(pages).notes.isEmpty() ? ns.aboveLine + ns.belowLine : ns.betweenNotes;
-            notesHeight += cut;
+            notesHeight += cutBottom;
             Lists.back(pages).notes.add(n.copy());
             carriedNotes.add(rest);
         } else if (full < Lists.back(pages).bodyHeight / 4 || (count > 0 && full <= Lists.back(pages).bodyHeight)) {
@@ -1598,6 +1634,7 @@ public final class Paginator {
         columnGaps = g.columnGaps.copy();
         flushParked();
         parallel = g.columnType == 2 && columnCount > 1;
+        balanced = g.columnType == 1 && columnCount > 1;
         if (column >= columnCount) {
             column = 0;
         }
@@ -1728,6 +1765,14 @@ public final class Paginator {
                 applyColumnDef(columnDef);
                 newColumnDef = true;
             }
+        } else if ((para.breakType & 10) == 10 && columnDef != null && hasContent) {
+            // [한글] 단 나누기와 다단 나누기가 함께 적힌 문단은 다음 단으로 가지 않고 새 단 구역을 연다.
+            // A column break written together with a column-region break opens the region.
+            startColumnRegion(para);
+        } else if ((para.breakType & 8) != 0 && balanced && column + 1 >= columnCount && columnHasContent) {
+            // [한글] 배분 다단의 마지막 단에서 단을 나누면 새 쪽이 아니라 지금까지의 내용 아래에서 단을 다시 시작한다.
+            // A column break in the last of balanced columns starts the columns again below them.
+            startColumnRegion(para);
         } else if ((para.breakType & 8) != 0 && parallel && column + 1 < columnCount) {
             parallelColumnBreak();
         } else if ((para.breakType & 8) != 0 && columnHasContent && !(columnCount == 1 && onlyBlankLinesInColumn())) {
@@ -1740,7 +1785,7 @@ public final class Paginator {
             // 다단 나누기와 같이 지금까지의 내용 아래에서 새 단 구역을 시작한다 (둘째 단도 그 높이에서 시작).
             // A paragraph whose new column definition restarts its stored positions at
             // 0 starts a column region below the content, like a column-region break.
-            startColumnRegion(para, true);
+            startColumnRegion(para);
         }
         if (deferColumnDef && !newColumnDef) {
             applyColumnDef(columnDef);
@@ -2813,10 +2858,7 @@ public final class Paginator {
             PageLayout.Rule rule = new PageLayout.Rule();
             rule.x = columnX();
             rule.y = Lists.back(pages).bodyY + y;
-            rule.length = shape.lineLength > 0 && shape.lineLength < width ? shape.lineLength : width;
-            if (shape.lineLength < 0) {
-                rule.length = width / 3;
-            }
+            rule.length = shape.separatorLength(width);
             rule.lineType = shape.lineType;
             rule.lineWidth = shape.lineWidth;
             rule.color = shape.lineColor;
@@ -2912,7 +2954,10 @@ public final class Paginator {
     /** Line whose objects placeFloats() places `control` with. */
     private int floatLine(Paragraph para, Control control) {
         ObjectPlacement pl = LineLayout.placementOf(control);
-        if (pl == null || pl.textWrap() != 1 || pl.vertRelTo() != 2) return 0;
+        // [한글] 쪽이나 종이 기준으로 놓인 개체는 그 개체가 적힌 줄이 다음 쪽에 있으면 다음 쪽에 놓인다.
+        // An object placed from the page or the paper goes to the page of the line that holds its anchor.
+        final boolean fromPage = pl != null && (pl.vertRelTo() == 0 || pl.vertRelTo() == 1);
+        if (pl == null || !(fromPage || (pl.textWrap() == 1 && pl.vertRelTo() == 2))) return 0;
         ArrayList<LineSeg> segs = ctx.lineSegs(para, columnWidth());
         if (segs.size() < 2) return 0;
         ArrayList<Control> objects = new ArrayList<>();
@@ -2926,7 +2971,11 @@ public final class Paginator {
                 while (line + 1 < segs.size() && segs.get(line + 1).textStart <= k) {
                     line++;
                 }
-                return line;
+                if (!fromPage) return line;
+                for (int j = line; j > 0; j--) {
+                    if (segs.get(j).vertPos < segs.get(j - 1).vertPos) return line;
+                }
+                return 0;
             }
             idx++;
         }
@@ -3003,12 +3052,31 @@ public final class Paginator {
             double[] x = {0};
             double[] y = {0};
             ParaShape shape = ctx.paraShape(para.paraShapeId);
-            ObjectRenderer.floatPosition(ctx, pl, paraTop, colX, columnWidth(), x, y, shape.leftMargin,
+            // [한글] 글 앞·글 뒤 개체의 문단 기준 세로 위치는 같은 문단의 위아래 배치 개체에 밀려 내려간 첫 줄에서 잰다.
+            // An object in front of or behind text is placed from the paragraph's first line, which the
+            // paragraph's own top-and-bottom objects push down.
+            double refTop = paraTop;
+            if (pl.vertRelTo() == 2 && (pl.textWrap() == 2 || pl.textWrap() == 3)) {
+                for (Control d : para.controls) {
+                    ObjectPlacement dp = LineLayout.placementOf(d);
+                    if (dp == null || dp.treatAsChar() || dp.textWrap() != 1 || dp.vertRelTo() != 2 || dp.vertOffset > 0) continue;
+                    final double below = paraTop + dp.outerMargin[2] + blockHeight(d, dp) + dp.outerMargin[3];
+                    if (below < page.bodyY + page.bodyHeight) refTop = Math.max(refTop, below);
+                }
+            }
+            ObjectRenderer.floatPosition(ctx, pl, refTop, colX, columnWidth(), x, y, shape.leftMargin,
                     shape.rightMargin);
             // [한글] 쪽(본문) 기준으로 위에 맞춘 표는 문단 기준 표처럼 위 바깥 여백만큼 내려 놓인다 (종이 기준은 그대로).
             // A table placed from the top of the body stays its top outer margin below, as one placed from its
             // paragraph does (not one placed from the paper's edge).
             if (c.kind() == ControlKind.TABLE && pl.vertRelTo() == 1 && pl.vertAlign() == 0) y[0] += pl.outerMargin[2];
+            // [한글] 쪽이나 종이의 왼쪽 위에서 잰 어울림 그림과 도형은 바깥 여백만큼 안쪽에 놓인다 (한컴 2024 PDF: 여백 852 인
+            // 그림이 8.5pt 오른쪽 아래).
+            // A picture or shape with text around it, placed from the page or the paper, stays its outer margin inside.
+            if (c.kind() != ControlKind.TABLE && pl.textWrap() == 0) {
+                if (pl.vertRelTo() <= 1 && pl.vertAlign() == 0) y[0] += Math.max(0, pl.outerMargin[2]);
+                if (pl.horzRelTo() <= 1 && pl.horzAlign() == 0) x[0] += Math.max(0, pl.outerMargin[0]);
+            }
             // [한글] 쪽 영역 안으로 제한한 위아래 배치 표는 세로 위치가 음수여도 문단 맨 위보다 올라가지 않는다.
             // A top-and-bottom table kept inside the page never rises above its paragraph's top.
             if (c.kind() == ControlKind.TABLE && pl.textWrap() == 1 && pl.vertRelTo() == 2 && pl.flowWithText()

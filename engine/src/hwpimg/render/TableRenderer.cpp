@@ -601,9 +601,11 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             if (own[static_cast<size_t>(r)] >= 0) own[static_cast<size_t>(r)] = std::max(own[static_cast<size_t>(r)], ownText[static_cast<size_t>(r)]);
         }
         for (int32_t r = nRows - 1; r >= 0; r--) {
-            if (own[static_cast<size_t>(r)] < 0) continue;
+            // [한글] 걸친 칸만 있는 행은 걸친 칸들이 채워지는 데까지 줄인다 (m008 9쪽의 한컴 2024 PDF).
+            // A row with spanning cells only shrinks as far as those cells stay filled.
+            if (own[static_cast<size_t>(r)] < 0 && ownText[static_cast<size_t>(r)] > 0) continue;
             double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
-            double excess = h - own[static_cast<size_t>(r)];
+            double excess = h - std::max(0.0, own[static_cast<size_t>(r)]);
             if (excess <= 1) continue;
             double allowed = excess;
             bool spanned = false;

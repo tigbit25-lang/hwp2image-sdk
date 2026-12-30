@@ -38,7 +38,6 @@ public final class PageRenderer {
     private static final double PAGE_NUMBER_DESCENT = 0.16;
     // [한글] 위쪽 번호의 기준선은 머리말 영역 위 끝에서 글자 크기의 이 비율만큼 아래다.
     private static final double PAGE_NUMBER_ASCENT = 0.85;
-    private static final double NOTE_SEPARATOR_GAP = 850.0; // 3 mm between the body and the footnote line
 
     // [한글] 머리말·꼬리말 영역 안 세로 정렬(가운데·아래)로 내용을 내리는 양. 내용이 영역보다 크면 내리지 않는다.
     // How far the header/footer content is lowered by its vertical alignment in the area.
@@ -84,7 +83,11 @@ public final class PageRenderer {
         if (c.lists.isEmpty() || !(c instanceof GenericControl)) return 0;
         GenericControl g = (GenericControl) c;
         if (g.textVertAlign == 0) return 0;
-        double room = areaHeight - ParagraphRenderer.listHeight(ctx, c.lists.get(0), width);
+        // [한글] 문단 기준으로 놓인 어울림·위아래 배치 개체(로고 그림, 표)도 내용 높이에 든다. 영역 위로 올라간 만큼은
+        // 영역 맨 위에 놓인 것으로 센다 (한컴 2024 PDF의 꼬리말 로고 자리).
+        // Objects the text goes around or above and below count in the height too, from the area's top at least.
+        double room = areaHeight - Math.max(ParagraphRenderer.listHeight(ctx, c.lists.get(0), width),
+                ParagraphRenderer.flowingExtent(ctx, c.lists.get(0), width));
         if (room <= 0) return 0;
         double offset = g.textVertAlign == 1 ? room / 2 : room;
         // [한글] 글 앞·글 뒤에 놓인 문단 기준 개체(로고 그림 등)가 정렬로 내린 자리에서 영역 아래를 넘으면, 넘지 않을
@@ -227,6 +230,18 @@ public final class PageRenderer {
         }
     }
 
+    /**
+     * [한글] 번호의 글꼴과 크기는 한컴처럼 "쪽 번호"(Page Number) 스타일을 따르고, 그런 스타일이 없으면 첫 스타일(바탕글)을
+     * 따른다 (한컴 2024 PDF에서 잼).
+     * The number takes the font and size of the "Page Number" style, or of the first style without one.
+     */
+    private static int pageNumberCharShape(hwpimg.model.DocInfo info) {
+        for (hwpimg.model.Style s : info.styles) {
+            if (s.name.equals("쪽 번호") || s.englishName.equals("Page Number")) return s.charShapeId;
+        }
+        return info.styles.isEmpty() ? 0 : info.styles.get(0).charShapeId;
+    }
+
     private static void drawPageNumber(RenderContext ctx, Device dev, PageLayout page) {
         GenericControl pn = page.pageNumberPos;
         if (pn == null || pn.pageNumberPosition == 0 || (page.hideFlags & 32) != 0) return;
@@ -235,12 +250,12 @@ public final class PageRenderer {
             String side = Str.repeat(pn.sideChar, 1);
             text = side + " " + text + " " + side;
         }
-        CharStyle st = ctx.style(0, Lang.LANG_HANGUL);
-        double size = 1000; // 10 pt
+        final int shape = pageNumberCharShape(ctx.document().docInfo);
+        double size = ctx.styleFor(shape, '0').size;
         double width = 0;
         for (int k = 0; k < text.length(); k++) {
             char c = text.charAt(k);
-            width += LineLayout.charWidth(st, c) * size / st.size;
+            width += LineLayout.charWidth(ctx.styleFor(shape, c), c);
         }
         PageDef pd = page.pageDef;
         int pos = pn.pageNumberPosition;
@@ -264,18 +279,21 @@ public final class PageRenderer {
         }
         // [한글] 위쪽 번호는 머리말 영역이 있으면 그 맨 위에 놓인 한 줄이다 (한컴 2024 PDF에서 기준선 = 위 여백 + 0.85 x
         // 글자 크기). 머리말 영역이 0이면 그 자리 가운데 높이. 아래쪽 번호는 꼬리말 영역이 있으면 한컴 2024처럼
-        // 그 맨 아래에 글자 아래를 맞춘다 (C++ drawPageNumber 와 같음). 꼬리말 영역이 0이면 예전 자리.
+        // 그 맨 아래에 글자 아래를 맞춘다 (C++ drawPageNumber 와 같음). 꼬리말 영역이 0이면
+        // 아래 여백의 가운데 선에 글자 아래를 맞춘다.
         double baseline;
         if (top) {
             baseline = pd.marginTop + size * (pd.marginHeader > 0 ? PAGE_NUMBER_ASCENT : 0.35);
         } else if (pd.marginFooter > 0) {
             baseline = pd.paperHeight() - pd.marginBottom - size * PAGE_NUMBER_DESCENT;
         } else {
-            baseline = pd.paperHeight() - pd.marginBottom + size * 0.35;
+            baseline = pd.paperHeight() - pd.marginBottom / 2.0 - size * PAGE_NUMBER_DESCENT;
         }
         for (int k = 0; k < text.length(); k++) {
             char c = text.charAt(k);
-            x += dev.drawChar(st.fonts, c, x, baseline, size, 1.0, Bitmap.argb(255, 0, 0, 0), 0);
+            CharStyle st = ctx.styleFor(shape, c);
+            dev.drawChar(st.fonts, c, x, baseline, st.size, st.scaleX, st.color, 0);
+            x += LineLayout.charWidth(st, c);
         }
     }
 
@@ -339,6 +357,7 @@ public final class PageRenderer {
         ctx.bodyHeight = page.bodyHeight;
         ctx.depth = 0;
         drawPageBorder(ctx, dev, page);
+        ctx.masterPage = true;
         if (page.masterPage != null && (page.hideFlags & 4) == 0) {
             // The master page lies behind everything on the page, laid out in the body area.
             ParagraphRenderer.drawList(ctx, dev, page.masterPage, page.bodyX, page.bodyY, page.bodyWidth);
@@ -346,21 +365,24 @@ public final class PageRenderer {
         if (page.masterPageOver != null && (page.hideFlags & 4) == 0) {
             ParagraphRenderer.drawList(ctx, dev, page.masterPageOver, page.bodyX, page.bodyY, page.bodyWidth);
         }
+        ctx.masterPage = false;
         drawBlocks(ctx, dev, page, 2);
         if (page.header != null && !page.header.lists.isEmpty() && (page.hideFlags & 1) == 0) {
-            ctx.floatMinY = pd.marginTop;
+            final double headerTop = pd.marginTop + areaOffset(ctx, page.header, pd.marginHeader, page.bodyWidth);
+            ctx.floatMinY = headerTop;
             ctx.listParagraphBorders = true;
             ParagraphRenderer.drawList(ctx, dev, marginList(ctx, page.header, page.bodyWidth), page.bodyX,
-                    pd.marginTop + areaOffset(ctx, page.header, pd.marginHeader, page.bodyWidth), page.bodyWidth);
+                    headerTop, page.bodyWidth);
             ctx.listParagraphBorders = false;
             ctx.floatMinY = -1e18;
         }
         if (page.footer != null && !page.footer.lists.isEmpty() && (page.hideFlags & 2) == 0) {
-            double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
+            final double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter
+                    + areaOffset(ctx, page.footer, pd.marginFooter, page.bodyWidth);
             ctx.floatMinY = footerTop;
             ctx.listParagraphBorders = true;
             ParagraphRenderer.drawList(ctx, dev, marginList(ctx, page.footer, page.bodyWidth), page.bodyX,
-                    footerTop + areaOffset(ctx, page.footer, pd.marginFooter, page.bodyWidth), page.bodyWidth);
+                    footerTop, page.bodyWidth);
             ctx.listParagraphBorders = false;
             ctx.floatMinY = -1e18;
         }
@@ -399,13 +421,18 @@ public final class PageRenderer {
                 double bottom = n.sliceBottom >= 0 ? Math.min(full, n.sliceBottom) : full;
                 return Math.max(0.0, bottom - n.sliceTop);
             };
-            double total = 0;
+            // [한글] 각주 사이는 '각주 사이' 간격만큼 띄우고, 구분선은 첫 각주에서 '구분선 아래' 간격만큼 위에 그린다.
+            // Notes stand 'betweenNotes' apart; the separator is 'belowLine' above the first one.
+            final hwpimg.model.NoteShape ns = page.noteShape;
+            double total = ns.betweenNotes * (double) (page.notes.size() - 1);
             for (PageLayout.Note n : page.notes) {
                 total += partHeight.call(n);
             }
             double y = page.bodyY + page.bodyHeight - total;
-            dev.drawLine(page.bodyX, y - NOTE_SEPARATOR_GAP / 2, page.bodyX + page.bodyWidth / 3,
-                    y - NOTE_SEPARATOR_GAP / 2, 34, Bitmap.argb(255, 0, 0, 0), Device.LINE_SOLID);
+            if (ns.lineType > 0) {
+                dev.drawLine(page.bodyX, y - ns.belowLine, page.bodyX + ns.separatorLength(page.bodyWidth), y - ns.belowLine,
+                        Device.borderWidth(ns.lineWidth), RenderContext.colorRef(ns.lineColor), ns.lineType);
+            }
             for (PageLayout.Note n : page.notes) {
                 if (n.control.lists.isEmpty()) continue;
                 ctx.currentNote = n.number;
@@ -419,7 +446,7 @@ public final class PageRenderer {
                 if (part) {
                     dev.popClip();
                 }
-                y += h;
+                y += h + ns.betweenNotes;
             }
         }
         drawPageNumber(ctx, dev, page);

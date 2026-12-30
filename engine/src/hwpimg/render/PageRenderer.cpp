@@ -19,9 +19,8 @@ namespace hwpimg {
 namespace render {
 
 namespace {
-// [한글] 쪽 하나를 그린다 (쪽 배치 결과 PageLayout 을 받아 장치에 그림). NOTE_SEPARATOR_GAP: 본문과 각주 구분선 사이 3mm.
+// [한글] 쪽 하나를 그린다 (쪽 배치 결과 PageLayout 을 받아 장치에 그림).
 const double HWPUNIT_PER_INCH = 7200.0;
-const double NOTE_SEPARATOR_GAP = 850.0;  // 3 mm between the body and the footnote line
 
 // [한글] 머리말·꼬리말은 본문 폭이 다른 구역(가로 용지 등)에서도 이어 쓰인다. 저장된 줄은 처음 만든 구역의 폭이므로, 폭이 다르면
 // 한 줄짜리 문단의 줄 폭을 이 쪽에 맞춘다 (n029 문서의 가로 쪽: 한컴 2024는 오른쪽 정렬 머리말을 이 쪽 본문 오른쪽 끝에 둠).
@@ -60,7 +59,11 @@ double areaOffset(RenderContext& ctx, const model::Control& c, double areaHeight
     if (c.lists.empty()) return 0;
     const auto* g = dynamic_cast<const model::GenericControl*>(&c);
     if (g == nullptr || g->textVertAlign == 0) return 0;
-    double room = areaHeight - ParagraphRenderer::listHeight(ctx, c.lists[0], width);
+    // [한글] 문단 기준으로 놓인 어울림·위아래 배치 개체(로고 그림, 표)도 내용 높이에 든다. 영역 위로 올라간 만큼은
+    // 영역 맨 위에 놓인 것으로 센다 (한컴 2024 PDF의 꼬리말 로고 자리).
+    // Objects the text goes around or above and below count in the height too, from the area's top at least.
+    double room = areaHeight - std::max(ParagraphRenderer::listHeight(ctx, c.lists[0], width),
+                                        ParagraphRenderer::flowingExtent(ctx, c.lists[0], width));
     if (room <= 0) return 0;
     double offset = g->textVertAlign == 1 ? room / 2 : room;
     // [한글] 글 앞·글 뒤에 놓인 문단 기준 개체(로고 그림 등)가 정렬로 내린 자리에서 영역 아래를 넘으면, 넘지 않을
@@ -202,6 +205,16 @@ const double PAGE_NUMBER_DESCENT = 0.16;
 const double PAGE_NUMBER_ASCENT = 0.85;
 
 // [한글] 구역의 쪽 번호 위치 설정(위/아래, 왼쪽/가운데/오른쪽, 안쪽/바깥쪽)에 따라 쪽 번호를 그린다.
+// [한글] 번호의 글꼴과 크기는 한컴처럼 "쪽 번호"(Page Number) 스타일을 따르고, 그런 스타일이 없으면 첫 스타일(바탕글)을
+// 따른다 (한컴 2024 PDF에서 잼).
+// The number takes the font and size of the "Page Number" style, or of the first style without one.
+int32_t pageNumberCharShape(const model::DocInfo& info) {
+    for (const model::Style& s : info.styles) {
+        if (s.name == u"쪽 번호" || s.englishName == u"Page Number") return s.charShapeId;
+    }
+    return info.styles.empty() ? 0 : info.styles[0].charShapeId;
+}
+
 void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& page) {
     const model::GenericControl* pn = page.pageNumberPos;
     if (pn == nullptr || pn->pageNumberPosition == 0 || (page.hideFlags & 32) != 0) return;
@@ -210,10 +223,10 @@ void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& p
         std::u16string side(1, pn->sideChar);
         text = side + u" " + text + u" " + side;
     }
-    const CharStyle& st = ctx.style(0, model::LANG_HANGUL);
-    double size = 1000;  // 10 pt
+    const int32_t shape = pageNumberCharShape(ctx.document().docInfo);
+    double size = ctx.styleFor(shape, u'0').size;
     double width = 0;
-    for (char16_t c : text) width += LineLayout::charWidth(st, c) * size / st.size;
+    for (char16_t c : text) width += LineLayout::charWidth(ctx.styleFor(shape, c), c);
     const model::PageDef& pd = page.pageDef;
     int32_t pos = pn->pageNumberPosition;
     bool even = page.pageNumber % 2 == 0;
@@ -229,14 +242,17 @@ void drawPageNumber(RenderContext& ctx, Device& dev, const layout::PageLayout& p
     // [한글] 위쪽 번호는 머리말 영역이 있으면 그 맨 위에 놓인 한 줄이다 (한컴 2024 PDF에서 기준선 = 위 여백 + 0.85 x
     // 글자 크기). 머리말 영역이 0이면 그 자리 가운데 높이에 둔다. 아래쪽 번호는 꼬리말 영역이 있으면 한컴 2024처럼
     // 그 맨 아래(종이 아래 끝에서 아래 여백만큼 위)에 글자 아래를 맞춘다: 기준선 = 그 선 - 0.16 x 글자 크기.
-    // 꼬리말 영역이 0이면 예전처럼 그 자리 가운데 높이에 둔다.
+    // 꼬리말 영역이 0이면 아래 여백의 가운데 선에 글자 아래를 맞춘다.
     // Top numbers are a line at the top of the header area; bottom numbers rest on the bottom of the
-    // footer area as in Hancom 2024's PDFs (when the footer area has a height).
+    // footer area as in Hancom 2024's PDFs (on the middle of the bottom margin
+    // when the footer area has no height).
     double baseline = top ? pd.marginTop + size * (pd.marginHeader > 0 ? PAGE_NUMBER_ASCENT : 0.35)
                       : pd.marginFooter > 0 ? pd.paperHeight() - pd.marginBottom - size * PAGE_NUMBER_DESCENT
-                                            : pd.paperHeight() - pd.marginBottom + size * 0.35;
+                                            : pd.paperHeight() - pd.marginBottom / 2.0 - size * PAGE_NUMBER_DESCENT;
     for (char16_t c : text) {
-        x += dev.drawChar(*st.fonts, c, x, baseline, size, 1.0, raster::Bitmap::argb(255, 0, 0, 0));
+        const CharStyle& st = ctx.styleFor(shape, c);
+        dev.drawChar(*st.fonts, c, x, baseline, st.size, st.scaleX, st.color);
+        x += LineLayout::charWidth(st, c);
     }
 }
 } // namespace
@@ -299,6 +315,7 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
     ctx.depth = 0;
 
     drawPageBorder(ctx, dev, page);
+    ctx.masterPage = true;
     if (page.masterPage != nullptr && (page.hideFlags & 4) == 0) {
         // The master page lies behind everything on the page, laid out in the body area.
         ParagraphRenderer::drawList(ctx, dev, *page.masterPage, page.bodyX, page.bodyY, page.bodyWidth);
@@ -306,21 +323,24 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
     if (page.masterPageOver != nullptr && (page.hideFlags & 4) == 0) {
         ParagraphRenderer::drawList(ctx, dev, *page.masterPageOver, page.bodyX, page.bodyY, page.bodyWidth);
     }
+    ctx.masterPage = false;
     drawBlocks(ctx, dev, page, 2);
     if (page.header != nullptr && !page.header->lists.empty() && (page.hideFlags & 1) == 0) {
-        ctx.floatMinY = pd.marginTop;
+        const double headerTop = pd.marginTop + areaOffset(ctx, *page.header, pd.marginHeader, page.bodyWidth);
+        ctx.floatMinY = headerTop;
         ctx.listParagraphBorders = true;
-        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.header, page.bodyWidth), page.bodyX,
-                                    pd.marginTop + areaOffset(ctx, *page.header, pd.marginHeader, page.bodyWidth), page.bodyWidth);
+        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.header, page.bodyWidth), page.bodyX, headerTop,
+                                    page.bodyWidth);
         ctx.listParagraphBorders = false;
         ctx.floatMinY = -1e18;
     }
     if (page.footer != nullptr && !page.footer->lists.empty() && (page.hideFlags & 2) == 0) {
-        double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter;
+        const double footerTop = pd.paperHeight() - pd.marginBottom - pd.marginFooter +
+                                 areaOffset(ctx, *page.footer, pd.marginFooter, page.bodyWidth);
         ctx.floatMinY = footerTop;
         ctx.listParagraphBorders = true;
-        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.footer, page.bodyWidth), page.bodyX,
-                                    footerTop + areaOffset(ctx, *page.footer, pd.marginFooter, page.bodyWidth), page.bodyWidth);
+        ParagraphRenderer::drawList(ctx, dev, marginList(ctx, *page.footer, page.bodyWidth), page.bodyX, footerTop,
+                                    page.bodyWidth);
         ctx.listParagraphBorders = false;
         ctx.floatMinY = -1e18;
     }
@@ -359,11 +379,16 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
             double bottom = n.sliceBottom >= 0 ? std::min(full, n.sliceBottom) : full;
             return std::max(0.0, bottom - n.sliceTop);
         };
-        double total = 0;
+        // [한글] 각주 사이는 '각주 사이' 간격만큼 띄우고, 구분선은 첫 각주에서 '구분선 아래' 간격만큼 위에 그린다.
+        // Notes stand 'betweenNotes' apart; the separator is 'belowLine' above the first one.
+        const model::NoteShape& ns = page.noteShape;
+        double total = ns.betweenNotes * static_cast<double>(page.notes.size() - 1);
         for (const layout::PageLayout::Note& n : page.notes) total += partHeight(n);
         double y = page.bodyY + page.bodyHeight - total;
-        dev.drawLine(page.bodyX, y - NOTE_SEPARATOR_GAP / 2, page.bodyX + page.bodyWidth / 3, y - NOTE_SEPARATOR_GAP / 2,
-                     34, raster::Bitmap::argb(255, 0, 0, 0), Device::LINE_SOLID);
+        if (ns.lineType > 0) {
+            dev.drawLine(page.bodyX, y - ns.belowLine, page.bodyX + ns.separatorLength(page.bodyWidth), y - ns.belowLine,
+                         Device::borderWidth(ns.lineWidth), RenderContext::colorRef(ns.lineColor), ns.lineType);
+        }
         for (const layout::PageLayout::Note& n : page.notes) {
             if (n.control->lists.empty()) continue;
             ctx.currentNote = n.number;
@@ -372,7 +397,7 @@ void PageRenderer::paint(RenderContext& ctx, Device& dev, const layout::PageLayo
             if (part) dev.pushClip(page.bodyX - 1000, y, page.bodyWidth + 2000, h);
             ParagraphRenderer::drawList(ctx, dev, n.control->lists[0], page.bodyX, y - n.sliceTop, page.bodyWidth);
             if (part) dev.popClip();
-            y += h;
+            y += h + ns.betweenNotes;
         }
     }
     drawPageNumber(ctx, dev, page);

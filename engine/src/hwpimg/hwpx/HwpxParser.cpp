@@ -170,6 +170,8 @@ std::unique_ptr<model::Document> HwpxParser::parse(const std::vector<uint8_t>& d
         try {
             std::shared_ptr<XmlElement> v = p.readXml("version.xml");
             doc->version = v->attr("major") + "." + v->attr("minor") + "." + v->attr("micro") + "." + v->attr("buildNumber");
+            const std::string xml = v->attr("xmlVersion");
+            p.oldUnits_ = !xml.empty() && xml < "1.4";
         } catch (const HwpException&) {
             doc->damaged = true;
         }
@@ -283,6 +285,11 @@ std::vector<std::string> HwpxParser::readManifest() {
 
 // [한글] header.xml: 글꼴, 테두리/배경, 글자 모양, 탭, 번호, 글머리표, 문단 모양, 스타일, 시작 번호.
 void HwpxParser::parseHeader(const XmlElement& head) {
+    if (const XmlElement* list = head.find("trackChanges")) {
+        for (const XmlElement* t : list->childrenNamed("trackChange")) {
+            if (t->attr("type") == "Delete" && t->attr("hide") == "1") hiddenChanges_.insert(t->attr("id"));
+        }
+    }
     model::DocInfo& info = doc_.docInfo;
     const XmlElement* refList = head.find("refList");
     if (refList == nullptr) return;
@@ -294,6 +301,7 @@ void HwpxParser::parseHeader(const XmlElement& head) {
             for (const XmlElement* f : ff->childrenNamed("font")) {
                 model::FaceName fn;
                 fn.name = toU16(f->attr("face"));
+                fn.type = f->attr("type") == "HFT" ? 2 : f->attr("type") == "TTF" ? 1 : 0;
                 if (const XmlElement* sub = f->child("substFont")) fn.substituteName = toU16(sub->attr("face"));
                 putAt(info.faceNames[lang], f->attrInt("id", 0), fn);
             }
@@ -370,6 +378,9 @@ void HwpxParser::parseHeader(const XmlElement& head) {
         for (const XmlElement* c : cps->childrenNamed("charPr")) {
             model::CharShape cs;
             cs.baseSize = c->attrInt("height", 1000);
+            // [한글] 한컴의 글자 크기 상한(4096pt)을 넘는 값은 깨진 값이다. 그대로 쓰면 쪽이 수만 개로 늘어난다.
+            // A size beyond the 4096 pt Hancom allows is a damaged value and would open thousands of pages.
+            if (cs.baseSize > 409600) cs.baseSize = 1000;
             cs.textColor = parseColor(c->attr("textColor"), 0);
             cs.shadeColor = parseColor(c->attr("shadeColor"), -1);
             cs.borderFillId = c->attrInt("borderFillIDRef", 0);
@@ -451,18 +462,30 @@ void HwpxParser::parseHeader(const XmlElement& head) {
             // [한글] 편집 용지의 줄 격자 사용: HWP 5.0 의 8번 비트. Snap to the line grid (bit 8).
             if (p->attr("snapToGrid") == "1") ps.attr1 |= 1LL << 8;
             // The first <margin>/<lineSpacing> found is the <hp:case> branch (HWPUNIT values).
+            // [한글] 여백과 줄 간격은 <hp:switch> 안의 HwpUnitChar 값이 HWPUNIT 이고, switch 없이 바로 적힌 값은 옛 형식
+            // (xmlVersion 1.4 미만)에서만 HWP 5 처럼 두 배 값이다 (저장된 줄 너비와 한컴 PDF로 확인, n014 문서). 1.4 부터는
+            // 적힌 그대로다 (한컴 2020 PDF로 확인).
+            // Values written directly in <hh:paraPr>, outside <hp:switch>, are doubled as in HWP 5 in files
+            // older than xmlVersion 1.4 only.
+            const int32_t marginScale = oldUnits_ && p->child("margin") != nullptr ? 2 : 1;
             if (const XmlElement* m = p->find("margin")) {
                 if (const XmlElement* e = m->child("intent")) ps.indent = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("left")) ps.leftMargin = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("right")) ps.rightMargin = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("prev")) ps.spacingBefore = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("next")) ps.spacingAfter = e->attrInt("value", 0);
+                ps.indent /= marginScale;
+                ps.leftMargin /= marginScale;
+                ps.rightMargin /= marginScale;
+                ps.spacingBefore /= marginScale;
+                ps.spacingAfter /= marginScale;
             }
             if (const XmlElement* ls = p->find("lineSpacing")) {
                 std::string type = ls->attr("type");
                 if (type == "SPACE_ONLY" || type == "SPACEONLY") type = "BETWEEN_LINES";
                 ps.lineSpacingType = static_cast<model::LineSpacingType>(indexOf(type, spacingTypes, 4, 0));
                 ps.lineSpacing = ls->attrInt("value", 160);
+                if (ps.lineSpacingType != model::LineSpacingType::Percent && oldUnits_ && p->child("lineSpacing") != nullptr) ps.lineSpacing /= 2;
             }
             if (const XmlElement* b = p->child("border")) {
                 ps.borderFillId = b->attrInt("borderFillIDRef", 0);
@@ -548,7 +571,11 @@ std::vector<model::Paragraph> HwpxParser::parseParagraphs(const XmlElement& cont
     nesting_++;
     for (const XmlElement* p : container.childrenNamed("p")) {
         try {
-            out.push_back(parseParagraph(*p));
+            model::Paragraph para = parseParagraph(*p);
+            // [한글] 감춘 삭제가 문단 끝까지 덮어 남은 것이 없는 문단은 줄도 차지하지 않는다 (한컴 PDF로 확인).
+            // A paragraph deleted whole, its end included, takes no line.
+            if (deletedParagraph_ && (!out.empty() || p != container.childrenNamed("p").back())) continue;
+            out.push_back(std::move(para));
         } catch (...) {
             nesting_--;
             throw;
@@ -572,8 +599,12 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
     // 안내문뿐인 누름틀(CLICK_HERE, dirty="0")의 id 들: 그 안의 글자는 인쇄되지 않으므로 넣지 않는다.
     // raw 위치는 계속 세어 줄 정보(textpos)와의 대응은 유지한다.
     std::vector<std::string> guideIds;
-    auto put = [&para, &rawPos, &raw, &guideIds](char16_t ch, int32_t width) {
-        if (!guideIds.empty()) {
+    // [한글] 감춘 것으로 저장된 지운 글자(hide="1")도 인쇄되지 않으므로 넣지 않는다 (한컴 PDF로 확인).
+    // Deleted text recorded as hidden is not printed either.
+    bool hiddenDelete = false;
+    bool endDeleted = false;  // 감춘 삭제가 문단 끝까지 덮는다
+    auto put = [&para, &rawPos, &raw, &guideIds, &hiddenDelete](char16_t ch, int32_t width) {
+        if (!guideIds.empty() || hiddenDelete) {
             para.reflow = true;
             raw += width;
             return;
@@ -599,7 +630,7 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
     // [한글] 변경 추적: <hp:insertBegin/> ... <hp:insertEnd/>, <hp:deleteBegin/> ... <hp:deleteEnd/>.
     // 끝 표시가 이 문단에 없으면 문단 끝까지, 시작 표시 없이 끝만 있으면 문단 처음부터로 본다.
     int32_t changeStart[3] = {-1, -1, -1};
-    auto changeMark = [&para, &changeStart](const XmlElement& el) -> bool {
+    auto changeMark = [this, &para, &changeStart, &hiddenDelete, &endDeleted](const XmlElement& el) -> bool {
         int32_t type = 0;
         bool begin = false;
         if (el.is("insertBegin")) type = 1, begin = true;
@@ -607,6 +638,11 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
         else if (el.is("deleteBegin")) type = 2, begin = true;
         else if (el.is("deleteEnd")) type = 2;
         if (type == 0) return false;
+        if (type == 2 && hiddenChanges_.count(el.attr("TcId")) != 0) {
+            hiddenDelete = begin;
+            if (!begin) endDeleted = el.attr("paraend") == "1";
+            return true;
+        }
         int32_t at = static_cast<int32_t>(para.text.size());
         if (begin) {
             changeStart[type] = at;
@@ -755,6 +791,11 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                     if (target == nullptr) continue;
                 }
                 std::shared_ptr<Control> obj = parseObject(*target);
+                if (hiddenDelete) {
+                    raw += 8;  // 지운 것으로 감춘 개체는 그리지 않는다
+                    para.reflow = true;
+                    continue;
+                }
                 if (obj && item.is("switch") && obj->kind() == model::ControlKind::Picture) {
                     // 대체 OLE 에 미리보기가 없을 때를 위해 hp:case 의 OOXML 차트도 붙여 둔다.
                     auto* pic = static_cast<model::PictureControl*>(obj.get());
@@ -809,6 +850,7 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
             if (c->kind() == ControlKind::ColumnDef) para.breakType = (para.breakType & ~0x8) | 0x2;
         }
     }
+    deletedParagraph_ = endDeleted && para.text.empty() && para.controls.empty();
     return para;
 }
 
@@ -1211,6 +1253,10 @@ void HwpxParser::readCaption(const XmlElement& cap, Control& control) {
     control.caption.side = indexOf(cap.attr("side"), sides, 4, 3);
     control.caption.width = cap.attrInt("width", 0);
     control.caption.gap = cap.attrInt("gap", 850);
+    if (const XmlElement* list = cap.child("subList")) {
+        const std::string va = list->attr("vertAlign");
+        control.caption.vertAlign = va == "CENTER" ? 1 : va == "BOTTOM" ? 2 : 0;
+    }
 }
 
 // [한글] 개체 아래의 문단 목록(subList)들을 모은다.
@@ -1226,6 +1272,9 @@ void HwpxParser::collectSubLists(const XmlElement& el, Control& control, int32_t
             }
             control.lists.push_back(parseParagraphs(*c));
         } else if (!c->is("p")) {
+            // [한글] 그림, 도형, 수식의 캡션. 글상자의 글 다음 목록이 캡션이다.
+            // The caption of a picture, shape or equation: the list after the text box's own.
+            if (depth == 0 && c->is("caption") && c->child("subList") != nullptr) readCaption(*c, control);
             collectSubLists(*c, control, depth + 1); // drawText, caption, nested containers
         }
     }
@@ -1261,7 +1310,6 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
             p->originalHeight = dim->attrInt("dimheight", 0);
         }
         parseShape(el, p->geometry);
-        if (const XmlElement* cap = el.child("caption")) readCaption(*cap, *p);
         collectSubLists(el, *p, 0); // caption
         return p;
     }
@@ -1285,6 +1333,12 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
             if (c->isText()) continue;
             std::shared_ptr<Control> member = parseObject(*c);
             if (member) g->children.push_back(member);
+        }
+        if (const XmlElement* cap = el.child("caption")) {
+            if (const XmlElement* list = cap->child("subList")) {
+                readCaption(*cap, *g);
+                g->lists.push_back(parseParagraphs(*list));
+            }
         }
         return g;
     }
@@ -1390,6 +1444,22 @@ std::shared_ptr<Control> HwpxParser::parseObject(const XmlElement& el) {
                 }
             }
             collectSubLists(el, *g, 0);
+            // [한글] 다른 프로그램이 만든 문서에는 글상자 안 줄 위치를 상자가 아니라 종이에서 잰 값으로 적은 것이 있다.
+            // 첫 줄이 상자보다 아래에 있고 상자의 종이 기준 위치와 같으면 상자 기준으로 되돌린다.
+            // Some generators store the lines of a text box in paper coordinates: a first line below
+            // the box, at the box's own paper position, is moved back into it.
+            if (!g->lists.empty() && !g->lists[0].empty() && !g->lists[0][0].lineSegs.empty() && g->placement.vertRelTo() == 0) {
+                const model::LineSeg first = g->lists[0][0].lineSegs[0];
+                if (first.vertPos >= g->placement.height && first.vertPos == g->placement.vertOffset) {
+                    const int32_t left = g->placement.horzRelTo() == 0 && first.columnStart == g->placement.horzOffset ? first.columnStart : 0;
+                    for (model::Paragraph& q : g->lists[0]) {
+                        for (model::LineSeg& seg : q.lineSegs) {
+                            seg.vertPos -= first.vertPos;
+                            seg.columnStart -= left;
+                        }
+                    }
+                }
+            }
             model::adoptCurrentSize(*g);
             return g;
         }

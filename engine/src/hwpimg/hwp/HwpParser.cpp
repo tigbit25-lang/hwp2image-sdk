@@ -122,6 +122,7 @@ void HwpParser::readFileHeader(const std::string& password) {
                   static_cast<int32_t>((version >> 16) & 0xFF), static_cast<int32_t>((version >> 8) & 0xFF),
                   static_cast<int32_t>(version & 0xFF));
     doc_.version = buf;
+    oldPrivateUse_ = version < 0x05000106;
     compressed_ = (flags & 0x1) != 0;
     distribution_ = (flags & 0x4) != 0;
     if ((flags & 0x2) != 0) {
@@ -261,6 +262,7 @@ void HwpParser::parseDocInfo() {
             try {
                 int32_t attr = r.readU8();
                 f.name = r.readHwpString();
+                f.type = attr & 0x03;
                 if ((attr & 0x80) != 0 && r.hasRemaining()) {
                     f.substituteType = r.readU8();
                     f.substituteName = r.readHwpString();
@@ -335,6 +337,7 @@ void HwpParser::parseDocInfo() {
                 for (int32_t i = 0; i < model::LANG_COUNT; i++) cs.relSizes[i] = r.readU8();
                 for (int32_t i = 0; i < model::LANG_COUNT; i++) cs.offsets[i] = r.readI8();
                 cs.baseSize = r.readI32();
+                if (cs.baseSize > 409600) cs.baseSize = 1000;  // 4096pt 를 넘는 깨진 값. A damaged value.
                 cs.attr = r.readU32();
                 r.readI8();
                 r.readI8();
@@ -620,6 +623,17 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
                 continue;
             }
             if (ch >= 32) {
+                if (oldPrivateUse_ && ch >= 0xA000 && ch <= 0xA8FF) {
+                    // [한글] 5.0.1.5 까지의 문서는 한컴 사용자 영역 글자(U+F0000~)를 U+A000~ 로 적었다.
+                    // Documents up to 5.0.1.5 stored Hancom's private-use characters (U+F0000..) at U+A000..
+                    int32_t v = 0xF0000 + (ch - 0xA000) - 0x10000;
+                    para.text.push_back(static_cast<char16_t>(0xD800 + (v >> 10)));
+                    para.text.push_back(static_cast<char16_t>(0xDC00 + (v & 0x3FF)));
+                    rawPos.push_back(pos);
+                    rawPos.push_back(pos);
+                    pos++;
+                    continue;
+                }
                 para.text.push_back(static_cast<char16_t>(ch));
                 rawPos.push_back(pos);
                 pos++;
@@ -1375,7 +1389,8 @@ void HwpParser::readCaption(const Record& header, Control& control, int32_t list
     // attributes (bits 0-1 side), width, gap and the longest line width.
     if (header.size < 18) return;
     ByteReader r(buf_, header.offset, header.size);
-    r.seek(8);
+    r.seek(4);
+    control.caption.vertAlign = static_cast<int32_t>((r.readU32() >> 5) & 0x3);
     int64_t attr = r.readU32();
     control.caption.list = listIndex;
     control.caption.side = static_cast<int32_t>(attr & 0x3);
@@ -1419,17 +1434,23 @@ struct DoubtfulMargins {
 /// Some tables store only a token cell height. When rows made of the cells' own margins and stored
 /// lines add up to the stored table height, those margins are real and are kept.
 void keepCountedMargins(model::TableControl& table, const std::vector<DoubtfulMargins>& doubtful) {
-    if (doubtful.empty() || doubtful.size() != table.cells.size() || table.rows <= 0) return;
+    if (doubtful.empty() || table.rows <= 0) return;
     std::vector<int32_t> rows(static_cast<size_t>(table.rows), 0);
-    for (const DoubtfulMargins& d : doubtful) {
-        const model::TableCell& cell = table.cells[d.cell];
+    size_t next = 0;
+    for (size_t i = 0; i < table.cells.size(); i++) {
+        const model::TableCell& cell = table.cells[i];
+        // 여백이 의심스럽지 않은 칸은 저장 높이와 내용 높이 가운데 큰 값을 센다 (m043 답안표의 빈 행 두 개).
+        // Cells whose margins are not in doubt count with the larger of their stored and content heights.
+        const bool sure = next >= doubtful.size() || doubtful[next].cell != i;
+        const int32_t* pad = sure ? cell.padding : doubtful[next].padding;
+        if (!sure) next++;
         if (cell.rowSpan != 1 || cell.row < 0 || cell.row >= table.rows) continue;
         int32_t text = 0;
         for (const model::Paragraph& p : table.lists[static_cast<size_t>(cell.listIndex)]) {
             if (!p.lineSegs.empty()) text = std::max(text, p.lineSegs.back().vertPos + p.lineSegs.back().lineHeight);
         }
         int32_t& row = rows[static_cast<size_t>(cell.row)];
-        row = std::max(row, text + d.padding[2] + d.padding[3]);
+        row = std::max(row, std::max(text + pad[2] + pad[3], sure ? cell.height : 0));
     }
     int64_t total = 0;
     for (int32_t row : rows) total += row;

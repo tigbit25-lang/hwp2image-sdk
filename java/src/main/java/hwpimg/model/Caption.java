@@ -10,4 +10,5 @@ public final class Caption {
     public int side = 3; // 0 left, 1 right, 2 top, 3 bottom
     public int width = 0; // left/right captions: width (HWPUNIT)
     public int gap = 850; // between the caption and the object
+    public int vertAlign = 0; // left/right captions: 0 top, 1 centre, 2 bottom
 }

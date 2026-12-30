@@ -37,6 +37,8 @@ struct FaceName {
     std::u16string name;
     std::u16string substituteName; // alternative font if present
     int32_t substituteType = 0;
+    // [한글] 글꼴 종류: 0 모름, 1 트루타입(TTF), 2 한컴 전용(HFT). / Font kind: 0 unknown, 1 TrueType, 2 Hancom's own HFT.
+    int32_t type = 0;
 };
 
 struct CharShape {
@@ -177,7 +179,7 @@ struct BorderFill {
 };
 
 struct TabStop {
-    int32_t position = 0;  // HWPUNIT from the paragraph's left edge
+    int32_t position = 0;  // HWPUNIT from where the left margin starts
     int32_t type = 0;      // 0 left, 1 right, 2 centre, 3 decimal
     int32_t leader = 0;    // 0 none, 1 solid, 2 dash, 3 dot, ... (line types)
 };

@@ -74,6 +74,10 @@ public:
     const std::vector<model::LineSeg>& lineSegs(const model::Paragraph& para, double width);
     /// [한글] 글 끝에서 시작하는 남은 빈 줄이 있는지 (다시 나눌 문단). A stored line left past the text end.
     bool storedLinesDangling(const model::Paragraph& para);
+    /// Line whose stored width misses the object placed beside it on its page, or -1.
+    int32_t lineBesidePageObject(const model::Paragraph& para) const;
+    // [한글] 저장된 줄이 너비의 1.125 배를 넘는지. A stored line is over 1.125 times its width.
+    bool storedLinesTooWide(const model::Paragraph& para);
     /// True when lineSegs() had to break the paragraph itself.
     bool synthesized(const model::Paragraph& para) const;
     /// Has lineSegs() break the paragraph here from now on (its stored lines are stale).
@@ -119,6 +123,7 @@ public:
     struct ParaHeadText {
         std::u16string text;
         const model::ParaHead* head = nullptr;
+        bool symbolBullet = false;  // a bullet from a symbol font (Wingdings), drawn with a look-alike
     };
     const ParaHeadText* paraHead(const model::Paragraph& para);
     /// Style the paragraph head is drawn in.
@@ -195,6 +200,9 @@ public:
     /// [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만).
     /// Drawing a header or footer list: paragraph border lines are drawn too.
     bool listParagraphBorders = false;
+    /// [한글] 바탕쪽을 그리는 중이다 (ParagraphRenderer::drawFloats).
+    /// A master page is being drawn.
+    bool masterPage = false;
     /// [한글] 세로쓰기 구역의 문단을 나누는 중: 한중일 글자 폭을 글자 크기(정사각 칸)로 잰다.
     /// Breaking paragraphs of a vertical section: CJK characters take a square cell.
     bool verticalText = false;

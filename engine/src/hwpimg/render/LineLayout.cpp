@@ -76,17 +76,19 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
 
 // [한글] 글자 폭: 한컴 글자 폭 표가 있으면 그것을, 없으면 내장 글꼴의 폭을 쓴다 (장평 반영).
 double LineLayout::advance(const CharStyle& style, int32_t codePoint, double size) {
-    // [한글] 고정폭 빈칸(U+2007 로 읽음)은 글꼴과 관계없이 글자 크기의 절반 폭이다 (한컴 2024). 내장 글꼴의
-    // U+2007 폭(숫자 폭보다 넓은 글꼴이 있음)을 쓰면 시간표처럼 고정폭 빈칸이 많은 칸에서 글이 넘친다.
-    // A fixed-width space is half the font size wide, whatever the font.
-    if (codePoint == 0x2007) return size * 0.5 * style.scaleX;
+    // [한글] 고정폭 빈칸(U+2007 로 읽음)은 글꼴과 관계없이 글자 크기의 1/4 폭이다. 한컴 2024 PDF 35개 문서에서
+    // 앞뒤 글자의 간격으로 잰 값이다 (자간과 장평을 뺀 값).
+    // A fixed-width space is a quarter of the font size wide, whatever the font.
+    if (codePoint == 0x2007) return size * 0.25 * style.scaleX;
     // [한글] '글꼴에 어울리는 빈칸'을 끈 글자(기본)의 빈칸은 글꼴과 관계없이 글자 크기의 절반 폭이다
     // (한컴 2024: 맑은 고딕처럼 빈칸이 좁은 글꼴도 절반 폭으로 놓는다).
     // Without "use font space" a space is half the font size wide, whatever the font.
-    if (codePoint == ' ' && !style.fontSpace) return size * 0.5 * style.scaleX;
+    // [한글] 묶음 빈칸(U+00A0)도 같다. / So is a non-breaking space.
+    if ((codePoint == ' ' || codePoint == 0xA0) && !style.fontSpace) return size * 0.5 * style.scaleX;
     // [한글] 숨은 하이픈은 폭이 없다 (줄 끝에서만 '-' 를 그린다).
     if (codePoint == model::SOFT_HYPHEN) return 0;
     int32_t w = font::HancomMetrics::width(style.metrics, codePoint);
+    if (w >= 0 && style.bold) w += font::HancomMetrics::boldExtra(style.metrics, codePoint);
     if (w >= 0) return w * size / 1000.0 * style.scaleX;
     return font::TextPainter::advance(*style.fonts, codePoint, size, style.scaleX);
 }
@@ -238,7 +240,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
                 it.fieldText = fieldText(ctx, *it.control);
                 bool note = it.control->kind() == model::ControlKind::Footnote ||
                             it.control->kind() == model::ControlKind::Endnote;
-                double size = it.style->size * (note ? 0.6 : 1.0);
+                double size = it.style->size * (note ? NOTE_MARK_SIZE : 1.0);
                 if (it.control->kind() == model::ControlKind::Compose) {
                     it.width = composeWidth(ctx, shapeId, static_cast<const model::GenericControl&>(*it.control));
                 } else {
@@ -272,6 +274,9 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
 
     // 2. Pen positions with tab stops (measured from the segment's left edge).
     const model::TabDef* tabs = ctx.tabDef(ps.tabDefId);
+    // [한글] 탭 자리는 줄의 왼쪽이 아니라 문단 왼쪽 여백이 시작하는 곳에서 재고, 줄 오른쪽 끝을 넘지 않는다.
+    // Tab stops count from where the paragraph's left margin starts and never pass the end of the line.
+    const double left = std::max(0, ps.leftMargin);
     double pen = indentOff;
     bool hasTab = false;
     for (size_t i = 0; i < items.size(); i++) {
@@ -294,8 +299,11 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         int32_t leader = 0;
         if (tabs != nullptr) {
             for (const model::TabStop& t : tabs->stops) {
-                if (t.position > pen + 1) {
-                    stop = t.position;
+                // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
+                // A right or centre stop without room for the text that follows is passed over.
+                const double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
+                if (t.position - left - need > pen + 1) {
+                    stop = std::min(static_cast<double>(t.position) - left, width);
                     type = t.type;
                     leader = t.leader;
                     break;
@@ -306,10 +314,10 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
                 type = 1;
             }
         }
-        if (stop < 0) stop = (std::floor(pen / DEFAULT_TAB) + 1) * DEFAULT_TAB;
+        if (stop < 0) stop = (std::floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
         double next = stop;
         if (type == 1 || type == 3) next = stop - follow;
-        else if (type == 2) next = stop - follow / 2;
+        else if (type == 2) next = std::min(stop - follow / 2, std::max(stop, width) - follow);
         if (next < pen) next = pen;
         it.width = next - pen;
         it.leader = leader;
@@ -318,6 +326,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
 
     // 3. Alignment.
     double lineEnd = indentOff;
+    size_t firstVisible = 0;
     size_t lastVisible = 0;
     bool anyVisible = false;
     bool endsWithBreak = false;
@@ -329,6 +338,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         }
         if (it.kind == CHAR && isSpace(it.codePoint)) continue;
         lineEnd = it.x + it.width;
+        if (!anyVisible) firstVisible = i;
         lastVisible = i;
         anyVisible = true;
     }
@@ -336,12 +346,38 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
     double limit = indentOff + avail;
     model::Align align = ps.align();
     if (used > limit + 1 && anyVisible && used > indentOff) {
-        // Too wide with our fonts: squeeze positions after the indent.
-        double f = avail / (used - indentOff);
-        for (Item& it : items) {
-            it.x = indentOff + (it.x - indentOff) * f;
+        // [한글] 글이 줄보다 넓으면 한컴 2024는 먼저 낱말 사이 빈칸을 문단의 '공백 최소값'까지 좁히고, 그래도 넘치는
+        // 만큼만 글자를 좁힌다 (PDF에서 잼: 최소값 20% 문단의 빈칸은 폭의 0.8 배에서 멈춘다).
+        // Text wider than its line: the spaces between words narrow first, down to the paragraph's minimum
+        // space, and only what is still over is taken from the characters.
+        double room = 0;
+        double chars = 0;
+        for (size_t i = 0; i <= lastVisible; i++) {
+            const bool space = i >= firstVisible && items[i].kind == CHAR && items[i].codePoint == ' ';
+            if (space) room += items[i].width; else chars += items[i].width;
+        }
+        const double over = used - limit;
+        const double least = ps.minSpace() / 100.0;
+        double spaceScale = 1;
+        double charScale = 1;
+        if (hasTab || room <= 0 || chars <= 0) {
+            spaceScale = charScale = avail / (used - indentOff);
+        } else {
+            spaceScale = 1 - std::min(over / room, least);
+            charScale = 1 - std::max(0.0, over - room * least) / chars;
+        }
+        double pen = items.empty() ? 0 : indentOff;
+        double old = indentOff;
+        for (size_t i = 0; i < items.size(); i++) {
+            Item& it = items[i];
+            const bool space = i >= firstVisible && it.kind == CHAR && it.codePoint == ' ';
+            const double f = space ? spaceScale : charScale;
+            pen += (it.x - old) * charScale;  // gaps between items, if any
+            old = it.x + it.width;
+            it.x = pen;
             it.width *= f;
             it.squeeze = f;
+            pen += it.width;
         }
         return items;
     }
@@ -352,11 +388,16 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
     if (hasTab && !distribute) justify = false;
     if (justify || (distribute && lastVisible > 0)) {
         // Spread over the spaces inside the line, or between all characters when there are none.
+        // [한글] 줄 첫머리의 빈칸은 늘리지 않는다 (한컴 2024 PDF). Spaces at the start of the line keep their width.
         size_t spaces = 0;
-        for (size_t i = 0; i < lastVisible; i++) {
-            if (items[i].kind == CHAR && isSpace(items[i].codePoint)) spaces++;
+        for (size_t i = firstVisible; i < lastVisible; i++) {
+            if (items[i].kind == CHAR && (items[i].codePoint == ' ' || items[i].codePoint == 0x3000)) spaces++;
         }
-        bool useSpaces = spaces > 0 && !distribute;
+        // [한글] 배분 정렬은 글자 사이를, 나눔 정렬은 낱말 사이만 벌린다. 빈칸이 없는 나눔 줄은 왼쪽에 그대로 둔다
+        // (n061 92쪽의 한컴 2024 PDF).
+        // Distribute spreads the characters, Divide only the words: a divided line without spaces stays left.
+        if (align == model::Align::Divide && spaces == 0) return items;
+        bool useSpaces = spaces > 0 && align != model::Align::Distribute;
         size_t gaps = useSpaces ? spaces : lastVisible;
         if (gaps == 0) return items;
         double per = extra / static_cast<double>(gaps);
@@ -364,7 +405,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         for (size_t i = 0; i < items.size(); i++) {
             items[i].x += shift;
             if (i >= lastVisible) continue;
-            bool gap = useSpaces ? (items[i].kind == CHAR && isSpace(items[i].codePoint)) : true;
+            bool gap = useSpaces ? i >= firstVisible && (items[i].kind == CHAR && (items[i].codePoint == ' ' || items[i].codePoint == 0x3000)) : true;
             if (gap) {
                 items[i].width += per;
                 shift += per;

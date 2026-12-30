@@ -4,6 +4,8 @@
 
 #include "hwpimg/font/FontSet.h"
 
+#include "hwpimg/font/SymbolShapes.h"
+
 namespace hwpimg {
 namespace font {
 
@@ -24,6 +26,38 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x22C5, 0x00B7},  // DOT OPERATOR -> MIDDLE DOT
     {0x2219, 0x00B7},  // BULLET OPERATOR
     {0x2024, 0x00B7},  // ONE DOT LEADER (가운뎃점으로 씀) -> MIDDLE DOT
+    // [한글] 한컴 2024 PDF 에서 가운뎃점과 같은 모양으로 그려지는 글자들.
+    // Drawn like a middle dot in Hancom output.
+    {0x0387, 0x00B7},  // GREEK ANO TELEIA
+    {0x10101, 0x00B7}, // AEGEAN WORD SEPARATOR DOT
+    {0xF85E, 0x00B7},  // Hancom private use: narrow middle dot
+    {0x02BC, 0x2019},  // MODIFIER LETTER APOSTROPHE -> RIGHT SINGLE QUOTATION MARK
+    {0x02BB, 0x2018},  // MODIFIER LETTER TURNED COMMA
+    {0x02EE, 0x201D},  // MODIFIER LETTER DOUBLE APOSTROPHE
+    {0x02DA, 0x00B0},  // RING ABOVE -> DEGREE SIGN
+    {0x02DC, 0x007E},  // SMALL TILDE
+    {0x2217, 0x002A},  // ASTERISK OPERATOR
+    {0x2055, 0x002A},  // FLOWER PUNCTUATION MARK
+    {0x27F7, 0x2194},  // LONG LEFT RIGHT ARROW
+    {0x25BA, 0x25B6},  // BLACK RIGHT-POINTING POINTER
+    {0x25C4, 0x25C0},  // BLACK LEFT-POINTING POINTER
+    {0x2B58, 0x25A1},  // [한글] 한컴도 글꼴에 없는 글자로 보고 빈 네모를 그린다. HEAVY CIRCLE: Hancom draws a box
+    {0x2772, 0x3014},  // LIGHT TORTOISE SHELL BRACKET ORNAMENTS -> TORTOISE SHELL BRACKETS
+    {0x2773, 0x3015},
+    // [한글] 한컴 사용자 영역의 원 숫자 0~9, 따옴표, 네모, 옛글자 "ᄒᆞᆫ".
+    // Hancom private use: circled digits, quotation marks, a square, the old syllable of "Hangul".
+    {0xF0288, 0x24EA},
+    {0xF0289, 0x2460}, {0xF028A, 0x2461}, {0xF028B, 0x2462}, {0xF028C, 0x2463}, {0xF028D, 0x2464},
+    {0xF028E, 0x2465}, {0xF028F, 0x2466}, {0xF0290, 0x2467}, {0xF0291, 0x2468},
+    {0xF031C, 0x25A0},
+    {0xF03FF, 0x25A1},
+    {0xF0850, 0x2018}, {0xF0851, 0x2019}, {0xF0852, 0x201C}, {0xF0853, 0x201D},
+    {0xF53A, 0xD754},
+    // [한글] 한자 대체 글꼴에 없는 약자·간체·이체자는 같은 글자의 정자로 그린다.
+    // Simplified and variant ideographs the fallback font lacks -> their standard forms.
+    {0x5185, 0x5167}, {0x52A1, 0x52D9}, {0x55B6, 0x71DF}, {0x5897, 0x589E}, {0x5BFE, 0x5C0D},
+    {0x5E81, 0x5EF3}, {0x67E5, 0x67FB}, {0x7E04, 0x7E69}, {0x8D38, 0x8CBF}, {0x9645, 0x969B},
+    {0xF901, 0x66F4},
     {0x223C, 0x007E},  // TILDE OPERATOR -> TILDE
     {0x2218, 0x00B0},  // RING OPERATOR -> DEGREE SIGN
     {0x27E8, 0x3008},  // MATHEMATICAL ANGLE BRACKETS -> CJK ANGLE BRACKETS
@@ -89,6 +123,15 @@ const int32_t LOOK_ALIKES[][2] = {
     {0x25B4, 0x25B2},  // BLACK UP-POINTING SMALL TRIANGLE
     {0x25BE, 0x25BC},  // BLACK DOWN-POINTING SMALL TRIANGLE
 };
+
+// [한글] 글자 모양 전체가 기준선 위 0.5em 보다 높이 있는지.
+// Whether the whole outline lies more than half an em above the baseline.
+bool raised(const TrueTypeFont& font, int32_t glyph) {
+    raster::Path outline;
+    font.appendOutline(glyph, outline);
+    std::vector<double> b;
+    return outline.bounds(b) && b[1] > font.unitsPerEm() * 0.5;
+}
 }
 
 // [한글] Wingdings 배치(U+F0xx)의 기호를 비슷한 일반 유니코드 기호로. 대응이 없으면 0.
@@ -129,6 +172,12 @@ int32_t FontSet::boxedSyllable(int32_t codePoint) {
         case 0xF00E4: return 0xC804;  // determiner
         case 0xF00E5: return 0xC811;  // affix
         case 0xF00F0: return 0xD615;  // adjective
+        case 0xF00BD: return 0xB300;  // [한글] 대
+        case 0xF00C1: return 0xB05D;  // 끝
+        case 0xF00DA: return 0xC608;  // 예
+        case 0xF00E1: return 0xC778;  // 인
+        case 0xF02B0: return '0';
+        case CIRCLED_WOO: return 0xC6B0;  // "u" in a circle (postcode mark)
         case SEAL_MARK: return 0xC778;  // "in" in a circle (seal mark)
         default: return 0;
     }
@@ -137,6 +186,11 @@ int32_t FontSet::boxedSyllable(int32_t codePoint) {
 // [한글] 품사 표시를 직접 그려야 하는지 (글꼴에 그 글자가 없을 때).
 bool FontSet::drawsBoxed(int32_t codePoint) const {
     return boxedSyllable(codePoint) != 0 && !hasGlyph(codePoint);
+}
+
+// [한글] 글꼴에 없는 기호를 도형으로 그려야 하는지.
+bool FontSet::drawsShape(int32_t codePoint) const {
+    return SymbolShapes::has(codePoint) && !hasGlyph(codePoint);
 }
 
 // [한글] 묶음의 어느 글꼴이든 그 글자를 가지고 있는지.
@@ -178,8 +232,14 @@ int32_t FontSet::smallTriangle(int32_t codePoint) const {
 // [한글] 그 글자를 가진 첫 글꼴의 번호와 글리프. 없으면 비슷한 글자로 다시 찾고,
 // 그래도 없으면 글리프 0(그리지 않음)과 글꼴 0.
 int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {
+    // [한글] U+2027 은 한컴에서 좁은 칸의 가운뎃점이다. 대체 글꼴의 1em 짜리 모양을 쓰면 다음 글자에 겹친다.
+    // U+2027 is a middle dot in a narrow cell; the fallback font's one-em glyph would run into the next one.
+    if (codePoint == 0x2027 && hasGlyph(0xB7)) return find(0xB7, glyph);
     for (size_t i = 0; i < faces_.size(); i++) {
         int32_t g = faces_[i].font().glyphIndex(codePoint);
+        // [한글] 내장 명조의 전각 물결표는 글자 위쪽에 떠 있다. 한컴은 가운데 높이에 그리므로 '~' 모양을 쓴다.
+        // The serif face's full-width tilde floats above the text; Hancom draws it at mid height, like '~'.
+        if (g != 0 && codePoint == 0xFF5E && raised(faces_[i].font(), g)) return find(0x7E, glyph);
         if (g != 0) {
             glyph = g;
             return static_cast<int32_t>(i);
@@ -189,6 +249,8 @@ int32_t FontSet::find(int32_t codePoint, int32_t& glyph) const {
         if (pair[0] == codePoint) return find(pair[1], glyph);
     }
     if (int32_t alike = symbolLookAlike(codePoint)) return find(alike, glyph);
+    // [한글] 짝을 잃은 서로게이트는 한컴처럼 빈 네모로 그린다. A lone surrogate is a white square, as in Hancom.
+    if (codePoint >= 0xD800 && codePoint <= 0xDFFF) return find(0x25A1, glyph);
     glyph = 0;
     return 0;
 }
