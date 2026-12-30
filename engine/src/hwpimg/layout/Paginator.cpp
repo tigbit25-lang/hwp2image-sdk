@@ -2244,6 +2244,20 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     paraTop = vp - ps.spacingBefore;
                 }
             }
+            // [한글] 이 쪽에 앞 문단의 나뉘지 않은 표 하나만 있고, 저장된 높이는 그 표보다 작다 (저장할 때는 나뉘었다).
+            // This page holds only one undivided table of an earlier paragraph, stored with less than its height.
+            auto movedWhole = [&](const model::Paragraph& self) {
+                const PageLayout& pg = pages_.back();
+                if (!pg.lines.empty() || pg.blocks.size() != 1 || columnCount_ != 1) return false;
+                const PageLayout::Block& b = pg.blocks.front();
+                if (b.control == nullptr || b.control->kind() != model::ControlKind::Table || b.sliceTop > 0) return false;
+                for (const auto& c : self.controls) {
+                    if (c.get() == b.control) return false;
+                }
+                const auto& t = static_cast<const model::TableControl&>(*b.control);
+                const double total = render::TableRenderer::geometry(ctx_, t).rowY.back();
+                return (b.sliceBottom < 0 || b.sliceBottom >= total - 1) && t.placement.height < total - 1000;
+            };
             int32_t guard = 0;
             ownTablesMove();
             while (vp + BACKWARD_TOLERANCE < prevBottom_ && columnHasContent_ && !stacked && guard++ < 1000) {
@@ -2262,6 +2276,14 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 if (afterSlice_ && seg.vertPos > 0 && vp < prevBottom_ && vp + carriedHeader + 2000 > prevBottom_) {
                     shift_ += prevBottom_ - vp;
                     vp = prevBottom_;
+                }
+                // [한글] 앞 쪽에서 시작하려던 표가 통째로 이 쪽으로 넘어왔으면, 나뉜 나머지 아래로 저장된 줄은 표 전체 아래로 밀린다
+                // (또 새 쪽을 열지 않는다).
+                // A table that moved to this page as a whole pushes down the line stored below only the rest of it.
+                if (vp > regionTop_ + 1 && vp + BACKWARD_TOLERANCE < prevBottom_ && movedWhole(para)) {
+                    shift_ += prevBottom_ - vp;
+                    vp = prevBottom_;
+                    if (j == 0) paraTop = vp;
                 }
                 liftAfterSlice();
                 afterSlice_ = false;

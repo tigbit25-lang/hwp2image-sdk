@@ -1347,7 +1347,11 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 continue;
             }
             for (const ParagraphRenderer::FloatSpot& s : spots) {
-                if (!s.stacked && s.y <= top + pad[2] + 1) continue;
+                // [한글] 칸 맨 위에 놓인 그림이 쪽 끝에 걸리면 반으로 자르지 않고 행을 다음 쪽에서 시작한다 (8688 98쪽의 한컴 PDF).
+                // A picture at the very top of the cell that crosses the page's end is not cut in half: the row starts on
+                // the next page.
+                const bool topPicture = s.control->kind() != model::ControlKind::Table && pageHeight > 0 && s.height <= pageHeight && top > from - 1;
+                if (!s.stacked && s.y <= top + pad[2] + 1 && !topPicture) continue;
                 if (pageHeight > 0 && s.height > pageHeight) {
                     // A table in the cell taller than a page splits at its own row boundaries
                     // where the row crossing the cut holds only text and is shorter than a page.
@@ -1393,7 +1397,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                         }
                     }
                 }
-                if (s.y < cutAt && s.y + s.height > cutAt && s.y > from + 1) cutAt = s.y;
+                if (s.y < cutAt && s.y + s.height > cutAt && (s.y > from + 1 || (topPicture && from <= 0))) cutAt = s.y;
             }
         }
     }
