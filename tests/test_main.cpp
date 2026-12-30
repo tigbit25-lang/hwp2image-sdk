@@ -1510,7 +1510,7 @@ void testCellPictureGrowsRow() {
     cell.listIndex = 0;
     table->cells.push_back(cell);
     auto pic = std::make_shared<model::PictureControl>();
-    pic->placement.attr = (2 << 3) | (1LL << 21);  // relative to the paragraph, top and bottom
+    pic->placement.attr = (2 << 3) | (1LL << 21) | (1LL << 13);  // relative to the paragraph, top and bottom
     pic->placement.width = 8000;
     pic->placement.height = 4000;
     model::Paragraph p;
@@ -1587,7 +1587,7 @@ void testCellFloatingTableGrowsRow() {
     auto inner = std::make_shared<model::TableControl>();
     inner->rows = 4;
     inner->cols = 1;
-    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.attr = (2LL << 3) | (1LL << 21) | (1LL << 13);  // 문단 기준, 위아래 배치
     inner->placement.width = 8000;
     inner->placement.height = 4000;
     for (int32_t r = 0; r < 4; r++) {
@@ -1630,7 +1630,7 @@ void testEmptyRowLeavesPictureSlack() {
     auto inner = std::make_shared<model::TableControl>();
     inner->rows = 4;
     inner->cols = 1;
-    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.attr = (2LL << 3) | (1LL << 21) | (1LL << 13);  // 문단 기준, 위아래 배치
     inner->placement.width = 8000;
     inner->placement.height = 4000;
     for (int32_t r = 0; r < 4; r++) {
@@ -4127,7 +4127,7 @@ void testCellGrowsForNestedTableInSplitTable() {
     inner->cols = 1;
     inner->placement.width = 15000;
     inner->placement.height = 17000;
-    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.attr = (2LL << 3) | (1LL << 21) | (1LL << 13);  // 문단 기준, 위아래 배치
     model::TableCell held;
     held.width = 15000;
     held.height = 17000;
@@ -7264,7 +7264,7 @@ void testCellKeepsHeightForPictureBehindText() {
         cover.push_back(p);
     }
     auto pic = std::make_shared<model::PictureControl>();
-    pic->placement.attr = (2LL << 3) | (2LL << 21);  // 문단 기준, 글 뒤로
+    pic->placement.attr = (2LL << 3) | (2LL << 21) | (1LL << 13);  // 문단 기준, 글 뒤로
     pic->placement.width = 40000;
     pic->placement.height = 20000;
     cover[0].text = std::u16string(1, model::OBJECT_CHAR) + u"x";
@@ -7284,8 +7284,9 @@ void testCellKeepsHeightForPictureBehindText() {
     render::RenderContext ctx(doc, fonts);
     const render::TableGeometry& g = render::TableRenderer::geometry(ctx, *table);
     check(g.rowY.size() == 3 && g.rowY[1] >= 20000 + 282 - 1, "a cell keeps the height of the picture behind its text");
-    // [한글] 높이를 저장한 칸은 글 앞·글 뒤 그림이 넘쳐도 저장 높이를 지킨다 (표가 아래로 밀리지 않음).
-    // A cell with a stored height keeps it even when a picture in front of its text reaches further.
+    // [한글] 쪽 영역 안으로 제한하지 않은 그림이 넘쳐도 칸은 저장 높이를 지킨다 (표가 아래로 밀리지 않음).
+    // A cell keeps its stored height under a picture that is not restricted to the page body.
+    pic->placement.attr &= ~(1LL << 13);
     table->cells[0].height = 15000;
     render::RenderContext ctx2(doc, fonts);
     const render::TableGeometry& g2 = render::TableRenderer::geometry(ctx2, *table);

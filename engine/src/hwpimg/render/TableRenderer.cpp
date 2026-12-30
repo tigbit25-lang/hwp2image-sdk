@@ -214,30 +214,22 @@ const int32_t* TableRenderer::padding(const model::TableControl& table, const mo
 }
 
 namespace {
-/// How far pictures and drawings placed above and below the text, behind it or in front of it
-/// reach in a cell: the cell grows to hold them as far as the table's stored height allows
-/// (Hancom does, even when the stored cell height is smaller).
-/// `layered` false counts only objects above and below the text; true also counts pictures and
-/// drawings behind or in front of the text.
-/// [한글] 칸 안의 문단 기준 개체가 닿는 아래 끝. layered=false 는 위아래 배치만 센다: 한컴 2024는 표의
-/// 저장 높이가 허락하는 만큼 칸을 키워 그 개체를 담는다. layered=true 는 글 뒤·글 앞 그림과 그리기
-/// 개체도 센다: 이 개체들은 칸을 저장 높이보다 키우지는 않지만, 칸이 그 아래로 줄지 않게 한다 (글 뒤
-/// 그림으로 만든 표지·순서도 표).
-double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width, bool layered) {
+// [한글] 행 높이를 정할 때 세는 칸 속 개체. An object of a cell that counts for its row's height.
+bool holdsInCell(const model::Control& c, bool all) {
+    if (!model::isObjectKind(c.kind())) return false;
+    const model::ObjectPlacement* pl = LineLayout::placementOf(c);
+    return pl != nullptr && !pl->treatAsChar() && pl->vertRelTo() == 2 && (all || pl->flowWithText());
+}
+// [한글] 칸 안의 문단 기준 개체(표, 그림, 도형)가 닿는 아래 끝. 한컴은 '쪽 영역 안으로 제한'한 개체를 배치 방법(어울림, 위아래,
+// 글 앞, 글 뒤)과 관계없이 칸에 담는다: 저장된 칸 높이가 작아도 행이 개체에 맞춰 커진다 (71352의 한컴 2024 PDF: 칸 속 표가
+// 잘리지 않고 다음 쪽으로 이어진다). `all` 이면 제한하지 않은 개체도 센다 (행을 줄일 때만).
+// How far the objects anchored to a cell's paragraphs reach. Hancom keeps every object restricted to the page body inside
+// its cell, whatever its wrapping: the row grows to hold it even when the stored cell height is smaller. `all` also counts
+// objects without that restriction (used only to limit shrinking).
+double heldExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width, bool all) {
     bool any = false;
     for (const model::Paragraph& p : paras) {
-        for (const auto& c : p.controls) {
-            // [한글] 칸 안의 표도 그림과 같이 센다 (위아래 배치 표가 칸 밖으로 잘리지 않게).
-            // Tables count as pictures do.
-            if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape &&
-                c->kind() != model::ControlKind::Table) continue;
-            const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
-            // (글 뒤·글 앞 배치는 그림과 그리기 개체만 센다. 칸 속 표는 위아래 배치일 때만.)
-            if (pl != nullptr && !pl->treatAsChar() && pl->vertRelTo() == 2 &&
-                (pl->textWrap() == 1 || (layered && pl->textWrap() >= 2 && c->kind() != model::ControlKind::Table))) {
-                any = true;
-            }
-        }
+        for (const auto& c : p.controls) any = any || holdsInCell(*c, all);
     }
     if (!any) return 0;
     std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, paras, width);
@@ -245,57 +237,17 @@ double pictureExtent(RenderContext& ctx, const std::vector<model::Paragraph>& pa
     double bottom = 0;
     for (size_t k = 0; k < paras.size(); k++) {
         for (const auto& c : paras[k].controls) {
-            if (c->kind() != model::ControlKind::Picture && c->kind() != model::ControlKind::Shape &&
-                c->kind() != model::ControlKind::Table) continue;
+            if (!holdsInCell(*c, all)) continue;
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
-            if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() < 1) continue;
-            if (pl->textWrap() >= 2 && (!layered || c->kind() == model::ControlKind::Table)) continue;
             double h = pl->height;
             if (c->kind() == model::ControlKind::Table) {
                 h = std::max(h, TableRenderer::geometry(ctx, static_cast<const model::TableControl&>(*c)).rowY.back());
             }
-            // [한글] 글 뒤·글 앞 개체는 위로 올린 만큼(음수 세로 위치) 덜 내려온다.
-            double offset = pl->textWrap() >= 2 ? pl->vertOffset : std::max(0, pl->vertOffset);
-            // (칸 속 개체는 칸 위 끝보다 위로 나가지 않는다: ParagraphRenderer::floatSpots 의 listTop)
-            bottom = std::max(bottom, std::max(0.0, anchors[k] + offset + pl->outerMargin[2]) + h + pl->outerMargin[3]);
+            // [한글] 칸 속 개체는 칸 위 끝보다 위로 나가지 않는다 (ParagraphRenderer::floatSpots 의 listTop).
+            bottom = std::max(bottom, std::max(0.0, anchors[k] + pl->vertOffset + pl->outerMargin[2]) + h + pl->outerMargin[3]);
         }
     }
     return bottom;
-}
-/// [한글] 첫 조각의 높이만 저장한 표에서 칸 속 위아래 배치 개체에 맞춰 키울 높이 (여백 뺌). 키우지 않으면 0.
-/// 그림은 저장된 칸 높이가 그림의 절반도 안 될 때만, 칸 속 표는 저장 높이를 넘으면 키운다 (n075 47쪽: 표의 마지막 행이 잘렸다).
-/// How high a cell of a table that stores only its first part's height grows for its objects (0: it does not).
-double heldExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width, double pads, double stored) {
-    const double held = pictureExtent(ctx, paras, width, false) + pads;
-    if (held > 2.0 * stored) return held;
-    bool onlyTables = held > stored;
-    for (const model::Paragraph& p : paras) {
-        for (const auto& c : p.controls) {
-            if (c->kind() == model::ControlKind::Picture || c->kind() == model::ControlKind::Shape) onlyTables = false;
-        }
-    }
-    return onlyTables ? held : 0;
-}
-// [한글] 칸의 문단이 하나뿐이고 그 문단이 위아래 배치 표만 품었는데(글 없음), 그 표가 저장된 칸 높이의 두 배보다 길면
-// 표를 담는 높이 (여백 뺌), 아니면 0. 저장 뒤에 표가 놓여 칸 높이가 옛 값으로 남은 경우로, 한컴 2024는 행을 표에 맞춰
-// 키운다 (m019 2쪽의 한컴 2024 PDF).
-// The height holding the tables of a cell whose only paragraph has no text but tables placed above and
-// below it that are over twice the stored cell height (0 otherwise): the stored height is stale and the row grows.
-double loneTableExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width, double pads, double stored) {
-    if (paras.size() != 1 || stored <= 0) return 0;
-    for (char16_t ch : paras[0].text) {
-        if (ch > 32 && ch != model::OBJECT_CHAR) return 0;
-    }
-    bool any = false;
-    for (const auto& c : paras[0].controls) {
-        const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
-        if (pl == nullptr) continue;
-        if (c->kind() != model::ControlKind::Table || pl->treatAsChar() || pl->textWrap() != 1 || !pl->flowWithText()) return 0;
-        any = true;
-    }
-    if (!any) return 0;
-    const double held = pictureExtent(ctx, paras, width, false) + pads;
-    return held > 2.0 * stored ? held : 0;
 }
 // [한글] 표의 y 위치에 걸친 행이 글과 글자처럼 놓인 그림만 담은(칸 안에 다른 개체 없음) 한 쪽보다 짧은 행이면 그 행의 위
 // 경계, 아니면 -1. 칸 속 표를 쪽 끝에서 자를 때 쓴다 (TableRenderer::cut).
@@ -455,38 +407,6 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
     // Grow rows whose text does not fit (stored heights can be stale); single-row cells first.
     int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
     int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
-    // Cells whose pictures reach below their stored height grow only when the table's own stored
-    // height says the rows were taller (cell heights saved before the pictures were placed).
-    // [한글] 높이를 저장하지 않은 행이 있어도 같다: 그림이 먼저 남는 높이를 쓰고, 높이 없는 행은 그
-    // 뒤에 남은 만큼만 나눠 받는다 (아래 "Rows that store no height share ..."). 그렇지 않으면 빈 행이
-    // 남는 높이를 다 가져가 칸 속 표가 잘리고 표가 아래로 밀린다.
-    // Rows that store no height take only what the pictures leave.
-    double pictureSlack = table.placement.height - g.rowY.back();
-    // [한글] 쪽을 넘는 셀 나눔 표는 첫 조각의 높이만 저장하므로 표 높이로 남는 자리를 알 수 없다. 칸 안의 위아래 배치
-    // 개체(칸 속 표 등)가 저장 높이보다 길면 한컴 2024는 그 행을 개체에 맞춰 키운다 (n075 23쪽부터).
-    // A table crossing pages stores only its first part's height, which says nothing about its rows:
-    // they grow to hold the objects placed in their cells.
-    bool firstPartOnly = table.pageBreak == 2 && ctx.bodyHeight > 0 && table.placement.height <= ctx.bodyHeight &&
-                         !ctx.nestedInCell(table);
-    if (firstPartOnly && g.rowY.back() <= ctx.bodyHeight) {
-        // [한글] 저장된 칸 높이의 합은 한 쪽보다 짧아도 글 높이로 잡은 합이 한 쪽을 넘으면 쪽을 넘는 표다 (doc01 5쪽: 넘어간
-        // 행의 그림이 잘리던 표).
-        // Rows whose text alone runs past a page make a crossing table even when the stored cell heights do not.
-        std::vector<double> tall(static_cast<size_t>(nRows), 0.0);
-        for (int32_t r = 0; r < nRows; r++) tall[static_cast<size_t>(r)] = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
-        for (const model::TableCell& c : table.cells) {
-            if (c.rowSpan != 1 || c.row >= nRows || c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
-            const int32_t* pad = padding(table, c);
-            const int32_t c0 = std::min(c.col, nCols);
-            const int32_t c1 = std::min(c.col + c.colSpan, nCols);
-            const double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
-            const double text = textHeight(ctx, c, table.lists[static_cast<size_t>(c.listIndex)], innerW) + pad[2] + pad[3];
-            tall[static_cast<size_t>(c.row)] = std::max(tall[static_cast<size_t>(c.row)], text);
-        }
-        double sum = 0;
-        for (double h : tall) sum += h;
-        firstPartOnly = sum > ctx.bodyHeight;
-    }
     // [한글] 여러 행에 걸친 칸은 적게 걸친 칸부터 본다. 많이 걸친 칸을 먼저 키우면, 그 안의 적게 걸친 칸이 나중에
     // 다른 행을 또 키워서 표가 필요한 것보다 커진다 (한컴 2024는 겹쳐 키우지 않는다).
     // Cells spanning fewer rows come first, so that the growth they cause also serves the cells
@@ -514,22 +434,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             const int32_t* pad = padding(table, c);
             double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
             const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
-            double textNeed = textHeight(ctx, c, list, innerW) + pad[2] + pad[3];
-            double need = textNeed;
-            if (firstPartOnly) {
-                textNeed = need = std::max(need, heldExtent(ctx, list, innerW, pad[2] + pad[3], c.height));
-            }
-            if (c.rowSpan == 1) textNeed = need = std::max(need, loneTableExtent(ctx, list, innerW, pad[2] + pad[3], c.height));
-            if (pictureSlack > 1) {
-                need = std::max(need, pictureExtent(ctx, list, innerW, false) + pad[2] + pad[3]);
-                // [한글] 높이를 저장하지 않은 칸(저장 높이가 위아래 여백뿐)은 글 뒤·글 앞 그림까지 담게 키운다
-                // (글 뒤 그림으로 만든 표지). 높이를 저장한 칸은 그 높이를 지킨다 (한컴 2024).
-                // A cell that stores no height of its own also grows for pictures behind or in front of
-                // its text; a cell with a stored height keeps it.
-                if (c.height <= pad[2] + pad[3]) {
-                    need = std::max(need, pictureExtent(ctx, list, innerW, true) + pad[2] + pad[3]);
-                }
-            }
+            double need = std::max(textHeight(ctx, c, list, innerW), heldExtent(ctx, list, innerW, false)) + pad[2] + pad[3];
             double have = g.rowY[static_cast<size_t>(r1)] - g.rowY[static_cast<size_t>(r0)];
             // [한글] 여러 행에 걸친 칸(둘째 단계)의 저장 높이가 그 행들보다 크면 마지막 행이 나머지를 갖는다. 이렇게 더한 높이는
             // 쪽에서 나뉠 때 다시 줄일 수 있어 따로 적어 둔다 (settleSpans).
@@ -538,16 +443,10 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
             double spare = 0;
             if (pass == 1 && c.height > std::max(need, have) + 1) {
                 spare = c.height - std::max(need, have);
-                textNeed = need = c.height;
+                need = c.height;
             }
             if (need > have + 1) {
-                double extra = need - have;
-                if (need > textNeed) {
-                    // Pictures grow the row only as far as the table's stored height allows.
-                    double fromText = std::max(0.0, textNeed - have);
-                    extra = fromText + std::min(extra - fromText, pictureSlack);
-                    pictureSlack -= extra - fromText;
-                }
+                const double extra = need - have;
                 for (int32_t r = r1; r <= nRows; r++) g.rowY[static_cast<size_t>(r)] += extra;
                 if (spare > 0) {
                     g.spare.resize(static_cast<size_t>(nRows), 0.0);
@@ -578,15 +477,8 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 int32_t c0 = std::min(c.col, nCols);
                 int32_t c1 = std::min(c.col + c.colSpan, nCols);
                 double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
-                need = std::max(need, textHeight(ctx, c, table.lists[static_cast<size_t>(c.listIndex)], innerW) +
-                                          pad[2] + pad[3]);
-                // [한글] 첫 조각 높이만 저장한 표는 칸 속 개체에 맞춰 행을 키운다 (위의 firstPartOnly).
-                if (firstPartOnly) {
-                    need = std::max(need, heldExtent(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW, pad[2] + pad[3], c.height));
-                }
-                if (c.rowSpan == 1) {
-                    need = std::max(need, loneTableExtent(ctx, table.lists[static_cast<size_t>(c.listIndex)], innerW, pad[2] + pad[3], c.height));
-                }
+                const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+                need = std::max(need, std::max(textHeight(ctx, c, list, innerW), heldExtent(ctx, list, innerW, false)) + pad[2] + pad[3]);
             }
             spanNeed[i] = need;
             if (r1 - r0 == 1 && c.height > 0) own[static_cast<size_t>(r0)] = std::max(own[static_cast<size_t>(r0)], need);
@@ -689,10 +581,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 // [한글] 칸 속 문단 기준 개체(글 뒤·글 앞 포함)가 닿는 높이도 필요한 높이로 친다. 글 뒤 그림으로
                 // 만든 표지·순서도 칸은 저장된 높이를 지킨다 (한컴 2024).
                 // Objects behind or in front of the text count as needed height too.
-                need = std::max(need, std::max({textHeight(ctx, c, list, innerW),
-                                                ParagraphRenderer::floatExtent(ctx, list, innerW, true),
-                                                pictureExtent(ctx, list, innerW, true)}) +
-                                          pad[2] + pad[3]);
+                need = std::max(need, std::max(textHeight(ctx, c, list, innerW), heldExtent(ctx, list, innerW, true)) + pad[2] + pad[3]);
             }
             if (!any || !plain || need < minContent) continue;
             double h = g.rowY[static_cast<size_t>(r) + 1] - g.rowY[static_cast<size_t>(r)];
