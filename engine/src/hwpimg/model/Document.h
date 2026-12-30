@@ -601,6 +601,27 @@ inline void resolveRelativeSizes(const DocInfo& info, std::vector<Paragraph>& pa
             auto* generic = dynamic_cast<GenericControl*>(c.get());
             ObjectPlacement* p = table != nullptr ? &table->placement : picture != nullptr ? &picture->placement
                                  : generic != nullptr ? &generic->placement : nullptr;
+            if (table != nullptr && p->widthRelTo >= 0 && p->widthRelTo < 4) {
+                // [한글] 표의 높이는 행이 정한다. 칸 너비의 합과 맞지 않는 너비 비율은 한컴 PDF 에서 기준 너비 전체가 되고, 더해진
+                // 너비는 첫 열이 갖는다 (issue8733).
+                // Rows decide a table's height. A width that does not agree with the cells becomes the whole reference width,
+                // and the first column takes the difference.
+                const double refs[4] = {frame.paperWidth, frame.pageWidth, frame.column, paraWidth};
+                const double ref = refs[p->widthRelTo];
+                double cells = 0;
+                for (const TableCell& cell : table->cells) cells += cell.row == 0 ? cell.width : 0;
+                const double wanted = ref * p->width / 10000.0;
+                if (cells > 0 && std::fabs(wanted - cells) <= cells * 0.02) {
+                    p->width = static_cast<int32_t>(std::lround(wanted));
+                } else if (cells > 0 && ref > cells) {
+                    for (TableCell& cell : table->cells) cell.width += cell.col == 0 ? static_cast<int32_t>(std::lround(ref - cells)) : 0;
+                    p->width = static_cast<int32_t>(std::lround(ref));
+                } else {
+                    p->width = static_cast<int32_t>(std::lround(cells > 0 ? cells : ref));
+                }
+                p->widthRelTo = 4;
+            }
+            if (table != nullptr) p->heightRelTo = 2;
             if (p != nullptr) {
                 const double widths[4] = {frame.paperWidth, frame.pageWidth, frame.column, paraWidth};
                 if (p->widthRelTo >= 0 && p->widthRelTo < 4 && p->width > 0 && p->width <= most) {

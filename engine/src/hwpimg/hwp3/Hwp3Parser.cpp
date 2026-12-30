@@ -643,13 +643,13 @@ std::vector<model::Paragraph> Hwp3Parser::readParagraphList(io::ByteReader& r, i
         }
 
         model::Paragraph para;
-        // [한글] 문단 플래그: 비트 3 블록 보호 시작, 4 중간, 5 끝, 6 외톨이줄 보호. HWP 5 의 문단 보호와 다음 문단과 함께로 바꾼다.
-        // Protected blocks become "keep lines" and "keep with next"; bit 6 is widow control.
+        // [한글] 문단 플래그: 비트 3 블록 보호 시작, 4 중간, 5 끝, 6 외톨이줄 보호. 블록 보호는 HWP 5 의 문단 보호로 바꾼다.
+        // '다음 문단과 함께'로는 바꾸지 않는다: 한컴은 여러 쪽에 걸친 블록을 쪽마다 새로 시작하지 않는다 (hwp3-sample16).
+        // Protected blocks become "keep lines", not "keep with next" (Hancom does not hold such a block together); bit 6 is widow control.
         int32_t shapeId = paraShapeId;
         if ((flags & 0x78) != 0) {
             model::ParaShape kept = doc_.docInfo.paraShapes[static_cast<size_t>(paraShapeId)];
             if ((flags & 0x40) != 0) kept.attr1 |= 1LL << 16;
-            if ((flags & 0x18) != 0) kept.attr1 |= 1LL << 17;
             if ((flags & 0x38) != 0) kept.attr1 |= 1LL << 18;
             shapeId = internParaShape(kept);
         }
