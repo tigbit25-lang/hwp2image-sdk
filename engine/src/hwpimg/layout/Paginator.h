@@ -100,6 +100,7 @@ private:
         double x = 0;
         int32_t zOrder = 0;
         double y = -1;  // page position to keep (paper- or page-relative objects), or -1: top of the body
+        double captionTop = 0;  // [한글] 위에 단 캡션의 높이. Height of a caption above it.
     };
     std::vector<PendingObject> pendingObjects_;  // objects that go to the top of the next page
     // 종이/쪽 기준 개체가 이미 놓인 줄을 덮지만 저장된 줄은 이 쪽에 이어지는 문단: 한컴은

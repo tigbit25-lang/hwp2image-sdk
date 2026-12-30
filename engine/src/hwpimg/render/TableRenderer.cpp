@@ -1204,6 +1204,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
         }
         limit -= topPad;
     }
+    double keepDown = -1;  // bottom of the lowest tall line kept in this part
     double cutAt = limit;
     for (const model::TableCell& c : table.cells) {
         int32_t r0 = std::min(c.row, nRows);
@@ -1278,6 +1279,14 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 // keeps its last line and is shortened to the page end.
                 const bool spacingOut = from > 0 && top < from - 1 && (lastLine || paraEnd) && !firstLine &&
                                         b + std::max(0, segs[i].lineSpacing) > limit;
+                // [한글] 다른 칸의 줄 때문에 위로 옮겨진 위치에 걸렸지만 쪽 끝 안에는 온전히 들어가는, 표나 그림을 담은 높은 줄은
+                // 이 조각에 둔다 (issue9379 14쪽의 한컴 2020 PDF). 자르는 위치는 아래에서 그 줄 아래로 내린다.
+                // A tall line holding a table or picture that fits above the page's end stays in this part even when another
+                // cell's line moved the cut up: the cut goes back below it afterwards.
+                if (a < cutAt && b > cutAt && b <= limit - pad[3] && !spacingOut && segs[i].lineHeight > 5000 && holdsObjectPara(list[k])) {
+                    keepDown = std::max(keepDown, b);
+                    continue;
+                }
                 if (a < cutAt && (b > cutAt || b > limit - pad[3] || spacingOut) && a > from + 1) {
                     // [한글] 여러 행에 걸친 칸의 줄이 걸리고 그 줄 위와 자르는 위치 사이에 행 경계가 있으면 그
                     // 경계에서 자른다. 다른 칸의 행은 이 조각에 두고, 걸린 줄만 다음 조각 맨 위로 넘어간다
@@ -1357,6 +1366,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
             }
         }
     }
+    if (keepDown > cutAt) return keepDown;
     // [한글] 한 행 안에서 자를 때, 자르는 위치 아래의 줄(걸친 줄이든 그 아래 줄이든)이 쪽 한계 안에 다
     // 들어가면 그 줄 아래까지 이 조각에 둔다. 한컴 2024는 나뉜 행의 칸마다 쪽에 들어가는 줄까지 그리고,
     // 행의 앞 부분은 그중 가장 아래 줄에서 끝난다. 한 칸의 걸친 줄 때문에 위로 옮겨진 자르는 위치에

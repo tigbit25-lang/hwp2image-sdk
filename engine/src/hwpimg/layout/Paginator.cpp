@@ -580,7 +580,7 @@ void Paginator::addPage() {
         PageLayout& pg = pages_.back();
         const model::ObjectPlacement* pl = render::LineLayout::placementOf(*o.control);
         if (pl == nullptr) continue;
-        double top = used > 0 ? used + pl->outerMargin[2] : 0;
+        double top = (used > 0 ? used + pl->outerMargin[2] : 0) + o.captionTop;
         if (o.y >= 0) top = std::max(top, o.y - pg.bodyY);
         PageLayout::Block b;
         b.control = o.control;
@@ -3093,12 +3093,29 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                 // 구역의 마지막 문단이면 견줄 다음 문단이 없다: 쪽보다 큰 개체만 옮긴다.
                 // The section's last paragraph has nothing after it to tell: only an object taller than a page moves.
                 if (sectionParas_ != nullptr && !ps.empty() && &para == &ps.back()) moves = h > page.bodyHeight;
-                if (sectionParas_ != nullptr && &para >= ps.data() && &para + 1 < ps.data() + ps.size()) {
-                    const model::Paragraph& next = *(&para + 1);
-                    if (!next.lineSegs.empty()) {
-                        double v = next.lineSegs[0].vertPos;
-                        double extent = h + pl->outerMargin[2] + pl->outerMargin[3];
-                        moves = v + BACKWARD_TOLERANCE < para.lineSegs.back().vertPos && v >= extent - 100 && v <= extent + 3000;
+                // [한글] 바로 다음 문단뿐 아니라, 이 쪽을 마저 채운 글 뒤 처음으로 위로 돌아가는 줄을 본다 (issue9698의 한컴 2020 PDF:
+                // 제목이 위에 달린 그림이 다음 쪽으로 가고 글은 이 쪽 끝까지 이어진다).
+                // Not only the next paragraph: text may go on to the end of this page, and the first line stored back at
+                // the top tells.
+                if (sectionParas_ != nullptr && &para >= ps.data() && &para < ps.data() + ps.size()) {
+                    const double extent = h + pl->outerMargin[2] + pl->outerMargin[3];
+                    double last = para.lineSegs.back().vertPos;
+                    bool found = false;
+                    for (size_t k = static_cast<size_t>(&para - ps.data()) + 1; k < ps.size() && !found && !ps[k].lineSegs.empty(); k++) {
+                        for (const model::LineSeg& seg : ps[k].lineSegs) {
+                            const double v = seg.vertPos;
+                            if (v + BACKWARD_TOLERANCE < last) {
+                                double capH = 0;
+                                const model::Caption& cap = c->caption;
+                                if (cap.list >= 0 && cap.list < static_cast<int32_t>(c->lists.size()) && cap.side >= 2) {
+                                    capH = render::ParagraphRenderer::listHeight(ctx_, c->lists[static_cast<size_t>(cap.list)], pl->width) + cap.gap;
+                                }
+                                moves = v >= extent - 100 && v <= extent + capH + 3000;
+                                found = true;
+                                break;
+                            }
+                            last = v;
+                        }
                     }
                 }
             }
@@ -3118,6 +3135,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                 o.control = c.get();
                 o.x = x;
                 o.zOrder = b.zOrder;
+                o.captionTop = capY;
                 pendingObjects_.push_back(o);
                 continue;
             }
