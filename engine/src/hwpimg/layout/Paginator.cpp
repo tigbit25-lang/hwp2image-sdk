@@ -36,10 +36,10 @@ Paginator::Paginator(render::RenderContext& ctx) : ctx_(ctx) {}
 
 namespace {
 // [한글] 한컴이 나눈 적이 없는 저장 배치인지 (다른 프로그램이 쓴 파일): 본문 아래로 잇달아 이어지는 줄이 본문 높이의 1.5배를
-// 넘거나, 줄의 가로 위치가 거의 모두 왼쪽 여백을 이미 품어 본문 오른쪽을 넘는다 (종이 기준). 한컴은 이런 문서의 줄 정보를 하나도 쓰지 않고 줄부터
+// 넘거나, 줄이 바로 윗줄 속에서 시작하는 일이 셋 중 하나꼴이거나, 줄의 가로 위치가 거의 모두 왼쪽 여백을 이미 품어 본문 오른쪽을 넘는다 (종이 기준). 한컴은 이런 문서의 줄 정보를 하나도 쓰지 않고 줄부터
 // 다시 나눈다 (issue2019, hwpx-02의 한컴 PDF).
 // Whether Hancom never laid a section out (written by another program): lines run on below its body to over one
-// and a half times its height, or nearly every line's x already holds the left margin so that lines pass the
+// and a half times its height, a third of the lines start inside the line above, or nearly every line's x already holds the left margin so that lines pass the
 // body's right edge, being measured from the paper. Hancom uses nothing of such a layout and breaks every line again.
 bool foreignLayout(const model::Section& section) {
     const model::PageDef& pd = section.pageDef;
@@ -49,9 +49,22 @@ bool foreignLayout(const model::Section& section) {
     int32_t lines = 0;
     int32_t fromPaper = 0;
     bool past = false;
+    int32_t covered = 0;  // lines starting inside the line above
+    int32_t total = 0;
+    const model::LineSeg* above = nullptr;
     double last = -1;
     for (const model::Paragraph& p : section.paragraphs) {
+        bool object = false;
+        for (const auto& c : p.controls) object = object || model::isObjectKind(c->kind());
         for (const model::LineSeg& seg : p.lineSegs) {
+            // [한글] 개체 없는 줄 하나가 본문의 반보다 높을 수는 없다. No line without an object is half a body high.
+            if (!object && seg.lineHeight > bodyH * 0.5) return true;
+            total++;
+            if (above != nullptr && seg.vertPos > above->vertPos && seg.columnStart == above->columnStart &&
+                seg.vertPos + 500 < above->vertPos + above->lineHeight + std::min(0, above->lineSpacing)) {
+                covered++;
+            }
+            above = &seg;
             beyond = seg.vertPos > bodyH && seg.vertPos > last ? beyond + 1 : 0;
             last = seg.vertPos;
             if (beyond >= 3 && seg.vertPos > bodyH * 1.5) return true;
@@ -61,6 +74,7 @@ bool foreignLayout(const model::Section& section) {
             past = past || seg.columnStart + seg.segmentWidth > bodyW + 100;
         }
     }
+    if (covered * 3 >= total && covered > 0) return true;
     return past && lines >= 20 && fromPaper * 10 > lines * 9;
 }
 void rebreakAll(render::RenderContext& ctx, const std::vector<model::Paragraph>& paras) {
