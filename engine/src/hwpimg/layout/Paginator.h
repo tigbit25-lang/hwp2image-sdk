@@ -116,6 +116,7 @@ private:
     void findNoteRestarts(const std::vector<model::Paragraph>& paras, int32_t* waiting, int32_t depth);
     bool ownTablesStoredStacked(const model::Paragraph& para, double paraTop) const;
     int32_t nextNoteNumber(const model::Control* c);
+    void noteCut(const model::Control& c, double from, double avail, double& end, double& bottom);
     void addCarriedNote(const PageLayout::Note& note);  // a footnote numbered on an earlier page
     /// Height of a footnote's text, or of the part from `from` on.
     double noteHeight(const model::Control& c, double from);
