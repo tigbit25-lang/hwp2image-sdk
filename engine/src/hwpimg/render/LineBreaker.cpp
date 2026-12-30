@@ -116,6 +116,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     std::vector<double> widths(n, 0.0);
     std::vector<double> heights(n, 0.0);
     std::vector<bool> isObject(n, false);
+    std::vector<double> marks(n, 0.0);  // 개체 글자 자신의 크기 / the size of an object's own character
     size_t objIdx = 0;
     size_t fieldIdx = 0;
     double defaultHeight = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
@@ -125,6 +126,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         const CharStyle& st = ctx.styleFor(para.charShapeAt(static_cast<int32_t>(k)), cp);
         heights[k] = st.size;
         if (cp == model::OBJECT_CHAR) {
+            marks[k] = st.size;
             if (objIdx < objects.size()) {
                 const model::ObjectPlacement* pl = LineLayout::placementOf(*objects[objIdx]);
                 if (pl != nullptr && pl->treatAsChar()) {
@@ -147,7 +149,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                     heights[k] = objH + pl->outerMargin[2] + pl->outerMargin[3];
                     isObject[k] = !pl->affectsLineSpacing();
                 } else {
-                    heights[k] = 0;
+                    heights[k] = st.size;
                 }
             }
             objIdx++;
@@ -236,7 +238,16 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         double textH = 0;  // tallest text, without objects: percent line spacing follows it
         for (size_t i = lineStart; i < k; i++) {
             h = std::max(h, heights[i]);
-            if (!isObject[i]) textH = std::max(textH, heights[i]);
+            textH = std::max(textH, isObject[i] ? marks[i] : std::max(heights[i], marks[i]));
+        }
+        // [한글] 마지막 줄의 높이와 줄 간격은 문단 끝 표시의 글자 크기도 센다. 개체만 있는 줄의 줄 간격은 개체 글자와 문단 끝
+        // 표시 가운데 큰 크기를 따른다 (저장된 줄 335개에서 예외 없음).
+        // The paragraph end mark counts in the last line's height and spacing; a line of objects alone takes its spacing
+        // from the larger of the object characters and the end mark.
+        if (k >= n) {
+            const double endSize = ctx.style(para.charShapeAt(static_cast<int32_t>(n)), model::LANG_HANGUL).size;
+            h = std::max(h, endSize);
+            textH = std::max(textH, endSize);
         }
         if (h <= 0) h = defaultHeight;
         if (textH <= 0) textH = defaultHeight;
