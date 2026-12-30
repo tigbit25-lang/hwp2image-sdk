@@ -1070,6 +1070,9 @@ namespace {
 // 나란히 나뉜 조각은 시작 x가 다르다.
 // Whether a stored line starts over. A paragraph with only its first line on the page before has its second line at the
 // same position; pieces of one line beside an object differ in their start.
+// [한글] 줄 아래 자리가 칸 아래 여백보다 이만큼 더 있어도 저장된 배치를 따른다.
+// Room beyond the bottom padding within which the stored layout still decides.
+const double TIGHT_SLACK = 100;
 bool goesBack(const std::vector<model::LineSeg>& segs, size_t i, int32_t before) {
     return segs[i].vertPos < before ||
            (i > 0 && segs[i].vertPos == segs[i - 1].vertPos && segs[i].columnStart == segs[i - 1].columnStart);
@@ -1085,7 +1088,9 @@ double TableRenderer::tightCut(RenderContext& ctx, const model::TableControl& ta
         const double bottom = g.rowY[static_cast<size_t>(std::min(c.row + c.rowSpan, nRows))];
         // 앞 쪽에서 넘어온 칸은 줄이 내려 그려져 저장 위치와 맞지 않으므로 보지 않는다.
         // Cells continued from the page before draw their lines lower than stored and are left out.
-        if (!(top > from - 1 && top < end - 1 && bottom > end + 1)) continue;
+        // 행 경계에서 끝나도 그 경계가 늘리는 끝보다 아래(바깥 여백 안)이면 함께 본다 (air-traffic 147쪽).
+        // A part ending on a row edge counts too when that edge lies in the margin below the filled end.
+        if (!(top > from - 1 && top < end - 1 && bottom > (end > target + 1 ? end - 1 : end + 1))) continue;
         if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
         const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
         const int32_t* pad = padding(table, c);
@@ -1100,7 +1105,7 @@ double TableRenderer::tightCut(RenderContext& ctx, const model::TableControl& ta
                 const double b = top + pad[2] + tops[k][i] + segs[i].lineHeight;
                 const bool restart = !list[k].lineSegs.empty() && goesBack(segs, i, before);
                 before = segs[i].vertPos;
-                if (restart && b <= end + 0.5 && b > target - pad[3]) return storedCut(ctx, table, from, end);
+                if (restart && b <= end + 0.5 && b > target - pad[3] - TIGHT_SLACK) return storedCut(ctx, table, from, end);
                 // [한글] 행의 첫 줄부터 그렇게 빠듯하고 저장된 배치에 그 행을 나눈 흔적이 없으면 행째로 다음 쪽에 둔다.
                 // When even the row's first line is that tight and the row was not stored split, the whole row moves on.
                 if (k == 0 && i == 0 && c.rowSpan == 1 && !list[k].lineSegs.empty() && top > from + 1 && b <= end + 0.5 &&
