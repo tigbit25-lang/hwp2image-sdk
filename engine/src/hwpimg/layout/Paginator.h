@@ -134,6 +134,9 @@ private:
     double belowFloats(double vp, double height, const model::Paragraph* owner = nullptr,
                        bool placedOnly = false) const;
     /// The paragraph holds only objects placed above and below text (and blanks).
+    // [한글] 이 문단의 나뉘는 표의 저장된 첫 조각이 top 에서 쪽 끝까지와 맞는지 (저장된 줄은 마지막 조각 아래 자리일 때).
+    // Whether the stored first part of the paragraph's split table fills the page from `top`.
+    bool splitPartFrom(const model::Paragraph& para, double top, double storedTop);
     bool anchorOnlyPara(const model::Paragraph& para) const;
     double columnWidth() const;
     bool unequalColumns() const;

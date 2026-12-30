@@ -1885,6 +1885,15 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 const double room = ownFloatRoom(para, vp - flow_);
                 if (room > 0 && vp - flow_ - room <= ps.spacingBefore + 1) paraTop = flow_;
             }
+            // [한글] 개체만 품은 문단의 나뉘는 표는, 줄이 표의 마지막 조각 아래(뒤 쪽)에 저장된다. 저장된 표 높이(첫 조각)가 앞 문단
+            // 바로 아래에서 쪽 끝까지와 맞고 줄 위의 빈자리가 표 때문이 아니면, 표는 앞 문단 바로 아래에서 시작한다
+            // (고창 습지 보고서 2쪽의 한컴 2020·2022 PDF).
+            // The line of a paragraph holding only a split table is stored below the table's last part, pages on. When the
+            // stored height (the first part) fills this page from the previous paragraph's end, the table starts there.
+            if (j == 0 && columnHasContent_ && columnCount_ == 1 && !parallel_ && paraTop > flow_ + 1000 && anchorOnlyPara(para) &&
+                splitPartFrom(para, flow_, paraTop)) {
+                paraTop = flow_;
+            }
             // Empty lines that overflow the bottom of a page are stored stacked at the same
             // position as the previous line; they stay on that page. A repeated position at the
             // very top means the previous line filled the page.
@@ -2533,6 +2542,23 @@ bool Paginator::onlyBlankLinesInColumn() const {
         }
     }
     return true;
+}
+
+bool Paginator::splitPartFrom(const model::Paragraph& para, double top, double storedTop) {
+    const model::TableControl* table = nullptr;
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        if (table != nullptr || c->kind() != model::ControlKind::Table) return false;
+        table = static_cast<const model::TableControl*>(c.get());
+    }
+    if (table == nullptr) return false;
+    const model::ObjectPlacement& pl = table->placement;
+    if (table->pageBreak == 0 || pl.treatAsChar() || pl.textWrap() != 1 || pl.vertRelTo() != 2 || pl.vertOffset != 0 || pl.height <= 0) return false;
+    if (render::TableRenderer::geometry(ctx_, *table).rowY.back() < pl.height + 1000.0) return false;
+    const PageLayout& page = pages_.back();
+    const double extent = pl.outerMargin[2] + pl.height + pl.outerMargin[3];
+    const double left = page.bodyHeight - notesHeight_ - top - extent;
+    return left >= -1 && left <= 3000 && storedTop + extent > page.bodyHeight + 3000 && belowFloats(top, 1) <= top + 1;
 }
 
 bool Paginator::anchorOnlyPara(const model::Paragraph& para) const {
