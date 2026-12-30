@@ -687,13 +687,17 @@ double Paginator::placePending(bool columnOnly) {
             if (rest <= 1) gap = 0;
             else if (free >= -1 && free < gap) gap = std::max(0.0, free);
         }
-        double space = pg.bodyHeight - used - gap - header - notesHeight_;
+        // [한글] 아래 캡션이 있는 표는 나뉜 조각마다 캡션 자리를 비운다 (TableRenderer::captionRoom).
+        // Every part of a table with a caption below leaves room for that caption.
+        const double captionRoom = render::TableRenderer::captionRoom(ctx_, *p.table);
+        const double partEdge = render::TableRenderer::partGap(*p.table) + captionRoom;
+        double space = pg.bodyHeight - used - gap - header - notesHeight_ - captionRoom;
         // [한글] 남은 줄은 이 쪽에 다 들어가는데 행의 남은 저장 높이가 쪽 끝을 넘으면, 표는 쪽 끝에서 끝난다 (빈 조각만 있는
         // 쪽을 만들지 않는다).
         // The remaining lines fit but the rest of the row's stored height does not: the table ends at the page end.
         if (p.sliceTop > 0 && p.used < 1e17 && render::TableRenderer::tailBottom(ctx_, *p.table, p.sliceTop, &p.carry, p.used) > p.sliceTop + space) {
             const double lines = render::TableRenderer::tailBottom(ctx_, *p.table, p.sliceTop, &p.carry);
-            const double room = p.sliceTop + space - render::TableRenderer::partGap(*p.table) - std::max(0, p.table->placement.outerMargin[3]);
+            const double room = p.sliceTop + space - partEdge - std::max(0, p.table->placement.outerMargin[3]);
             if (lines < g.rowY.back() - 1 && lines <= p.sliceTop + space) p.used = g.rowY.back() - std::max(lines, room);
         }
         double end = render::TableRenderer::cut(ctx_, *p.table, p.sliceTop, space, pg.bodyHeight);
@@ -755,7 +759,7 @@ double Paginator::placePending(bool columnOnly) {
         // A part cut inside a row just above the page end ends at the filled end instead.
         if (pg.notes.empty() && end < g.rowY.back() - 1) {
             double partBottom = pg.bodyY + used + gap + header + end - std::max(0.0, p.sliceTop);
-            double filledEnd = pg.bodyY + pg.bodyHeight - render::TableRenderer::partGap(*p.table) - std::max(0, p.table->placement.outerMargin[3]);
+            double filledEnd = pg.bodyY + pg.bodyHeight - partEdge - std::max(0, p.table->placement.outerMargin[3]);
             double target = end + filledEnd - partBottom;
             bool lineBelow = false;
             double pulled = render::TableRenderer::pulledPartEnd(ctx_, *p.table, p.sliceTop, end, target, &lineBelow);
@@ -856,7 +860,7 @@ double Paginator::placePending(bool columnOnly) {
             else {
                 // [한글] 칸이 하나뿐인 표는 쪽 끝까지 늘려 그리지는 않지만(partFill), 한컴은 그 자리도 이 쪽에서 쓴 것으로 친다.
                 // A one-cell table is not drawn down to the page end, but that room counts as used.
-                const double filledEnd = pg.bodyY + pg.bodyHeight - render::TableRenderer::partGap(*p.table) - std::max(0, p.table->placement.outerMargin[3]);
+                const double filledEnd = pg.bodyY + pg.bodyHeight - partEdge - std::max(0, p.table->placement.outerMargin[3]);
                 fillHere = std::max(fillHere, filledEnd - (b.y + header + end - std::max(0.0, p.sliceTop)));
                 p.used += render::TableRenderer::usedRest(ctx_, *p.table, p.sliceTop, end, fillHere, nextTop);
             }
@@ -1324,7 +1328,7 @@ bool Paginator::planCells(const model::TableControl& table, const PageLayout& pa
         }
         if (!inlineTable) return false;
     }
-    const double below = render::TableRenderer::partGap(table) + std::max(0, margin[3]);
+    const double below = render::TableRenderer::partGap(table) + render::TableRenderer::captionRoom(ctx_, table) + std::max(0, margin[3]);
     const double gap = header > 0 || gapped ? std::max(0, margin[2]) : 0;  // placePending 의 gap 과 같다
     return CellPager::plan(ctx_, table, page.bodyY + page.bodyHeight - y - below, page.bodyHeight - gap - header - below);
 }
@@ -2957,6 +2961,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                 // 이 쪽의 각주 자리도 비운다. / Room for the page's footnotes stays free too.
                 double firstSpace = bottom - y - (table.pageBreak == 0 ? 0.0 : notesHeight_);
                 if (table.pageBreak == 2) firstSpace -= std::max(0, pl->outerMargin[3]);
+                firstSpace -= render::TableRenderer::captionRoom(ctx_, table);
                 bool endedInGap = false;  // 저장된 조각 높이를 따라 줄 사이 빈 자리에서 끝남
                 b.sliceBottom = render::TableRenderer::cut(ctx_, table, 0, std::max(0.0, firstSpace), page.bodyHeight);
                 if (table.pageBreak == 2) {

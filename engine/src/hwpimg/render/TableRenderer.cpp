@@ -204,6 +204,12 @@ double textHeight(RenderContext& ctx, const model::TableCell& cell, const std::v
 }
 } // namespace
 
+double TableRenderer::captionRoom(RenderContext& ctx, const model::TableControl& table) {
+    const model::Caption& cap = table.caption;
+    if (table.pageBreak != 2 || cap.side != 3 || cap.list < 0 || cap.list >= static_cast<int32_t>(table.lists.size())) return 0;
+    return ParagraphRenderer::listHeight(ctx, table.lists[static_cast<size_t>(cap.list)], table.placement.width) + cap.gap;
+}
+
 const int32_t* TableRenderer::padding(const model::TableControl& table, const model::TableCell& cell) {
     const int32_t* pad = cell.padding;
     // [한글] 칸 여백이 모두 0이면 표 안쪽 여백을 쓴다. 단, 칸 자체 여백을 쓴다고 표시한 칸(hasMargin="1")은
@@ -1715,7 +1721,7 @@ double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& ta
     // [한글] 한컴 2024 PDF 에서 늘린 조각의 아래 끝은 본문 아래보다 1pt(100)에 표의 아래 바깥 여백을 더한
     // 만큼 위에 놓인다 (바깥 여백 0·138~141·283 인 여러 문서에서 같은 규칙).
     // The filled part ends 1 pt plus the table's bottom outer margin above the body bottom.
-    const double gap = partGap(table) + std::max(0, table.placement.outerMargin[3]);
+    const double gap = partGap(table) + captionRoom(ctx, table) + std::max(0, table.placement.outerMargin[3]);
     // [한글] 행 경계에서 끊긴 조각이 그 끝보다 아래로 내려오면(여백 안) 한컴 2024는 마지막 행을 그만큼 줄여 그 끝에 맞춘다
     // (n074 14·15쪽, n046 55쪽). 음수를 돌려준다. 자르는 위치와 다음 조각은 그대로다.
     // A part ending on a row edge below that end has its last row shortened to it: a negative fill.
