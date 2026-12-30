@@ -1860,7 +1860,7 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
     //  - 다 그리지 못하고 넘어가는 줄은 다음 조각 맨 위에 그려져야 하므로 그 줄 아래 끝보다 위에서 시작한다,
     //  - 행의 저장 높이 가운데 내용(줄 + 아래 여백) 아래 남는 자리보다 많이 쓰지 않는다 (내용으로 정해진 행은
     //    늘린 만큼 줄어들지 않는다),
-    //  - 여러 행에 걸친 칸이나 개체를 담은 칸이 걸리면 쓰지 않는다,
+    //  - 여러 행에 걸친 칸이나 자르는 위치를 가로지르는 개체가 걸리면 쓰지 않는다,
     //  - 다음 조각 맨 위로 내려 그리는 줄(drawSlice 의 shift)부터 칸 내용 끝까지가 남은 행(시작 ~ 행 아래
     //    경계)에 위 여백과 함께 들어가야 한다. 시작을 내리면 남은 행이 그만큼 줄지만 내려 그리는 줄의 위치는
     //    그대로라, 들어가지 않으면 칸 맨 아래 줄이 아래 테두리에 걸려 잘린다.
@@ -1901,8 +1901,21 @@ double TableRenderer::filledPartTop(RenderContext& ctx, const model::TableContro
         double lead = 0;                    // 넘어가는 첫 줄이 새 쪽 맨 위에 두는 문단 위 간격 (저장된 줄 위치)
         double firstA = -1;                 // 이 조각에서 다 그리지 못한 첫 줄의 위
         double cellBottomContent = cellTop;  // 이 칸 내용(줄 + 아래 여백)의 아래
+        std::vector<double> anchorsOf;
         for (size_t k = 0; k < list.size(); k++) {
-            if (holdsObjectPara(list[k])) return end;
+            if (holdsObjectPara(list[k])) {
+                // [한글] 자르는 위치를 가로지르는 떠 있는 개체가 있거나 행이 한 쪽 반보다 더 남았으면 쓰지 않는다. 개체가 모두 자르는
+                // 위치 위나 아래에 있으면 글만 있는 칸과 같다 (6712, 10235, 9038의 한컴 PDF).
+                // Not used when a floating object crosses the cut or more than a page and a half of the row is left;
+                // objects wholly above or below the cut change nothing.
+                if (tops[k].empty() || rowBottom - end > ctx.bodyHeight * 1.5) return end;
+                bool past = false;
+                if (anchorsOf.empty()) anchorsOf = ParagraphRenderer::floatTops(ctx, list, innerW, tops);
+                for (const ParagraphRenderer::FloatSpot& s : ParagraphRenderer::floatSpots(ctx, list[k], cellTop + pad[2] + anchorsOf[k], 0, innerW)) {
+                    if (s.y < end - 1 && s.y + s.height > end + 0.5) past = true;
+                }
+                if (past) return end;
+            }
             const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 double a = cellTop + pad[2] + tops[k][i];
