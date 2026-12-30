@@ -1644,7 +1644,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 // Where the section hides the first empty line of a page, an empty paragraph that
                 // starts on the page stays there even when it runs past the bottom.
                 bool stays = (hideFirstEmptyLine_ && blank && vp < pages_.back().bodyHeight - notesHeight_) || spacingPushedBlank;
-                if ((vp + fit > (pages_.back().bodyHeight - notesHeight_) || storedPageStart(para)) && columnHasContent_ && !stays) {
+                if ((vp + fit > (pages_.back().bodyHeight - notesHeight_) || storedPageStart(para) ||
+                     vp + seg.lineHeight + std::max(0, seg.lineSpacing) > bottomTableTop(para)) &&
+                    columnHasContent_ && !stays) {
                     nextColumn();
                     overflowTop_ = true;
                     // [한글] 저장된 자리가 새 쪽 맨 위에서 문단 위 간격만큼 아래면 그 간격을 둔다 (한컴 2024).
@@ -2310,6 +2312,24 @@ double Paginator::unusedTableOffset(const model::Paragraph& para) const {
     return std::abs(stored - extent) <= 2 ? table->vertOffset : 0;
 }
 
+// [한글] 쪽 아래에 고정된 위아래 배치 개체(결재란 표 등)의 위 끝 (본문 기준, 위아래 바깥 여백 포함). 없으면 아주 큰 값.
+// 이 개체를 품은 줄이 줄 간격까지 그 위에 들어가지 않으면 한컴은 문단과 개체를 다음 쪽으로 넘긴다 (한컴이 저장한 줄 위치 80여
+// 개 문서에서 확인: 남은 자리 1916은 넘기고 2716은 남김, 줄 높이와 간격은 1920).
+// Top, in the body, of an object with text above and below fixed to the bottom of the page. A line that does
+// not fit above it with its spacing goes to the next page together with the object.
+double Paginator::bottomTableTop(const model::Paragraph& para) const {
+    if (columnCount_ != 1 || parallel_) return 1e18;
+    const PageLayout& page = pages_.back();
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+        if (pl == nullptr || pl->treatAsChar() || pl->textWrap() != 1 || pl->vertAlign() != 2 || pl->vertRelTo() > 1) continue;
+        const double end = pl->vertRelTo() == 1 ? page.bodyHeight : page.pageDef.paperHeight() - page.bodyY;
+        return end - pl->vertOffset - pl->height - pl->outerMargin[2] - pl->outerMargin[3];
+    }
+    return 1e18;
+}
+
 bool Paginator::objectCoversPlacedLines(const model::Paragraph& para) const {
     const PageLayout& page = pages_.back();
     for (const auto& c : para.controls) {
@@ -2648,6 +2668,23 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
         if (c->kind() == model::ControlKind::Table && pl->textWrap() == 1 && pl->vertRelTo() == 2 && pl->flowWithText() &&
             pl->vertOffset < 0) {
             y -= pl->vertOffset;
+        }
+        // [한글] 쪽 아래에 맞춘 표는 아래 바깥 여백만큼 올라간다. 그 표가 앵커 줄까지 덮으면 한컴은 그 표만 다음 쪽의 같은
+        // 자리로 넘긴다 (issue8864의 한컴 2020 PDF).
+        // A table placed from the bottom of the body stays its bottom outer margin above; one that would cover
+        // its own paragraph's line goes alone to the same place on the next page.
+        if (c->kind() == model::ControlKind::Table && pl->vertRelTo() == 1 && pl->vertAlign() == 2) {
+            y -= std::max(0, pl->outerMargin[3]);
+            if (pl->textWrap() == 1 && columnCount_ == 1 && !parallel_ && pageIndex + 1 == pages_.size() &&
+                y - pl->outerMargin[2] + 1 < paraTop && paraTop > page.bodyY + 1) {
+                PendingObject o;
+                o.control = c.get();
+                o.x = x;
+                o.y = y;
+                o.zOrder = pl->zOrder;
+                pendingObjects_.push_back(o);
+                continue;
+            }
         }
         double capX = 0;
         double capY = 0;

@@ -105,6 +105,7 @@ private:
     // 종이/쪽 기준 개체가 이미 놓인 줄을 덮지만 저장된 줄은 이 쪽에 이어지는 문단: 한컴은
     // 글줄은 이 쪽에 두고 개체만 다음 쪽(같은 위치)으로 보낸다.
     const model::Paragraph* carryCoverObjects_ = nullptr;
+    double bottomTableTop(const model::Paragraph& para) const;
     bool storedLineStays(const model::Paragraph& para);
     bool onlyBlankLinesInColumn() const;
     static bool coversText(const model::ObjectPlacement& pl, double columnWidth);
