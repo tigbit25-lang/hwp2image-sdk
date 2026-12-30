@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstring>
 
 namespace hwpimg {
@@ -32,6 +33,7 @@ const int32_t SIGNATURE_SIZE = 30;
 const int32_t DOC_INFO_SIZE = 128;
 const int32_t SUMMARY_SIZE = 1008;
 const int32_t MAX_DEPTH = 16;
+const double PI = 3.14159265358979323846;
 
 // [한글] 리틀엔디언 정수 읽기 (범위 밖은 0).
 int32_t u16At(const std::vector<uint8_t>& b, size_t at) {
@@ -48,6 +50,30 @@ int64_t u32At(const std::vector<uint8_t>& b, size_t at) {
     if (at + 3 >= b.size()) return 0;
     return static_cast<int64_t>(b[at]) | (static_cast<int64_t>(b[at + 1]) << 8) | (static_cast<int64_t>(b[at + 2]) << 16)
         | (static_cast<int64_t>(b[at + 3]) << 24);
+}
+
+// [한글] 부호 있는 1바이트 퍼센트 값 (-100..100, 범위 밖은 0).
+int32_t percentAt(const std::vector<uint8_t>& b, size_t at) {
+    if (at >= b.size()) return 0;
+    int32_t v = static_cast<int8_t>(b[at]);
+    return v >= -100 && v <= 100 ? v : 0;
+}
+
+int32_t i32At(const std::vector<uint8_t>& b, size_t at) {
+    return static_cast<int32_t>(static_cast<uint32_t>(u32At(b, at)));
+}
+
+/// An elliptic arc as a polygon: centre c, half axes u and v (any parallelogram), clockwise from angle a over `sweep`.
+// [한글] 기울어진 타원의 호를 점 목록으로. 중심 c, 두 반축 벡터 u, v, 시작 각 a, 도는 각 sweep (라디안).
+std::vector<int32_t> arcPoints(double cx, double cy, double ux, double uy, double vx, double vy, double a, double sweep) {
+    const int32_t steps = 72;
+    std::vector<int32_t> out;
+    for (int32_t k = 0; k <= steps; k++) {
+        double t = a + sweep * k / steps;
+        out.push_back(static_cast<int32_t>(std::lround(cx + ux * std::cos(t) + vx * std::sin(t))));
+        out.push_back(static_cast<int32_t>(std::lround(cy + uy * std::cos(t) + vy * std::sin(t))));
+    }
+    return out;
 }
 
 /// HWP 3.x eight-colour palette (black, blue, green, cyan, red, magenta, yellow, white) as COLORREF.
@@ -199,8 +225,13 @@ std::unique_ptr<model::Document> Hwp3Parser::parse(const std::vector<uint8_t>& d
     case 3: fn.lineType = 0; break;
     default: fn.lineLength = -4; break;
     }
-    if (u16At(di, 102) != 0) fn.belowLine = u16At(di, 102) * 4;
-    if (u16At(di, 104) != 0) fn.betweenNotes = u16At(di, 104) * 4;
+    // [한글] 각주 간격 (규격 표 3): 104 본문과 구분선, 106 구분선과 각주, 108 각주와 각주. 100 은 각주 시작 번호,
+    // 110 은 번호 뒤 ')' (0 이면 붙이지 않음).
+    // Gaps: body to separator (104), separator to note (106), note to note (108). 100 = first number, 110 = suffix.
+    if (u16At(di, 104) != 0) fn.aboveLine = u16At(di, 104) * 4;
+    if (u16At(di, 106) != 0) fn.belowLine = u16At(di, 106) * 4;
+    if (u16At(di, 108) != 0) fn.betweenNotes = u16At(di, 108) * 4;
+    fn.suffix = di[110] >= 0x20 && di[110] < 0x7F ? static_cast<char16_t>(di[110]) : char16_t(0);
 
     const bool compressed = di[124] != 0;
     const int32_t infoBlockLength = u16At(di, 126);
@@ -239,6 +270,13 @@ std::unique_ptr<model::Document> Hwp3Parser::parse(const std::vector<uint8_t>& d
         auto nn = std::make_shared<model::GenericControl>(ControlKind::NewNumber, 0);
         nn->numberType = 0;
         nn->newNumber = startPage;
+        section.paragraphs[0].controls.insert(section.paragraphs[0].controls.begin(), nn);
+    }
+    const int32_t startNote = u16At(di, 100);
+    if (startNote > 1 && !section.paragraphs.empty()) {
+        auto nn = std::make_shared<model::GenericControl>(ControlKind::NewNumber, 0);
+        nn->numberType = 1;
+        nn->newNumber = startNote;
         section.paragraphs[0].controls.insert(section.paragraphs[0].controls.begin(), nn);
     }
     doc->sections.push_back(std::move(section));
@@ -405,6 +443,7 @@ int32_t Hwp3Parser::internCharShape(const RawCharShape& raw) {
     if (raw.attr & 0x10) attr |= 1LL << 11;    // shadow
     if (raw.attr & 0x20) attr |= 1LL << 15;    // superscript
     if (raw.attr & 0x40) attr |= 1LL << 16;    // subscript
+    if (raw.attr & 0x80) attr |= 1LL << 25;    // spaces as wide as the font's own
     cs.attr = attr;
     cs.underlineColor = cs.textColor;
     int32_t id = static_cast<int32_t>(doc_.docInfo.charShapes.size());
@@ -436,7 +475,7 @@ int32_t Hwp3Parser::readParaShape(io::ByteReader& r) {
         td.stops.push_back(t);
     }
     int32_t columns = r.readU8();
-    r.readU8();  // column divider
+    int32_t columnLine = r.readU8();  // 0 none, 1-4 kinds of divider
     int32_t columnGap = r.readU16();
     r.skip(4);
     int32_t shade = r.readU8();
@@ -486,7 +525,7 @@ int32_t Hwp3Parser::readParaShape(io::ByteReader& r) {
         ps.borderFillId = internBorderFill(bf);
     }
     int32_t id = internParaShape(ps);
-    if (columns > 1) columnDefs_[id] = std::make_pair(std::min(columns, 255), columnGap * 4);
+    if (columns > 1) columnDefs_[id] = {std::min(columns, 255), columnGap * 4, columnLine};
     return id;
 }
 
@@ -604,7 +643,17 @@ std::vector<model::Paragraph> Hwp3Parser::readParagraphList(io::ByteReader& r, i
         }
 
         model::Paragraph para;
-        para.paraShapeId = paraShapeId;
+        // [한글] 문단 플래그: 비트 3 블록 보호 시작, 4 중간, 5 끝, 6 외톨이줄 보호. 블록 보호는 HWP 5 의 문단 보호로 바꾼다.
+        // '다음 문단과 함께'로는 바꾸지 않는다: 한컴은 여러 쪽에 걸친 블록을 쪽마다 새로 시작하지 않는다 (hwp3-sample16).
+        // Protected blocks become "keep lines", not "keep with next" (Hancom does not hold such a block together); bit 6 is widow control.
+        int32_t shapeId = paraShapeId;
+        if ((flags & 0x78) != 0) {
+            model::ParaShape kept = doc_.docInfo.paraShapes[static_cast<size_t>(paraShapeId)];
+            if ((flags & 0x40) != 0) kept.attr1 |= 1LL << 16;
+            if ((flags & 0x38) != 0) kept.attr1 |= 1LL << 18;
+            shapeId = internParaShape(kept);
+        }
+        para.paraShapeId = shapeId;
         para.styleId = style;
         std::vector<int32_t> slotText(static_cast<size_t>(charCount), 0);
         int32_t slot = 0;
@@ -695,11 +744,17 @@ std::vector<model::Paragraph> Hwp3Parser::readParagraphList(io::ByteReader& r, i
         // Columns come with the paragraph shape: a change starts a new column layout.
         if (depth == 0) {
             auto cd = columnDefs_.find(paraShapeId);
-            int32_t count = cd == columnDefs_.end() ? 1 : cd->second.first;
+            int32_t count = cd == columnDefs_.end() ? 1 : cd->second.count;
             if (count != columns || (out.empty() && count > 1)) {
                 auto col = std::make_shared<model::GenericControl>(ControlKind::ColumnDef, 0);
                 col->columnCount = count;
-                col->columnGap = cd == columnDefs_.end() ? 0 : cd->second.second;
+                col->columnGap = cd == columnDefs_.end() ? 0 : cd->second.gap;
+                if (cd != columnDefs_.end() && cd->second.line > 0) {
+                    // Divider kinds in menu order, taken like the cell lines: thin, thick, dotted, double.
+                    const model::BorderLine divider = cellLine(std::min(cd->second.line, 4));
+                    col->columnLineType = divider.type;
+                    col->columnLineWidth = divider.width;
+                }
                 para.controls.insert(para.controls.begin(), col);
                 if (!out.empty()) para.breakType |= 2;
                 columns = count;
@@ -1118,6 +1173,10 @@ std::shared_ptr<Control> Hwp3Parser::readPicture(io::ByteReader& r, int32_t dept
         readPlacement(info, true, pic->placement);
         std::u16string name = Johab::decodeKchar(info.data() + 83, 256);
         if (!name.empty()) pic->binDataId = pictureId(name);
+        // [한글] 밝기, 명암 (-100..100), 효과 (1 회색조, 2 흑백).
+        pic->brightness = percentAt(info, 339);
+        pic->contrast = percentAt(info, 340);
+        pic->effect = info[341] <= 2 ? info[341] : 0;
         attachCaption(*pic, info, std::move(caption));
         return pic;
     }
@@ -1173,7 +1232,9 @@ void Hwp3Parser::readDrawing(const std::vector<uint8_t>& data, int32_t depth, mo
         // [한글] 글상자 내용이 개체 머리 안에 들어 있는 문서도 있다: 기본 88바이트 뒤, 그러데이션(비트 16) 28바이트와
         // 그림 무늬(비트 17) 32바이트 다음에 두 길이와 문단 목록이 온다. 머리 길이가 그만큼 될 때만 거기서 읽는다.
         // Some writers keep the text list inside the object header, after the optional gradient and picture parts.
-        const size_t inside = 88 + ((options & (1LL << 17)) != 0 ? 32 : 0) + ((options & (1LL << 16)) != 0 ? 28 : 0);
+        const size_t gradientAt = 88 + ((options & (1LL << 17)) != 0 ? 32 : 0);
+        const size_t bitmapAt = gradientAt + ((options & (1LL << 16)) != 0 ? 28 : 0);
+        const size_t inside = bitmapAt + ((options & (1LL << 18)) != 0 ? 278 : 0) + ((options & (1LL << 20)) != 0 ? 3 : 0);
         const bool boxed = (options & (1LL << 19)) != 0;
         if (boxed && h.size() > inside + 8 &&
             static_cast<uint64_t>(u32At(h, inside)) + static_cast<uint64_t>(u32At(h, inside + 4)) + inside + 8 <= h.size()) {
@@ -1187,6 +1248,24 @@ void Hwp3Parser::readDrawing(const std::vector<uint8_t>& data, int32_t depth, mo
         std::vector<uint8_t> detail1 = r.readBytes(static_cast<int32_t>(std::min<int64_t>(r.readU32(), r.remaining())));
         std::vector<uint8_t> detail2 = r.readBytes(static_cast<int32_t>(std::min<int64_t>(r.readU32(), r.remaining())));
         if (kind == 0) continue;  // container
+        // [한글] 확장된 곡선(종류 10)의 점마다 1바이트인 선 속성은 길이(np×8)에 들지 않은 채 뒤에 올 수 있다. 다음 개체 머리가
+        // 그만큼 뒤에서 시작할 때만 읽는다.
+        if (kind == 10 && detail1.size() >= 4 && detail2.size() == static_cast<uint64_t>(u32At(detail1, 0)) * 8) {
+            const int32_t np = static_cast<int32_t>(u32At(detail1, 0));
+            const int32_t here = r.position();
+            auto headAt = [&r](int32_t at) {
+                if (at + 4 > r.length()) return at == r.length();
+                r.seek(at);
+                int64_t next = r.readU32();
+                return next >= 44 && next <= r.remaining();
+            };
+            const bool follow = np > 0 && np <= r.remaining() && !headAt(here) && headAt(here + np);
+            r.seek(here);
+            if (follow) {
+                std::vector<uint8_t> kinds = r.readBytes(np);
+                detail2.insert(detail2.end(), kinds.begin(), kinds.end());
+            }
+        }
 
         auto obj = std::make_shared<model::GenericControl>(ControlKind::Shape, model::ctrlId('$', 'd', 'r', 'w'));
         model::ShapeGeometry& g = obj->geometry;
@@ -1200,11 +1279,15 @@ void Hwp3Parser::readDrawing(const std::vector<uint8_t>& data, int32_t depth, mo
         g.lineType = (lineColor & NO_COLOR) != 0 ? 0 : lineStyle <= 4 ? static_cast<int32_t>(lineStyle) + 1 : 1;
         g.lineColor = static_cast<int32_t>(lineColor & 0xFFFFFF);
         g.lineWidth = std::max(lineWidth, g.lineType != 0 ? 1 : 0);
-        // Fill: the face colour (hatches and bitmap patterns drawn as the face colour).
-        (void)pattern;
+        // Fill: the face colour, with a hatch (bit 24) over it.
         if ((faceColor & NO_COLOR) == 0 && kind != 1) {
             g.fill.fillType = 1;
             g.fill.backgroundColor = static_cast<int32_t>(faceColor & 0xFFFFFF);
+        }
+        if ((pattern & (1LL << 24)) != 0 && (pattern & 0xFFFFFF) <= 5 && kind != 1) {
+            g.fill.fillType = 1;
+            g.fill.patternType = static_cast<int32_t>(pattern & 0xFFFFFF);
+            g.fill.patternColor = static_cast<int32_t>(u32At(h, 72) & 0xFFFFFF);
         }
         // Line ends: 1 arrow, 3 square (seen in Hancom output); 2 and 4 taken as diamond and circle.
         static const int32_t ENDS[5] = {0, 1, 4, 6, 5};
@@ -1217,7 +1300,7 @@ void Hwp3Parser::readDrawing(const std::vector<uint8_t>& data, int32_t depth, mo
             g.tailSize = 0;
         }
         // Gradient attribute (bit 16) follows the rotation attribute (bit 17, 32 bytes).
-        size_t gradAt = 88 + ((options & (1LL << 17)) != 0 ? 32 : 0);
+        const size_t gradAt = gradientAt;
         if ((options & (1LL << 16)) != 0 && h.size() >= gradAt + 28 && kind != 1) {
             g.fill.fillType = 4;
             g.fill.gradientColors = {static_cast<int32_t>(u32At(h, gradAt) & 0xFFFFFF),
@@ -1227,6 +1310,29 @@ void Hwp3Parser::readDrawing(const std::vector<uint8_t>& data, int32_t depth, mo
             g.fill.gradientCenterX = static_cast<int32_t>(std::min<int64_t>(100, u32At(h, gradAt + 16)));
             g.fill.gradientCenterY = static_cast<int32_t>(std::min<int64_t>(100, u32At(h, gradAt + 20)));
         }
+        // [한글] 비트맵 무늬(비트 18, 278바이트): 16 부터 파일 이름 261바이트. 비트 3 이면 개체 크기에 맞춤, 아니면 바둑판.
+        if ((options & (1LL << 18)) != 0 && h.size() >= bitmapAt + 278 && kind != 1) {
+            std::u16string name = Johab::decodeKchar(h.data() + bitmapAt + 16, 261);
+            if (!name.empty()) {
+                g.fill.fillType |= 2;
+                g.fill.imageBinDataId = pictureId(name);
+                g.fill.imageMode = (options & 8) != 0 ? 5 : 0;
+                if ((options & (1LL << 20)) != 0) {
+                    g.fill.imageBrightness = percentAt(h, bitmapAt + 278);
+                    g.fill.imageContrast = percentAt(h, bitmapAt + 279);
+                    if (h.size() > bitmapAt + 280 && h[bitmapAt + 280] <= 2) g.fill.imageEffect = h[bitmapAt + 280];
+                }
+            }
+        }
+        // Rotation attribute: centre, then three corners of the turned box; ignored when it cannot belong to the object.
+        double corner[6] = {0, 0, 0, 0, 0, 0};
+        bool turned = (options & (1LL << 17)) != 0 && h.size() >= 120;
+        for (size_t k = 0; k < 6 && turned; k++) {
+            corner[k] = static_cast<double>(i32At(h, 96 + 4 * k)) * 4;
+            const double side = k % 2 == 0 ? w : hgt;
+            if (corner[k] < -side - 400 || corner[k] > 2 * side + 400) turned = false;
+        }
+        if (turned && std::abs((corner[2] - corner[0]) * (corner[5] - corner[3]) - (corner[3] - corner[1]) * (corner[4] - corner[2])) < 1) turned = false;
         int64_t flip = detail1.size() >= 4 ? u32At(detail1, 0) : 0;
         bool flipH = (flip & 1) != 0;
         bool flipV = (flip & 2) != 0;
@@ -1243,14 +1349,67 @@ void Hwp3Parser::readDrawing(const std::vector<uint8_t>& data, int32_t depth, mo
                 if ((options & 4) != 0) g.roundRate = 50;
                 break;
             case 3:
-            case 8:
+            case 8: {
                 g.type = model::ShapeGeometry::ELLIPSE;
+                if (kind != 8) break;
+                // Turned or cut ellipse: the first detail holds the two end points of the arc.
+                double cx = w / 2.0, cy = hgt / 2.0, ux = cx, uy = 0, vx = 0, vy = cy;
+                if (turned) {
+                    cx = (corner[0] + corner[4]) / 2;
+                    cy = (corner[1] + corner[5]) / 2;
+                    ux = (corner[2] - corner[0]) / 2;
+                    uy = (corner[3] - corner[1]) / 2;
+                    vx = (corner[4] - corner[2]) / 2;
+                    vy = (corner[5] - corner[3]) / 2;
+                }
+                const double det = ux * vy - uy * vx;
+                double from = 0, sweep = 2 * PI;
+                if (detail1.size() >= 16 && std::abs(det) > 1) {
+                    double angle[2];
+                    for (size_t k = 0; k < 2; k++) {
+                        double px = i32At(detail1, 8 * k) * 4.0 - cx, py = i32At(detail1, 8 * k + 4) * 4.0 - cy;
+                        angle[k] = std::atan2((ux * py - uy * px) / det, (px * vy - py * vx) / det);
+                    }
+                    const bool whole = i32At(detail1, 0) == i32At(detail1, 8) && i32At(detail1, 4) == i32At(detail1, 12);
+                    if (!whole) {
+                        from = angle[0];
+                        sweep = angle[1] - angle[0];
+                        while (sweep <= 0) sweep += 2 * PI;
+                    }
+                }
+                const bool cut = sweep < 2 * PI - 1e-6;
+                if (!cut && !turned) break;
+                g.type = model::ShapeGeometry::POLYGON;
+                g.points = arcPoints(cx, cy, ux, uy, vx, vy, from, sweep);
+                if (cut && (options & 2) != 0) {  // pie
+                    const int32_t x0 = g.points[0], y0 = g.points[1];
+                    g.points.insert(g.points.end(), {static_cast<int32_t>(cx), static_cast<int32_t>(cy), x0, y0});
+                } else if (cut) {
+                    g.fill.fillType = 0;
+                } else {
+                    g.points[g.points.size() - 2] = g.points[0];
+                    g.points[g.points.size() - 1] = g.points[1];
+                }
                 break;
+            }
             case 4:
             case 9: {
                 // Quarter ellipse from the top-left to the bottom-right corner, centred bottom-left.
                 g.type = model::ShapeGeometry::ARC;
                 g.arcType = (options & 2) != 0 ? 1 : 0;
+                if (kind == 9 && turned) {
+                    // Quarter arc from the first corner to the third, bulging towards the second.
+                    const double ox = corner[0] + corner[4] - corner[2], oy = corner[1] + corner[5] - corner[3];
+                    g.type = model::ShapeGeometry::POLYGON;
+                    g.points = arcPoints(ox, oy, corner[0] - ox, corner[1] - oy, corner[4] - ox, corner[5] - oy, 0, PI / 2);
+                    if (g.arcType == 1) {
+                        const int32_t x0 = g.points[0], y0 = g.points[1];
+                        g.points.insert(g.points.end(), {static_cast<int32_t>(ox), static_cast<int32_t>(oy), x0, y0});
+                    } else {
+                        g.fill.fillType = 0;
+                    }
+                    break;
+                }
                 int32_t cx = flipH ? g.originalWidth : 0;
                 int32_t cy = flipV ? 0 : g.originalHeight;
                 int32_t ax = cx;
@@ -1265,18 +1424,24 @@ void Hwp3Parser::readDrawing(const std::vector<uint8_t>& data, int32_t depth, mo
             case 5:
             case 7:
             case 10: {
-                g.type = model::ShapeGeometry::POLYGON;
+                g.type = kind == 5 ? model::ShapeGeometry::POLYGON : model::ShapeGeometry::CURVE;
                 int64_t n = detail1.size() >= 4 ? u32At(detail1, 0) : 0;
                 for (int64_t i = 0; i < n && static_cast<size_t>(i * 8 + 8) <= detail2.size(); i++) {
                     g.points.push_back(static_cast<int32_t>(static_cast<int32_t>(u32At(detail2, static_cast<size_t>(i * 8)))) * 4);
                     g.points.push_back(static_cast<int32_t>(static_cast<int32_t>(u32At(detail2, static_cast<size_t>(i * 8 + 4)))) * 4);
                 }
-                bool closed = kind == 5 && (options & 32) != 0;
+                const size_t count = g.points.size() / 2;
+                // Kind 7 is curved throughout; kind 10 has a byte for each point (0 = straight to the next).
+                for (size_t k = 0; kind != 5 && k < count; k++) {
+                    const size_t at = static_cast<size_t>(n) * 8 + k;
+                    g.segmentTypes.push_back(kind == 7 || at >= detail2.size() || detail2[at] != 0 ? 1 : 0);
+                }
+                bool closed = (options & 32) != 0;
                 if (closed && g.points.size() >= 4) {
                     g.points.push_back(g.points[0]);
                     g.points.push_back(g.points[1]);
                 }
-                if (kind != 5) g.fill.fillType = 0;  // curves stay open
+                if (kind != 5 && !closed) g.fill.fillType = 0;  // open curves are not filled
                 break;
             }
             default:

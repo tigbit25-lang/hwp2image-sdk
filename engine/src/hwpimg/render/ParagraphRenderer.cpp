@@ -30,9 +30,123 @@ namespace {
 // [한글] 문단 그리기: 줄(글자·밑줄·인라인 개체), 떠 있는 개체, 문단 목록(칸·글상자 내용) 배치와 높이 계산.
 const double OBJECT_ASCENT = 0.85;
 
+// [한글] 양각·음각: 글자를 옮기는 거리(글자 크기 배수)와 어두운 쪽·밝은 쪽 색 (한컴 2024 PDF에서 잼).
+// Relief text: how far the dark and light copies move, and their colours.
+const double RELIEF_SHIFT = 0.0225;
+const int32_t RELIEF_SHADE = static_cast<int32_t>(0xFF999999u);
+const int32_t RELIEF_LIGHT = static_cast<int32_t>(0xFFFFFFFFu);
+
 // [한글] 각주/미주 컨트롤인지.
 bool isNote(const model::Control* c) {
     return c != nullptr && (c->kind() == model::ControlKind::Footnote || c->kind() == model::ControlKind::Endnote);
+}
+
+// [한글] 글자를 칸 안의 어디에 그릴지: 칸보다 좁은 글자의 왼쪽 위치와 가로 비율.
+// Where the glyph goes in its cell: left position and horizontal scale.
+double glyphX(const LineLayout::Item& it, double x, double& glyphScale) {
+    const CharStyle* st = it.style;
+    double gx = x;
+    if (it.codePoint == 0x2018 || it.codePoint == 0x201C) {
+        // [한글] 전각 칸을 차지하는 여는 따옴표는 칸 오른쪽에 붙는다 (한컴 글꼴의 모양). 내장 글꼴의 좁은
+        // 따옴표를 칸 왼쪽에 그리면 앞 글자에 붙고 뒤 글자와 벌어진다.
+        // An opening quote with a full-width cell sits at the right of it, as Hancom's glyphs do.
+        const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
+        const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
+        if (cell > st->size * st->scaleX * it.squeeze * 0.8 && own < cell * 0.7) gx += cell - own;
+    }
+    if ((it.codePoint >= 0xAC00 && it.codePoint <= 0xD7A3) || it.codePoint == 0xB7 || it.codePoint == 0x387 || it.codePoint == 0xD7 || it.codePoint == 0xF7 ||
+        it.codePoint == 0x2024 || it.codePoint == 0x2027 || it.codePoint == 0xFF5E || it.codePoint == 0x223C) {
+        // [한글] 한컴 글꼴의 한글과 가운뎃점, 곱하기·나누기 표는 칸(대개 1em) 가운데에 있다. 칸보다 좁은 내장 글꼴의 글자를 칸 왼쪽에
+        // 붙이면 글이 0.02~0.04em 왼쪽으로 치우친다 (한컴 2024 PDF의 글자 위치와 비교).
+        // Hangul and the middle dot sit in the middle of its cell, which is wider than the embedded glyph's own.
+        const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
+        const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
+        gx += (cell - own) / 2;
+    }
+    if (it.codePoint == 0x3008 || it.codePoint == 0x300A || it.codePoint == 0x300C || it.codePoint == 0x300E ||
+        it.codePoint == 0x3010 || it.codePoint == 0x3014 || it.codePoint == 0xFF08) {
+        // [한글] 여는 묶음표는 칸 오른쪽 끝에 붙는다. 내장 글꼴의 너비가 칸과 많이 다르면(고딕은 좁고 명조는 넓다)
+        // 오른쪽을 맞춘다.
+        // An opening bracket belongs at the right end of its cell; a glyph much narrower or wider than
+        // the cell is aligned there.
+        const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
+        const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
+        if (std::abs(cell - own) > st->size * st->scaleX * it.squeeze * 0.2) gx += cell - own;
+    }
+    if (it.codePoint == 0xF0854 || it.codePoint == 0xF0850) {
+        // [한글] 반각 여는 겹낫표: 전각 글자의 모양이 칸 오른쪽 절반에 있으므로 반 칸 왼쪽에 그린다.
+        // The half-width opening bracket is the right half of the full-width glyph.
+        gx += LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze -
+              font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
+    }
+    glyphScale = st->scaleX * it.squeeze;
+    if (it.codePoint == '~') {
+        // [한글] 한컴의 물결표는 칸(0.55em) 안에 들어간다. 내장 글꼴의 넓은 물결표는 칸에 맞춰 좁힌다.
+        // Hancom's tilde fits its cell; the embedded fonts' wider one is narrowed to it.
+        const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
+        const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, glyphScale);
+        if (own > cell && cell > 0) glyphScale *= cell / own;
+    }
+    return gx;
+}
+
+// [한글] 줄의 글자 그림자와 양각·음각의 바탕을 글자보다 먼저 그린다. 한컴 2024 PDF에서 잰 모양:
+// 비연속 그림자는 (가로, 세로) 간격만큼 옮긴 글자 하나, 연속 그림자는 제자리에서 그 간격까지 0.12pt 마다 겹쳐 그린 글자들이다.
+// 양각은 회색(60%) 글자를 오른쪽 아래로, 흰 글자를 왼쪽 위로 글자 크기의 2.25%만큼 옮겨 깔고, 음각은 반대다.
+// Shadows and relief go under the text of the line, as measured in Hancom 2024 PDFs.
+void drawTextEffects(Device& dev, const std::vector<LineLayout::Item>& items, double left, double baseline) {
+    const double step = 12;
+    for (const LineLayout::Item& it : items) {
+        if (it.kind != LineLayout::CHAR || it.style == nullptr || it.codePoint == model::SOFT_HYPHEN) continue;
+        const CharStyle& st = *it.style;
+        if (st.shadow == 0 && st.relief == 0) continue;
+        double scale = 0;
+        const double gx = glyphX(it, left + it.x, scale);
+        const double base = baseline + st.baselineShift;
+        if (st.shadow != 0) {
+            const double far = std::max(std::abs(st.shadowX), std::abs(st.shadowY));
+            const int32_t from = st.shadow == 1 ? 1 : 0;
+            const int32_t steps = st.shadow == 1 ? 1 : std::min(100, std::max(1, static_cast<int32_t>(std::ceil(far / step))));
+            for (int32_t k = from; k <= steps; k++) {
+                dev.fillCharShape(*st.fonts, it.codePoint, gx + st.shadowX * k / steps, base + st.shadowY * k / steps, st.size,
+                                  scale, st.shadowColor);
+            }
+        }
+        if (st.relief != 0) {
+            const double d = st.size * RELIEF_SHIFT * st.relief;
+            dev.fillCharShape(*st.fonts, it.codePoint, gx + d, base + d, st.size, scale, RELIEF_SHADE);
+            dev.fillCharShape(*st.fonts, it.codePoint, gx - d, base - d, st.size, scale, RELIEF_LIGHT);
+        }
+    }
+}
+
+// [한글] 밑줄·취소선 하나를 그 선 모양으로 그린다. 이중·삼중선은 한컴 2024처럼 가는 선 사이를 0.09em 띄우고,
+// 물결은 짧은 선을 이어 그린다.
+// Draws an underline or strikeout in its line shape: a double line opens to 0.09 em, waves are short strokes.
+void drawTextLine(Device& dev, double x1, double x2, double y, double size, int32_t color, int32_t shape, bool centred) {
+    const double width = std::max(10.0, size * 0.05);
+    if (shape == 12 || shape == 13) {
+        const double half = size * 0.06, amp = size * 0.03;
+        for (int32_t row = 0; row < shape - 11; row++) {
+            const double ry = y + row * size * 0.08;
+            // The wave keeps its phase along the page, so that it runs on from character to character.
+            for (double k = std::floor(x1 / half); k * half < x2; k += 1) {
+                const double a = std::max(x1, k * half), b = std::min(x2, (k + 1) * half);
+                if (!(b > a)) continue;
+                const bool up = std::fmod(std::abs(k), 2.0) < 0.5;
+                auto at = [&](double v) { return ry + ((v - k * half) / half * 2 - 1) * (up ? -amp : amp); };
+                dev.drawLine(a, at(a), b, at(b), std::max(8.0, size * 0.03), color, Device::LINE_SOLID);
+            }
+        }
+        return;
+    }
+    if (shape >= Device::LINE_DOUBLE && shape <= Device::LINE_THIN_THICK_THIN) {
+        // Measured in Hancom PDFs: two hairlines over 0.12 em, or a thin and a thick line over 0.2 em.
+        const double total = shape == Device::LINE_DOUBLE ? size * 0.09 + width * 0.6 : size * 0.2;
+        dev.drawLine(x1, centred ? y : y + total / 2 - width * 0.3, x2, centred ? y : y + total / 2 - width * 0.3, total, color, shape);
+        return;
+    }
+    dev.drawLine(x1, y, x2, y, width, color, shape);
 }
 
 /// Overlapping characters (e.g. a box and a check mark): each centred in the shared cell,
@@ -168,14 +282,14 @@ static void drawEmphasis(Device& dev, int32_t kind, double cx, double base, doub
     switch (kind) {
         case 1: circle(cx, cy, size * 0.05, false); break;                        // 위 점
         case 2: circle(cx, cy, size * 0.08, true); break;                         // 위 고리
-        case 3:                                                                   // 물결
+        case 3:                                                                   // ˇ
+            dev.drawLine(cx - u, cy - 0.6 * u, cx, cy + 0.4 * u, lw, color, Device::LINE_SOLID);
+            dev.drawLine(cx, cy + 0.4 * u, cx + u, cy - 0.6 * u, lw, color, Device::LINE_SOLID);
+            break;
+        case 4:                                                                   // 물결
             dev.drawLine(cx - 1.5 * u, cy + 0.3 * u, cx - 0.5 * u, cy - 0.3 * u, lw, color, Device::LINE_SOLID);
             dev.drawLine(cx - 0.5 * u, cy - 0.3 * u, cx + 0.5 * u, cy + 0.3 * u, lw, color, Device::LINE_SOLID);
             dev.drawLine(cx + 0.5 * u, cy + 0.3 * u, cx + 1.5 * u, cy - 0.3 * u, lw, color, Device::LINE_SOLID);
-            break;
-        case 4:                                                                   // ˇ
-            dev.drawLine(cx - u, cy - 0.6 * u, cx, cy + 0.4 * u, lw, color, Device::LINE_SOLID);
-            dev.drawLine(cx, cy + 0.4 * u, cx + u, cy - 0.6 * u, lw, color, Device::LINE_SOLID);
             break;
         case 5: circle(cx + size * 0.5, base - size * 0.75, size * 0.05, false); break;  // 옆 점
         case 6:                                                                   // 쌍점
@@ -266,6 +380,7 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                          Device::LINE_SOLID);
         }
     }
+    drawTextEffects(dev, items, left, baseline);
     for (const LineLayout::Item& it : items) {
         const CharStyle* st = it.style;
         double x = left + it.x;
@@ -279,49 +394,14 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                 // [한글] 변경 추적: 넣은 글자는 빨간 글자에 빨간 밑줄, 지운 글자는 빨간 글자에 빨간 가운데 줄.
                 int32_t change = para.trackChanges.empty() ? 0 : para.trackChangeAt(it.index);
                 int32_t color = change != 0 ? TRACK_CHANGE_COLOR : st->color;
-                double gx = x;
-                if (it.codePoint == 0x2018 || it.codePoint == 0x201C) {
-                    // [한글] 전각 칸을 차지하는 여는 따옴표는 칸 오른쪽에 붙는다 (한컴 글꼴의 모양). 내장 글꼴의 좁은
-                    // 따옴표를 칸 왼쪽에 그리면 앞 글자에 붙고 뒤 글자와 벌어진다.
-                    // An opening quote with a full-width cell sits at the right of it, as Hancom's glyphs do.
-                    const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
-                    const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
-                    if (cell > st->size * st->scaleX * it.squeeze * 0.8 && own < cell * 0.7) gx += cell - own;
+                double glyphScale = 0;
+                const double gx = glyphX(it, x, glyphScale);
+                if (st->outline != 0) {
+                    dev.drawCharOutline(*st->fonts, it.codePoint, gx, base, st->size, glyphScale, color,
+                                        st->size * (st->outlineThick ? 0.03 : 0.015), st->outline, it.width);
+                } else {
+                    dev.drawChar(*st->fonts, it.codePoint, gx, base, st->size, glyphScale, color, it.width);
                 }
-                if ((it.codePoint >= 0xAC00 && it.codePoint <= 0xD7A3) || it.codePoint == 0xB7 || it.codePoint == 0x387 || it.codePoint == 0xD7 || it.codePoint == 0xF7 ||
-                    it.codePoint == 0x2024 || it.codePoint == 0x2027 || it.codePoint == 0xFF5E || it.codePoint == 0x223C) {
-                    // [한글] 한컴 글꼴의 한글과 가운뎃점, 곱하기·나누기 표는 칸(대개 1em) 가운데에 있다. 칸보다 좁은 내장 글꼴의 글자를 칸 왼쪽에
-                    // 붙이면 글이 0.02~0.04em 왼쪽으로 치우친다 (한컴 2024 PDF의 글자 위치와 비교).
-                    // Hangul and the middle dot sit in the middle of its cell, which is wider than the embedded glyph's own.
-                    const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
-                    const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
-                    gx += (cell - own) / 2;
-                }
-                if (it.codePoint == 0x3008 || it.codePoint == 0x300A || it.codePoint == 0x300C || it.codePoint == 0x300E ||
-                    it.codePoint == 0x3010 || it.codePoint == 0x3014 || it.codePoint == 0xFF08) {
-                    // [한글] 여는 묶음표는 칸 오른쪽 끝에 붙는다. 내장 글꼴의 너비가 칸과 많이 다르면(고딕은 좁고 명조는 넓다)
-                    // 오른쪽을 맞춘다.
-                    // An opening bracket belongs at the right end of its cell; a glyph much narrower or wider than
-                    // the cell is aligned there.
-                    const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
-                    const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
-                    if (std::abs(cell - own) > st->size * st->scaleX * it.squeeze * 0.2) gx += cell - own;
-                }
-                if (it.codePoint == 0xF0854 || it.codePoint == 0xF0850) {
-                    // [한글] 반각 여는 겹낫표: 전각 글자의 모양이 칸 오른쪽 절반에 있으므로 반 칸 왼쪽에 그린다.
-                    // The half-width opening bracket is the right half of the full-width glyph.
-                    gx += LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze -
-                          font::TextPainter::advance(*st->fonts, it.codePoint, st->size, st->scaleX * it.squeeze);
-                }
-                double glyphScale = st->scaleX * it.squeeze;
-                if (it.codePoint == '~') {
-                    // [한글] 한컴의 물결표는 칸(0.55em) 안에 들어간다. 내장 글꼴의 넓은 물결표는 칸에 맞춰 좁힌다.
-                    // Hancom's tilde fits its cell; the embedded fonts' wider one is narrowed to it.
-                    const double cell = LineLayout::advance(*st, it.codePoint, st->size) * it.squeeze;
-                    const double own = font::TextPainter::advance(*st->fonts, it.codePoint, st->size, glyphScale);
-                    if (own > cell && cell > 0) glyphScale *= cell / own;
-                }
-                dev.drawChar(*st->fonts, it.codePoint, gx, base, st->size, glyphScale, color, it.width);
                 if (change == 1 && !st->underline) {
                     double uy = base + st->size * 0.12;
                     dev.drawLine(x, uy, x + it.width, uy, std::max(10.0, st->size * 0.045), color, Device::LINE_SOLID);
@@ -338,14 +418,12 @@ void ParagraphRenderer::drawLine(RenderContext& ctx, Device& dev, const model::P
                     // An underline stops at the right end of the line's text area (trailing spaces that
                     // run past a cell's edge are not underlined beyond it).
                     if (seg.segmentWidth > 0) ux1 = std::min(ux1, left + seg.segmentWidth);
-                    if (ux1 > x) dev.drawLine(x, uy, ux1, uy, std::max(10.0, st->size * 0.05), st->underlineColor,
-                                 Device::LINE_SOLID);
+                    if (ux1 > x) drawTextLine(dev, x, ux1, uy, st->size, st->underlineColor, st->underlineShape, false);
                 }
                 if (st->emphasis != 0 && it.codePoint > 32) drawEmphasis(dev, st->emphasis, x + it.width * EMPHASIS_ANCHOR, base, st->size, st->color);
                 if (st->strike) {
                     double sy = base - st->size * 0.3;
-                    dev.drawLine(x, sy, x + it.width, sy, std::max(10.0, st->size * 0.05), st->strikeColor,
-                                 Device::LINE_SOLID);
+                    drawTextLine(dev, x, x + it.width, sy, st->size, st->strikeColor, st->strikeShape, true);
                 }
                 break;
             }
@@ -595,8 +673,8 @@ double ParagraphRenderer::inlineOverflow(RenderContext& ctx, const model::Paragr
 
 // [한글] 문단 하나의 떠 있는 개체 기준 위치 (floatTops 의 한 문단 판).
 double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragraph& para, double top,
-                                         double prevEnd) {
-    if (ctx.synthesized(para) || para.lineSegs.empty()) return top;
+                                         double prevEnd, bool stored) {
+    if ((!stored && ctx.synthesized(para)) || para.lineSegs.empty()) return top;
     double extent = 0;  // room the stored layout left above the first line for such objects
     for (const auto& c : para.controls) {
         if (!model::isObjectKind(c->kind())) continue;
@@ -653,7 +731,10 @@ double ParagraphRenderer::cellFloatTop(RenderContext& ctx, const std::vector<mod
     const model::LineSeg& last = paras[k - 1].lineSegs.back();
     const double prevEnd = tops[k - 1].back() + last.lineHeight + std::max(0, last.lineSpacing) + ctx.paraShape(paras[k - 1].paraShapeId).spacingAfter;
     const double before = ctx.paraShape(paras[k].paraShapeId).spacingBefore;
-    return before > 0 && std::abs(tops[k][0] - prevEnd - before) <= 1 ? prevEnd : tops[k][0];
+    if (before > 0 && std::abs(tops[k][0] - prevEnd - before) <= 1) return prevEnd;
+    // [한글] 저장된 첫 줄이 자기 표 아래로 내려가 있으면 표는 앞 문단 끝에 놓인다 (issue1949의 5.1.7.3 표).
+    // A first line stored below its own object: the object starts where the paragraph before ended.
+    return tops[k][0] - prevEnd > 1000 ? floatAnchorTop(ctx, paras[k], tops[k][0], prevEnd, true) : tops[k][0];
 }
 
 // [한글] 목록의 문단마다 떠 있는 개체를 놓을 기준 위치: 보통 첫 줄 위, 저장된 배치가 첫 줄을 자기 표 아래에 둔 경우엔 문단이 시작한 곳.
@@ -1059,6 +1140,14 @@ void ParagraphRenderer::drawList(RenderContext& ctx, Device& dev, const std::vec
     }
 }
 
+// [한글] 개체 위나 아래에 달린 캡션의 높이 (개체와의 간격 포함). 옆에 달린 캡션과 캡션 없는 개체는 0.
+double ParagraphRenderer::captionHeight(RenderContext& ctx, const model::Control& control) {
+    const model::Caption& cap = control.caption;
+    const model::ObjectPlacement* pl = LineLayout::placementOf(control);
+    if (pl == nullptr || cap.side < 2 || cap.list < 0 || cap.list >= static_cast<int32_t>(control.lists.size())) return 0;
+    return cap.gap + listHeight(ctx, control.lists[static_cast<size_t>(cap.list)], pl->width);
+}
+
 // [한글] 목록의 떠 있는 개체가 닿는 가장 아래 (마지막 줄보다 아래일 수 있음).
 double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<model::Paragraph>& paras, double width,
                                       bool inCell) {
@@ -1078,7 +1167,7 @@ double ParagraphRenderer::floatExtent(RenderContext& ctx, const std::vector<mode
             // (칸 속 개체는 칸 위 끝 아래에 놓인다: floatSpots 의 listTop)
             double top = anchors[k] + pl->vertOffset + pl->outerMargin[2];
             if (inCell) top = std::max(0.0, top);
-            bottom = std::max(bottom, top + pl->height + pl->outerMargin[3]);
+            bottom = std::max(bottom, top + pl->height + captionHeight(ctx, *c) + pl->outerMargin[3]);
         }
     }
     return bottom;
@@ -1183,7 +1272,7 @@ double ParagraphRenderer::layeredExtent(RenderContext& ctx, const std::vector<mo
             if (wrap != 2 && wrap != 3) continue;
             double top = anchors[k] + pl->vertOffset + pl->outerMargin[2];
             if (inCell) top = std::max(0.0, top);
-            bottom = std::max(bottom, top + pl->height + pl->outerMargin[3]);
+            bottom = std::max(bottom, top + pl->height + captionHeight(ctx, *c) + pl->outerMargin[3]);
         }
     }
     return bottom;
@@ -1198,7 +1287,7 @@ double ParagraphRenderer::flowingExtent(RenderContext& ctx, const std::vector<mo
         for (const FloatSpot& s : floatSpots(ctx, paras[k], anchors[k], 0, width)) {
             const model::ObjectPlacement* pl = LineLayout::placementOf(*s.control);
             if (pl->vertRelTo() != 2 || !pl->flowWithText() || (pl->textWrap() != 0 && pl->textWrap() != 1)) continue;
-            bottom = std::max(bottom, std::max(s.y, static_cast<double>(pl->outerMargin[2])) + s.height + pl->outerMargin[3]);
+            bottom = std::max(bottom, std::max(s.y, static_cast<double>(pl->outerMargin[2])) + s.height + captionHeight(ctx, *s.control) + pl->outerMargin[3]);
         }
     }
     return bottom;

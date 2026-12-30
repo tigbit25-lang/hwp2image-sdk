@@ -15,10 +15,15 @@ import java.util.ArrayList;
  * spacing in the output comes from ~ and `.
  */
 public final class EqTokenizer {
+    private static final String[] TRIPLES = {"<->", "<<<", ">>>"};
     private static final String[] PAIRS = {"<=", ">=", "!=", "==", "<<", ">>", "->", "<-", "+-", "-+"};
 
     private static boolean isLetter(char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    private static boolean isHangul(char c) {
+        return (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x3131 && c <= 0x318E);
     }
 
     private static boolean isDigit(char c) { return c >= '0' && c <= '9'; }
@@ -27,13 +32,17 @@ public final class EqTokenizer {
         ArrayList<EqToken> out = new ArrayList<>();
         int i = 0;
         int n = s.length();
+        boolean gap = false; // white space before the next token
         while (i < n) {
             char c = s.charAt(i);
             EqToken t = new EqToken();
             if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
                 i++;
+                gap = true;
                 continue;
             }
+            t.spaceBefore = gap;
+            gap = false;
             if (isLetter(c)) {
                 int j = i;
                 while (j < n && isLetter(s.charAt(j))) {
@@ -89,6 +98,16 @@ public final class EqTokenizer {
                     if (i + 1 < n && s.charAt(i) == p.charAt(0) && s.charAt(i + 1) == p.charAt(1)) {
                         len = 2;
                     }
+                }
+                for (String p : TRIPLES) {
+                    if (i + 2 < n && s.charAt(i) == p.charAt(0) && s.charAt(i + 1) == p.charAt(1)
+                            && s.charAt(i + 2) == p.charAt(2)) {
+                        len = 3;
+                    }
+                }
+                // A run of Hangul is one word.
+                while (isHangul(c) && i + len < n && isHangul(s.charAt(i + len))) {
+                    len++;
                 }
                 t.text = Str.substr(s, i, len);
                 i += len;

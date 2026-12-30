@@ -179,6 +179,18 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
     s.strike = cs.strikeout() != 0;  // underline type 2 is unused (no line)
     s.strikeColor = colorRef(cs.strikeColor);
     if ((s.strikeColor >> 24) == 0) s.strikeColor = s.color;
+    s.underlineShape = std::min(12, cs.underlineShape()) + 1;
+    s.strikeShape = cs.strikeShape() + 1;
+    // [한글] 외곽선(규격 표 35): 1 실선, 2 점선, 3 굵은 실선, 4 파선, 5 일점쇄선, 6 이점쇄선.
+    static const int32_t OUTLINES[8] = {Device::LINE_NONE, Device::LINE_SOLID, Device::LINE_DOT, Device::LINE_SOLID,
+                                        Device::LINE_DASH, Device::LINE_DASH_DOT, Device::LINE_DASH_DOT_DOT, Device::LINE_NONE};
+    s.outline = OUTLINES[cs.outlineType()];
+    s.outlineThick = cs.outlineType() == 3;
+    s.shadow = cs.shadowType() <= 2 ? cs.shadowType() : 0;
+    s.shadowColor = colorRef(cs.shadowColor);
+    s.shadowX = s.size * cs.shadowX / 100.0;
+    s.shadowY = s.size * cs.shadowY / 100.0;
+    s.relief = cs.emboss() ? 1 : cs.engrave() ? -1 : 0;
     s.emphasis = cs.emphasisMark();
     s.shadeColor = colorRef(cs.shadeColor);
     if (cs.shadeColor == -1 || cs.shadeColor == 0xFFFFFF) s.shadeColor = 0;
@@ -240,7 +252,7 @@ bool RenderContext::tallInlineObject(const model::Paragraph& para) {
     for (const auto& c : para.controls) {
         if (!model::isObjectKind(c->kind())) continue;
         const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
-        if (pl != nullptr && pl->treatAsChar() && pl->height > tallest * 2 + 2000) return true;
+        if (pl != nullptr && pl->treatAsChar() && pl->height > tallest * 1.5 + 500) return true;
     }
     return false;
 }
@@ -259,6 +271,18 @@ bool RenderContext::storedLinesUsable(const model::Paragraph& para, const model:
     }
     if (static_cast<int32_t>(segs.size()) < breaks + 1) return false;
     if (tallInlineObject(para)) return false;
+    // [한글] 줄 너비를 거의 다 쓰는 글자처럼 놓인 표와 여러 글자가 한 줄에 저장돼 있으면, 글을 넣기 전의 줄 정보다 (표는 글
+    // 다음 줄로 내려간다, issue8801의 한컴 PDF).
+    // One stored line holding both text and an inline table about as wide as the line predates that text.
+    if (segs.size() == 1 && segs[0].segmentWidth > 0) {
+        int32_t before = 0;
+        for (char16_t ch : para.text) before += ch > u' ' && ch != model::OBJECT_CHAR && ch != model::FIELD_CHAR ? 1 : 0;
+        for (const auto& c : para.controls) {
+            if (before < 5 || c->kind() != model::ControlKind::Table) continue;
+            const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
+            if (pl != nullptr && pl->treatAsChar() && pl->width + before * 300.0 > segs[0].segmentWidth * 1.03) return false;
+        }
+    }
     for (size_t j = 0; j < segs.size(); j++) {
         int32_t from = segs[j].textStart;
         int32_t to = j + 1 < segs.size() ? segs[j + 1].textStart : n;
@@ -604,10 +628,18 @@ std::u16string RenderContext::formatNumber(int32_t value, int32_t format) {
         else out.push_back(format == 8 ? syllables[k] : jamo[k]);
         return out;
     }
-    if ((format == 12 || format == 13 || format == 14 || format == 16) && value < 100) {
+    if (format == 15 || format == 16) {
+        // [한글] 십간 (규격 표 134): 갑을병정무기경신임계 / 甲乙丙丁戊己庚辛壬癸. The ten heavenly stems.
+        static const char16_t stems[2][10] = {
+            {u'\uAC11', u'\uC744', u'\uBCD1', u'\uC815', u'\uBB34', u'\uAE30', u'\uACBD', u'\uC2E0', u'\uC784', u'\uACC4'},
+            {u'\u7532', u'\u4E59', u'\u4E19', u'\u4E01', u'\u620A', u'\u5DF1', u'\u5E9A', u'\u8F9B', u'\u58EC', u'\u7678'}};
+        out.push_back(stems[format - 15][(value - 1) % 10]);
+        return out;
+    }
+    if ((format == 12 || format == 13 || format == 14) && value < 100) {
         static const char16_t hangul[10] = {0, u'\uC77C', u'\uC774', u'\uC0BC', u'\uC0AC', u'\uC624', u'\uC721', u'\uCE60', u'\uD314', u'\uAD6C'};
         static const char16_t hanja[10] = {0, u'\u4E00', u'\u4E8C', u'\u4E09', u'\u56DB', u'\u4E94', u'\u516D', u'\u4E03', u'\u516B', u'\u4E5D'};
-        if ((format == 14 || format == 16) && value <= 10) {
+        if (format == 14 && value <= 10) {
             out.push_back(static_cast<char16_t>(0x3280 + value - 1));  // circled ideograph
             return out;
         }
@@ -616,10 +648,6 @@ std::u16string RenderContext::formatNumber(int32_t value, int32_t format) {
         if (value >= 20) out.push_back(digits[value / 10]);
         if (value >= 10) out.push_back(ten);
         if (value % 10 != 0) out.push_back(digits[value % 10]);
-        return out;
-    }
-    if (format == 15 && value <= 20) {
-        out.push_back(static_cast<char16_t>(0x2460 + value - 1));
         return out;
     }
     if (format == 4 || format == 5) {
@@ -635,6 +663,50 @@ std::u16string RenderContext::formatNumber(int32_t value, int32_t format) {
     std::string digits = std::to_string(value);
     for (char c : digits) out.push_back(static_cast<char16_t>(c));
     return out;
+}
+
+std::u16string RenderContext::formatNote(int32_t value, const model::NoteShape& shape) {
+    std::u16string out;
+    if (shape.prefix != 0) out.push_back(shape.prefix);
+    if (value < 1) value = 1;
+    if (shape.numberFormat == 0x80) {
+        // [한글] 네 가지 기호가 차례로 나온다. 규격은 기호 이름을 적지 않아 흔히 쓰는 *, †, ‡, § 로 하고, 한 바퀴를
+        // 돌 때마다 같은 기호를 하나씩 더 쓴다.
+        // Four symbols in turn. The specification does not name them; the usual ones are used, doubled on each round.
+        static const char16_t symbols[4] = {u'*', u'\u2020', u'\u2021', u'\u00A7'};
+        out.append(static_cast<size_t>(std::min(10, (value - 1) / 4 + 1)), symbols[(value - 1) % 4]);
+    } else if (shape.numberFormat == 0x81 && shape.userChar != 0) {
+        out.append(static_cast<size_t>(std::min(20, value)), shape.userChar);
+    } else {
+        out += formatNumber(value, shape.numberFormat < 0x80 ? shape.numberFormat : 0);
+    }
+    if (shape.suffix != 0) out.push_back(shape.suffix);
+    return out;
+}
+
+// [한글] 문단 목록의 각주·미주 컨트롤이 어느 구역 것인지 적어 둔다.
+void RenderContext::findNotes(const std::vector<model::Paragraph>& paras, const model::Section& section, int32_t level) {
+    if (level > 16) return;
+    for (const model::Paragraph& para : paras) {
+        for (const auto& c : para.controls) {
+            if (c->kind() == model::ControlKind::Footnote || c->kind() == model::ControlKind::Endnote) noteSections_[c.get()] = &section;
+            for (const auto& list : c->lists) findNotes(list, section, level + 1);
+            for (const auto& child : c->children) {
+                for (const auto& list : child->lists) findNotes(list, section, level + 1);
+            }
+        }
+    }
+}
+
+const model::NoteShape& RenderContext::noteShapeOf(const model::Control& note) {
+    if (!noteSectionsReady_) {
+        noteSectionsReady_ = true;
+        for (const model::Section& sec : doc_.sections) findNotes(sec.paragraphs, sec, 0);
+    }
+    const bool end = note.kind() == model::ControlKind::Endnote;
+    auto it = noteSections_.find(&note);
+    if (it == noteSections_.end()) return end ? endnoteShape : footnoteShape;
+    return end ? it->second->endnoteShape : it->second->footnoteShape;
 }
 
 // [한글] BinData 그림을 풀어 비트맵으로 (캐시). OLE 개체면 그 안의 미리보기 그림을 쓴다.

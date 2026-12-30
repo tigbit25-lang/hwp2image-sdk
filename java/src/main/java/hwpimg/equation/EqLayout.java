@@ -38,6 +38,8 @@ public final class EqLayout {
     private static final double REL_SPACE = 0.18;
     private static final double PUNCT_SPACE = 0.17;
     private static final double STROKE = 0.06;
+    private static final double BIGG_HEIGHT = 2.1; // "bigg /" spans a simple fraction
+    private static final double PI = 3.14159265358979323846;
     private static final int CURVE_STEPS = 12;
 
     private FontSet roman;
@@ -51,11 +53,15 @@ public final class EqLayout {
         this.bold = bold;
     }
 
+    // [한글] 영문자·그리스 문자 판별 (변수는 기울임으로 그림).
     private static boolean isLatinLetter(int c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     }
 
-    private static boolean isGreekLower(int c) { return c >= 0x03B1 && c <= 0x03C9; }
+    private static boolean isGreek(int c) {
+        return (c >= 0x0391 && c <= 0x03C9) || c == 0x03D1 || c == 0x03D2 || c == 0x03D5 || c == 0x03D6
+                || c == 0x03F1;
+    }
 
     private static IntList codePoints(String s) {
         IntList out = new IntList();
@@ -80,11 +86,95 @@ public final class EqLayout {
         return TextPainter.advance(fontsFor(style), codePoint, size, 1.0);
     }
 
+    /** False when no font has the character. */
+    // [한글] 글꼴 묶음에 글자가 있는지.
+    private boolean hasGlyph(int codePoint, int style) {
+        int[] glyph = {0};
+        fontsFor(style).find(codePoint, glyph);
+        return glyph[0] != 0;
+    }
+
+    // [한글] 획 목록을 (x, y) 기준선에 크기 size 로 그린다. 굵기는 줄기 굵기와 비슷하게 RULE.
+    private static void strokes(EqBox box, String path, double x, double y, double size, double stretch) {
+        double u = size / 100.0;
+        double w = RULE * size;
+        double px = 0;
+        double py = 0;
+        int p = 0;
+        while (p < path.length()) {
+            char op = path.charAt(p++);
+            if (op == ' ') continue;
+            double[] v = {0, 0, 0, 0};
+            int count = op == 'm' || op == 'l' ? 2 : op == 'd' ? 3 : 4;
+            for (int k = 0; k < count; k++) {
+                while (p < path.length() && path.charAt(p) == ' ') p++;
+                int start = p;
+                if (p < path.length() && (path.charAt(p) == '-' || path.charAt(p) == '+')) p++;
+                while (p < path.length() && path.charAt(p) >= '0' && path.charAt(p) <= '9') p++;
+                v[k] = Integer.parseInt(path.substring(start, p));
+            }
+            double ax = x + v[0] * u;
+            double ay = y - v[1] * u * stretch;
+            if (op == 'm') {
+                px = ax;
+                py = ay;
+            } else if (op == 'l') {
+                box.line(px, py, ax, ay, w);
+                px = ax;
+                py = ay;
+            } else if (op == 'q') {
+                double ex = x + v[2] * u;
+                double ey = y - v[3] * u * stretch;
+                curve(box, px, py, ax, ay, ex, ey, w);
+                px = ex;
+                py = ey;
+            } else if (op == 'd') {
+                box.line(ax - v[2] * u, ay, ax + v[2] * u, ay, 2 * v[2] * u);
+            } else if (op == 'o') {
+                double rx = v[2] * u;
+                double ry = v[3] * u * stretch;
+                int steps = 2 * CURVE_STEPS;
+                for (int k = 0; k < steps; k++) {
+                    double a = 2 * PI * k / steps;
+                    double e = 2 * PI * (k + 1) / steps;
+                    box.line(ax + rx * Math.cos(a), ay + ry * Math.sin(a), ax + rx * Math.cos(e),
+                            ay + ry * Math.sin(e), w);
+                }
+            }
+        }
+    }
+
+    /** Adds one character at (x, y); returns its advance. `stretch` scales it upwards only. */
+    // [한글] 글자 하나를 상자에 넣고 폭을 돌려준다. 획이 정해진 기호는 획으로, 글꼴에 없는 글자는 비슷한 글자로 그린다.
+    private double putChar(EqBox box, int c, int style, double x, double y, double size, double stretch) {
+        // The strokes come first: the font set may stand in a different character for these.
+        EqShape shape = EqShapes.find(c);
+        if (shape != null) {
+            strokes(box, shape.path, x, y, size, stretch);
+            return shape.width * size / 100.0;
+        }
+        int other = hasGlyph(c, style) ? 0 : EqShapes.similar(c);
+        if (other != 0) return putChar(box, other, style, x, y, size, stretch);
+        EqItem it = new EqItem();
+        it.kind = EqItem.GLYPH;
+        it.codePoint = c;
+        it.style = style;
+        it.x = x;
+        it.y = y;
+        it.size = size;
+        it.scaleY = stretch;
+        box.items.add(it);
+        return advance(c, style, size);
+    }
+
     /** Ink extent of a glyph above/below its baseline, in em (from the outline). */
     private void glyphExtent(int codePoint, double[] top, double[] bottom) {
         top[0] = ASCENT;
         bottom[0] = 0;
         int[] glyph = {0};
+        if (!hasGlyph(codePoint, EqNode.STYLE_ROMAN) && EqShapes.similar(codePoint) != 0) {
+            codePoint = EqShapes.similar(codePoint);
+        }
         int face = roman.find(codePoint, glyph);
         if (glyph[0] == 0) return;
         TrueTypeFont f = roman.faces().get(face).font();
@@ -141,6 +231,33 @@ public final class EqLayout {
                 return matrix(node, size, depth);
             case EqNode.DECORATION:
                 return decoration(node, size, depth);
+            case EqNode.SCALE:
+                {
+                    // Operator spacing follows the scaled size.
+                    double saved = baseSize;
+                    baseSize = saved * node.amount;
+                    EqBox b = layout(node.children.get(0), size * node.amount, depth + 1);
+                    baseSize = saved;
+                    return b;
+                }
+            case EqNode.COLOR:
+                {
+                    EqBox b = layout(node.children.get(0), size, depth + 1);
+                    for (EqItem it : b.items) {
+                        if (it.color < 0) {
+                            it.color = node.color;
+                        }
+                    }
+                    return b;
+                }
+            case EqNode.BIGG:
+                return enlarged(node, size, depth);
+            case EqNode.RELATION:
+                return relation(node, size, depth);
+            case EqNode.LADDER:
+                return ladder(node, size, depth);
+            case EqNode.LONGDIV:
+                return longDivision(node, size, depth);
             default:
                 return new EqBox();
         }
@@ -156,17 +273,9 @@ public final class EqLayout {
             int c = items.get(k);
             int st = style;
             if (letterItalic) {
-                st = isLatinLetter(c) || isGreekLower(c) ? EqNode.STYLE_ITALIC : EqNode.STYLE_ROMAN;
+                st = isLatinLetter(c) || isGreek(c) ? EqNode.STYLE_ITALIC : EqNode.STYLE_ROMAN;
             }
-            EqItem it = new EqItem();
-            it.kind = EqItem.GLYPH;
-            it.codePoint = c;
-            it.style = st;
-            it.x = x;
-            it.y = 0;
-            it.size = size;
-            b.items.add(it);
-            x += advance(c, st, size);
+            x += putChar(b, c, st, x, 0, size, 1.0);
             b.italicEnd = st == EqNode.STYLE_ITALIC;
         }
         b.width = x;
@@ -306,16 +415,18 @@ public final class EqLayout {
         double centre = (gTop[0] - gBottom[0]) / 2 * z;
         double baseY = -AXIS * size + centre;
         EqBox b = new EqBox();
-        EqItem it = new EqItem();
-        it.kind = EqItem.GLYPH;
-        it.codePoint = c;
-        it.style = EqNode.STYLE_ROMAN;
-        it.x = 0.03 * size;
-        it.y = baseY;
-        it.size = z;
-        it.scaleY = stretch;
-        b.items.add(it);
-        b.width = advance(c, EqNode.STYLE_ROMAN, z) + 0.06 * size;
+        b.width = putChar(b, c, EqNode.STYLE_ROMAN, 0.03 * size, baseY, z, stretch) + 0.06 * size;
+        if (c == 0x222F || c == 0x2230) {
+            // Closed double and triple integrals: a loop around the signs of the open ones.
+            double w = b.width * 0.42;
+            double h = 0.22 * size;
+            double cx = b.width / 2;
+            double cy = -AXIS * size;
+            curve(b, cx - w, cy, cx - w, cy - h, cx, cy - h, RULE * size);
+            curve(b, cx, cy - h, cx + w, cy - h, cx + w, cy, RULE * size);
+            curve(b, cx + w, cy, cx + w, cy + h, cx, cy + h, RULE * size);
+            curve(b, cx, cy + h, cx - w, cy + h, cx - w, cy, RULE * size);
+        }
         b.ascent = Math.max(ASCENT * size, -baseY + gTop[0] * z);
         b.descent = Math.max(DESCENT * size, baseY + gBottom[0] * z);
         b.cls = -4; // big operator
@@ -595,6 +706,8 @@ public final class EqLayout {
                         dx = 0;
                     } else if (kind == EqNode.PILE_RIGHT) {
                         dx = colW.get(j) - c.width;
+                    } else if (j < node.aligns.size()) {
+                        dx = node.aligns.get(j) == 1 ? 0 : node.aligns.get(j) == 2 ? colW.get(j) - c.width : dx;
                     } else if (kind == EqNode.EQALIGN) {
                         dx = j % 2 == 0 ? colW.get(j) - c.width : 0;
                     }
@@ -652,6 +765,220 @@ public final class EqLayout {
         return b;
     }
 
+    // [한글] bigg 기호: 뒤에 오는 기호를 수식 축 가운데에서 분수 높이만큼 크게.
+    private EqBox enlarged(EqNode node, double size, int depth) {
+        EqNode c = node.children.get(0);
+        if (c.type == EqNode.SYMBOL && c.text.length() == 1
+                && "()[]{}|/\u2016\u3008\u3009".indexOf(c.text.charAt(0)) != -1) {
+            EqBox d = delimiter(c.text, -(AXIS + BIGG_HEIGHT / 2) * size, (BIGG_HEIGHT / 2 - AXIS) * size, size,
+                    c.cls == EqSymbols.OPEN);
+            d.cls = c.cls;
+            return d;
+        }
+        double z = size * BIGG_HEIGHT;
+        EqBox body = layout(c, z, depth + 1);
+        double dy = AXIS * (z - size);
+        EqBox b = new EqBox();
+        b.place(body, 0, dy);
+        b.width = body.width;
+        b.ascent = body.ascent - dy;
+        b.descent = body.descent + dy;
+        b.cls = body.cls;
+        return b;
+    }
+
+    // [한글] A rel <-> {위} {아래} B: 화살표를 내용 폭만큼 늘이고 위와 아래에 작은 글자를 놓는다.
+    private EqBox relation(EqNode node, double size, int depth) {
+        double ss = size * SCRIPT_SCALE;
+        EqBox over = node.children.get(0) != null ? layout(node.children.get(0), ss, depth + 1) : new EqBox();
+        EqBox under = node.children.get(1) != null ? layout(node.children.get(1), ss, depth + 1) : new EqBox();
+        EqBox b = new EqBox();
+        b.width = Math.max(size, Math.max(over.width, under.width) + 0.4 * size);
+        double y = -AXIS * size;
+        double rule = RULE * size;
+        double x0 = 0.02 * size;
+        double x1 = b.width - 0.02 * size;
+        double h = 0.12 * size;
+        String a = node.text;
+        boolean twin = a.equals("\u21D0") || a.equals("\u21D2") || a.equals("\u21D4") || a.equals("=")
+                || a.equals("\u2261");
+        boolean left = a.equals("\u2190") || a.equals("\u2194") || a.equals("\u21D0") || a.equals("\u21D4");
+        boolean right = a.equals("\u2192") || a.equals("\u2194") || a.equals("\u21D2") || a.equals("\u21D4");
+        double gap = 0;
+        if (left || right || twin || a.isEmpty()) {
+            double inset = twin && (left || right) ? 0.08 * size : 0;
+            gap = twin ? 0.06 * size : 0;
+            for (int k = twin ? -1 : 1; k <= 1; k += 2) {
+                b.line(x0 + (left ? inset : 0), y + k * gap, x1 - (right ? inset : 0), y + k * gap, rule);
+            }
+            if (left) {
+                b.line(x0, y, x0 + h, y - h, rule);
+                b.line(x0, y, x0 + h, y + h, rule);
+            }
+            if (right) {
+                b.line(x1, y, x1 - h, y - h, rule);
+                b.line(x1, y, x1 - h, y + h, rule);
+            }
+        } else {
+            EqBox g = glyphs(a, EqNode.STYLE_ROMAN, size, false);
+            b.place(g, (b.width - g.width) / 2, 0);
+            gap = 0.2 * size;
+        }
+        b.ascent = -y + gap + h;
+        b.descent = Math.max(0.0, y + gap + h);
+        if (!over.items.isEmpty()) {
+            double oy = y - gap - 0.12 * size - over.descent;
+            b.place(over, (b.width - over.width) / 2, oy);
+            b.ascent = -oy + over.ascent;
+        }
+        if (!under.items.isEmpty()) {
+            double uy = y + gap + 0.12 * size + under.ascent;
+            b.place(under, (b.width - under.width) / 2, uy);
+            b.descent = uy + under.descent;
+        }
+        b.cls = EqSymbols.REL;
+        return b;
+    }
+
+    // [한글] 최대공약수 사다리: 줄마다 나누는 수 옆에 ㄴ 모양 선, 마지막 줄은 몫. sladder 는 끝 칸이 나머지(… 0).
+    private EqBox ladder(EqNode node, double size, int depth) {
+        ArrayList<ArrayList<EqBox>> cells = new ArrayList<>();
+        int cols = 0;
+        for (EqNode r : node.children) {
+            ArrayList<EqBox> row = new ArrayList<>();
+            for (EqNode c : r.children) {
+                row.add(layout(c, size, depth + 1));
+            }
+            cols = Math.max(cols, row.size());
+            cells.add(row);
+        }
+        EqBox b = new EqBox();
+        if (cols == 0) return b;
+        DoubleList colW = new DoubleList(cols, 0.0);
+        for (ArrayList<EqBox> r : cells) {
+            for (int j = 0; j < r.size(); j++) {
+                colW.set(j, Math.max(colW.get(j), r.get(j).width));
+            }
+        }
+        boolean remainders = node.kind == 1 && cols > 2;
+        double rule = RULE * size;
+        double pad = 0.15 * size;
+        double gap = 0.35 * size;
+        EqBox dots = glyphs("\u22EF", EqNode.STYLE_ROMAN, size, false);
+        DoubleList colX = new DoubleList(cols, 0.0);
+        double x = colW.get(0) + 2 * pad;
+        double lineEnd = x;
+        for (int j = 1; j < cols; j++) {
+            if (remainders && j + 1 == cols) {
+                lineEnd = x - gap + pad;
+                x = lineEnd + dots.width + pad;
+            }
+            colX.set(j, x);
+            x += colW.get(j) + gap;
+        }
+        b.width = x - gap;
+        if (!remainders) {
+            lineEnd = b.width;
+        }
+        double y = 0;
+        for (int i = 0; i < cells.size(); i++) {
+            double asc = ASCENT * size;
+            double desc = DESCENT * size;
+            for (EqBox c : cells.get(i)) {
+                asc = Math.max(asc, c.ascent);
+                desc = Math.max(desc, c.descent);
+            }
+            double base = i == 0 ? 0 : y + asc;
+            boolean last = i + 1 == cells.size();
+            // The last row has no divisor: its cells begin under the numbers.
+            int skip = last && i > 0 ? 1 : 0;
+            for (int k = 0; k < cells.get(i).size() && k + skip < cols; k++) {
+                EqBox c = cells.get(i).get(k);
+                int j = k + skip;
+                b.place(c, colX.get(j) + colW.get(j) - c.width, base);
+                if (remainders && j + 1 == cols && !c.items.isEmpty()) {
+                    b.place(dots, colX.get(j) - dots.width - pad / 2, base);
+                }
+            }
+            double bottom = base + desc;
+            if (!last) {
+                double lx = colW.get(0) + pad;
+                b.line(lx, base - asc, lx, bottom, rule);
+                b.line(lx, bottom, lineEnd, bottom, rule);
+            }
+            if (i == 0) {
+                b.ascent = asc;
+            }
+            y = bottom + 0.12 * size;
+            b.descent = bottom + rule;
+        }
+        return b;
+    }
+
+    // [한글] 나눗셈 longdiv {나누는 수} {몫} {나뉘는 수 # 곱 # 나머지 ...}: 자릿수를 맞춰 쌓고, 곱 아래마다 줄을 긋는다.
+    // 줄 앞에 ~ 가 하나라도 있으면 그 개수만큼 오른쪽으로 민다. 없으면 몫의 자리를 따라 자동으로 맞춘다.
+    private EqBox longDivision(EqNode node, double size, int depth) {
+        EqBox divisor = layout(node.children.get(0), size, depth + 1);
+        EqBox quotient = layout(node.children.get(1), size, depth + 1);
+        ArrayList<EqBox> rows = new ArrayList<>();
+        IntList shift = new IntList();
+        boolean manual = false;
+        for (EqNode r : node.children.get(2).children) {
+            EqNode body = new EqNode();
+            body.type = EqNode.ROW;
+            int spaces = 0;
+            for (EqNode cell : r.children) {
+                for (EqNode c : cell.children) {
+                    if (c != null && c.type == EqNode.SPACE && body.children.isEmpty()) {
+                        spaces++;
+                    } else {
+                        body.children.add(c);
+                    }
+                }
+            }
+            rows.add(row(body, size, depth + 1));
+            shift.add(spaces);
+            manual = manual || spaces > 0;
+        }
+        EqBox b = new EqBox();
+        double digit = advance('0', EqNode.STYLE_ROMAN, size);
+        double rule = RULE * size;
+        double bulge = 0.14 * size;
+        double pad = 0.06 * size;
+        double left = divisor.width + bulge + 2 * pad;
+        double lineH = 1.12 * size;
+        double dividendW = rows.isEmpty() ? quotient.width : rows.get(0).width;
+        double right = left + dividendW;
+        double top = -ASCENT * size - 0.06 * size;
+        b.place(divisor, 0, 0);
+        curve(b, divisor.width + pad, top, divisor.width + pad + 2 * bulge, (top + DESCENT * size) / 2, divisor.width
+                + pad, DESCENT * size, rule);
+        b.line(divisor.width + pad, top, right + pad, top, rule);
+        b.place(quotient, right - quotient.width, top - 0.08 * size - quotient.descent);
+        b.ascent = -top + 0.08 * size + quotient.height();
+        b.descent = DESCENT * size;
+        for (int i = 0; i < rows.size(); i++) {
+            double y = (double) i * lineH;
+            double x = left;
+            if (manual) {
+                x = left + shift.get(i) * digit;
+            } else if (i > 0) {
+                // Product k and the remainder above it end below digit k of the quotient.
+                double end = Math.min(right, right - quotient.width + (double) (i / 2 + 1) * digit);
+                x = end - rows.get(i).width;
+            }
+            b.place(rows.get(i), x, y);
+            boolean product = i % 2 == 1;
+            if (product) {
+                b.line(left, y + DESCENT * size, right + pad, y + DESCENT * size, rule * 0.8);
+            }
+            b.descent = y + rows.get(i).descent + rule;
+        }
+        b.width = right + pad;
+        return b;
+    }
+
+    // [한글] 장식: 내용 위(또는 아래)에 ^ ‾ → ~ · 등을 내용 폭에 맞춰 놓는다.
     private EqBox decoration(EqNode node, double size, int depth) {
         EqBox body = layout(node.children.get(0), size, depth + 1);
         EqBox b = new EqBox();

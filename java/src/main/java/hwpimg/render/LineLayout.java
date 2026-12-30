@@ -98,7 +98,7 @@ public final class LineLayout {
         if (control.kind() == ControlKind.FOOTNOTE || control.kind() == ControlKind.ENDNOTE) {
             Integer it = ctx.noteNumbers.get(control);
             int n = it != null ? it : 1;
-            return RenderContext.formatNumber(n, 0) + ")";
+            return RenderContext.formatNote(n, ctx.noteShapeOf(control));
         }
         GenericControl g = control instanceof GenericControl ? (GenericControl) control : null;
         if (g == null) return "";
@@ -109,16 +109,12 @@ public final class LineLayout {
             return RenderContext.formatNumber(ctx.objectNumber(control), g.numberFormat);
         }
         if (g.numberType == 1 || g.numberType == 2) {
-            NoteShape ns = g.numberType == 2 || ctx.inEndnote ? ctx.endnoteShape : ctx.footnoteShape;
-            StringBuilder s = new StringBuilder();
-            if (ns.prefix != 0) {
-                s.append(ns.prefix);
+            NoteShape ns = (g.numberType == 2 || ctx.inEndnote ? ctx.endnoteShape : ctx.footnoteShape).copy();
+            // [한글] 번호 컨트롤에 적힌 모양이 우선이고, 없으면(0) 구역의 각주 모양을 따른다.
+            if (g.numberFormat != 0) {
+                ns.numberFormat = g.numberFormat;
             }
-            s.append(RenderContext.formatNumber(ctx.currentNote, g.numberFormat));
-            if (ns.suffix != 0) {
-                s.append(ns.suffix);
-            }
-            return s.toString();
+            return RenderContext.formatNote(ctx.currentNote, ns);
         }
         return "";
     }
@@ -232,6 +228,21 @@ public final class LineLayout {
     }
 
     /**
+     * [한글] 첫 줄 들여쓰기. 들여쓰고 나면 글자 하나 남짓도 남지 않는 줄은 들여쓰지 않는다 (issue7816의 한컴 2020 PDF: 줄 너비 45356,
+     * 글자 1000에서 43856은 들여 쓰고 44306부터는 쓰지 않음).
+     * First line indent, not used where it would leave room for hardly one character.
+     */
+    // [한글] 한 줄(LineSeg)의 글자와 개체를 가로로 배치해 항목 목록을 만든다.
+    // 정렬(양쪽/왼쪽/가운데/오른쪽/배분/나눔), 탭(정의된 탭과 기본 탭, 채움선), 자간, 들여쓰기·내어쓰기,
+    // 문단 머리, 필드 글자, 글자처럼 취급한 개체의 자리를 반영한다.
+    public static double firstIndent(RenderContext ctx, Paragraph para, double width) {
+        double indent = Math.max(0, ctx.paraShape(para.paraShapeId).indent);
+        if (indent <= 0) return 0;
+        double size = ctx.style(para.charShapeAt(0), Lang.LANG_HANGUL).size;
+        return width - indent < size * 1.2 ? 0 : indent;
+    }
+
+    /**
      * Lays out line `segIndex` of `para`. `segs` are the paragraph's segments (stored or synthesized);
      * `areaWidth` is used when the segment has no width.
      */
@@ -247,7 +258,8 @@ public final class LineLayout {
         ParaShape ps = ctx.paraShape(para.paraShapeId);
         boolean firstLine = segIndex == 0;
         boolean lastLine = segIndex + 1 == segs.size();
-        double indentOff = firstLine ? Math.max(0, ps.indent) : Math.max(0, -ps.indent);
+        double indentOff = firstLine ? firstIndent(ctx, para, seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth)
+                : Math.max(0, -ps.indent);
         RenderContext.ParaHeadText head = ctx.paraHead(para);
         if (!firstLine && head != null && head.head != null && head.head.autoIndent) {
             // Automatic hanging indent: later lines start under the text after the number.

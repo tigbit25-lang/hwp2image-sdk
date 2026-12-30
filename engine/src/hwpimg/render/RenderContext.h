@@ -85,6 +85,9 @@ public:
         usable_[&para] = false;
         discarded_.insert(&para);
     }
+    /// [한글] 줄 나눔까지 믿을 수 없는 문단: 저장된 자리도 지키지 않고 다시 나눈다.
+    /// Has lineSegs() break the paragraph anew, without keeping its stored breaks.
+    void rebreakLines(const model::Paragraph& para) { usable_[&para] = false; }
     /// True when discardStoredLines() was called for the paragraph.
     /// [한글] 낡은 줄 정보를 버리고 다시 배치하기로 한 문단인지. 목록을 다시 잴 때도 처음과 같이
     /// "다시 배치한 목록"으로 다뤄야 표 높이 계산과 그리기가 같은 위치를 쓴다.
@@ -108,6 +111,12 @@ public:
 
     /// Text of a number in an HWP number format (0 digits, 1 circled, 2/3 roman, 4/5 latin letters ...).
     static std::u16string formatNumber(int32_t value, int32_t format);
+    /// [한글] 각주·미주 번호의 글자: 앞뒤 장식 문자와 각주 전용 번호 모양(0x80, 0x81)까지 넣는다.
+    /// Number of a note with its decoration; also handles the formats only notes have.
+    static std::u16string formatNote(int32_t value, const model::NoteShape& shape);
+    /// [한글] 각주·미주 컨트롤이 놓인 구역의 각주(미주) 모양.
+    /// Note shape of the section a footnote or endnote control belongs to.
+    const model::NoteShape& noteShapeOf(const model::Control& note);
 
     // Numbering state set by the paginator and the page renderer.
     int32_t pageNumber = 1;
@@ -214,6 +223,9 @@ private:
     std::map<int32_t, bool> hftSpace_;
     std::map<const model::Control*, int32_t> objectNumbers_;
     bool objectNumbersReady_ = false;
+    std::map<const model::Control*, const model::Section*> noteSections_;  // footnotes and endnotes
+    bool noteSectionsReady_ = false;
+    void findNotes(const std::vector<model::Paragraph>& paras, const model::Section& section, int32_t level);
     void countObjectNumbers(const std::vector<model::Paragraph>& paras, int32_t* next);
     std::map<const model::Paragraph*, ParaHeadText> paraHeads_;
     bool paraHeadsReady_ = false;

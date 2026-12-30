@@ -27,6 +27,11 @@ public final class SectionDefControl extends Control {
     /** 본문 글자 방향: 0 가로쓰기, 1 세로쓰기(영문 눕힘), 2 세로쓰기(영문 세움). */
     public int textDirection = 0;
     public int outlineNumberingId = 0; // numbering of outline paragraphs (1-based, 0 none)
+    /**
+     * [한글] 구역의 시작 번호: 쪽, 그림, 표, 수식 (0 은 앞 구역에 이어서).
+     * Numbers the section starts at: page, picture, table, equation (0 = run on).
+     */
+    public int[] startNumbers = {0, 0, 0, 0};
     public NoteShape footnoteShape = new NoteShape();
     public NoteShape endnoteShape = new NoteShape();
     public PageBorder pageBorder = new PageBorder();

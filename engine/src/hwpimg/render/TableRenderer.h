@@ -160,6 +160,9 @@ public:
     /// (noAdjust)는 띄우지 않는다. 한컴 2024가 저장한 첫 조각 높이와 PDF 의 조각 아래 끝에서 확인했다.
     /// The gap a part keeps above the page end besides the bottom outer margin: 1 pt, none with noAdjust.
     static double partGap(const model::TableControl& table) { return table.noAdjust ? 0.0 : 100.0; }
+    /// [한글] 쪽에서 나뉘는 표가 조각마다 비우는 아래 캡션의 자리 (캡션 높이 + 간격).
+    /// Room each part of a split table leaves for a caption below it.
+    static double captionRoom(RenderContext& ctx, const model::TableControl& table);
     /// How far a part of a table that splits inside rows (pageBreak 2) is drawn down below its
     /// bottom `partBottom` (absolute) when it continues on the next page: to 1 pt plus the
     /// table's bottom outer margin above `limit` (the body bottom, absolute; 0 for none). Only a

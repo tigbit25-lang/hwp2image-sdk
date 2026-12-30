@@ -24,7 +24,9 @@ public final class EqBox {
 
     /** Adds `other` with its origin at (dx, dy). */
     public void place(EqBox other, double dx, double dy) {
-        for (EqItem it : other.items) {
+        // 같은 상자를 여러 번 놓을 수 있으므로 항목을 복사한다. The same box may be placed more than once.
+        for (EqItem item : other.items) {
+            EqItem it = item.copy();
             it.x += dx;
             it.y += dy;
             it.x2 += dx;

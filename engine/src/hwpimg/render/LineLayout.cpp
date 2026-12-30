@@ -53,7 +53,7 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
     if (control.kind() == model::ControlKind::Footnote || control.kind() == model::ControlKind::Endnote) {
         auto it = ctx.noteNumbers.find(&control);
         int32_t n = it != ctx.noteNumbers.end() ? it->second : 1;
-        return RenderContext::formatNumber(n, 0) + u")";
+        return RenderContext::formatNote(n, ctx.noteShapeOf(control));
     }
     const auto* g = dynamic_cast<const model::GenericControl*>(&control);
     if (g == nullptr) return u"";
@@ -64,12 +64,10 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
         return RenderContext::formatNumber(ctx.objectNumber(control), g->numberFormat);
     }
     if (g->numberType == 1 || g->numberType == 2) {
-        const model::NoteShape& ns = g->numberType == 2 || ctx.inEndnote ? ctx.endnoteShape : ctx.footnoteShape;
-        std::u16string s;
-        if (ns.prefix != 0) s.push_back(ns.prefix);
-        s += RenderContext::formatNumber(ctx.currentNote, g->numberFormat);
-        if (ns.suffix != 0) s.push_back(ns.suffix);
-        return s;
+        model::NoteShape ns = g->numberType == 2 || ctx.inEndnote ? ctx.endnoteShape : ctx.footnoteShape;
+        // [한글] 번호 컨트롤에 적힌 모양이 우선이고, 없으면(0) 구역의 각주 모양을 따른다.
+        if (g->numberFormat != 0) ns.numberFormat = g->numberFormat;
+        return RenderContext::formatNote(ctx.currentNote, ns);
     }
     return u"";
 }
@@ -170,6 +168,13 @@ double LineLayout::charWidth(const CharStyle& style, int32_t codePoint) {
 // [한글] 한 줄(LineSeg)의 글자와 개체를 가로로 배치해 항목 목록을 만든다.
 // 정렬(양쪽/왼쪽/가운데/오른쪽/배분/나눔), 탭(정의된 탭과 기본 탭, 채움선), 자간, 들여쓰기·내어쓰기,
 // 문단 머리, 필드 글자, 글자처럼 취급한 개체의 자리를 반영한다.
+double LineLayout::firstIndent(RenderContext& ctx, const model::Paragraph& para, double width) {
+    const double indent = std::max(0, ctx.paraShape(para.paraShapeId).indent);
+    if (indent <= 0) return 0;
+    const double size = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
+    return width - indent < size * 1.2 ? 0 : indent;
+}
+
 std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model::Paragraph& para,
                                                  const std::vector<model::LineSeg>& segs, int32_t segIndex,
                                                  double areaWidth) {
@@ -184,7 +189,7 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
     const model::ParaShape& ps = ctx.paraShape(para.paraShapeId);
     bool firstLine = segIndex == 0;
     bool lastLine = segIndex + 1 == static_cast<int32_t>(segs.size());
-    double indentOff = firstLine ? std::max(0, ps.indent) : std::max(0, -ps.indent);
+    double indentOff = firstLine ? firstIndent(ctx, para, seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth) : std::max(0, -ps.indent);
     const RenderContext::ParaHeadText* head = ctx.paraHead(para);
     if (!firstLine && head != nullptr && head->head != nullptr && head->head->autoIndent) {
         // Automatic hanging indent: later lines start under the text after the number.

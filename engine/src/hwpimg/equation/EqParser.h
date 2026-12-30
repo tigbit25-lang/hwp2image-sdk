@@ -41,6 +41,13 @@ private:
     std::shared_ptr<EqNode> parseWord(const std::u16string& word, int32_t depth);
     std::shared_ptr<EqNode> parseMatrix(int32_t kind, int32_t depth);
     std::u16string parseDelimiter();
+    std::shared_ptr<EqNode> parseColumns(std::shared_ptr<EqNode> matrix, int32_t depth);
+    int32_t parseColor();
+    /// The argument of a limit typed without braces: "n=1", "N->inf" up to the next space.
+    std::shared_ptr<EqNode> parseLimit(int32_t depth);
+    /// A denominator: a group, or letters, digits and scripts up to the next space.
+    std::shared_ptr<EqNode> parseTerm(int32_t depth);
+    static bool isTerm(const EqNode& node);
     void attachScript(std::vector<std::shared_ptr<EqNode>>& items, int32_t slot, int32_t depth);
 
     std::vector<EqToken> tokens_;

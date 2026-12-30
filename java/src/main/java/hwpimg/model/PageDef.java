@@ -18,6 +18,12 @@ public final class PageDef {
 
     public boolean landscape() { return (attr & 0x1) != 0; }
 
+    /**
+     * [한글] 제본 방법: 0 한쪽, 1 맞쪽(짝수 쪽은 왼쪽과 오른쪽 여백이 바뀜), 2 위로 넘기기(제본 여백이 위에 옴).
+     * Binding: 0 single-sided, 1 facing pages (even pages swap the left and right margins), 2 at the top.
+     */
+    public int binding() { return (int) ((attr >> 1) & 0x3); }
+
     /** Paper size as laid out (landscape swaps width and height). */
     public int paperWidth() { return landscape() ? height : width; }
 

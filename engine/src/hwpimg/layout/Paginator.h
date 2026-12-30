@@ -100,11 +100,13 @@ private:
         double x = 0;
         int32_t zOrder = 0;
         double y = -1;  // page position to keep (paper- or page-relative objects), or -1: top of the body
+        double captionTop = 0;  // [한글] 위에 단 캡션의 높이. Height of a caption above it.
     };
     std::vector<PendingObject> pendingObjects_;  // objects that go to the top of the next page
     // 종이/쪽 기준 개체가 이미 놓인 줄을 덮지만 저장된 줄은 이 쪽에 이어지는 문단: 한컴은
     // 글줄은 이 쪽에 두고 개체만 다음 쪽(같은 위치)으로 보낸다.
     const model::Paragraph* carryCoverObjects_ = nullptr;
+    double bottomTableTop(const model::Paragraph& para) const;
     bool storedLineStays(const model::Paragraph& para);
     bool onlyBlankLinesInColumn() const;
     static bool coversText(const model::ObjectPlacement& pl, double columnWidth);
@@ -115,6 +117,7 @@ private:
     void findNoteRestarts(const std::vector<model::Paragraph>& paras, int32_t* waiting, int32_t depth);
     bool ownTablesStoredStacked(const model::Paragraph& para, double paraTop) const;
     int32_t nextNoteNumber(const model::Control* c);
+    void noteCut(const model::Control& c, double from, double avail, double& end, double& bottom);
     void addCarriedNote(const PageLayout::Note& note);  // a footnote numbered on an earlier page
     /// Height of a footnote's text, or of the part from `from` on.
     double noteHeight(const model::Control& c, double from);
@@ -131,6 +134,9 @@ private:
     double belowFloats(double vp, double height, const model::Paragraph* owner = nullptr,
                        bool placedOnly = false) const;
     /// The paragraph holds only objects placed above and below text (and blanks).
+    // [한글] 이 문단의 나뉘는 표의 저장된 첫 조각이 top 에서 쪽 끝까지와 맞는지 (저장된 줄은 마지막 조각 아래 자리일 때).
+    // Whether the stored first part of the paragraph's split table fills the page from `top`.
+    bool splitPartFrom(const model::Paragraph& para, double top, double storedTop);
     bool anchorOnlyPara(const model::Paragraph& para) const;
     double columnWidth() const;
     bool unequalColumns() const;
@@ -170,12 +176,14 @@ private:
     std::vector<DrawShift> drawShifts_;
     bool afterSlice_ = false;  // the last rows of a split table were just placed on this page
     size_t liftedPage_ = 0;    // number of pages when text after a split table was moved up (Paginator.cpp, liftAfterSlice)
+    size_t shiftedPage_ = 0;  // page (1-based) that text pushed from its stored place opened
     const model::Paragraph* lastPara_ = nullptr;     // last paragraph of the document
     const model::Paragraph* nextPara_ = nullptr;     // paragraph after the one being placed (same section)
     const model::Paragraph* splitAnchor_ = nullptr;  // anchor of a table continuing on the next page
     double splitTop_ = 0;  // its top on this page
     bool hideFirstEmptyLine_ = false;  // the section hides an empty line at the top of a page
     bool overflowTop_ = false;         // the column was just opened by text running past the last one
+    bool neverPaged_ = false;    // the saved layout never broke pages: nothing of it is used
     bool flowRestarts_ = false;  // flowed only because its stored positions keep restarting at 0
     bool flowAll_ = false;   // the section's stored positions are unusable: lines follow each other
     const model::Paragraph* flowFrom_ = nullptr;

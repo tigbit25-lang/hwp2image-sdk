@@ -41,15 +41,16 @@ public final class EquationRenderer {
         double left = x + (w - box.width * sx) / 2;
         int color = RenderContext.colorRef(eq.color);
         for (EqItem it : box.items) {
+            int ink = it.color >= 0 ? 0xFF000000 | it.color : color;
             if (it.kind == EqItem.GLYPH) {
                 FontSet set = it.style == EqNode.STYLE_ITALIC ? italic : it.style == EqNode.STYLE_BOLD ? bold : roman;
                 // A vertically stretched glyph is drawn larger and narrowed back to its width.
                 double stretch = it.scaleY > 0 ? it.scaleY : 1.0;
                 dev.drawChar(set, it.codePoint, left + it.x * sx, baseline + it.y * s, it.size * s * stretch,
-                        sx / s / stretch, color, 0);
+                        sx / s / stretch, ink, 0);
             } else {
                 dev.drawLine(left + it.x * sx, baseline + it.y * s, left + it.x2 * sx, baseline + it.y2 * s,
-                        it.width * s, color, Device.LINE_SOLID);
+                        it.width * s, ink, Device.LINE_SOLID);
             }
         }
     }

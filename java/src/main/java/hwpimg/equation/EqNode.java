@@ -4,6 +4,8 @@
 
 package hwpimg.equation;
 
+import hwpimg.util.IntList;
+
 import java.util.ArrayList;
 
 /**
@@ -25,6 +27,12 @@ public final class EqNode {
     public static final int DECORATION = 9; // children[0] with an accent; kind = decoration
     public static final int SPACE = 10; // horizontal space, `amount` in em
     public static final int FUNCTION = 11; // upright function name; limitsUnder for lim
+    public static final int SCALE = 12; // children[0] at `amount` times the current size
+    public static final int COLOR = 13; // children[0] in the colour `color`
+    public static final int BIGG = 14; // children[0] enlarged around the math axis
+    public static final int RELATION = 15; // text = arrow; children[0] above it, children[1] (or null) below
+    public static final int LADDER = 16; // rows (ROW of cells) of divisions; kind 1 = remainders (SLADDER)
+    public static final int LONGDIV = 17; // children[0] divisor, children[1] quotient, children[2] rows
     // Styles.
     public static final int STYLE_ITALIC = 0;
     public static final int STYLE_ROMAN = 1;
@@ -62,6 +70,8 @@ public final class EqNode {
     public int kind = 0;
     public boolean sideLimits = false;
     public double amount = 0;
+    public int color = -1; // COLOR: 0x00RRGGBB
+    public IntList aligns = new IntList(); // MATRIX: column alignment (0 centre, 1 left, 2 right), empty = by kind
     public String left = ""; // FENCE delimiters ("" or "." = none)
     public String right = "";
     public ArrayList<EqNode> children = new ArrayList<>();

@@ -33,6 +33,8 @@ public:
     static bool bigOperator(const std::u16string& name, std::u16string& value, bool& sideLimits);
     /// Function names drawn upright (sin, log, lim, ...).
     static bool isFunction(const std::u16string& name);
+    /// Length of the function name a word such as "logx" starts with, 0 when there is none.
+    static size_t gluedFunction(const std::u16string& name);
     /// Spacing class of a single character typed directly.
     static int32_t classOf(const std::u16string& ch);
     static std::u16string upper(const std::u16string& s);

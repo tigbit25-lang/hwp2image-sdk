@@ -7,6 +7,7 @@
 #include "hwpimg/font/SymbolShapes.h"
 #include "hwpimg/font/TextPainter.h"
 #include "hwpimg/raster/Rasterizer.h"
+#include "hwpimg/render/ShapeRenderer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -389,6 +390,37 @@ void Device::drawCharTurned(const font::FontSet& fonts, int32_t codePoint, doubl
     fillPath(upright.transformed(0, 1, -1, 0, x, y), argb, raster::Rasterizer::NONZERO);
     // [한글] PDF 글자 층에는 보이지 않는 글자로 넣어 찾기·복사가 되게 한다.
     if (sink_ != nullptr) sink_->drawTextOnly(face, glyph, codePoint, x, y + size * 0.5, size, scaleX, size * 0.5);
+}
+
+void Device::fillCharShape(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
+                           double scaleX, int32_t argb) {
+    if (codePoint <= 32 || font::TextPainter::isInvisible(codePoint) || fonts.drawsBoxed(codePoint)) return;
+    if (fonts.drawsShape(codePoint)) {
+        fillPath(font::SymbolShapes::path(codePoint, x, baseline, size, scaleX), argb, raster::Rasterizer::NONZERO);
+        return;
+    }
+    int32_t glyph = 0;
+    int32_t faceIndex = fonts.find(codePoint, glyph);
+    if (glyph == 0) return;
+    raster::Path path = font::GlyphCache::glyphPath(fonts.faces()[static_cast<size_t>(faceIndex)], glyph, size, scaleX, x);
+    fillPath(path.transformed(1, 0, 0, 1, 0, baseline), argb, raster::Rasterizer::NONZERO);
+}
+
+void Device::drawCharOutline(const font::FontSet& fonts, int32_t codePoint, double x, double baseline, double size,
+                             double scaleX, int32_t argb, double width, int32_t type, double advance) {
+    int32_t glyph = 0;
+    int32_t faceIndex = codePoint > 32 ? fonts.find(codePoint, glyph) : 0;
+    if (glyph == 0 || font::TextPainter::isInvisible(codePoint) || fonts.drawsBoxed(codePoint) || fonts.drawsShape(codePoint)) {
+        drawChar(fonts, codePoint, x, baseline, size, scaleX, argb, advance);
+        return;
+    }
+    const font::FontFace& face = fonts.faces()[static_cast<size_t>(faceIndex)];
+    raster::Path path = font::GlyphCache::glyphPath(face, glyph, size, scaleX, x).transformed(1, 0, 0, 1, 0, baseline);
+    // [한글] 두 배 굵기로 둘레를 그은 뒤 속을 흰색으로 채운다. 획이 겹치는 자리의 안쪽 선이 남지 않는다.
+    // Stroked at twice the width, then filled white: lines where strokes overlap do not show.
+    ShapeRenderer::stroke(*this, path, width * 2, argb, type);
+    fillPath(path, raster::Bitmap::argb(255, 255, 255, 255), raster::Rasterizer::NONZERO);
+    if (sink_ != nullptr) sink_->drawTextOnly(face, glyph, codePoint, x, baseline, size, scaleX, advance);
 }
 
 Device::GlyphAudit& Device::audit() {

@@ -39,6 +39,7 @@ void EquationRenderer::draw(RenderContext& ctx, Device& dev, const model::Equati
     double left = x + (w - box.width * sx) / 2;
     int32_t color = RenderContext::colorRef(eq.color);
     for (const equation::EqItem& it : box.items) {
+        int32_t ink = it.color >= 0 ? static_cast<int32_t>(0xFF000000u | static_cast<uint32_t>(it.color)) : color;
         if (it.kind == equation::EqItem::GLYPH) {
             const font::FontSet& set = it.style == equation::EqNode::STYLE_ITALIC ? *italic
                                        : it.style == equation::EqNode::STYLE_BOLD ? *bold
@@ -46,10 +47,10 @@ void EquationRenderer::draw(RenderContext& ctx, Device& dev, const model::Equati
             // A vertically stretched glyph is drawn larger and narrowed back to its width.
             double stretch = it.scaleY > 0 ? it.scaleY : 1.0;
             dev.drawChar(set, it.codePoint, left + it.x * sx, baseline + it.y * s, it.size * s * stretch,
-                         sx / s / stretch, color);
+                         sx / s / stretch, ink);
         } else {
             dev.drawLine(left + it.x * sx, baseline + it.y * s, left + it.x2 * sx, baseline + it.y2 * s,
-                         it.width * s, color, Device::LINE_SOLID);
+                         it.width * s, ink, Device::LINE_SOLID);
         }
     }
 }

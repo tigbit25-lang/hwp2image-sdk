@@ -32,6 +32,13 @@ struct EqNode {
     static constexpr int32_t SPACE = 10;   // horizontal space, `amount` in em
     static constexpr int32_t FUNCTION = 11; // upright function name; limitsUnder for lim
 
+    static constexpr int32_t SCALE = 12;    // children[0] at `amount` times the current size
+    static constexpr int32_t COLOR = 13;    // children[0] in the colour `color`
+    static constexpr int32_t BIGG = 14;     // children[0] enlarged around the math axis
+    static constexpr int32_t RELATION = 15; // text = arrow; children[0] above it, children[1] (or null) below
+    static constexpr int32_t LADDER = 16;   // rows (ROW of cells) of divisions; kind 1 = remainders (SLADDER)
+    static constexpr int32_t LONGDIV = 17;  // children[0] divisor, children[1] quotient, children[2] rows
+
     // Styles.
     static constexpr int32_t STYLE_ITALIC = 0;
     static constexpr int32_t STYLE_ROMAN = 1;
@@ -71,6 +78,8 @@ struct EqNode {
     int32_t kind = 0;
     bool sideLimits = false;
     double amount = 0;
+    int32_t color = -1;    // COLOR: 0x00RRGGBB
+    std::vector<int32_t> aligns;  // MATRIX: column alignment (0 centre, 1 left, 2 right), empty = by kind
     std::u16string left;   // FENCE delimiters ("" or "." = none)
     std::u16string right;
     std::vector<std::shared_ptr<EqNode>> children;

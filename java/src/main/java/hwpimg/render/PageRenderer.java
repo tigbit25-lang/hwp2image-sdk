@@ -13,6 +13,7 @@ import hwpimg.model.Control;
 import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
 import hwpimg.model.LineSeg;
+import hwpimg.model.NoteShape;
 import hwpimg.model.PageBorder;
 import hwpimg.model.PageDef;
 import hwpimg.model.ParaShape;
@@ -423,7 +424,8 @@ public final class PageRenderer {
             };
             // [한글] 각주 사이는 '각주 사이' 간격만큼 띄우고, 구분선은 첫 각주에서 '구분선 아래' 간격만큼 위에 그린다.
             // Notes stand 'betweenNotes' apart; the separator is 'belowLine' above the first one.
-            final hwpimg.model.NoteShape ns = page.noteShape;
+            NoteShape ns = page.noteShape;
+            ctx.footnoteShape = ns.copy(); // [한글] 각주 번호의 모양은 이 쪽이 속한 구역의 것이다.
             double total = ns.betweenNotes * (double) (page.notes.size() - 1);
             for (PageLayout.Note n : page.notes) {
                 total += partHeight.call(n);

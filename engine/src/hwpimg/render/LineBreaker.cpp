@@ -116,6 +116,12 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     std::vector<double> widths(n, 0.0);
     std::vector<double> heights(n, 0.0);
     std::vector<bool> isObject(n, false);
+    // [한글] 글자처럼 놓인 표·그림·도형. 앞 글자가 무엇이든 그 앞에서, 줄 머리에 올 수 있는 글자라면 그 뒤에서 줄을 나눌 수 있다.
+    // 수식은 앞뒤 글자와 한 낱말로 묶인다 (저장된 줄 48개와 21개에서 확인).
+    // Tables, pictures and shapes set as characters: a line may break before them after any character, and after them
+    // before any that may start a line. An equation stays with the word around it.
+    std::vector<bool> loose(n, false);
+    std::vector<double> marks(n, 0.0);  // 개체 글자 자신의 크기 / the size of an object's own character
     size_t objIdx = 0;
     size_t fieldIdx = 0;
     double defaultHeight = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
@@ -125,9 +131,11 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         const CharStyle& st = ctx.styleFor(para.charShapeAt(static_cast<int32_t>(k)), cp);
         heights[k] = st.size;
         if (cp == model::OBJECT_CHAR) {
+            marks[k] = st.size;
             if (objIdx < objects.size()) {
                 const model::ObjectPlacement* pl = LineLayout::placementOf(*objects[objIdx]);
                 if (pl != nullptr && pl->treatAsChar()) {
+                    loose[k] = objects[objIdx]->kind() != model::ControlKind::Equation;
                     widths[k] = pl->width + pl->outerMargin[0] + pl->outerMargin[1];
                     double objH = pl->height;
                     if (objects[objIdx]->kind() == model::ControlKind::Table) {
@@ -145,9 +153,9 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                                 cap.gap;
                     }
                     heights[k] = objH + pl->outerMargin[2] + pl->outerMargin[3];
-                    isObject[k] = true;
+                    isObject[k] = !pl->affectsLineSpacing();
                 } else {
-                    heights[k] = 0;
+                    heights[k] = st.size;
                 }
             }
             objIdx++;
@@ -174,10 +182,13 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     const double condense = ps.minSpace() / 100.0;
     const int32_t latinUnit = ps.latinBreakUnit();
     const int32_t otherUnit = ps.nonLatinBreakUnit();
+    // [한글] '한 줄로 입력' 문단은 아무리 길어도 나누지 않는다. 그릴 때 줄 너비에 맞게 좁힌다 (LineLayout, issue9085의 한컴 2024 PDF).
+    // A one-line paragraph is never broken; it is narrowed to the line when drawn.
+    const bool oneLine = ps.oneLine() || para.oneLine;
     const RenderContext::ParaHeadText* head = ctx.paraHead(para);
     double headWidth = head != nullptr ? ctx.paraHeadWidth(para, *head) : 0.0;
     while (true) {
-        double indentOff = first ? std::max(0, ps.indent) : std::max(0, -ps.indent);
+        double indentOff = first ? LineLayout::firstIndent(ctx, para, segWidth) : std::max(0, -ps.indent);
         if (!first && head != nullptr && head->head != nullptr && head->head->autoIndent) {
             indentOff = std::max(indentOff, std::max(0, ps.indent) + headWidth);
         }
@@ -209,8 +220,11 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                 break;
             }
             bool space = c == ' ' || c == 0x3000;
-            if (!space && k > lineStart && canBreakBefore(para.text, k, latinUnit, otherUnit)) lastBreak = k;
-            if (!space && k > lineStart && w + widths[k] - shrink > avail + 0.5) {
+            if (!space && k > lineStart &&
+                (loose[k] || (loose[k - 1] && !startForbidden(c)) || canBreakBefore(para.text, k, latinUnit, otherUnit))) {
+                lastBreak = k;
+            }
+            if (!oneLine && !space && k > lineStart && w + widths[k] - shrink > avail + 0.5) {
                 // [한글] 나눌 자리가 없어 글자 단위로 자를 때, 줄 맨 앞에 올 수 없는 글자(닫는 괄호 등)는
                 // 다음 줄로 넘기지 않고 이 줄 끝에 붙인다 (한컴 2024: 글자 사이를 좁혀 한 줄에 넣는다).
                 // Forced in-word breaks keep a closing mark on this line; the line is squeezed.
@@ -233,7 +247,16 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         double textH = 0;  // tallest text, without objects: percent line spacing follows it
         for (size_t i = lineStart; i < k; i++) {
             h = std::max(h, heights[i]);
-            if (!isObject[i]) textH = std::max(textH, heights[i]);
+            textH = std::max(textH, isObject[i] ? marks[i] : std::max(heights[i], marks[i]));
+        }
+        // [한글] 마지막 줄의 높이와 줄 간격은 문단 끝 표시의 글자 크기도 센다. 개체만 있는 줄의 줄 간격은 개체 글자와 문단 끝
+        // 표시 가운데 큰 크기를 따른다 (저장된 줄 335개에서 예외 없음).
+        // The paragraph end mark counts in the last line's height and spacing; a line of objects alone takes its spacing
+        // from the larger of the object characters and the end mark.
+        if (k >= n) {
+            const double endSize = ctx.style(para.charShapeAt(static_cast<int32_t>(n)), model::LANG_HANGUL).size;
+            h = std::max(h, endSize);
+            textH = std::max(textH, endSize);
         }
         if (h <= 0) h = defaultHeight;
         if (textH <= 0) textH = defaultHeight;

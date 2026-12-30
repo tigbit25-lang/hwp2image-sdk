@@ -104,6 +104,9 @@ struct Paragraph {
     /// 저장된 줄 나눔(lineSegs)이 글자와 더 이상 맞지 않음: 인쇄하지 않는 누름틀 안내문을
     /// 뺐을 때처럼. 이때는 줄을 새로 나눈다 (한컴도 인쇄할 때 다시 흘린다).
     bool reflow = false;
+    /// [한글] 칸의 줄바꿈 설정이 '한 줄 유지'(자간을 조종하여 한 줄을 유지)인 칸 속 문단.
+    /// In a cell set to keep each paragraph on one line.
+    bool oneLine = false;
 
     /// Highlighter colour at a text index, or -1.
     int32_t highlightAt(int32_t index) const {
@@ -157,8 +160,16 @@ struct ObjectPlacement {
     int32_t height = 0;
     int32_t zOrder = 0;
     int32_t outerMargin[4] = {0, 0, 0, 0}; // left, right, top, bottom
+    // [한글] 크기의 기준 (HWP 5.0 규격 표 70의 15~17, 18~19번 비트). 기준이 '절대값'이 아니면 width/height 는
+    // 기준 크기에 대한 비율(1/100 %)이고, resolveRelativeSizes 가 HWPUNIT 으로 바꾼 뒤 '절대값'으로 돌려놓는다.
+    // What the size is relative to: width 0 paper, 1 page, 2 column, 3 paragraph, 4 absolute;
+    // height 0 paper, 1 page, 2 absolute. A relative size is in 1/100 percent until it is resolved.
+    int32_t widthRelTo = 4;
+    int32_t heightRelTo = 2;
 
     bool treatAsChar() const { return (attr & 0x1) != 0; }
+    // [한글] '줄 간격에 영향': 글자처럼 놓인 개체의 높이도 퍼센트 줄 간격에 들어간다. The height of the inline object counts for percent spacing.
+    bool affectsLineSpacing() const { return (attr & 0x4) != 0; }
     int32_t vertRelTo() const { return static_cast<int32_t>((attr >> 3) & 0x3); }  // 0 paper,1 page,2 para
     int32_t vertAlign() const { return static_cast<int32_t>((attr >> 5) & 0x7); }
     int32_t horzRelTo() const { return static_cast<int32_t>((attr >> 8) & 0x3); }  // 0 paper,1 page,2 column,3 para
@@ -211,6 +222,9 @@ struct PageDef {
     int64_t attr = 0;
 
     bool landscape() const { return (attr & 0x1) != 0; }
+    /// [한글] 제본 방법: 0 한쪽, 1 맞쪽(짝수 쪽은 왼쪽과 오른쪽 여백이 바뀜), 2 위로 넘기기(제본 여백이 위에 옴).
+    /// Binding: 0 single-sided, 1 facing pages (even pages swap the left and right margins), 2 at the top.
+    int32_t binding() const { return static_cast<int32_t>((attr >> 1) & 0x3); }
     /// Paper size as laid out (landscape swaps width and height).
     int32_t paperWidth() const { return landscape() ? height : width; }
     int32_t paperHeight() const { return landscape() ? width : height; }
@@ -229,6 +243,9 @@ struct NoteShape {
     int32_t numberFormat = 0;  // number shape (0 digits, ...)
     char16_t prefix = 0;       // decoration around the number in the note (0 = none)
     char16_t suffix = u')';
+    char16_t userChar = 0;     // the character repeated by number format 0x81
+    int32_t startNumber = 1;   // first number (of the document, or of each section with numbering 1)
+    int32_t numbering = 0;     // 0 runs on through the document, 1 restarts in each section, 2 on each page
 
     /// [한글] 단 너비가 width 일 때 구분선의 길이. -1(5 cm)은 단 너비와 상관없이 5 cm 다 (한컴 2024 PDF에서 잼).
     /// Separator length in a column of `width`, never longer than the column.
@@ -270,6 +287,9 @@ public:
     /// 본문 글자 방향: 0 가로쓰기, 1 세로쓰기(영문 눕힘), 2 세로쓰기(영문 세움).
     int32_t textDirection = 0;
     int32_t outlineNumberingId = 0;  // numbering of outline paragraphs (1-based, 0 none)
+    /// [한글] 구역의 시작 번호: 쪽, 그림, 표, 수식 (0 은 앞 구역에 이어서).
+    /// Numbers the section starts at: page, picture, table, equation (0 = run on).
+    int32_t startNumbers[4] = {0, 0, 0, 0};
     NoteShape footnoteShape;
     NoteShape endnoteShape;
     PageBorder pageBorder;
@@ -544,6 +564,93 @@ struct Document {
     }
 };
 
+/// [한글] 비율로 정한 크기는 개체 요소에 한컴이 계산해 둔 현재 크기가 있으면 그것을 쓴다.
+/// A relative size takes the size Hancom worked out and stored with the shape, when there is one.
+inline void useCurrentSize(ObjectPlacement& p, const ShapeGeometry& g) {
+    if (p.widthRelTo != 4 && g.currentWidth > 0) {
+        p.width = g.currentWidth;
+        p.widthRelTo = 4;
+    }
+    if (p.heightRelTo != 2 && g.currentHeight > 0) {
+        p.height = g.currentHeight;
+        p.heightRelTo = 2;
+    }
+}
+
+/// Sizes that relative object sizes refer to (HWPUNIT).
+struct SizeFrame {
+    double paperWidth = 0, paperHeight = 0, pageWidth = 0, pageHeight = 0, column = 0;
+};
+
+/// [한글] 비율(1/100 %)로 적힌 개체 크기를 HWPUNIT 으로 바꾼다. 500%를 넘는 값은 비율이 아니라 다른 프로그램이
+/// 기준만 잘못 적은 길이로 보고 그대로 둔다.
+/// Turns relative object sizes into lengths. Values beyond 500 percent are lengths whose reference was
+/// written wrongly by another program.
+inline void resolveRelativeSizes(const DocInfo& info, std::vector<Paragraph>& paras, const SizeFrame& frame, int32_t depth) {
+    if (depth > 16) return;
+    const int32_t most = 50000;
+    for (Paragraph& para : paras) {
+        double paraWidth = frame.column;
+        if (para.paraShapeId >= 0 && para.paraShapeId < static_cast<int32_t>(info.paraShapes.size())) {
+            const ParaShape& ps = info.paraShapes[static_cast<size_t>(para.paraShapeId)];
+            paraWidth = std::max(0.0, paraWidth - ps.leftMargin - ps.rightMargin);
+        }
+        for (const auto& c : para.controls) {
+            auto* table = dynamic_cast<TableControl*>(c.get());
+            auto* picture = dynamic_cast<PictureControl*>(c.get());
+            auto* generic = dynamic_cast<GenericControl*>(c.get());
+            ObjectPlacement* p = table != nullptr ? &table->placement : picture != nullptr ? &picture->placement
+                                 : generic != nullptr ? &generic->placement : nullptr;
+            if (table != nullptr && p->widthRelTo >= 0 && p->widthRelTo < 4) {
+                // [한글] 표의 높이는 행이 정한다. 칸 너비의 합과 맞지 않는 너비 비율은 한컴 PDF 에서 기준 너비 전체가 되고, 더해진
+                // 너비는 첫 열이 갖는다 (issue8733).
+                // Rows decide a table's height. A width that does not agree with the cells becomes the whole reference width,
+                // and the first column takes the difference.
+                const double refs[4] = {frame.paperWidth, frame.pageWidth, frame.column, paraWidth};
+                const double ref = refs[p->widthRelTo];
+                double cells = 0;
+                for (const TableCell& cell : table->cells) cells += cell.row == 0 ? cell.width : 0;
+                const double wanted = ref * p->width / 10000.0;
+                if (cells > 0 && std::fabs(wanted - cells) <= cells * 0.02) {
+                    p->width = static_cast<int32_t>(std::lround(wanted));
+                } else if (cells > 0 && ref > cells) {
+                    for (TableCell& cell : table->cells) cell.width += cell.col == 0 ? static_cast<int32_t>(std::lround(ref - cells)) : 0;
+                    p->width = static_cast<int32_t>(std::lround(ref));
+                } else {
+                    p->width = static_cast<int32_t>(std::lround(cells > 0 ? cells : ref));
+                }
+                p->widthRelTo = 4;
+            }
+            if (table != nullptr) p->heightRelTo = 2;
+            if (p != nullptr) {
+                const double widths[4] = {frame.paperWidth, frame.pageWidth, frame.column, paraWidth};
+                if (p->widthRelTo >= 0 && p->widthRelTo < 4 && p->width > 0 && p->width <= most) {
+                    p->width = static_cast<int32_t>(std::lround(widths[p->widthRelTo] * p->width / 10000.0));
+                }
+                if (p->heightRelTo >= 0 && p->heightRelTo < 2 && p->height > 0 && p->height <= most) {
+                    p->height = static_cast<int32_t>(
+                        std::lround((p->heightRelTo == 0 ? frame.paperHeight : frame.pageHeight) * p->height / 10000.0));
+                }
+                p->widthRelTo = 4;
+                p->heightRelTo = 2;
+            }
+            SizeFrame inner = frame;
+            if (table != nullptr) {
+                for (const TableCell& cell : table->cells) {
+                    if (cell.listIndex < 0 || cell.listIndex >= static_cast<int32_t>(table->lists.size())) continue;
+                    inner.column = std::max(0, cell.width - cell.padding[0] - cell.padding[1]);
+                    resolveRelativeSizes(info, table->lists[static_cast<size_t>(cell.listIndex)], inner, depth + 1);
+                }
+                continue;
+            }
+            if (generic != nullptr && generic->hasPlacement) {
+                inner.column = std::max(0, generic->placement.width - generic->textMargin[0] - generic->textMargin[1]);
+            }
+            for (auto& list : c->lists) resolveRelativeSizes(info, list, inner, depth + 1);
+        }
+    }
+}
+
 /// A text box whose stored object height was not updated after it grew with its text (its
 /// matrix makes it taller, which Hancom draws and lays out): the object takes that height.
 inline void adoptCurrentSize(GenericControl& g) {
@@ -615,6 +722,49 @@ inline void makeFormBox(GenericControl& g, int32_t kind, const std::u16string& c
     g.lists.push_back({p});
     g.textVertAlign = 1;
     for (int32_t& m : g.textMargin) m = button ? 0 : 141;
+}
+
+/// [한글] 읽은 구역을 마무리한다: 비율로 적힌 개체 크기를 길이로 바꾸고, 문서와 구역의 시작 번호(규격 표 14, 129, 133)를
+/// 그 구역 첫 문단의 '새 번호로 시작' 컨트롤로 넣는다.
+/// Finishes the sections after reading: relative object sizes become lengths, and the numbers the document and
+/// its sections start at become new-number controls of the section's first paragraph.
+inline void finishSections(Document& doc) {
+    const DocInfo& info = doc.docInfo;
+    for (size_t s = 0; s < doc.sections.size(); s++) {
+        Section& sec = doc.sections[s];
+        const PageDef& pd = sec.pageDef;
+        SizeFrame frame;
+        frame.paperWidth = pd.paperWidth();
+        frame.paperHeight = pd.paperHeight();
+        frame.pageWidth = std::max(0, pd.paperWidth() - pd.marginLeft - pd.marginRight - (pd.binding() == 2 ? 0 : pd.marginGutter));
+        frame.pageHeight = std::max(0, pd.paperHeight() - pd.marginTop - pd.marginBottom - pd.marginHeader - pd.marginFooter -
+                                           (pd.binding() == 2 ? pd.marginGutter : 0));
+        frame.column = frame.pageWidth;
+        resolveRelativeSizes(info, sec.paragraphs, frame, 0);
+        if (sec.paragraphs.empty() || sec.sectionDef == nullptr) continue;
+        const SectionDefControl& def = *sec.sectionDef;
+        // Number types: 0 page, 1 footnote, 2 endnote, 3 picture, 4 table, 5 equation.
+        int32_t start[6] = {def.startNumbers[0], 0, 0, def.startNumbers[1], def.startNumbers[2], def.startNumbers[3]};
+        if (def.footnoteShape.numbering == 1) start[1] = std::max(1, def.footnoteShape.startNumber);
+        if (def.endnoteShape.numbering == 1) start[2] = std::max(1, def.endnoteShape.startNumber);
+        if (s == 0) {
+            if (start[1] == 0 && def.footnoteShape.startNumber > 1) start[1] = def.footnoteShape.startNumber;
+            if (start[2] == 0 && def.endnoteShape.startNumber > 1) start[2] = def.endnoteShape.startNumber;
+            for (int32_t t = 0; t < 6; t++) {
+                if (start[t] == 0 && info.beginNumbers[t] > 1) start[t] = info.beginNumbers[t];
+            }
+        }
+        std::vector<std::shared_ptr<Control>> numbers;
+        for (int32_t t = 0; t < 6; t++) {
+            if (start[t] <= 0) continue;
+            auto c = std::make_shared<GenericControl>(ControlKind::NewNumber, 0);
+            c->numberType = t;
+            c->newNumber = start[t];
+            numbers.push_back(c);
+        }
+        std::vector<std::shared_ptr<Control>>& controls = sec.paragraphs[0].controls;
+        controls.insert(controls.begin(), numbers.begin(), numbers.end());
+    }
 }
 
 } // namespace model

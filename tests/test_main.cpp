@@ -822,7 +822,41 @@ void testEquations() {
     check(gr->type == EqNode::ROW && gr->children.size() == 5 && gr->children[2]->text == u"\u03A3" &&
               gr->children[4]->text == u"\u03A3",
           "equation: Greek letters by case");
+    // [한글] 한글 수식 규격(1.3)의 명령과 예제.
+    auto term = EqParser::parse(u"10a^3 over 2^k x");
+    check(term->type == EqNode::ROW && term->children.size() == 2 && term->children[0]->type == EqNode::FRACTION &&
+              term->children[0]->children[0]->children.size() == 2 && term->children[0]->children[1]->type == EqNode::SCRIPT,
+          "equation: letters and digits without a space are one term of a fraction");
+    auto limits = EqParser::parse(u"lim_N->inf 1");
+    check(limits->children.size() == 2 && limits->children[0]->type == EqNode::SCRIPT &&
+              limits->children[0]->children[1]->children.size() == 3,
+          "equation: a limit runs to the next space");
+    auto lg = EqParser::parse(u"logx");
+    check(lg->children.size() == 2 && lg->children[0]->type == EqNode::FUNCTION && lg->children[1]->text == u"x",
+          "equation: logx is log x");
+    auto col = EqParser::parse(u"COLOR {255,0,128} {3}");
+    check(col->type == EqNode::COLOR && col->color == 0xFF0080, "equation: colour command");
+    auto rel = EqParser::parse(u"A REL <-> {+2} {-5} B");
+    check(rel->children.size() == 3 && rel->children[1]->type == EqNode::RELATION && rel->children[1]->text == u"\u2194" &&
+              rel->children[1]->children[1],
+          "equation: relation arrow with text above and below");
+    auto cols = EqParser::parse(u"matrix{col{a#b} rcol{1#2}}");
+    check(cols->type == EqNode::MATRIX && cols->children.size() == 2 && cols->children[0]->children.size() == 2 &&
+              cols->aligns.size() == 2 && cols->aligns[1] == 2,
+          "equation: matrix written by columns");
+    check(EqParser::parse(u"image")->text == u"\u2252" && EqParser::parse(u"ATT")->text == u"\u203B" &&
+              EqParser::parse(u"deg")->type == EqNode::FUNCTION && EqParser::parse(u"DEG")->text == u"\u00B0",
+          "equation: symbols of the published table");
     // Malformed scripts must not crash or loop.
+    for (const char16_t* bad : {u"LONGDIV", u"LADDER {", u"SLADDER{&&#&}", u"matrix{col", u"matrix{col{col{col}}}", u"COLOR {1", u"scale",
+                                u"scale 0 scale 9999999999 x", u"REL", u"bigg", u"x LSUB", u"LSUP", u"over", u"_", u"a over"}) {
+        font::FontManager some;
+        auto set = some.resolve(u"\uBC14\uD0D5", false, false);
+        equation::EqLayout(*set, *set, *set).layout(*EqParser::parse(bad), 1000, 0);
+    }
+    std::u16string deep;
+    for (int32_t k = 0; k < 3000; k++) deep += u"scale 90 matrix{col{";
+    EqParser::parse(deep);
     EqParser::parse(u"}}}{{ LEFT RIGHT over over ^ _ sqrt root of matrix{ # & } RIGHT (");
     EqParser::parse(u"");
 
@@ -940,6 +974,23 @@ void testMetafiles() {
     }
 }
 
+// [한글] 한 줄짜리 문단을 높이가 같은 여러 줄로 나눈다. 본문의 반보다 높은 글줄은 한컴이 쓴 배치로 보지 않기 때문이다.
+// Splits a one-line paragraph into lines of equal height: a text line over half a body high is not a layout of Hancom's.
+void splitLine(model::Paragraph& p, int32_t parts) {
+    const model::LineSeg whole = p.lineSegs.at(0);
+    p.lineSegs.clear();
+    p.text += std::u16string(static_cast<size_t>(parts - 1), u'x');
+    for (int32_t i = 0; i < parts; i++) {
+        model::LineSeg seg = whole;
+        seg.textStart = i;
+        seg.lineHeight = whole.lineHeight / parts;
+        seg.textHeight = seg.lineHeight;
+        seg.vertPos = whole.vertPos + i * seg.lineHeight;
+        if (i + 1 < parts) seg.lineSpacing = 0;
+        p.lineSegs.push_back(seg);
+    }
+}
+
 void testKeepWithNextMovesWithNextLine() {
     // [한글] '다음 문단과 함께' 문단(B)과 다음 문단(C) 첫 줄이 이 쪽에 함께 들어가지 않으면 B 도 다음 쪽으로
     // 넘어가 C 와 같은 쪽에 놓인다 (한컴 2024). A keep-with-next paragraph goes on with the next line.
@@ -971,11 +1022,12 @@ void testKeepWithNextMovesWithNextLine() {
     para(u"A", 0, 0, 16000);
     para(u"B", 1, 16000, 1000);
     para(u"C", 0, 17000, 3500);
+    splitLine(sec.paragraphs[0], 4);
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
     layout::Paginator pager(ctx);
     std::vector<layout::PageLayout> pages = pager.paginate();
-    check(pages.size() == 2 && pages[0].lines.size() == 1 && pages[1].lines.size() == 2,
+    check(pages.size() == 2 && pages[0].lines.size() == 4 && pages[1].lines.size() == 2,
           "a keep-with-next paragraph goes to the next page with the next paragraph's first line");
     // [한글] 저장된 배치가 C 를 이미 새 쪽 위(1000)에 두었으면 B 는 그 바로 위(0)에, C 는 저장 위치에 놓인다.
     // When the stored layout already starts C on the new page, B goes right above it.
@@ -1496,7 +1548,7 @@ void testGuideTextReflow() {
 
 void testCellPictureGrowsRow() {
     // A picture placed above and below text in a cell, taller than the stored cell height, grows
-    // the row as far as the table's stored height allows.
+    // the row, whatever height the table stores.
     model::Document doc;
     doc.sections.resize(1);
     auto table = std::make_shared<model::TableControl>();
@@ -1510,7 +1562,7 @@ void testCellPictureGrowsRow() {
     cell.listIndex = 0;
     table->cells.push_back(cell);
     auto pic = std::make_shared<model::PictureControl>();
-    pic->placement.attr = (2 << 3) | (1LL << 21);  // relative to the paragraph, top and bottom
+    pic->placement.attr = (2 << 3) | (1LL << 21) | (1LL << 13);  // relative to the paragraph, top and bottom
     pic->placement.width = 8000;
     pic->placement.height = 4000;
     model::Paragraph p;
@@ -1526,10 +1578,10 @@ void testCellPictureGrowsRow() {
     render::RenderContext ctx(doc, fonts);
     double h = render::TableRenderer::geometry(ctx, *table).rowY.back();
     check(h >= 4000 - 1 && h <= 5000 + 1, "a cell picture grows its row within the table height");
-    table->placement.height = 1000;  // no stored room: the row keeps its height
+    table->placement.height = 1000;  // the stored table height does not hold the row back (Hancom 2024)
     render::RenderContext ctx2(doc, fonts);
     double h2 = render::TableRenderer::geometry(ctx2, *table).rowY.back();
-    check(h2 <= 1000 + 1, "a cell picture does not grow a row past the table's stored height");
+    check(h2 >= 4000 - 1, "a cell picture grows its row past the table's stored height");
 }
 
 void testNestedInlineTableGrowsCell() {
@@ -1587,7 +1639,7 @@ void testCellFloatingTableGrowsRow() {
     auto inner = std::make_shared<model::TableControl>();
     inner->rows = 4;
     inner->cols = 1;
-    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.attr = (2LL << 3) | (1LL << 21) | (1LL << 13);  // 문단 기준, 위아래 배치
     inner->placement.width = 8000;
     inner->placement.height = 4000;
     for (int32_t r = 0; r < 4; r++) {
@@ -1630,7 +1682,7 @@ void testEmptyRowLeavesPictureSlack() {
     auto inner = std::make_shared<model::TableControl>();
     inner->rows = 4;
     inner->cols = 1;
-    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.attr = (2LL << 3) | (1LL << 21) | (1LL << 13);  // 문단 기준, 위아래 배치
     inner->placement.width = 8000;
     inner->placement.height = 4000;
     for (int32_t r = 0; r < 4; r++) {
@@ -1808,6 +1860,7 @@ void testSpacingPushedEmptyParagraphStays() {
     lead.controls.push_back(table);
     sec.paragraphs.push_back(lead);
     sec.paragraphs.push_back(para(u"x", 1600, 56000, 20000));  // 본문(65764) 안에서 끝나는 큰 줄
+    splitLine(sec.paragraphs.back(), 4);
     sec.paragraphs.push_back(para(u"", 77600, 1000, 600));     // 줄 간격만큼 밀려 본문 아래에 저장
     sec.paragraphs.push_back(para(u"y", 0, 1000, 600));        // 저장된 배치는 새 쪽에서 시작
     font::FontManager fonts;
@@ -1912,6 +1965,7 @@ void testLastEmptyParagraphOpensPage() {
         return p;
     };
     sec.paragraphs.push_back(para(u"x", 0, 65000));  // 쪽을 거의 채운 줄
+    splitLine(sec.paragraphs.back(), 4);
     sec.paragraphs.push_back(para(u"", 0, 1000));    // 저장된 배치는 새 쪽 맨 위
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
@@ -2759,6 +2813,7 @@ void testLineMovedByNextLineRestartGoesToNextPage() {
     first.text = u"x";
     first.lineSegs.push_back(seg);
     sec.paragraphs.push_back(first);
+    splitLine(sec.paragraphs.back(), 4);
     model::Paragraph two;
     two.text = u"ab";
     seg.lineHeight = 1400;
@@ -2774,7 +2829,7 @@ void testLineMovedByNextLineRestartGoesToNextPage() {
     render::RenderContext ctx(doc, fonts);
     layout::Paginator pager(ctx);
     std::vector<layout::PageLayout> pages = pager.paginate();
-    bool ok = pages.size() == 2 && pages[0].lines.size() == 1 && pages[1].lines.size() == 2 &&
+    bool ok = pages.size() == 2 && pages[0].lines.size() == 4 && pages[1].lines.size() == 2 &&
               std::fabs(pages[1].lines[0].y - pages[1].bodyY) < 1 &&
               std::fabs(pages[1].lines[1].y - pages[1].bodyY - 3220) < 1;
     check(ok, "a line whose next line restarts one pitch below the top goes to the next page");
@@ -2799,6 +2854,7 @@ void testLineStoredBackOverBlankLinesStays() {
         return p;
     };
     sec.paragraphs.push_back(para(u"x", 0, 60000));
+    splitLine(sec.paragraphs.back(), 4);
     sec.paragraphs.push_back(para(u"", 65000, 1000));     // 본문(65764) 아래로 넘친 빈 문단
     sec.paragraphs.push_back(para(u"title", 61000, 1000)); // 빈 문단 위로 돌아간 장 제목
     sec.paragraphs.push_back(para(u"y", 0, 1000));         // 새 쪽
@@ -2806,7 +2862,7 @@ void testLineStoredBackOverBlankLinesStays() {
     render::RenderContext ctx(doc, fonts);
     layout::Paginator pager(ctx);
     std::vector<layout::PageLayout> pages = pager.paginate();
-    check(pages.size() == 2 && pages[0].lines.size() == 3,
+    check(pages.size() == 2 && pages[0].lines.size() == 6,
           "a line stored back over blank lines only stays on its page");
 }
 
@@ -2824,6 +2880,7 @@ void testTableWithOnlyTitleRowsFittingMoves() {
     first.text = u"x";
     first.lineSegs.push_back(seg);
     sec.paragraphs.push_back(first);
+    splitLine(sec.paragraphs.back(), 4);
     auto table = std::make_shared<model::TableControl>();
     table->rows = 10;
     table->cols = 1;
@@ -2980,6 +3037,13 @@ void testShortFootnoteSplitsAtPageEnd() {
     // 본문 줄 아래에 각주 줄이 3~4개만 들어가는 자리
     seg.vertPos = static_cast<int32_t>(bodyH) - 1000 - 4500;
     body.lineSegs.push_back(seg);
+    model::Paragraph filler;  // 구역의 첫 줄은 쪽 맨 위에서 시작한다
+    filler.text = u"x";
+    filler.lineSegs.push_back(seg);
+    filler.lineSegs[0].vertPos = 0;
+    filler.lineSegs[0].lineHeight = seg.vertPos;
+    splitLine(filler, 4);
+    sec.paragraphs.push_back(filler);
     sec.paragraphs.push_back(body);
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
@@ -4127,7 +4191,7 @@ void testCellGrowsForNestedTableInSplitTable() {
     inner->cols = 1;
     inner->placement.width = 15000;
     inner->placement.height = 17000;
-    inner->placement.attr = (2LL << 3) | (1LL << 21);  // 문단 기준, 위아래 배치
+    inner->placement.attr = (2LL << 3) | (1LL << 21) | (1LL << 13);  // 문단 기준, 위아래 배치
     model::TableCell held;
     held.width = 15000;
     held.height = 17000;
@@ -6011,7 +6075,7 @@ void testHwpxTableLinesInPageCoordinates(const std::string& dir) {
 
 /// [한글] 문단 하나(그리기 글상자 하나와 글 두 줄)짜리 HWP 3.x 문서를 만든다. 둘째 줄은 개체 옆에서 좁아졌다.
 /// An HWP 3.x document of one paragraph: a drawing with a text box, and two lines, the second narrowed.
-std::vector<uint8_t> smallHwp3() {
+std::vector<uint8_t> smallHwp3(uint8_t paraFlags = 0) {
     auto u16 = [](std::vector<uint8_t>& v, uint32_t x) { v.push_back(x & 0xFF); v.push_back((x >> 8) & 0xFF); };
     auto u32 = [&](std::vector<uint8_t>& v, uint32_t x) { u16(v, x & 0xFFFF); u16(v, x >> 16); };
     auto zeros = [](std::vector<uint8_t>& v, size_t n) { v.insert(v.end(), n, 0); };
@@ -6058,10 +6122,16 @@ std::vector<uint8_t> smallHwp3() {
     u16(di, 2000);  // 왼쪽, 오른쪽 여백: 단 폭 10882
     u16(di, 2000);
     di.resize(128, 0);
+    di[100] = 5;    // 각주 시작 번호
+    di[104] = 100;  // 본문과 구분선, 구분선과 각주, 각주와 각주 사이
+    di[106] = 50;
+    di[108] = 25;
     out.insert(out.end(), di.begin(), di.end());
     zeros(out, 1008);
     zeros(out, 7 * 2 + 2);  // 글꼴 이름과 스타일 없음
+    const size_t bodyPara = out.size();
     paraHead(out, 4 + 4 + 1, 2);
+    out[bodyPara + 6] = paraFlags;
     const uint32_t lines[2][7] = {{0, 0, 250, 0, 0, 0, 10881}, {6, 0, 250, 400, 0, 0, 7000}};
     for (const auto& l : lines) {
         for (uint32_t v : l) u16(out, v);
@@ -6096,6 +6166,50 @@ void testHwp3LineEdgeAndInnerTextBox() {
         }
     }
     check(text, "an HWP 3.x text box stored inside the object header keeps its text");
+}
+
+void testHwp3NotesAndProtection() {
+    // [한글] 한글 3.x 규격 표 3 의 각주 설정과 표 11 의 문단 보호 플래그.
+    std::unique_ptr<model::Document> doc = hwp3::Hwp3Parser::parse(smallHwp3(0x40 | 0x08));
+    const model::NoteShape& fn = doc->sections[0].footnoteShape;
+    check(fn.aboveLine == 400 && fn.belowLine == 200 && fn.betweenNotes == 100, "HWP 3.x footnote gaps come from their own fields");
+    check(fn.suffix == 0, "an HWP 3.x footnote number without ')' has no suffix");
+    const model::Paragraph& para = doc->sections[0].paragraphs[0];
+    auto nn = std::dynamic_pointer_cast<model::GenericControl>(para.controls[0]);
+    check(nn && nn->kind() == model::ControlKind::NewNumber && nn->numberType == 1 && nn->newNumber == 5,
+          "HWP 3.x footnotes begin at the stored number");
+    int64_t attr = doc->docInfo.paraShapes[static_cast<size_t>(para.paraShapeId)].attr1;
+    // [한글] 문단 보호(0x08)는 줄을 함께 두는 것까지만 뜻한다: '다음 문단과 함께'(비트 17)는 켜지 않는다.
+    check(((attr >> 16) & 7) == 5, "HWP 3.x widow and block protection flags reach the paragraph shape");
+}
+
+void testSectionStartNumbersAndRelativeSizes() {
+    // [한글] 구역의 시작 번호는 새 번호 컨트롤이 되고, 비율로 적힌 개체 크기는 길이가 된다.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    sec.pageDef.width = 60000;
+    sec.pageDef.height = 80000;
+    sec.pageDef.marginLeft = 5000;
+    sec.pageDef.marginRight = 5000;
+    model::Paragraph p = linePara(u"x", 0, 1000, 50000);
+    auto shape = std::make_shared<model::GenericControl>(model::ControlKind::Shape, 0);
+    shape->hasPlacement = true;
+    shape->placement.width = 5000;  // 50 %
+    shape->placement.widthRelTo = 1;
+    shape->placement.height = 2500;  // 25 %
+    shape->placement.heightRelTo = 0;
+    p.controls.push_back(shape);
+    sec.paragraphs.push_back(p);
+    auto def = std::make_shared<model::SectionDefControl>();
+    def->startNumbers[0] = 11;
+    sec.sectionDef = def;
+    model::finishSections(doc);
+    auto nn = std::dynamic_pointer_cast<model::GenericControl>(sec.paragraphs[0].controls[0]);
+    check(nn && nn->kind() == model::ControlKind::NewNumber && nn->numberType == 0 && nn->newNumber == 11,
+          "the page number a section starts with is applied");
+    check(shape->placement.width == 25000 && shape->placement.height == 20000 && shape->placement.widthRelTo == 4,
+          "object sizes in percent of the page and paper become lengths");
 }
 
 void testNewNumberRestartsFootnotes() {
@@ -6308,6 +6422,8 @@ void testLongFootnoteWithoutRoomMovesWhole() {
     }
     const model::NoteShape& ns = doc.sections[0].footnoteShape;
     p.lineSegs[0].vertPos = bodyH - 1000 - (ns.aboveLine + ns.belowLine + 3000) - ns.betweenNotes - 500;
+    doc.sections[0].paragraphs.push_back(linePara(u"x", 0, p.lineSegs[0].vertPos, 10000));  // 첫 줄은 쪽 맨 위에서 시작
+    splitLine(doc.sections[0].paragraphs.back(), 4);
     doc.sections[0].paragraphs.push_back(p);
     font::FontManager fonts;
     render::RenderContext ctx(doc, fonts);
@@ -6315,6 +6431,182 @@ void testLongFootnoteWithoutRoomMovesWhole() {
     std::vector<layout::PageLayout> pages = pager.paginate();
     check(pages.size() == 2 && pages[0].notes.size() == 1 && pages[1].notes.size() == 1 && pages[1].notes[0].number == 2,
           "a long footnote with no room for a line moves whole to the next page");
+}
+
+void testFacingPagesSwapMargins() {
+    // [한글] 맞쪽 편집은 짝수 쪽에서 왼쪽과 오른쪽 여백을 바꾼다. Facing pages swap the side margins on even pages.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    sec.pageDef.marginLeft = 9000;
+    sec.pageDef.marginRight = 4000;
+    sec.pageDef.attr = 1 << 1;
+    sec.paragraphs.push_back(linePara(u"x", 0, 1000, 10000));
+    sec.paragraphs.push_back(linePara(u"y", 0, 1000, 10000));
+    sec.paragraphs[1].breakType = 4;
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<layout::PageLayout> pages = layout::Paginator(ctx).paginate();
+    check(pages.size() == 2 && std::fabs(pages[0].bodyX - 9000) < 1 && std::fabs(pages[1].bodyX - 4000) < 1,
+          "facing pages swap their side margins on even pages");
+}
+
+void testStaleFirstLineStartsAtTop() {
+    // [한글] 구역의 첫 줄이 밀어낸 개체 없이 한참 아래에 저장돼 있으면 낡은 배치이므로 쪽 맨 위에서 시작한다.
+    // A section's first line stored far down with nothing pushing it starts at the top.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    sec.paragraphs.push_back(linePara(u"x", 20000, 1000, 10000));
+    sec.paragraphs.push_back(linePara(u"y", 21600, 1000, 10000));
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<layout::PageLayout> pages = layout::Paginator(ctx).paginate();
+    check(pages.size() == 1 && pages[0].lines.size() == 2 && std::fabs(pages[0].lines[0].y - pages[0].bodyY) < 1,
+          "a first line stored far below the top starts at the top");
+}
+
+void testForeignLayoutIsBrokenAgain() {
+    // [한글] 쪽을 나눈 적이 없이 본문 아래로 이어지는 저장 배치는 쓰지 않고 다시 나눈다.
+    // A layout running on past the body was never paginated: it is laid out again.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    const double bodyH = defaultBodyHeight(sec);
+    const int32_t n = static_cast<int32_t>(bodyH * 2.5 / 1600);
+    for (int32_t i = 0; i < n; i++) sec.paragraphs.push_back(linePara(u"x", i * 1600, 1000, 10000));
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<layout::PageLayout> pages = layout::Paginator(ctx).paginate();
+    size_t lines = 0;
+    bool inside = true;
+    for (const layout::PageLayout& p : pages) {
+        lines += p.lines.size();
+        for (const auto& l : p.lines) inside = inside && l.y >= p.bodyY - 1 && l.y + 900 <= p.bodyY + p.bodyHeight;
+    }
+    check(pages.size() == 3 && lines == static_cast<size_t>(n) && inside, "a layout never paginated is laid out again");
+}
+
+void testEndMarkCountsInLastLineHeight() {
+    // [한글] 문단 끝 표시의 글자 크기도 마지막 줄 높이에 든다. The end mark's size counts in the last line's height.
+    model::Document doc;
+    doc.docInfo.charShapes.resize(2);
+    doc.docInfo.charShapes[0].baseSize = 1000;
+    doc.docInfo.charShapes[1].baseSize = 2000;
+    model::Paragraph p;
+    p.text = u"ab";
+    p.charShapeRuns.push_back({0, 0});
+    p.charShapeRuns.push_back({2, 1});
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<model::LineSeg> segs = render::LineBreaker::breakLines(ctx, p, 30000);
+    check(segs.size() == 1 && segs[0].lineHeight == 2000, "the paragraph end mark counts in the last line's height");
+}
+
+void testSplitTableLeavesCaptionRoom() {
+    // [한글] 아래 캡션이 있는 표가 나뉘면 조각마다 캡션 자리를 비운다. 칸 단위로 나누는 표만 그렇다.
+    // Every part of a split table leaves room for the caption below it.
+    model::Document doc;
+    doc.sections.resize(1);
+    auto t = plainTable(3, 10000, 1000, 1LL << 21);
+    t->caption.side = 3;
+    t->caption.gap = 850;
+    t->caption.list = 0;
+    t->lists.push_back({linePara(u"c", 0, 1000, 10000)});
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    check(std::fabs(render::TableRenderer::captionRoom(ctx, *t) - 1850) < 1, "a split table leaves room for its bottom caption");
+    t->pageBreak = 1;
+    check(render::TableRenderer::captionRoom(ctx, *t) == 0, "a table split between rows leaves no caption room");
+}
+
+/// 그림 하나만 떠 있는 한 칸짜리 표. A one-cell table holding only a floating picture.
+std::shared_ptr<model::TableControl> pictureTable(int32_t rowHeight, int32_t pictureHeight, int32_t captionHeight) {
+    auto t = plainTable(1, 20000, rowHeight, PARA_TOP_BOTTOM);
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = PARA_TOP_BOTTOM;
+    pic->placement.width = 10000;
+    pic->placement.height = pictureHeight;
+    if (captionHeight > 0) {
+        pic->caption.side = 3;
+        pic->caption.gap = 850;
+        pic->caption.list = 0;
+        pic->lists.push_back({linePara(u"c", 0, captionHeight, 10000)});
+    }
+    model::Paragraph p = linePara(std::u16string(1, model::OBJECT_CHAR), 0, 1000, 20000);
+    p.controls.push_back(pic);
+    t->lists.push_back({p});
+    t->cells[0].listIndex = 0;
+    return t;
+}
+
+void testCellPictureCaptionTakesRoom() {
+    // [한글] 칸 속 그림의 캡션도 칸 높이에 든다. The caption of a picture in a cell counts for the row's height.
+    model::Document doc;
+    doc.sections.resize(1);
+    font::FontManager fonts;
+    auto plain = pictureTable(1000, 8000, 0);
+    auto captioned = pictureTable(1000, 8000, 2000);
+    render::RenderContext ctx(doc, fonts);
+    const double a = render::TableRenderer::geometry(ctx, *plain).rowY.back();
+    const double b = render::TableRenderer::geometry(ctx, *captioned).rowY.back();
+    check(std::fabs(a - 8000) < 1 && std::fabs(b - a - 2850) < 1, "a caption in a cell takes room below its picture");
+}
+
+void testCellPictureIsNotCutInHalf() {
+    // [한글] 칸 맨 위의 그림은 쪽 끝에서 반으로 잘리지 않는다: 표가 다음 쪽에서 시작한다.
+    // A picture at the top of a cell is not cut in half at the page's end: the table starts on the next page.
+    model::Document doc;
+    doc.sections.resize(1);
+    model::Section& sec = doc.sections[0];
+    const int32_t bodyH = static_cast<int32_t>(defaultBodyHeight(sec));
+    model::Paragraph filler = linePara(u"abcd", 0, bodyH - 10000, 20000);
+    splitLine(filler, 4);
+    sec.paragraphs.push_back(filler);
+    model::Paragraph owner = linePara(std::u16string(1, model::OBJECT_CHAR), bodyH - 10000, 1000, 20000);
+    owner.controls.push_back(pictureTable(20000, 20000, 0));
+    sec.paragraphs.push_back(owner);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<layout::PageLayout> pages = layout::Paginator(ctx).paginate();
+    check(pages.size() == 2 && pages[0].blocks.empty() && pages[1].blocks.size() == 1 && pages[1].blocks[0].sliceTop <= 0,
+          "a picture in a cell is not cut at the page's end");
+}
+
+void testSavedSplitPictureRowShrinks() {
+    // [한글] 쪽 끝에서 나뉘어 저장된 그림 한 칸 표의 행은 그림 높이다 (저장된 칸 높이에는 앞 쪽의 빈 자리가 들어 있다).
+    // The row of a one-picture table saved split takes the picture's height.
+    model::Document doc;
+    doc.sections.resize(1);
+    font::FontManager fonts;
+    auto split = pictureTable(30000, 20000, 0);
+    split->placement.height = 12000;
+    auto whole = pictureTable(30000, 20000, 0);
+    render::RenderContext ctx(doc, fonts);
+    ctx.bodyHeight = 60000;
+    check(std::fabs(render::TableRenderer::geometry(ctx, *split).rowY.back() - 20000) < 1 &&
+              std::fabs(render::TableRenderer::geometry(ctx, *whole).rowY.back() - 30000) < 1,
+          "a picture row saved split takes the picture's height");
+}
+
+void testLineBreaksBesideInlinePicture() {
+    // [한글] 글자처럼 놓인 그림 앞뒤에서는 낱말 중간이라도 줄을 나눈다. A line may break beside an inline picture.
+    model::Document doc;
+    doc.docInfo.charShapes.resize(1);
+    doc.docInfo.charShapes[0].baseSize = 1000;
+    model::Paragraph p;
+    p.text = u"word";
+    p.text += model::OBJECT_CHAR;
+    p.charShapeRuns.push_back({0, 0});
+    auto pic = std::make_shared<model::PictureControl>();
+    pic->placement.attr = 1;
+    pic->placement.width = 9500;
+    pic->placement.height = 3000;
+    p.controls.push_back(pic);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+    std::vector<model::LineSeg> segs = render::LineBreaker::breakLines(ctx, p, 10000);
+    check(segs.size() == 2 && segs[1].textStart == 4, "a line breaks before an inline picture that does not fit");
 }
 
 void testParaHeads() {
@@ -7264,7 +7556,7 @@ void testCellKeepsHeightForPictureBehindText() {
         cover.push_back(p);
     }
     auto pic = std::make_shared<model::PictureControl>();
-    pic->placement.attr = (2LL << 3) | (2LL << 21);  // 문단 기준, 글 뒤로
+    pic->placement.attr = (2LL << 3) | (2LL << 21) | (1LL << 13);  // 문단 기준, 글 뒤로
     pic->placement.width = 40000;
     pic->placement.height = 20000;
     cover[0].text = std::u16string(1, model::OBJECT_CHAR) + u"x";
@@ -7284,8 +7576,9 @@ void testCellKeepsHeightForPictureBehindText() {
     render::RenderContext ctx(doc, fonts);
     const render::TableGeometry& g = render::TableRenderer::geometry(ctx, *table);
     check(g.rowY.size() == 3 && g.rowY[1] >= 20000 + 282 - 1, "a cell keeps the height of the picture behind its text");
-    // [한글] 높이를 저장한 칸은 글 앞·글 뒤 그림이 넘쳐도 저장 높이를 지킨다 (표가 아래로 밀리지 않음).
-    // A cell with a stored height keeps it even when a picture in front of its text reaches further.
+    // [한글] 쪽 영역 안으로 제한하지 않은 그림이 넘쳐도 칸은 저장 높이를 지킨다 (표가 아래로 밀리지 않음).
+    // A cell keeps its stored height under a picture that is not restricted to the page body.
+    pic->placement.attr &= ~(1LL << 13);
     table->cells[0].height = 15000;
     render::RenderContext ctx2(doc, fonts);
     const render::TableGeometry& g2 = render::TableRenderer::geometry(ctx2, *table);
@@ -8698,6 +8991,8 @@ int main(int argc, char** argv) {
     testProtectedTableKeepsRows();
     testTableSplitCellByCell();
     testHwp3LineEdgeAndInnerTextBox();
+    testHwp3NotesAndProtection();
+    testSectionStartNumbersAndRelativeSizes();
     testNewNumberRestartsFootnotes();
     testPageNumberStartsAtZero();
     testPageHideInsideGroupedTextBox();
@@ -8708,6 +9003,15 @@ int main(int argc, char** argv) {
     testRowGrowsForLoneNestedTable();
     testWideTableSkipsCoveredColumn();
     testLongFootnoteWithoutRoomMovesWhole();
+    testFacingPagesSwapMargins();
+    testStaleFirstLineStartsAtTop();
+    testForeignLayoutIsBrokenAgain();
+    testEndMarkCountsInLastLineHeight();
+    testSplitTableLeavesCaptionRoom();
+    testCellPictureCaptionTakesRoom();
+    testCellPictureIsNotCutInHalf();
+    testSavedSplitPictureRowShrinks();
+    testLineBreaksBesideInlinePicture();
     testParaHeads();
     testMasterPages();
     testVerticalSectionSwapsBody();

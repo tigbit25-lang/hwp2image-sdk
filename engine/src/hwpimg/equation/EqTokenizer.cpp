@@ -12,6 +12,10 @@ bool EqTokenizer::isLetter(char16_t c) {
     return (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z');
 }
 
+bool EqTokenizer::isHangul(char16_t c) {
+    return (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x3131 && c <= 0x318E);
+}
+
 bool EqTokenizer::isDigit(char16_t c) {
     return c >= u'0' && c <= u'9';
 }
@@ -19,17 +23,22 @@ bool EqTokenizer::isDigit(char16_t c) {
 // [한글] 토큰 종류: 낱말(명령어나 변수), 숫자, 따옴표 글자, { }, ^ _, 공백(~ `), 줄바꿈(#), 정렬(&),
 // 그 밖의 기호 한 글자(서로게이트 쌍은 한 토큰). '\명령' 은 '명령' 과 같다. 끝에 END 토큰을 붙인다.
 std::vector<EqToken> EqTokenizer::tokenize(const std::u16string& s) {
+    static const char16_t* const TRIPLES[] = {u"<->", u"<<<", u">>>"};
     static const char16_t* const PAIRS[] = {u"<=", u">=", u"!=", u"==", u"<<", u">>", u"->", u"<-", u"+-", u"-+"};
     std::vector<EqToken> out;
     size_t i = 0;
     size_t n = s.size();
+    bool gap = false;  // white space before the next token
     while (i < n) {
         char16_t c = s[i];
         EqToken t;
         if (c == u' ' || c == u'\t' || c == u'\r' || c == u'\n') {
             i++;
+            gap = true;
             continue;
         }
+        t.spaceBefore = gap;
+        gap = false;
         if (isLetter(c)) {
             size_t j = i;
             while (j < n && isLetter(s[j])) j++;
@@ -75,6 +84,11 @@ std::vector<EqToken> EqTokenizer::tokenize(const std::u16string& s) {
             for (const char16_t* p : PAIRS) {
                 if (i + 1 < n && s[i] == p[0] && s[i + 1] == p[1]) len = 2;
             }
+            for (const char16_t* p : TRIPLES) {
+                if (i + 2 < n && s[i] == p[0] && s[i + 1] == p[1] && s[i + 2] == p[2]) len = 3;
+            }
+            // A run of Hangul is one word.
+            while (isHangul(c) && i + len < n && isHangul(s[i + len])) len++;
             t.text = s.substr(i, len);
             i += len;
         }

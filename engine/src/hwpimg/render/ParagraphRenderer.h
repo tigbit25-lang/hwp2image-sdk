@@ -49,6 +49,9 @@ public:
     static void drawListVertical(RenderContext& ctx, Device& dev, const std::vector<model::Paragraph>& paras,
                                  double right, double top, double length, int32_t direction = 2);
 
+    /// Height of a caption above or below an object, with its gap; 0 without one or beside the object.
+    static double captionHeight(RenderContext& ctx, const model::Control& control);
+
     /// Height of a paragraph list's content (bottom of its last line).
     /// Top of every line of a list relative to its top, per paragraph (stored positions, run on
     /// past split points; flowed positions for paragraphs without stored lines).
@@ -84,7 +87,7 @@ public:
     static std::vector<double> floatTops(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
                                          double width, const std::vector<std::vector<double>>& tops);
     /// floatTops() for one paragraph whose first line is at `top` and whose predecessor ends at `prevEnd`.
-    static double floatAnchorTop(RenderContext& ctx, const model::Paragraph& para, double top, double prevEnd);
+    static double floatAnchorTop(RenderContext& ctx, const model::Paragraph& para, double top, double prevEnd, bool stored = false);
     /// [한글] 칸마다 쪽을 나눈 표의 칸에서 문단 k 의 떠 있는 개체를 놓을 기준 위치.
     /// Where the floating objects of paragraph `k` go in a cell split by layout::CellPager.
     static double cellFloatTop(RenderContext& ctx, const std::vector<model::Paragraph>& paras,
