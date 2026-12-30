@@ -141,7 +141,8 @@ void drawTextLine(Device& dev, double x1, double x2, double y, double size, int3
         return;
     }
     if (shape >= Device::LINE_DOUBLE && shape <= Device::LINE_THIN_THICK_THIN) {
-        const double total = size * 0.09 + width * 0.6;
+        // Measured in Hancom PDFs: two hairlines over 0.12 em, or a thin and a thick line over 0.2 em.
+        const double total = shape == Device::LINE_DOUBLE ? size * 0.09 + width * 0.6 : size * 0.2;
         dev.drawLine(x1, centred ? y : y + total / 2 - width * 0.3, x2, centred ? y : y + total / 2 - width * 0.3, total, color, shape);
         return;
     }
