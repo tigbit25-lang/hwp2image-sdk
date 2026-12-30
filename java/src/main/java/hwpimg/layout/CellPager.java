@@ -6,6 +6,7 @@ package hwpimg.layout;
 
 import hwpimg.model.Control;
 import hwpimg.model.ControlKind;
+import hwpimg.model.Document;
 import hwpimg.model.LineSeg;
 import hwpimg.model.ObjectPlacement;
 import hwpimg.model.Paragraph;
@@ -17,6 +18,7 @@ import hwpimg.render.RenderContext;
 import hwpimg.render.TableGeometry;
 import hwpimg.render.TableRenderer;
 import hwpimg.util.DoubleList;
+import hwpimg.util.Lists;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -65,6 +67,7 @@ public final class CellPager {
         double innerY = 0;          // 그 표가 그려질 위치 (표 좌표)
         double bottom = 0;          // 놓은 내용의 아래 끝 (표 좌표)
         ArrayList<DoubleList> tops = new ArrayList<>(); // 놓은 줄의 위 (표 좌표)
+        ArrayList<ArrayList<LineSeg>> segs = new ArrayList<>(); // 문단마다 저장된 줄 (linesOf)
         boolean byLines = false;    // 저장된 줄이 되돌아간 곳에서 나누는 표 (savedByCells)
     }
 
@@ -160,11 +163,40 @@ public final class CellPager {
         return true;
     }
 
-    /**
-     * [한글] 한컴이 칸마다 나눠 저장한 표인가: 셀 단위로 나뉘는 표가 한 쪽보다 길고, 어느 칸의 줄 위치가 처음으로 되돌아간다.
-     * 모든 문단이 저장된 줄을 갖고 각주·세로쓰기가 없어야 한다.
-     * Whether the stored lines show that Hancom split this table cell by cell.
-     */
+    // [한글] 개체만 있는데 줄 배치가 저장되지 않은 문단. A paragraph of objects alone saved without its line.
+    private static boolean lostLine(Paragraph p) {
+        if (!p.lineSegs.isEmpty() || p.text.isEmpty()) return false;
+        for (int i = 0; i < p.text.length(); i++) {
+            char ch = p.text.charAt(i);
+            if (ch != Document.OBJECT_CHAR && ch > 32) return false;
+        }
+        return true;
+    }
+
+    // [한글] 칸의 문단마다 저장된 줄. 저장되지 않은 문단(lostLine)은 새로 만든 줄을 앞 문단 바로 아래에 둔다 (issue7062).
+    // The stored lines of each paragraph; one saved without lines gets fresh ones right below the paragraph before it.
+    private static ArrayList<ArrayList<LineSeg>> linesOf(RenderContext ctx, ArrayList<Paragraph> list, double width) {
+        ArrayList<ArrayList<LineSeg>> out = new ArrayList<>();
+        int end = 0;
+        for (Paragraph p : list) {
+            out.add(Lists.copy(p.lineSegs, e -> e.copy()));
+            if (p.lineSegs.isEmpty() && lostLine(p)) {
+                out.set(out.size() - 1, Lists.copy(ctx.lineSegs(p, width), e -> e.copy()));
+                for (LineSeg s : Lists.back(out)) {
+                    s.vertPos += end;
+                }
+            }
+            if (!Lists.back(out).isEmpty()) {
+                end = Lists.back(Lists.back(out)).vertPos + Lists.back(Lists.back(out)).lineHeight
+                        + Lists.back(Lists.back(out)).lineSpacing;
+            }
+        }
+        return out;
+    }
+
+    // [한글] 한컴이 칸마다 나눠 저장한 표인가: 셀 단위로 나뉘는 표가 한 쪽보다 길고, 어느 칸의 줄 위치가 처음으로 되돌아간다.
+    // 모든 문단이 저장된 줄을 갖고 각주·세로쓰기가 없어야 한다.
+    // Whether the stored lines show that Hancom split this table cell by cell.
     private static boolean savedByCells(RenderContext ctx, TableControl table, double laterRoom) {
         if (table.pageBreak != 2 || laterRoom <= 0 || TableRenderer.headerHeight(ctx, table) > 0) return false;
         if (TableRenderer.geometry(ctx, table).rowY.back() <= laterRoom) return false;
@@ -175,7 +207,7 @@ public final class CellPager {
             int last = -1;
             int lastStart = -1;
             for (Paragraph p : list) {
-                if (!ctx.storedLinesFit(p)) return false;
+                if (!ctx.storedLinesFit(p) && !lostLine(p)) return false;
                 for (LineSeg s : p.lineSegs) {
                     if (s.vertPos <= last && !(s.vertPos == last && s.columnStart != lastStart)) restarts++;
                     last = s.vertPos;
@@ -413,14 +445,28 @@ public final class CellPager {
      * 이 방식에 맞지 않는 표이면 아무것도 바꾸지 않고 false. 맞으면 줄 자리, 칸 속 표 조각, 행 높이, 조각 끝을 ctx 에 적는다.
      * Plans the parts of the table; false (nothing changed) when the table is not of this kind.
      */
+    // [한글] 반복을 켠 한 칸 너비 표는 첫 행 뒤의 칸을 조각마다 가운데로 옮기지 않는다 (issue1949, 1770, 9009).
+    // One-column tables with a repeat flag keep the later rows' parts at the top.
+    // 나뉘지 않은 칸은 보통 표처럼 그릴 때 정렬한다 (TableRenderer.drawSlice).
+    // A cell inside one part is aligned when it is drawn, as in any other table.
+    // 조각마다 내용의 아래 끝
+    // 나뉜 칸 속 표와 그 자리
+    // 그 표의 문단이 시작하는 조각
+    // 조각의 자리는 표가 놓인 자리(문단과 함께 내려간다)에서 잰 값이다.
+    // A piece is placed from the table's own place, which moves with its paragraph.
     public static boolean plan(RenderContext ctx, TableControl table, double firstRoom, double laterRoom) {
         if (ctx.cellPages.containsKey(table)) return true;
         final boolean byLines = !applies(ctx, table, laterRoom);
         if (byLines && !savedByCells(ctx, table, laterRoom)) return false;
         // [한글] 이런 표에 저장된 높이는 첫 쪽 조각의 높이다. 남은 자리보다 조금 작으면 그 높이에서 끊는다 (doc01 4쪽).
         // The stored height of such a table is its first part's: a little less than the room, it ends the part.
-        final double saved = table.placement.height;
-        if (byLines && saved > 0 && saved < firstRoom && firstRoom - saved <= ROW_OVERHANG) firstRoom = saved;
+        double saved = table.placement.height;
+        if (byLines && saved > 0 && saved < firstRoom && firstRoom - saved <= ROW_OVERHANG) {
+            firstRoom = saved;
+        }
+        // [한글] 저장된 높이가 이 쪽에 남은 자리의 두 배를 넘으면 한컴은 표를 다음 쪽에서 시작했다 (issue9060 151쪽).
+        // A stored first part over twice the room left here started on the next page.
+        if (byLines && saved > firstRoom * 2 && saved <= laterRoom + ROW_OVERHANG) return false;
         TableGeometry g = TableRenderer.geometry(ctx, table);
         double[] heights = storedRows(table, !byLines);
         int rows = heights.length;

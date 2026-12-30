@@ -27,4 +27,9 @@ public final class DocInfo {
     public ArrayList<BinDataItem> binData = new ArrayList<>();
     public ArrayList<Numbering> numberings = new ArrayList<>(); // ParaShape.numberingId - 1
     public ArrayList<Bullet> bullets = new ArrayList<>(); // ParaShape.numberingId - 1
+    /**
+     * [한글] 문서의 시작 번호: 쪽, 각주, 미주, 그림, 표, 수식.
+     * Numbers the document starts at: page, footnote, endnote, picture, table, equation.
+     */
+    public int[] beginNumbers = {1, 1, 1, 1, 1, 1};
 }

@@ -17,6 +17,9 @@ public final class NoteShape {
     public int numberFormat = 0; // number shape (0 digits, ...)
     public char prefix = (char) 0; // decoration around the number in the note (0 = none)
     public char suffix = ')';
+    public char userChar = (char) 0; // the character repeated by number format 0x81
+    public int startNumber = 1; // first number (of the document, or of each section with numbering 1)
+    public int numbering = 0; // 0 runs on through the document, 1 restarts in each section, 2 on each page
 
     /**
      * [한글] 단 너비가 width 일 때 구분선의 길이. -1(5 cm)은 단 너비와 상관없이 5 cm 다 (한컴 2024 PDF에서 잼).
@@ -42,6 +45,9 @@ public final class NoteShape {
         c.numberFormat = numberFormat;
         c.prefix = prefix;
         c.suffix = suffix;
+        c.userChar = userChar;
+        c.startNumber = startNumber;
+        c.numbering = numbering;
         return c;
     }
 }

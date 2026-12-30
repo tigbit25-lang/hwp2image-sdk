@@ -71,12 +71,18 @@ public final class HwpxParser {
     private static final String[] NAMES = {"NONE", "SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH",
             "CIRCLE", "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE", "THICK_3D",
             "THICK_3D_REVERS", "3D", "3D_REVERS"};
+    private static final String[] LINE_SHAPE_NAMES = {"SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH",
+            "CIRCLE", "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLEWAVE"};
     private static final String[] ALIGNS = {"LEFT", "CENTER", "RIGHT"};
     private static final String[] FORMATS = {"DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL",
             "LATIN_CAPITAL", "LATIN_SMALL", "CIRCLED_LATIN_CAPITAL", "CIRCLED_LATIN_SMALL", "HANGUL_SYLLABLE",
             "CIRCLED_HANGUL_SYLLABLE", "HANGUL_JAMO", "CIRCLED_HANGUL_JAMO", "HANGUL_PHONETIC", "IDEOGRAPH",
             "CIRCLED_IDEOGRAPH", "DECAGON_CIRCLE", "DECAGON_CIRCLE_HANJA"};
+    private static final String[] PARSE_HEADER_NAMES = {"page", "footnote", "endnote", "pic", "tbl", "equation"};
     private static final String[] TAB_TYPES = {"LEFT", "RIGHT", "CENTER", "DECIMAL"};
+    private static final String[] MARKS = {"NONE", "DOT_ABOVE", "RING_ABOVE", "CARON", "TILDE", "SIDE", "COLON",
+            "GRAVE_ACCENT", "ACUTE_ACCENT", "CIRCUMFLEX", "MACRON", "HOOK_ABOVE", "DOT_BELOW"};
+    private static final String[] KINDS = {"NONE", "SOLID", "DOT", "THICK", "DASH", "DASH_DOT", "DASH_DOT_DOT"};
     private static final String[] PARSE_HEADER_ALIGNS = {"JUSTIFY", "LEFT", "RIGHT", "CENTER", "DISTRIBUTE",
             "DISTRIBUTE_SPACE"};
     private static final String[] SPACING_TYPES = {"PERCENT", "FIXED", "BETWEEN_LINES", "AT_LEAST"};
@@ -84,6 +90,7 @@ public final class HwpxParser {
     private static final String[] PARSE_PARAGRAPH_ALIGNS = {"JUSTIFY", "LEFT", "RIGHT", "CENTER"};
     private static final String[] FRAMES = {"CHAR", "SHAPE_CIRCLE", "SHAPE_REVERSAL_CIRCLE", "SHAPE_RECTANGLE",
             "SHAPE_REVERSAL_RECTANGLE"};
+    private static final String[] PARSE_CTRL_NAMES = {"page", "pic", "tbl", "equation"};
     private static final String[] TYPES = {"BOTH", "EVEN", "ODD", "LAST_PAGE", "OPTIONAL_PAGE"};
     private static final String[] APPLY = {"BOTH", "EVEN", "ODD"};
     private static final String[] PARSE_CTRL_TYPES = {"PAGE", "FOOTNOTE", "ENDNOTE", "PICTURE", "TABLE", "EQUATION",
@@ -117,6 +124,8 @@ public final class HwpxParser {
     private static final String[] V_ALIGN = {"TOP", "CENTER", "BOTTOM", "INSIDE", "OUTSIDE"};
     private static final String[] H_ALIGN = {"LEFT", "CENTER", "RIGHT", "INSIDE", "OUTSIDE"};
     private static final String[] WRAPS = {"SQUARE", "TOP_AND_BOTTOM", "BEHIND_TEXT", "IN_FRONT_OF_TEXT"};
+    private static final String[] WIDTH_REL = {"PAPER", "PAGE", "COLUMN", "PARA", "ABSOLUTE"};
+    private static final String[] HEIGHT_REL = {"PAPER", "PAGE", "ABSOLUTE"};
     private static final String[] SIDES = {"LEFT", "RIGHT", "TOP", "BOTTOM"};
     private static final String[] PARSE_OBJECT_EFFECTS = {"REAL_PIC", "GRAY_SCALE", "BLACK_WHITE"};
     private static final String[] FORMS = {"checkBtn", "radioBtn", "btn", "edit", "comboBox", "listBox", "scrollBar"};
@@ -136,6 +145,10 @@ public final class HwpxParser {
     private final java.util.HashSet<String> hiddenChanges = new java.util.HashSet<>();
     private boolean deletedParagraph = false; // [한글] 마지막으로 읽은 문단이 통째로 지워졌는지. Last paragraph was deleted whole.
     private int nesting = 0; // depth of paragraph lists inside objects, bounded against stack overflow
+
+    private interface LengthFn {
+        int call(XmlElement e);
+    }
 
     private interface PutFn {
         void call(char ch, int width);
@@ -231,6 +244,17 @@ public final class HwpxParser {
         int dot = path.lastIndexOf('.');
         return dot == -1 ? "" : path.substring(dot + 1);
     }
+
+    /** Number format by name; footnotes and endnotes also have 0x80 (four symbols in turn) and 0x81 (the user's character). */
+    // [한글] 번호 모양 이름을 HWP 5.0 의 값(규격 표 134)으로.
+    private static int numberFormat(String name) {
+        if (name.equals("SYMBOL")) return 0x80;
+        if (name.equals("USER_CHAR")) return 0x81;
+        return indexOf(name, FORMATS, 17, 0);
+    }
+
+    // [한글] 테두리/글자 선 종류를 HWP 5.0 의 값(규격 표 25: 0 실선 ... 12 물결 이중선)으로.
+    private static int lineShape(String name) { return indexOf(name, LINE_SHAPE_NAMES, 13, 0); }
 
     // <hh:paraHead> of a numbering level or bullet.
     private static void readParaHead(XmlElement h, ParaHead head) {
@@ -332,6 +356,7 @@ public final class HwpxParser {
         if (doc.sections.isEmpty()) {
             throw new HwpException(ErrorCode.CORRUPT_FILE, "HWPX has no sections");
         }
+        Document.finishSections(doc);
         return doc;
     }
 
@@ -412,6 +437,12 @@ public final class HwpxParser {
             }
         }
         DocInfo info = doc.docInfo;
+        XmlElement begin = head.find("beginNum");
+        if (begin != null) {
+            for (int i = 0; i < 6; i++) {
+                info.beginNumbers[i] = begin.attrInt(PARSE_HEADER_NAMES[i], 1);
+            }
+        }
         XmlElement refList = head.find("refList");
         if (refList == null) return;
         XmlElement faces = refList.child("fontfaces");
@@ -552,6 +583,7 @@ public final class HwpxParser {
                     } else if (type.equals("TOP")) {
                         attr |= 3L << 2;
                     }
+                    attr |= (long) lineShape(u.attr("shape", "")) << 4;
                     cs.underlineColor = parseColor(u.attr("color", ""), 0);
                 }
                 XmlElement s = c.child("strikeout");
@@ -559,6 +591,7 @@ public final class HwpxParser {
                     String shape = s.attr("shape", "");
                     if (!shape.isEmpty() && !shape.equals("NONE") && !shape.equals("3D")) {
                         attr |= 1L << 18;
+                        attr |= (long) lineShape(shape) << 26;
                     }
                     cs.strikeColor = parseColor(s.attr("color", ""), 0);
                 }
@@ -568,6 +601,26 @@ public final class HwpxParser {
                         "GRAVE_ACCENT", "ACUTE_ACCENT", "CIRCUMFLEX", "MACRON", "HOOK_ABOVE", "DOT_BELOW"};
                     long mark = indexOf(c.attr("symMark"), marks, 13, 0);
                     attr |= mark << 21;
+                }
+                // [한글] 외곽선(8~10), 그림자(11~12), 양각(13), 음각(14)도 HWP 5.0 의 비트 자리에 둔다 (규격 표 35).
+                XmlElement o = c.child("outline");
+                if (o != null) {
+                    attr |= (long) indexOf(o.attr("type", ""), KINDS, 7, 0) << 8;
+                }
+                XmlElement sh = c.child("shadow");
+                if (sh != null) {
+                    String type = sh.attr("type", "");
+                    attr |= (type.equals("DROP") ? 1L : type.equals("CONTINUOUS") || type.equals("CONT") ? 2L
+                            : 0L) << 11;
+                    cs.shadowColor = parseColor(sh.attr("color", ""), 0xB2B2B2);
+                    cs.shadowX = sh.attrInt("offsetX", 10);
+                    cs.shadowY = sh.attrInt("offsetY", 10);
+                }
+                if (c.child("emboss") != null) {
+                    attr |= 1L << 13;
+                }
+                if (c.child("engrave") != null) {
+                    attr |= 1L << 14;
                 }
                 if (c.child("supscript") != null) {
                     attr |= 1L << 15;
@@ -588,6 +641,17 @@ public final class HwpxParser {
         }
         XmlElement pps = refList.child("paraProperties");
         if (pps != null) {
+            int[] baseSize = {1000}; // 바탕글 글자 크기
+            XmlElement styles = refList.child("styles");
+            if (styles != null) {
+                for (XmlElement st : styles.childrenNamed("style")) {
+                    if (st.attrInt("id", -1) != 0) continue;
+                    int id = Math.max(0, st.attrInt("charPrIDRef", 0));
+                    if (id < info.charShapes.size()) {
+                        baseSize[0] = info.charShapes.get(id).baseSize;
+                    }
+                }
+            }
             for (XmlElement p : pps.childrenNamed("paraPr")) {
                 ParaShape ps = new ParaShape();
                 int align = 0;
@@ -613,11 +677,24 @@ public final class HwpxParser {
                     long latinUnit = latin.equals("HYPHENATION") ? 1 : latin.equals("BREAK_WORD") ? 2 : 0;
                     long otherUnit = b.attr("breakNonLatinWord", "").equals("BREAK_WORD") ? 0 : 1;
                     ps.attr1 |= (latinUnit << 5) | (otherUnit << 7);
-                    // [한글] 쪽 나눔 설정은 HWP 5.0 과 같은 비트에 둔다 (C++ 와 같음).
-                    if (b.attr("widowOrphan", "").equals("1")) ps.attr1 |= 1L << 16;
-                    if (b.attr("keepWithNext", "").equals("1")) ps.attr1 |= 1L << 17;
-                    if (b.attr("keepLines", "").equals("1")) ps.attr1 |= 1L << 18;
-                    if (b.attr("pageBreakBefore", "").equals("1")) ps.attr1 |= 1L << 19;
+                    // [한글] 쪽 나눔 설정은 HWP 5.0 과 같은 비트에 둔다: 외톨이줄 보호 16, 다음 문단과 함께 17,
+                    // 문단 보호 18, 문단 앞에서 항상 쪽 나눔 19. Page-break settings at their HWP 5.0 bits.
+                    if (b.attr("widowOrphan", "").equals("1")) {
+                        ps.attr1 |= 1L << 16;
+                    }
+                    if (b.attr("keepWithNext", "").equals("1")) {
+                        ps.attr1 |= 1L << 17;
+                    }
+                    if (b.attr("keepLines", "").equals("1")) {
+                        ps.attr1 |= 1L << 18;
+                    }
+                    if (b.attr("pageBreakBefore", "").equals("1")) {
+                        ps.attr1 |= 1L << 19;
+                    }
+                    // [한글] 한 줄로 입력: 속성2 비트 0-1 (표 45). Keep on one line: bits 0-1 of attribute 2.
+                    if (b.attr("lineWrap", "").equals("SQUEEZE")) {
+                        ps.attr2 |= 1;
+                    }
                 }
                 ps.attr1 |= (long) Math.max(0, Math.min(127, p.attrInt("condense", 0))) << 9;
                 // [한글] 편집 용지의 줄 격자 사용: HWP 5.0 의 8번 비트. Snap to the line grid (bit 8).
@@ -628,28 +705,44 @@ public final class HwpxParser {
                 // 적힌 그대로다 (한컴 2020 PDF로 확인).
                 // Values written directly in <hh:paraPr>, outside <hp:switch>, are doubled as in HWP 5 in files
                 // older than xmlVersion 1.4 only.
-                final int marginScale = oldUnits && p.child("margin") != null ? 2 : 1;
-                XmlElement m = p.find("margin");
+                // [한글] 옛 형식에서 switch 안의 두 값이 어긋나면 한컴은 기본 분기(두 배 값)를 읽는다 (issue8474의 한컴 2020 PDF).
+                // In those old files Hancom reads the default branch (doubled values) of a switch.
+                XmlElement branches = p.child("switch");
+                XmlElement fallback = oldUnits && branches != null ? branches.child("default") : null;
+                boolean doubled = oldUnits && (p.child("margin") != null
+                        || (fallback != null && fallback.child("margin") != null));
+                int marginScale = doubled ? 2 : 1;
+                XmlElement margins = fallback != null && fallback.child("margin") != null ? fallback.child("margin")
+                        : p.find("margin");
+                // [한글] 단위가 CHAR(글자)인 값은 1/100 글자이고, 한 글자는 바탕글(첫 스타일) 글자 크기의 반이다 (issue7816의 한컴 2020 PDF:
+                // 바탕글 10pt에서 500은 25pt, 20pt에서는 50pt).
+                // Values in CHAR units are hundredths of a character half as wide as the size of the first style.
+                LengthFn length = (e) -> {
+                    int v = e.attrInt("value", 0);
+                    if (!e.attr("unit", "").equals("CHAR")) return v;
+                    return (int) ((long) v * baseSize[0] / 200);
+                };
+                XmlElement m = margins;
                 if (m != null) {
                     XmlElement e = m.child("intent");
                     if (e != null) {
-                        ps.indent = e.attrInt("value", 0);
+                        ps.indent = length.call(e);
                     }
                     XmlElement e2 = m.child("left");
                     if (e2 != null) {
-                        ps.leftMargin = e2.attrInt("value", 0);
+                        ps.leftMargin = length.call(e2);
                     }
                     XmlElement e3 = m.child("right");
                     if (e3 != null) {
-                        ps.rightMargin = e3.attrInt("value", 0);
+                        ps.rightMargin = length.call(e3);
                     }
                     XmlElement e4 = m.child("prev");
                     if (e4 != null) {
-                        ps.spacingBefore = e4.attrInt("value", 0);
+                        ps.spacingBefore = length.call(e4);
                     }
                     XmlElement e5 = m.child("next");
                     if (e5 != null) {
-                        ps.spacingAfter = e5.attrInt("value", 0);
+                        ps.spacingAfter = length.call(e5);
                     }
                     ps.indent /= marginScale;
                     ps.leftMargin /= marginScale;
@@ -1112,6 +1205,12 @@ public final class HwpxParser {
                 }
             }
             sec.outlineNumberingId = el.attrInt("outlineShapeIDRef", 0);
+            XmlElement start = el.child("startNum");
+            if (start != null) {
+                for (int i = 0; i < 4; i++) {
+                    sec.startNumbers[i] = start.attrInt(PARSE_CTRL_NAMES[i], 0);
+                }
+            }
             // Master pages live in their own parts (Contents/masterpageN.xml).
             for (XmlElement mp : el.childrenNamed("masterPage")) {
                 String id = mp.attr("idRef", "");
@@ -1133,6 +1232,13 @@ public final class HwpxParser {
                 pd.width = pp.attrInt("width", pd.width);
                 pd.height = pp.attrInt("height", pd.height);
                 pd.attr = pp.attr("landscape", "").equals("NARROWLY") ? 1 : 0;
+                // [한글] 제본 방법은 HWP 5.0 의 비트 1-2 와 같은 자리에 둔다. Binding at the bits HWP 5.0 uses.
+                String gutter = pp.attr("gutterType", "");
+                if (gutter.equals("LEFT_RIGHT")) {
+                    pd.attr |= 1 << 1;
+                } else if (gutter.equals("TOP_BOTTOM")) {
+                    pd.attr |= 2 << 1;
+                }
                 XmlElement m = pp.child("margin");
                 if (m != null) {
                     pd.marginLeft = m.attrInt("left", pd.marginLeft);
@@ -1152,6 +1258,15 @@ public final class HwpxParser {
                     String suf = toU16(af.attr("suffixChar", ""));
                     ns.prefix = (char) (pre.isEmpty() ? 0 : pre.charAt(0));
                     ns.suffix = (char) (suf.isEmpty() ? 0 : suf.charAt(0));
+                    String user = toU16(af.attr("userChar", ""));
+                    ns.userChar = (char) (user.isEmpty() ? 0 : user.charAt(0));
+                    ns.numberFormat = numberFormat(af.attr("type", ""));
+                }
+                XmlElement nb = pr.child("numbering");
+                if (nb != null) {
+                    String type = nb.attr("type", "");
+                    ns.numbering = type.equals("ON_SECTION") ? 1 : type.equals("ON_PAGE") ? 2 : 0;
+                    ns.startNumber = nb.attrInt("newNum", 1);
                 }
                 XmlElement nl = pr.child("noteLine");
                 if (nl != null) {
@@ -1471,12 +1586,19 @@ public final class HwpxParser {
         if (sz != null) {
             p.width = sz.attrInt("width", 0);
             p.height = sz.attrInt("height", 0);
-            if (sz.attr("protect", "").equals("1")) attr |= 1L << 20; // 크기 고정
+            if (sz.attr("protect", "").equals("1")) {
+                attr |= 1L << 20; // 크기 고정
+            }
+            p.widthRelTo = indexOf(sz.attr("widthRelTo", ""), WIDTH_REL, 5, 4);
+            p.heightRelTo = indexOf(sz.attr("heightRelTo", ""), HEIGHT_REL, 3, 2);
         }
         XmlElement pos = el.child("pos");
         if (pos != null) {
             if (pos.attr("treatAsChar", "").equals("1")) {
                 attr |= 0x1;
+            }
+            if (pos.attr("affectLSpacing", "").equals("1")) {
+                attr |= 0x4;
             }
             if (pos.attr("flowWithText", "").equals("1")) {
                 attr |= 1L << 13;
@@ -1568,6 +1690,7 @@ public final class HwpxParser {
                 p.originalHeight = dim.attrInt("dimheight", 0);
             }
             parseShape(el, p.geometry);
+            Document.useCurrentSize(p.placement, p.geometry);
             collectSubLists(el, p, 0); // caption
             return p;
         }
@@ -1579,6 +1702,7 @@ public final class HwpxParser {
             if (it != null) p.binDataId = it;
             p.video = true;
             parseShape(el, p.geometry);
+            Document.useCurrentSize(p.placement, p.geometry);
             return p;
         }
         if (el.is("container")) {
@@ -1586,6 +1710,7 @@ public final class HwpxParser {
             parsePlacement(el, g.placement);
             g.hasPlacement = true;
             parseShape(el, g.geometry);
+            Document.useCurrentSize(g.placement, g.geometry);
             for (XmlElement c : el.children) {
                 if (c.isText()) continue;
                 Control member = parseObject(c);
@@ -1625,6 +1750,7 @@ public final class HwpxParser {
                 p.binDataId = it;
             }
             parseShape(el, p.geometry);
+            Document.useCurrentSize(p.placement, p.geometry);
             collectSubLists(el, p, 0);
             return p;
         }
@@ -1633,6 +1759,7 @@ public final class HwpxParser {
             PictureControl p = new PictureControl();
             parsePlacement(el, p.placement);
             parseShape(el, p.geometry);
+            Document.useCurrentSize(p.placement, p.geometry);
             String ref = el.attr("chartIDRef", "");
             if (!ref.isEmpty() && zip.has(ref)) {
                 boolean[] complete = {true};
@@ -1675,6 +1802,7 @@ public final class HwpxParser {
                 parsePlacement(el, g.placement);
                 g.hasPlacement = true;
                 parseShape(el, g.geometry);
+                Document.useCurrentSize(g.placement, g.geometry);
                 XmlElement dt = el.child("drawText");
                 if (dt != null) {
                     XmlElement sub = dt.child("subList");
@@ -1833,6 +1961,11 @@ public final class HwpxParser {
                     String dir = sub.attr("textDirection", "");
                     cell.textDirection = dir.equals("VERTICAL") ? 1 : dir.equals("VERTICALALL") ? 2 : 0;
                     table.lists.add(parseParagraphs(sub));
+                    if (sub.attr("lineWrap", "").equals("SQUEEZE")) {
+                        for (Paragraph p : Lists.back(table.lists)) {
+                            p.oneLine = true;
+                        }
+                    }
                 } else {
                     table.lists.add(new ArrayList<>());
                 }

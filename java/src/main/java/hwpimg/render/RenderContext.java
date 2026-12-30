@@ -62,12 +62,17 @@ public final class RenderContext {
     // Decoded pictures kept in memory per document (pixels).
     private static final long MAX_CACHED_PIXELS = 64L * 1024 * 1024;
 
+    private static final int[] OUTLINES = {Device.LINE_NONE, Device.LINE_SOLID, Device.LINE_DOT, Device.LINE_SOLID,
+            Device.LINE_DASH, Device.LINE_DASH_DOT, Device.LINE_DASH_DOT_DOT, Device.LINE_NONE};
     private static final int[] VALUES = {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1};
     private static final String[] UPPER = {"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"};
     private static final String SYLLABLES = "가나다라마바사아자차카타파하";
     private static final String JAMO = "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ";
+    private static final char[][] STEMS = {{'갑', '을', '병', '정', '무', '기', '경', '신', '임', '계'},
+            {'\u7532', '\u4E59', '\u4E19', '\u4E01', '\u620A', '\u5DF1', '\u5E9A', '\u8F9B', '\u58EC', '\u7678'}};
     private static final String HANGUL = "\0일이삼사오육칠팔구";
     private static final String HANJA = "\0一二三四五六七八九";
+    private static final String SYMBOLS = "*†‡§";
 
     // Numbering state set by the paginator and the page renderer.
     public int pageNumber = 1;
@@ -164,6 +169,8 @@ public final class RenderContext {
     private Map<Integer, Boolean> hftSpace = new TreeMap<>();
     private Map<Control, Integer> objectNumbers = new IdentityHashMap<>();
     private boolean objectNumbersReady = false;
+    private Map<Control, Section> noteSections = new IdentityHashMap<>(); // footnotes and endnotes
+    private boolean noteSectionsReady = false;
     private Map<Paragraph, ParaHeadText> paraHeads = new IdentityHashMap<>();
     private boolean paraHeadsReady = false;
     private boolean defaultOutlineReady = false;
@@ -214,6 +221,12 @@ public final class RenderContext {
         usable.put(para, false);
         discarded.add(para);
     }
+
+    /**
+     * [한글] 줄 나눔까지 믿을 수 없는 문단: 저장된 자리도 지키지 않고 다시 나눈다.
+     * Has lineSegs() break the paragraph anew, without keeping its stored breaks.
+     */
+    public void rebreakLines(Paragraph para) { usable.put(para, false); }
 
     /**
      * True when discardStoredLines() was called for the paragraph.
@@ -398,6 +411,16 @@ public final class RenderContext {
         if (s.strikeColor >> 24 == 0) {
             s.strikeColor = s.color;
         }
+        s.underlineShape = Math.min(12, cs.underlineShape()) + 1;
+        s.strikeShape = cs.strikeShape() + 1;
+        // [한글] 외곽선(규격 표 35): 1 실선, 2 점선, 3 굵은 실선, 4 파선, 5 일점쇄선, 6 이점쇄선.
+        s.outline = OUTLINES[cs.outlineType()];
+        s.outlineThick = cs.outlineType() == 3;
+        s.shadow = cs.shadowType() <= 2 ? cs.shadowType() : 0;
+        s.shadowColor = colorRef(cs.shadowColor);
+        s.shadowX = s.size * cs.shadowX / 100.0;
+        s.shadowY = s.size * cs.shadowY / 100.0;
+        s.relief = cs.emboss() ? 1 : cs.engrave() ? -1 : 0;
         s.emphasis = cs.emphasisMark();
         s.shadeColor = colorRef(cs.shadeColor);
         if (cs.shadeColor == -1 || cs.shadeColor == 0xFFFFFF) {
@@ -474,7 +497,7 @@ public final class RenderContext {
         for (Control c : para.controls) {
             if (!Document.isObjectKind(c.kind())) continue;
             ObjectPlacement pl = LineLayout.placementOf(c);
-            if (pl != null && pl.treatAsChar() && pl.height > tallest * 2 + 2000) return true;
+            if (pl != null && pl.treatAsChar() && pl.height > tallest * 1.5 + 500) return true;
         }
         return false;
     }
@@ -581,6 +604,23 @@ public final class RenderContext {
         }
         if (segs.size() < breaks + 1) return false;
         if (tallInlineObject(para)) return false;
+        // [한글] 줄 너비를 거의 다 쓰는 글자처럼 놓인 표와 여러 글자가 한 줄에 저장돼 있으면, 글을 넣기 전의 줄 정보다 (표는 글
+        // 다음 줄로 내려간다, issue8801의 한컴 PDF).
+        // One stored line holding both text and an inline table about as wide as the line predates that text.
+        if (segs.size() == 1 && segs.get(0).segmentWidth > 0) {
+            int before = 0;
+            for (int k = 0; k < para.text.length(); k++) {
+                char ch = para.text.charAt(k);
+                before += ch > ' ' && ch != Document.OBJECT_CHAR && ch != Document.FIELD_CHAR ? 1 : 0;
+            }
+            for (Control c : para.controls) {
+                if (before < 5 || c.kind() != ControlKind.TABLE) continue;
+                ObjectPlacement pl = LineLayout.placementOf(c);
+                if (pl != null && pl.treatAsChar() && pl.width + before * 300.0 > segs.get(0).segmentWidth * 1.03) {
+                    return false;
+                }
+            }
+        }
         for (int j = 0; j < segs.size(); j++) {
             int from = segs.get(j).textStart;
             int to = j + 1 < segs.size() ? segs.get(j + 1).textStart : n;
@@ -847,8 +887,13 @@ public final class RenderContext {
             }
             return out.toString();
         }
-        if ((format == 12 || format == 13 || format == 14 || format == 16) && value < 100) {
-            if ((format == 14 || format == 16) && value <= 10) {
+        if (format == 15 || format == 16) {
+            // [한글] 십간 (규격 표 134): 갑을병정무기경신임계 / 甲乙丙丁戊己庚辛壬癸. The ten heavenly stems.
+            out.append(STEMS[format - 15][(value - 1) % 10]);
+            return out.toString();
+        }
+        if ((format == 12 || format == 13 || format == 14) && value < 100) {
+            if (format == 14 && value <= 10) {
                 out.append((char) (0x3280 + value - 1)); // circled ideograph
                 return out.toString();
             }
@@ -863,10 +908,6 @@ public final class RenderContext {
             if (value % 10 != 0) {
                 out.append(digits.charAt(value % 10));
             }
-            return out.toString();
-        }
-        if (format == 15 && value <= 20) {
-            out.append((char) (0x2460 + value - 1));
             return out.toString();
         }
         if (format == 4 || format == 5) {
@@ -885,6 +926,72 @@ public final class RenderContext {
             out.append(c);
         }
         return out.toString();
+    }
+
+    /**
+     * [한글] 각주·미주 번호의 글자: 앞뒤 장식 문자와 각주 전용 번호 모양(0x80, 0x81)까지 넣는다.
+     * Number of a note with its decoration; also handles the formats only notes have.
+     */
+    public static String formatNote(int value, NoteShape shape) {
+        StringBuilder out = new StringBuilder();
+        if (shape.prefix != 0) {
+            out.append(shape.prefix);
+        }
+        if (value < 1) {
+            value = 1;
+        }
+        if (shape.numberFormat == 0x80) {
+            // [한글] 네 가지 기호가 차례로 나온다. 규격은 기호 이름을 적지 않아 흔히 쓰는 *, †, ‡, § 로 하고, 한 바퀴를
+            // 돌 때마다 같은 기호를 하나씩 더 쓴다.
+            // Four symbols in turn. The specification does not name them; the usual ones are used, doubled on each round.
+            out.append(Math.min(10, (value - 1) / 4 + 1));
+        } else if (shape.numberFormat == 0x81 && shape.userChar != 0) {
+            out.append(Math.min(20, value));
+        } else {
+            out.append(formatNumber(value, shape.numberFormat < 0x80 ? shape.numberFormat : 0));
+        }
+        if (shape.suffix != 0) {
+            out.append(shape.suffix);
+        }
+        return out.toString();
+    }
+
+    // [한글] 문단 목록의 각주·미주 컨트롤이 어느 구역 것인지 적어 둔다.
+    private void findNotes(ArrayList<Paragraph> paras, Section section, int level) {
+        if (level > 16) return;
+        for (Paragraph para : paras) {
+            for (Control c : para.controls) {
+                if (c.kind() == ControlKind.FOOTNOTE || c.kind() == ControlKind.ENDNOTE) {
+                    noteSections.put(c, section);
+                }
+                for (ArrayList<Paragraph> list : c.lists) {
+                    findNotes(list, section, level + 1);
+                }
+                for (Control child : c.children) {
+                    for (ArrayList<Paragraph> list : child.lists) {
+                        findNotes(list, section, level + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * [한글] 각주·미주 컨트롤이 놓인 구역의 각주(미주) 모양.
+     * Note shape of the section a footnote or endnote control belongs to.
+     */
+    public NoteShape noteShapeOf(Control note) {
+        if (!noteSectionsReady) {
+            noteSectionsReady = true;
+            for (Section sec : doc.sections) {
+                findNotes(sec.paragraphs, sec, 0);
+            }
+        }
+        boolean end = note.kind() == ControlKind.ENDNOTE;
+        boolean itFound = noteSections.containsKey(note);
+        Section it = noteSections.get(note);
+        if (!itFound) return end ? endnoteShape : footnoteShape;
+        return end ? it.endnoteShape : it.footnoteShape;
     }
 
     /** Decoded picture for a BinData id, or null when it is missing or not a supported raster image. */

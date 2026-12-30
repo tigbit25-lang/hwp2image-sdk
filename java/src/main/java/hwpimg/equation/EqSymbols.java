@@ -22,15 +22,18 @@ public final class EqSymbols {
     public static final int PUNCT = 5;
     private static final Entry[] GREEK_LOWER = {new Entry("alpha", "\u03B1", ORD), new Entry("beta", "\u03B2", ORD),
             new Entry("gamma", "\u03B3", ORD), new Entry("delta", "\u03B4", ORD), new Entry("epsilon", "\u03B5", ORD),
-            new Entry("varepsilon", "\u03F5", ORD), new Entry("zeta", "\u03B6", ORD), new Entry("eta", "\u03B7", ORD),
+            new Entry("varepsilon", "\u03B5", ORD), new Entry("zeta", "\u03B6", ORD), new Entry("eta", "\u03B7", ORD),
             new Entry("theta", "\u03B8", ORD), new Entry("vartheta", "\u03D1", ORD), new Entry("iota", "\u03B9", ORD),
             new Entry("kappa", "\u03BA", ORD), new Entry("lambda", "\u03BB", ORD), new Entry("mu", "\u03BC", ORD),
             new Entry("nu", "\u03BD", ORD), new Entry("xi", "\u03BE", ORD), new Entry("omicron", "\u03BF", ORD),
             new Entry("pi", "\u03C0", ORD), new Entry("varpi", "\u03D6", ORD), new Entry("rho", "\u03C1", ORD),
             new Entry("varrho", "\u03F1", ORD), new Entry("sigma", "\u03C3", ORD), new Entry("varsigma", "\u03C2",
             ORD), new Entry("tau", "\u03C4", ORD), new Entry("upsilon", "\u03C5", ORD),
-            new Entry("phi", "\u03C6", ORD), new Entry("varphi", "\u03D5", ORD), new Entry("chi", "\u03C7", ORD),
-            new Entry("psi", "\u03C8", ORD), new Entry("omega", "\u03C9", ORD)};
+            new Entry("phi", "\u03C6", ORD), new Entry("varupsilon", "\u03D2", ORD), new Entry("varphi", "\u03D5",
+            ORD), new Entry("chi", "\u03C7", ORD), new Entry("psi", "\u03C8", ORD), new Entry("omega", "\u03C9",
+            ORD)};
+
+    // [한글] 그리스 대문자 (Alpha/ALPHA → Α ...).
     private static final Entry[] GREEK_UPPER = {new Entry("Alpha", "\u0391", ORD), new Entry("Beta", "\u0392", ORD),
             new Entry("Gamma", "\u0393", ORD), new Entry("Delta", "\u0394", ORD), new Entry("Epsilon", "\u0395", ORD),
             new Entry("Zeta", "\u0396", ORD), new Entry("Eta", "\u0397", ORD), new Entry("Theta", "\u0398", ORD),
@@ -45,8 +48,8 @@ public final class EqSymbols {
     private static final Entry[] NAMED = {new Entry("INF", "\u221E", ORD), new Entry("INFTY", "\u221E", ORD),
             new Entry("ALEPH", "\u2135", ORD), new Entry("HBAR", "\u210F", ORD), new Entry("ELL", "\u2113", ORD),
             new Entry("LITER", "\u2113", ORD), new Entry("WP", "\u2118", ORD), new Entry("IMAG", "\u2111", ORD),
-            new Entry("REIMAGE", "\u211C", ORD), new Entry("ANGSTROM", "\u00C5", ORD),
-            new Entry("OHM", "\u03A9", ORD), new Entry("MHO", "\u2127", ORD), new Entry("CDOTS", "\u22EF", ORD),
+            new Entry("ANGSTROM", "\u00C5", ORD), new Entry("OHM", "\u2126", ORD), new Entry("IMATH", "\u0131", ORD),
+            new Entry("JMATH", "\u0237", ORD), new Entry("MHO", "\u2127", ORD), new Entry("CDOTS", "\u22EF", ORD),
             new Entry("LDOTS", "\u2026", ORD), new Entry("VDOTS", "\u22EE", ORD), new Entry("DDOTS", "\u22F1", ORD),
             new Entry("DOTS", "\u2026", ORD), new Entry("TRIANGLE", "\u25B3", ORD), new Entry("TRIANGLED", "\u25BD",
             ORD), new Entry("ANGLE", "\u2220", ORD), new Entry("MSANGLE", "\u2221", ORD),
@@ -54,24 +57,26 @@ public final class EqSymbols {
             new Entry("TOP", "\u22A4", ORD), new Entry("LAPLACE", "\u2112", ORD), new Entry("CENTIGRADE", "\u2103",
             ORD), new Entry("FAHRENHEIT", "\u2109", ORD), new Entry("DEG", "\u00B0", ORD),
             new Entry("PRIME", "\u2032", ORD), new Entry("LSLANT", "/", ORD), new Entry("RSLANT", "\\", ORD),
-            new Entry("ATT", "@", ORD), new Entry("HUND", "\u2030", ORD), new Entry("THOU", "\u2031", ORD),
-            new Entry("WELL", "\u266F", ORD), new Entry("BASE", "\u25B3", ORD), new Entry("NABLA", "\u2207", ORD),
-            new Entry("TIMES", "\u00D7", BIN), new Entry("DIV", "\u00F7", BIN), new Entry("DIVIDE", "\u00F7", BIN),
-            new Entry("PLUSMINUS", "\u00B1", BIN), new Entry("PM", "\u00B1", BIN), new Entry("MINUSPLUS", "\u2213",
-            BIN), new Entry("MP", "\u2213", BIN), new Entry("CDOT", "\u00B7", BIN), new Entry("CIRC", "\u2218", BIN),
-            new Entry("BULLET", "\u2219", BIN), new Entry("AST", "\u2217", BIN), new Entry("STAR", "\u2605", ORD),
-            new Entry("OPLUS", "\u2295", BIN), new Entry("OTIMES", "\u2297", BIN), new Entry("ODOT", "\u2299", BIN),
-            new Entry("OMINUS", "\u2296", BIN), new Entry("OSLASH", "\u2298", BIN), new Entry("NEQ", "\u2260", REL),
-            new Entry("NE", "\u2260", REL), new Entry("LE", "\u2264", REL), new Entry("LEQ", "\u2264", REL),
-            new Entry("GE", "\u2265", REL), new Entry("GEQ", "\u2265", REL), new Entry("LL", "\u226A", REL),
-            new Entry("GG", "\u226B", REL), new Entry("LLL", "\u22D8", REL), new Entry("GGG", "\u22D9", REL),
-            new Entry("APPROX", "\u2248", REL), new Entry("SIM", "\u223C", REL), new Entry("SIMEQ", "\u2243", REL),
-            new Entry("CONG", "\u2245", REL), new Entry("EQUIV", "\u2261", REL), new Entry("ASYMP", "\u224D", REL),
-            new Entry("DOTEQ", "\u2250", REL), new Entry("PROPTO", "\u221D", REL), new Entry("UNION", "\u222A", BIN),
-            new Entry("CUP", "\u222A", BIN), new Entry("SMALLUNION", "\u222A", BIN), new Entry("INTER", "\u2229",
-            BIN), new Entry("CAP", "\u2229", BIN), new Entry("SMALLINTER", "\u2229", BIN),
-            new Entry("SUBSET", "\u2282", REL), new Entry("SUPERSET", "\u2283", REL), new Entry("SUPSET", "\u2283",
-            REL), new Entry("SUBSETEQ", "\u2286", REL), new Entry("SUPSETEQ", "\u2287", REL),
+            new Entry("ATT", "\u203B", ORD), new Entry("HUND", "\u2030", ORD), new Entry("THOU", "\u2031", ORD),
+            new Entry("WELL", "#", ORD), new Entry("BASE", "\u2302", ORD), new Entry("BENZENE", "\u232C", ORD),
+            new Entry("NABLA", "\u2207", ORD), new Entry("TIMES", "\u00D7", BIN), new Entry("DIV", "\u00F7", BIN),
+            new Entry("DIVIDE", "\u00F7", BIN), new Entry("PLUSMINUS", "\u00B1", BIN), new Entry("PM", "\u00B1", BIN),
+            new Entry("MINUSPLUS", "\u2213", BIN), new Entry("MP", "\u2213", BIN), new Entry("CDOT", "\u00B7", BIN),
+            new Entry("CIRC", "\u2218", BIN), new Entry("BULLET", "\u2022", BIN), new Entry("AST", "\u2217", BIN),
+            new Entry("STAR", "\u2605", ORD), new Entry("OPLUS", "\u2295", BIN), new Entry("OTIMES", "\u2297", BIN),
+            new Entry("ODOT", "\u2299", BIN), new Entry("OMINUS", "\u2296", BIN), new Entry("OSLASH", "\u2298", BIN),
+            new Entry("SQCAP", "\u2293", BIN), new Entry("SQCUP", "\u2294", BIN), new Entry("UPLUS", "\u228E", BIN),
+            new Entry("DSUM", "\u2214", BIN), new Entry("NEQ", "\u2260", REL), new Entry("NE", "\u2260", REL),
+            new Entry("LE", "\u2264", REL), new Entry("LEQ", "\u2264", REL), new Entry("GE", "\u2265", REL),
+            new Entry("GEQ", "\u2265", REL), new Entry("LL", "\u226A", REL), new Entry("GG", "\u226B", REL),
+            new Entry("LLL", "\u22D8", REL), new Entry("GGG", "\u22D9", REL), new Entry("APPROX", "\u2248", REL),
+            new Entry("SIM", "\u223C", REL), new Entry("SIMEQ", "\u2243", REL), new Entry("CONG", "\u2245", REL),
+            new Entry("EQUIV", "\u2261", REL), new Entry("ASYMP", "\u224D", REL), new Entry("DOTEQ", "\u2250", REL),
+            new Entry("IMAGE", "\u2252", REL), new Entry("REIMAGE", "\u2253", REL), new Entry("PROPTO", "\u221D",
+            REL), new Entry("CUP", "\u222A", BIN), new Entry("SMALLUNION", "\u222A", BIN),
+            new Entry("CAP", "\u2229", BIN), new Entry("SMALLINTER", "\u2229", BIN), new Entry("SUBSET", "\u2282",
+            REL), new Entry("SUPERSET", "\u2283", REL), new Entry("SUPSET", "\u2283", REL),
+            new Entry("SUBSETEQ", "\u2286", REL), new Entry("SUPSETEQ", "\u2287", REL),
             new Entry("SQSUBSET", "\u228F", REL), new Entry("SQSUPSET", "\u2290", REL),
             new Entry("SQSUBSETEQ", "\u2291", REL), new Entry("SQSUPSETEQ", "\u2292", REL),
             new Entry("IN", "\u2208", REL), new Entry("NOTIN", "\u2209", REL), new Entry("OWNS", "\u220B", REL),
@@ -83,8 +88,8 @@ public final class EqSymbols {
             ORD), new Entry("THEREFORE", "\u2234", REL), new Entry("BECAUSE", "\u2235", REL),
             new Entry("IDENTICAL", "\u2237", REL), new Entry("VDASH", "\u22A2", REL), new Entry("HLEFT", "\u22A3",
             REL), new Entry("MODELS", "\u22A8", REL), new Entry("DAGGER", "\u2020", ORD),
-            new Entry("DDAGGER", "\u2021", ORD), new Entry("BIGCIRC", "\u25CB", ORD), new Entry("DIAMOND", "\u25C7",
-            ORD), new Entry("ISO", "\u22C4", ORD), new Entry("PERP", "\u22A5", REL), new Entry("PARALLEL", "\u2225",
+            new Entry("DDAGGER", "\u2021", ORD), new Entry("BIGCIRC", "\u25CB", ORD), new Entry("DIAMOND", "\u22C4",
+            BIN), new Entry("ISO", "\u224E", REL), new Entry("PERP", "\u22A5", REL), new Entry("PARALLEL", "\u2225",
             REL), new Entry("LARROW", "\u2190", REL), new Entry("RARROW", "\u2192", REL),
             new Entry("UPARROW", "\u2191", REL), new Entry("DOWNARROW", "\u2193", REL), new Entry("LRARROW", "\u2194",
             REL), new Entry("UDARROW", "\u2195", REL), new Entry("NWARROW", "\u2196", REL),
@@ -104,6 +109,7 @@ public final class EqSymbols {
     private static final BigEntry[] BIG = {new BigEntry("SUM", "\u2211", false), new BigEntry("SMALLSUM", "\u2211",
             false), new BigEntry("PROD", "\u220F", false), new BigEntry("SMALLPROD", "\u220F", false),
             new BigEntry("COPROD", "\u2210", false), new BigEntry("AMALG", "\u2210", false),
+            new BigEntry("UNION", "\u22C3", false), new BigEntry("INTER", "\u22C2", false),
             new BigEntry("BIGCUP", "\u22C3", false), new BigEntry("BIGCAP", "\u22C2", false),
             new BigEntry("BIGSQCUP", "\u2A06", false), new BigEntry("BIGSQCAP", "\u2A05", false),
             new BigEntry("BIGUPLUS", "\u2A04", false), new BigEntry("BIGWEDGE", "\u22C0", false),
@@ -117,13 +123,18 @@ public final class EqSymbols {
             new BigEntry("OTINT", "\u2230", true)};
     private static final String[] FUNCTIONS = {"sin", "cos", "tan", "cot", "sec", "csc", "cosec", "arcsin", "arccos",
             "arctan", "sinh", "cosh", "tanh", "coth", "log", "ln", "lg", "exp", "det", "dim", "ker", "hom", "arg",
-            "gcd", "lcm", "max", "min", "mod", "lim", "Lim", "Pr", "Exp", "Max", "Min", "Det"};
+            "gcd", "lcm", "max", "min", "mod", "lim", "Lim", "Pr", "Exp", "Max", "Min", "Det", "arc", "asin", "acos",
+            "atan", "if", "for", "and", "deg"};
+
+    // [한글] "logx", "sinx" 처럼 변수를 붙여 써도 함수로 알아보는 이름 (긴 이름 먼저).
+    private static final String[] GLUED_FUNCTIONS = {"arcsin", "arccos", "arctan", "cosec", "sinh", "cosh", "tanh",
+            "coth", "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp"};
 
     private static final String[] BINS = {"+", "-", "\u2212", "\u00B1", "\u2213", "\u00D7", "\u00F7", "*", "+-",
             "-+"};
-    private static final String[] RELS = {"=", "<", ">", "<=", ">=", "!=", "==", "<<", ">>", "->", "<-", "\u2264",
-            "\u2265", "\u2260", "\u2248", "\u2261", "\u2192", "\u2190", "\u21D2", "\u21D4", "\u2208", "\u2282",
-            "\u2283", ":"};
+    private static final String[] RELS = {"=", "<", ">", "<=", ">=", "!=", "==", "<<", ">>", "->", "<-", "<->", "<<<",
+            ">>>", "\u2264", "\u2265", "\u2260", "\u2248", "\u2261", "\u2192", "\u2190", "\u21D2", "\u21D4", "\u2194",
+            "\u226A", "\u226B", "\u22D8", "\u22D9", "\u2208", "\u2282", "\u2283", ":"};
 
     private static class Entry {
         public String name = null;
@@ -222,6 +233,19 @@ public final class EqSymbols {
             if (name.equals(f)) return true;
         }
         return false;
+    }
+
+    /** Length of the function name a word such as "logx" starts with, 0 when there is none. */
+    // [한글] 함수 이름 뒤에 한두 글자 변수가 붙은 낱말이면 함수 이름의 길이, 아니면 0.
+    public static int gluedFunction(String name) {
+        for (String f : GLUED_FUNCTIONS) {
+            String fn = f;
+            if (name.length() > fn.length() && name.length() <= fn.length() + 2 && Str.compare(name, 0, fn.length(),
+                    fn) == 0) {
+                return fn.length();
+            }
+        }
+        return 0;
     }
 
     /** Spacing class of a single character typed directly. */

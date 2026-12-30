@@ -56,6 +56,7 @@ import hwpimg.model.BorderLine;
 import hwpimg.model.Bullet;
 import hwpimg.model.ControlKind;
 import hwpimg.model.CharShape;
+import hwpimg.model.CharShapeRun;
 import hwpimg.model.FaceName;
 import hwpimg.metafile.SvgPlayer;
 import hwpimg.model.Control;
@@ -137,6 +138,14 @@ public final class EngineTest {
 
     private interface LineFn {
         LineSeg call(int vp);
+    }
+
+    private interface ParaFn2 {
+        Paragraph call(String text, int vp, int lh, int ls);
+    }
+
+    private interface ParaFn3 {
+        Paragraph call(String text, int vp, int lh);
     }
 
     private interface ParaFn {
@@ -892,7 +901,44 @@ public final class EngineTest {
         EqNode gr = EqParser.parse("alpha + SIGMA + Sigma");
         check(gr.type == EqNode.ROW && gr.children.size() == 5 && gr.children.get(2).text.equals("\u03A3")
                 && gr.children.get(4).text.equals("\u03A3"), "equation: Greek letters by case");
+        // [한글] 한글 수식 규격(1.3)의 명령과 예제.
+        EqNode term = EqParser.parse("10a^3 over 2^k x");
+        check(term.type == EqNode.ROW && term.children.size() == 2 && term.children.get(0).type == EqNode.FRACTION
+                && term.children.get(0).children.get(0).children.size() == 2
+                && term.children.get(0).children.get(1).type == EqNode.SCRIPT,
+                "equation: letters and digits without a space are one term of a fraction");
+        EqNode limits = EqParser.parse("lim_N->inf 1");
+        check(limits.children.size() == 2 && limits.children.get(0).type == EqNode.SCRIPT
+                && limits.children.get(0).children.get(1).children.size() == 3,
+                "equation: a limit runs to the next space");
+        EqNode lg = EqParser.parse("logx");
+        check(lg.children.size() == 2 && lg.children.get(0).type == EqNode.FUNCTION
+                && lg.children.get(1).text.equals("x"), "equation: logx is log x");
+        EqNode col = EqParser.parse("COLOR {255,0,128} {3}");
+        check(col.type == EqNode.COLOR && col.color == 0xFF0080, "equation: colour command");
+        EqNode rel = EqParser.parse("A REL <-> {+2} {-5} B");
+        check(rel.children.size() == 3 && rel.children.get(1).type == EqNode.RELATION
+                && rel.children.get(1).text.equals("\u2194") && rel.children.get(1).children.get(1) != null,
+                "equation: relation arrow with text above and below");
+        EqNode cols = EqParser.parse("matrix{col{a#b} rcol{1#2}}");
+        check(cols.type == EqNode.MATRIX && cols.children.size() == 2 && cols.children.get(0).children.size() == 2
+                && cols.aligns.size() == 2 && cols.aligns.get(1) == 2, "equation: matrix written by columns");
+        check(EqParser.parse("image").text.equals("\u2252") && EqParser.parse("ATT").text.equals("\u203B")
+                && EqParser.parse("deg").type == EqNode.FUNCTION && EqParser.parse("DEG").text.equals("\u00B0"),
+                "equation: symbols of the published table");
         // Malformed scripts must not crash or loop.
+        for (String bad : new String[] {"LONGDIV", "LADDER {", "SLADDER{&&#&}", "matrix{col", "matrix{col{col{col}}}",
+                "COLOR {1", "scale", "scale 0 scale 9999999999 x", "REL", "bigg", "x LSUB", "LSUP", "over", "_",
+                "a over"}) {
+            FontManager some = new FontManager();
+            FontSet set = some.resolve("바탕", false, false);
+            new EqLayout(set, set, set).layout(EqParser.parse(bad), 1000, 0);
+        }
+        StringBuilder deep = new StringBuilder();
+        for (int k = 0; k < 3000; k++) {
+            deep.append("scale 90 matrix{col{");
+        }
+        EqParser.parse(deep.toString());
         EqParser.parse("}}}{{ LEFT RIGHT over over ^ _ sqrt root of matrix{ # & } RIGHT (");
         EqParser.parse("");
         FontManager fonts = new FontManager();
@@ -1022,6 +1068,25 @@ public final class EngineTest {
         }
     }
 
+    // [한글] 한 줄짜리 문단을 높이가 같은 여러 줄로 나눈다. 본문의 반보다 높은 글줄은 한컴이 쓴 배치로 보지 않기 때문이다.
+    // Splits a one-line paragraph into lines of equal height: a text line over half a body high is not a layout of Hancom's.
+    private static void splitLine(Paragraph p, int parts) {
+        LineSeg whole = p.lineSegs.get(0);
+        p.lineSegs.clear();
+        p.text += Str.repeat('x', parts - 1);
+        for (int i = 0; i < parts; i++) {
+            LineSeg seg = whole.copy();
+            seg.textStart = i;
+            seg.lineHeight = whole.lineHeight / parts;
+            seg.textHeight = seg.lineHeight;
+            seg.vertPos = whole.vertPos + i * seg.lineHeight;
+            if (i + 1 < parts) {
+                seg.lineSpacing = 0;
+            }
+            p.lineSegs.add(seg);
+        }
+    }
+
     private static void testKeepWithNextMovesWithNextLine() {
         // [한글] '다음 문단과 함께' 문단은 다음 문단 첫 줄과 같은 쪽에 놓인다 (C++ 시험과 같음).
         Document doc = new Document();
@@ -1053,9 +1118,10 @@ public final class EngineTest {
             p.lineSegs.add(seg);
             sec.paragraphs.add(p);
         }
+        splitLine(sec.paragraphs.get(0), 4);
         RenderContext ctx = new RenderContext(doc, new FontManager());
         ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
-        check(pages.size() == 2 && pages.get(0).lines.size() == 1 && pages.get(1).lines.size() == 2,
+        check(pages.size() == 2 && pages.get(0).lines.size() == 4 && pages.get(1).lines.size() == 2,
                 "a keep-with-next paragraph goes to the next page with the next paragraph's first line");
         sec.paragraphs.get(2).lineSegs.get(0).vertPos = 1000;
         pages = new Paginator(ctx).paginate();
@@ -1390,6 +1456,7 @@ public final class EngineTest {
         Paragraph first = new Paragraph();
         first.text = "x";
         first.lineSegs.add(seg.copy());
+        splitLine(first, 4);
         Paragraph two = new Paragraph();
         two.text = "ab";
         seg.lineHeight = 1400;
@@ -1405,7 +1472,7 @@ public final class EngineTest {
         RenderContext ctx = new RenderContext(doc, fonts);
         Paginator pager = new Paginator(ctx);
         ArrayList<PageLayout> pages = pager.paginate();
-        boolean ok = pages.size() == 2 && pages.get(0).lines.size() == 1 && pages.get(1).lines.size() == 2
+        boolean ok = pages.size() == 2 && pages.get(0).lines.size() == 4 && pages.get(1).lines.size() == 2
                 && Math.abs(pages.get(1).lines.get(0).y - pages.get(1).bodyY) < 1
                 && Math.abs(pages.get(1).lines.get(1).y - pages.get(1).bodyY - 3220) < 1;
         check(ok, "a line whose next line restarts one pitch below the top goes to the next page");
@@ -1630,7 +1697,7 @@ public final class EngineTest {
 
     private static void testCellPictureGrowsRow() {
         // A picture placed above and below text in a cell, taller than the stored cell height, grows
-        // the row as far as the table's stored height allows.
+        // the row, whatever height the table stores.
         Document doc = new Document();
         Lists.resize(doc.sections, 1, Section::new);
         TableControl table = new TableControl();
@@ -1644,7 +1711,7 @@ public final class EngineTest {
         cell.listIndex = 0;
         table.cells.add(cell);
         PictureControl pic = new PictureControl();
-        pic.placement.attr = (2 << 3) | (1L << 21); // relative to the paragraph, top and bottom
+        pic.placement.attr = (2 << 3) | (1L << 21) | (1L << 13); // relative to the paragraph, top and bottom
         pic.placement.width = 8000;
         pic.placement.height = 4000;
         Paragraph p = new Paragraph();
@@ -1660,10 +1727,10 @@ public final class EngineTest {
         RenderContext ctx = new RenderContext(doc, fonts);
         double h = TableRenderer.geometry(ctx, table).rowY.back();
         check(h >= 4000 - 1 && h <= 5000 + 1, "a cell picture grows its row within the table height");
-        table.placement.height = 1000; // no stored room: the row keeps its height
+        table.placement.height = 1000; // the stored table height does not hold the row back (Hancom 2024)
         RenderContext ctx2 = new RenderContext(doc, fonts);
         double h2 = TableRenderer.geometry(ctx2, table).rowY.back();
-        check(h2 <= 1000 + 1, "a cell picture does not grow a row past the table's stored height");
+        check(h2 >= 4000 - 1, "a cell picture grows its row past the table's stored height");
     }
 
     private static int[] inkBox(FontManager fonts, FontSet set, int cp) {
@@ -2189,7 +2256,7 @@ public final class EngineTest {
 
     // 문단 하나(그리기 글상자 하나와 글 두 줄)짜리 HWP 3.x 문서를 만든다. 둘째 줄은 개체 옆에서 좁아졌다.
     // An HWP 3.x document of one paragraph: a drawing with a text box, and two lines, the second narrowed.
-    private static ByteList smallHwp3() {
+    private static ByteList smallHwp3(int paraFlags) {
         ByteList boxText = new ByteList();
         hwp3ParaHead(boxText, 2, 0);
         u16(boxText, 'B');
@@ -2217,10 +2284,17 @@ public final class EngineTest {
         zeros(out, 6);
         // 용지 높이·폭, 위·아래 여백, 왼쪽·오른쪽 여백: 단 폭 10882
         for (int v : new int[] {21047, 14882, 1000, 1000, 2000, 2000}) u16(out, v);
-        zeros(out, 128 - 18);
+        ByteList di = new ByteList(128 - 18, 0); // 문서 정보의 나머지
+        di.set(100 - 18, 5); // 각주 시작 번호
+        di.set(104 - 18, 100); // 본문과 구분선, 구분선과 각주, 각주와 각주 사이
+        di.set(106 - 18, 50);
+        di.set(108 - 18, 25);
+        append(out, di);
         zeros(out, 1008);
         zeros(out, 7 * 2 + 2); // 글꼴 이름과 스타일 없음
+        int bodyPara = out.size();
         hwp3ParaHead(out, 4 + 4 + 1, 2);
+        out.set(bodyPara + 6, paraFlags);
         for (int v : new int[] {0, 0, 250, 0, 0, 0, 10881, 6, 0, 250, 400, 0, 0, 7000}) u16(out, v);
         u16(out, 11); // 그림 개체
         u32(out, 0);
@@ -2239,7 +2313,7 @@ public final class EngineTest {
     }
 
     private static void testHwp3LineEdgeAndInnerTextBox() {
-        Document doc = Hwp3Parser.parse(smallHwp3(), "");
+        Document doc = Hwp3Parser.parse(smallHwp3(0), "");
         ArrayList<Paragraph> paras = doc.sections.get(0).paragraphs;
         boolean two = paras.size() == 1 && paras.get(0).lineSegs.size() == 2;
         check(two, "the small HWP 3.x document has one paragraph of two lines");
@@ -2466,6 +2540,8 @@ public final class EngineTest {
         }
         NoteShape ns = doc.sections.get(0).footnoteShape;
         p.lineSegs.get(0).vertPos = bodyH - 1000 - (ns.aboveLine + ns.belowLine + 3000) - ns.betweenNotes - 500;
+        doc.sections.get(0).paragraphs.add(linePara("x", 0, p.lineSegs.get(0).vertPos, 10000)); // 첫 줄은 쪽 맨 위에서 시작
+        splitLine(Lists.back(doc.sections.get(0).paragraphs), 4);
         doc.sections.get(0).paragraphs.add(p);
         FontManager fonts = new FontManager();
         RenderContext ctx = new RenderContext(doc, fonts);
@@ -3397,7 +3473,7 @@ public final class EngineTest {
         inner.cols = 1;
         inner.placement.width = 15000;
         inner.placement.height = 17000;
-        inner.placement.attr = (2L << 3) | (1L << 21); // 문단 기준, 위아래 배치
+        inner.placement.attr = (2L << 3) | (1L << 21) | (1L << 13); // 문단 기준, 위아래 배치
         TableCell held = new TableCell();
         held.width = 15000;
         held.height = 17000;
@@ -4050,7 +4126,7 @@ public final class EngineTest {
         para.lineSegs.add(seg);
         FontManager fonts = new FontManager();
         RenderContext ctx = new RenderContext(doc, fonts);
-        check(Math.abs(ParagraphRenderer.floatAnchorTop(ctx, para, 400, 0)) < 1,
+        check(Math.abs(ParagraphRenderer.floatAnchorTop(ctx, para, 400, 0, false)) < 1,
                 "an object in front of text counts from the paragraph's top, before its spacing");
     }
 
@@ -4492,7 +4568,7 @@ public final class EngineTest {
             cover.add(p);
         }
         PictureControl pic = new PictureControl();
-        pic.placement.attr = (2L << 3) | (2L << 21); // 문단 기준, 글 뒤로
+        pic.placement.attr = (2L << 3) | (2L << 21) | (1L << 13); // 문단 기준, 글 뒤로
         pic.placement.width = 40000;
         pic.placement.height = 20000;
         cover.get(0).text = Str.repeat(Document.OBJECT_CHAR, 1) + "x";
@@ -4523,7 +4599,9 @@ public final class EngineTest {
         RenderContext ctx = new RenderContext(doc, new FontManager());
         TableGeometry g = TableRenderer.geometry(ctx, table);
         check(g.rowY.size() == 3 && g.rowY.get(1) >= 20000 + 282 - 1, "a cell keeps the height of the picture behind its text");
-        // [한글] 높이를 저장한 칸은 글 앞·글 뒤 그림이 넘쳐도 저장 높이를 지킨다 (표가 아래로 밀리지 않음).
+        // [한글] 쪽 영역 안으로 제한하지 않은 그림이 넘쳐도 칸은 저장 높이를 지킨다 (표가 아래로 밀리지 않음).
+        // A cell keeps its stored height under a picture that is not restricted to the page body.
+        pic.placement.attr &= ~(1L << 13);
         table.cells.get(0).height = 15000;
         TableGeometry g2 = TableRenderer.geometry(new RenderContext(doc, new FontManager()), table);
         check(g2.rowY.size() == 3 && Math.abs(g2.rowY.get(1) - 15000) < 1,
@@ -4730,7 +4808,7 @@ public final class EngineTest {
         TableControl inner = new TableControl();
         inner.rows = 4;
         inner.cols = 1;
-        inner.placement.attr = (2L << 3) | (1L << 21);  // 문단 기준, 위아래 배치
+        inner.placement.attr = (2L << 3) | (1L << 21) | (1L << 13);  // 문단 기준, 위아래 배치
         inner.placement.width = 8000;
         inner.placement.height = 4000;
         for (int r = 0; r < 4; r++) {
@@ -4773,7 +4851,7 @@ public final class EngineTest {
         TableControl inner = new TableControl();
         inner.rows = 4;
         inner.cols = 1;
-        inner.placement.attr = (2L << 3) | (1L << 21);  // 문단 기준, 위아래 배치
+        inner.placement.attr = (2L << 3) | (1L << 21) | (1L << 13);  // 문단 기준, 위아래 배치
         inner.placement.width = 8000;
         inner.placement.height = 4000;
         for (int r = 0; r < 4; r++) {
@@ -7154,6 +7232,450 @@ public final class EngineTest {
         }
     }
 
+    private static void testSpacingPushedEmptyParagraphStays() {
+        // [한글] 앞 줄은 본문 안에서 끝났는데 그 줄 간격 때문에 저장 위치가 본문 아래로 밀린 빈 문단은,
+        // 다음 문단이 저장된 배치에서 새 쪽에서 시작하면 이 쪽에 남는다 (빈 쪽을 만들지 않는다).
+        // 줄을 이어 배치하는 경우(글자처럼 취급한 큰 개체 뒤)에도 저장된 위치로 판단한다.
+        // An empty paragraph pushed below the body only by the previous line's spacing stays on the
+        // page, also where lines are laid out one after another.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        ParaFn2 para = (text, vp, lh, ls) -> {
+            Paragraph p = new Paragraph();
+            p.text = text;
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vp;
+            seg.lineHeight = lh;
+            seg.textHeight = lh;
+            seg.lineSpacing = ls;
+            seg.segmentWidth = 10000;
+            p.lineSegs.add(seg);
+            return p;
+        };
+        // 저장된 줄보다 훨씬 큰 글자처럼 취급한 표: 여기부터 줄을 이어 배치한다.
+        Paragraph lead = para.call(Str.repeat(Document.OBJECT_CHAR, 1), 0, 1000, 600);
+        TableControl table = new TableControl();
+        table.rows = 1;
+        table.cols = 1;
+        table.placement.attr = 1; // 글자처럼 취급
+        table.placement.width = 10000;
+        table.placement.height = 6000;
+        TableCell cell = new TableCell();
+        cell.width = 10000;
+        cell.height = 6000;
+        table.cells.add(cell);
+        lead.controls.add(table);
+        sec.paragraphs.add(lead);
+        sec.paragraphs.add(para.call("x", 1600, 56000, 20000)); // 본문(65764) 안에서 끝나는 큰 줄
+        splitLine(Lists.back(sec.paragraphs), 4);
+        sec.paragraphs.add(para.call("", 77600, 1000, 600)); // 줄 간격만큼 밀려 본문 아래에 저장
+        sec.paragraphs.add(para.call("y", 0, 1000, 600)); // 저장된 배치는 새 쪽에서 시작
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2 && !pages.get(1).lines.isEmpty()
+                && pages.get(1).lines.get(0).para == sec.paragraphs.get(3),
+                "an empty paragraph pushed below the body by line spacing stays on its page");
+    }
+
+    private static void testLastEmptyParagraphOpensPage() {
+        // [한글] 문서 끝의 빈 문단을 저장된 배치가 새 쪽 맨 위에 두었으면(앞 쪽에 자리가 없어서)
+        // 한컴 2024는 그 빈 쪽을 찍는다. The empty paragraph ending the document, stored at the top
+        // of a new page, opens that page (Hancom 2024).
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        ParaFn3 para = (text, vp, lh) -> {
+            Paragraph p = new Paragraph();
+            p.text = text;
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vp;
+            seg.lineHeight = lh;
+            seg.textHeight = lh;
+            seg.lineSpacing = 0;
+            seg.segmentWidth = 10000;
+            p.lineSegs.add(seg);
+            return p;
+        };
+        sec.paragraphs.add(para.call("x", 0, 65000)); // 쪽을 거의 채운 줄
+        splitLine(Lists.back(sec.paragraphs), 4);
+        sec.paragraphs.add(para.call("", 0, 1000)); // 저장된 배치는 새 쪽 맨 위
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2, "the empty last paragraph stored on a new page opens that page");
+    }
+
+    private static void testLineStoredBackOverBlankLinesStays() {
+        // [한글] 저장 위치가 앞 줄보다 위로 돌아갔어도 겹치는 앞 줄이 본문 아래로 넘친 빈 문단뿐이고 그 앞 글줄 아래에서
+        // 시작해 쪽에 들어가면 같은 쪽에 둔다 (장 제목 한 줄만 있는 쪽을 만들지 않는다).
+        // A line stored back over blank lines only stays on the page.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        ParaFn3 para = (text, vp, lh) -> {
+            Paragraph p = new Paragraph();
+            p.text = text;
+            LineSeg seg = new LineSeg();
+            seg.vertPos = vp;
+            seg.lineHeight = lh;
+            seg.textHeight = lh;
+            seg.segmentWidth = 10000;
+            p.lineSegs.add(seg);
+            return p;
+        };
+        sec.paragraphs.add(para.call("x", 0, 60000));
+        splitLine(Lists.back(sec.paragraphs), 4);
+        sec.paragraphs.add(para.call("", 65000, 1000)); // 본문(65764) 아래로 넘친 빈 문단
+        sec.paragraphs.add(para.call("title", 61000, 1000)); // 빈 문단 위로 돌아간 장 제목
+        sec.paragraphs.add(para.call("y", 0, 1000)); // 새 쪽
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2 && pages.get(0).lines.size() == 6,
+                "a line stored back over blank lines only stays on its page");
+    }
+
+    private static void testTableWithOnlyTitleRowsFittingMoves() {
+        // [한글] 표의 첫 조각에 반복되는 제목 행만 들어가면 다음 쪽에서 시작한다.
+        // A table whose first part would hold only its repeated title rows starts on the next page.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 60000;
+        seg.textHeight = 60000;
+        seg.segmentWidth = 10000;
+        Paragraph first = new Paragraph();
+        first.text = "x";
+        first.lineSegs.add(seg.copy());
+        sec.paragraphs.add(first);
+        splitLine(Lists.back(sec.paragraphs), 4);
+        TableControl table = new TableControl();
+        table.rows = 10;
+        table.cols = 1;
+        table.pageBreak = 1;
+        table.repeatHeader = true;
+        table.placement.attr = (2L << 3) | (1L << 13) | (1L << 21); // 문단 기준, 위아래 배치
+        table.placement.width = 10000;
+        table.placement.height = 30000;
+        for (int r = 0; r < 10; r++) {
+            TableCell c = new TableCell();
+            c.row = r;
+            c.width = 10000;
+            c.height = 3000;
+            c.header = r == 0;
+            table.cells.add(c);
+        }
+        Paragraph host = new Paragraph();
+        host.text = "y" + Str.repeat(Document.OBJECT_CHAR, 1);
+        host.controls.add(table);
+        seg.vertPos = 61500;
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        host.lineSegs.add(seg);
+        sec.paragraphs.add(host);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        check(pages.size() == 2 && pages.get(0).blocks.isEmpty() && pages.get(1).blocks.size() == 1
+                && pages.get(1).blocks.get(0).sliceTop <= 0,
+                "a table with only its title rows fitting starts on the next page");
+    }
+
+    private static void testShortFootnoteSplitsAtPageEnd() {
+        // [한글] 각주가 쪽 아래에 다 들어가지 않으면 짧은 각주도 들어가는 줄까지 이 쪽에 두고 나머지 줄을
+        // 다음 쪽에 잇는다 (한컴 2024). 통째로 다음 쪽으로 넘기면 그 쪽 본문과 겹친다.
+        // A short footnote that does not fit whole keeps the lines that fit and continues on the next page.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        GenericControl note = new GenericControl(ControlKind.FOOTNOTE, Document.ctrlId('f', 'n', ' ', ' '));
+        ArrayList<Paragraph> noteList = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            Paragraph p = new Paragraph();
+            p.text = "n";
+            LineSeg seg = new LineSeg();
+            seg.vertPos = i * 1000;
+            seg.lineHeight = 900;
+            seg.textHeight = 900;
+            seg.lineSpacing = 100;
+            seg.segmentWidth = 10000;
+            p.lineSegs.add(seg);
+            noteList.add(p);
+        }
+        note.lists.add(noteList);
+        double bodyH = sec.pageDef.paperHeight() - sec.pageDef.marginTop - sec.pageDef.marginBottom
+                - sec.pageDef.marginHeader - sec.pageDef.marginFooter;
+        Paragraph body = new Paragraph();
+        body.text = "x" + Str.repeat(Document.FIELD_CHAR, 1);
+        body.controls.add(note);
+        LineSeg seg = new LineSeg();
+        seg.lineHeight = 1000;
+        seg.textHeight = 1000;
+        seg.segmentWidth = 10000;
+        // 본문 줄 아래에 각주 줄이 3~4개만 들어가는 자리
+        seg.vertPos = (int) bodyH - 1000 - 4500;
+        body.lineSegs.add(seg.copy());
+        Paragraph filler = new Paragraph(); // 구역의 첫 줄은 쪽 맨 위에서 시작한다
+        filler.text = "x";
+        filler.lineSegs.add(seg.copy());
+        filler.lineSegs.get(0).vertPos = 0;
+        filler.lineSegs.get(0).lineHeight = seg.vertPos;
+        splitLine(filler, 4);
+        sec.paragraphs.add(filler);
+        sec.paragraphs.add(body);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        Paginator pager = new Paginator(ctx);
+        ArrayList<PageLayout> pages = pager.paginate();
+        boolean ok = pages.size() == 2 && pages.get(0).notes.size() == 1 && pages.get(1).notes.size() == 1
+                && pages.get(0).notes.get(0).sliceBottom > 0 && pages.get(1).notes.get(0).sliceTop > 0;
+        check(ok, "a short footnote splits at the page end instead of moving whole");
+    }
+
+    private static void testHwp3NotesAndProtection() {
+        // [한글] 한글 3.x 규격 표 3 의 각주 설정과 표 11 의 문단 보호 플래그.
+        Document doc = Hwp3Parser.parse(smallHwp3((0x40 | 0x08) & 0xFF), "");
+        NoteShape fn = doc.sections.get(0).footnoteShape;
+        check(fn.aboveLine == 400 && fn.belowLine == 200 && fn.betweenNotes == 100,
+                "HWP 3.x footnote gaps come from their own fields");
+        check(fn.suffix == 0, "an HWP 3.x footnote number without ')' has no suffix");
+        Paragraph para = doc.sections.get(0).paragraphs.get(0);
+        GenericControl nn = Lists.as(para.controls.get(0), GenericControl.class);
+        check(nn != null && nn.kind() == ControlKind.NEW_NUMBER && nn.numberType == 1 && nn.newNumber == 5,
+                "HWP 3.x footnotes begin at the stored number");
+        long attr = doc.docInfo.paraShapes.get(para.paraShapeId).attr1;
+        // [한글] 문단 보호(0x08)는 줄을 함께 두는 것까지만 뜻한다: '다음 문단과 함께'(비트 17)는 켜지 않는다.
+        check(((attr >> 16) & 7) == 5, "HWP 3.x widow and block protection flags reach the paragraph shape");
+    }
+
+    private static void testSectionStartNumbersAndRelativeSizes() {
+        // [한글] 구역의 시작 번호는 새 번호 컨트롤이 되고, 비율로 적힌 개체 크기는 길이가 된다.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        sec.pageDef.width = 60000;
+        sec.pageDef.height = 80000;
+        sec.pageDef.marginLeft = 5000;
+        sec.pageDef.marginRight = 5000;
+        Paragraph p = linePara("x", 0, 1000, 50000);
+        GenericControl shape = new GenericControl(ControlKind.SHAPE, 0);
+        shape.hasPlacement = true;
+        shape.placement.width = 5000; // 50 %
+        shape.placement.widthRelTo = 1;
+        shape.placement.height = 2500; // 25 %
+        shape.placement.heightRelTo = 0;
+        p.controls.add(shape);
+        sec.paragraphs.add(p);
+        SectionDefControl def = new SectionDefControl();
+        def.startNumbers[0] = 11;
+        sec.sectionDef = def;
+        Document.finishSections(doc);
+        GenericControl nn = Lists.as(sec.paragraphs.get(0).controls.get(0), GenericControl.class);
+        check(nn != null && nn.kind() == ControlKind.NEW_NUMBER && nn.numberType == 0 && nn.newNumber == 11,
+                "the page number a section starts with is applied");
+        check(shape.placement.width == 25000 && shape.placement.height == 20000 && shape.placement.widthRelTo == 4,
+                "object sizes in percent of the page and paper become lengths");
+    }
+
+    private static void testFacingPagesSwapMargins() {
+        // [한글] 맞쪽 편집은 짝수 쪽에서 왼쪽과 오른쪽 여백을 바꾼다. Facing pages swap the side margins on even pages.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        sec.pageDef.marginLeft = 9000;
+        sec.pageDef.marginRight = 4000;
+        sec.pageDef.attr = 1 << 1;
+        sec.paragraphs.add(linePara("x", 0, 1000, 10000));
+        sec.paragraphs.add(linePara("y", 0, 1000, 10000));
+        sec.paragraphs.get(1).breakType = 4;
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        check(pages.size() == 2 && Math.abs(pages.get(0).bodyX - 9000) < 1 && Math.abs(pages.get(1).bodyX - 4000) < 1,
+                "facing pages swap their side margins on even pages");
+    }
+
+    private static void testStaleFirstLineStartsAtTop() {
+        // [한글] 구역의 첫 줄이 밀어낸 개체 없이 한참 아래에 저장돼 있으면 낡은 배치이므로 쪽 맨 위에서 시작한다.
+        // A section's first line stored far down with nothing pushing it starts at the top.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        sec.paragraphs.add(linePara("x", 20000, 1000, 10000));
+        sec.paragraphs.add(linePara("y", 21600, 1000, 10000));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        check(pages.size() == 1 && pages.get(0).lines.size() == 2
+                && Math.abs(pages.get(0).lines.get(0).y - pages.get(0).bodyY) < 1,
+                "a first line stored far below the top starts at the top");
+    }
+
+    private static void testForeignLayoutIsBrokenAgain() {
+        // [한글] 쪽을 나눈 적이 없이 본문 아래로 이어지는 저장 배치는 쓰지 않고 다시 나눈다.
+        // A layout running on past the body was never paginated: it is laid out again.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        double bodyH = defaultBodyHeight(sec);
+        int n = (int) (bodyH * 2.5 / 1600);
+        for (int i = 0; i < n; i++) {
+            sec.paragraphs.add(linePara("x", i * 1600, 1000, 10000));
+        }
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        int lines = 0;
+        boolean inside = true;
+        for (PageLayout p : pages) {
+            lines += p.lines.size();
+            for (PageLayout.Line l : p.lines) {
+                inside = inside && l.y >= p.bodyY - 1 && l.y + 900 <= p.bodyY + p.bodyHeight;
+            }
+        }
+        check(pages.size() == 3 && lines == n && inside, "a layout never paginated is laid out again");
+    }
+
+    private static CharShapeRun shapeRun(int start, int charShapeId) {
+        CharShapeRun run = new CharShapeRun();
+        run.start = start;
+        run.charShapeId = charShapeId;
+        return run;
+    }
+
+    private static void testEndMarkCountsInLastLineHeight() {
+        // [한글] 문단 끝 표시의 글자 크기도 마지막 줄 높이에 든다. The end mark's size counts in the last line's height.
+        Document doc = new Document();
+        Lists.resize(doc.docInfo.charShapes, 2, CharShape::new);
+        doc.docInfo.charShapes.get(0).baseSize = 1000;
+        doc.docInfo.charShapes.get(1).baseSize = 2000;
+        Paragraph p = new Paragraph();
+        p.text = "ab";
+        p.charShapeRuns.add(shapeRun(0, 0));
+        p.charShapeRuns.add(shapeRun(2, 1));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<LineSeg> segs = LineBreaker.breakLines(ctx, p, 30000);
+        check(segs.size() == 1 && segs.get(0).lineHeight == 2000,
+                "the paragraph end mark counts in the last line's height");
+    }
+
+    private static void testSplitTableLeavesCaptionRoom() {
+        // [한글] 아래 캡션이 있는 표가 나뉘면 조각마다 캡션 자리를 비운다. 칸 단위로 나누는 표만 그렇다.
+        // Every part of a split table leaves room for the caption below it.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        TableControl t = plainTable(3, 10000, 1000, 1L << 21);
+        t.caption.side = 3;
+        t.caption.gap = 850;
+        t.caption.list = 0;
+        t.lists.add(new ArrayList<>(Arrays.asList(linePara("c", 0, 1000, 10000))));
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        check(Math.abs(TableRenderer.captionRoom(ctx, t) - 1850) < 1,
+                "a split table leaves room for its bottom caption");
+        t.pageBreak = 1;
+        check(TableRenderer.captionRoom(ctx, t) == 0, "a table split between rows leaves no caption room");
+    }
+
+    /** 그림 하나만 떠 있는 한 칸짜리 표. A one-cell table holding only a floating picture. */
+    private static TableControl pictureTable(int rowHeight, int pictureHeight, int captionHeight) {
+        TableControl t = plainTable(1, 20000, rowHeight, PARA_TOP_BOTTOM);
+        PictureControl pic = new PictureControl();
+        pic.placement.attr = PARA_TOP_BOTTOM;
+        pic.placement.width = 10000;
+        pic.placement.height = pictureHeight;
+        if (captionHeight > 0) {
+            pic.caption.side = 3;
+            pic.caption.gap = 850;
+            pic.caption.list = 0;
+            pic.lists.add(new ArrayList<>(Arrays.asList(linePara("c", 0, captionHeight, 10000))));
+        }
+        Paragraph p = linePara(Str.repeat(Document.OBJECT_CHAR, 1), 0, 1000, 20000);
+        p.controls.add(pic);
+        t.lists.add(new ArrayList<>(Arrays.asList(p)));
+        t.cells.get(0).listIndex = 0;
+        return t;
+    }
+
+    private static void testCellPictureCaptionTakesRoom() {
+        // [한글] 칸 속 그림의 캡션도 칸 높이에 든다. The caption of a picture in a cell counts for the row's height.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        FontManager fonts = new FontManager();
+        TableControl plain = pictureTable(1000, 8000, 0);
+        TableControl captioned = pictureTable(1000, 8000, 2000);
+        RenderContext ctx = new RenderContext(doc, fonts);
+        double a = TableRenderer.geometry(ctx, plain).rowY.back();
+        double b = TableRenderer.geometry(ctx, captioned).rowY.back();
+        check(Math.abs(a - 8000) < 1 && Math.abs(b - a - 2850) < 1,
+                "a caption in a cell takes room below its picture");
+    }
+
+    private static void testCellPictureIsNotCutInHalf() {
+        // [한글] 칸 맨 위의 그림은 쪽 끝에서 반으로 잘리지 않는다: 표가 다음 쪽에서 시작한다.
+        // A picture at the top of a cell is not cut in half at the page's end: the table starts on the next page.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        Section sec = doc.sections.get(0);
+        int bodyH = (int) defaultBodyHeight(sec);
+        Paragraph filler = linePara("abcd", 0, bodyH - 10000, 20000);
+        splitLine(filler, 4);
+        sec.paragraphs.add(filler);
+        Paragraph owner = linePara(Str.repeat(Document.OBJECT_CHAR, 1), bodyH - 10000, 1000, 20000);
+        owner.controls.add(pictureTable(20000, 20000, 0));
+        sec.paragraphs.add(owner);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<PageLayout> pages = new Paginator(ctx).paginate();
+        check(pages.size() == 2 && pages.get(0).blocks.isEmpty() && pages.get(1).blocks.size() == 1
+                && pages.get(1).blocks.get(0).sliceTop <= 0, "a picture in a cell is not cut at the page's end");
+    }
+
+    private static void testSavedSplitPictureRowShrinks() {
+        // [한글] 쪽 끝에서 나뉘어 저장된 그림 한 칸 표의 행은 그림 높이다 (저장된 칸 높이에는 앞 쪽의 빈 자리가 들어 있다).
+        // The row of a one-picture table saved split takes the picture's height.
+        Document doc = new Document();
+        Lists.resize(doc.sections, 1, Section::new);
+        FontManager fonts = new FontManager();
+        TableControl split = pictureTable(30000, 20000, 0);
+        split.placement.height = 12000;
+        TableControl whole = pictureTable(30000, 20000, 0);
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ctx.bodyHeight = 60000;
+        check(Math.abs(TableRenderer.geometry(ctx, split).rowY.back() - 20000) < 1
+                && Math.abs(TableRenderer.geometry(ctx, whole).rowY.back() - 30000) < 1,
+                "a picture row saved split takes the picture's height");
+    }
+
+    private static void testLineBreaksBesideInlinePicture() {
+        // [한글] 글자처럼 놓인 그림 앞뒤에서는 낱말 중간이라도 줄을 나눈다. A line may break beside an inline picture.
+        Document doc = new Document();
+        Lists.resize(doc.docInfo.charShapes, 1, CharShape::new);
+        doc.docInfo.charShapes.get(0).baseSize = 1000;
+        Paragraph p = new Paragraph();
+        p.text = "word";
+        p.text += Document.OBJECT_CHAR;
+        p.charShapeRuns.add(shapeRun(0, 0));
+        PictureControl pic = new PictureControl();
+        pic.placement.attr = 1;
+        pic.placement.width = 9500;
+        pic.placement.height = 3000;
+        p.controls.add(pic);
+        FontManager fonts = new FontManager();
+        RenderContext ctx = new RenderContext(doc, fonts);
+        ArrayList<LineSeg> segs = LineBreaker.breakLines(ctx, p, 10000);
+        check(segs.size() == 2 && segs.get(1).textStart == 4,
+                "a line breaks before an inline picture that does not fit");
+    }
+
     @Test
     public void runAll() {
         testInflate();
@@ -7284,6 +7806,8 @@ public final class EngineTest {
         testProtectedTableKeepsRows();
         testTableSplitCellByCell();
         testHwp3LineEdgeAndInnerTextBox();
+        testHwp3NotesAndProtection();
+        testSectionStartNumbersAndRelativeSizes();
         testNewNumberRestartsFootnotes();
         testPageNumberStartsAtZero();
         testPageHideInsideGroupedTextBox();
@@ -7294,6 +7818,15 @@ public final class EngineTest {
         testRowGrowsForLoneNestedTable();
         testWideTableSkipsCoveredColumn();
         testLongFootnoteWithoutRoomMovesWhole();
+        testFacingPagesSwapMargins();
+        testStaleFirstLineStartsAtTop();
+        testForeignLayoutIsBrokenAgain();
+        testEndMarkCountsInLastLineHeight();
+        testSplitTableLeavesCaptionRoom();
+        testCellPictureCaptionTakesRoom();
+        testCellPictureIsNotCutInHalf();
+        testSavedSplitPictureRowShrinks();
+        testLineBreaksBesideInlinePicture();
         testParaHeads();
         testMasterPages();
         testVerticalSectionSwapsBody();
@@ -7344,6 +7877,22 @@ public final class EngineTest {
         testRowSplitTableKeepsMergedCellWhole();
         testStaleSpanKeepsOneRowHeights();
         testTextBelowGrownTable();
+        testSpacingPushedEmptyParagraphStays();
+        testLastEmptyParagraphOpensPage();
+        testLineStoredBackOverBlankLinesStays();
+        testTableWithOnlyTitleRowsFittingMoves();
+        testShortFootnoteSplitsAtPageEnd();
+        testHwp3NotesAndProtection();
+        testSectionStartNumbersAndRelativeSizes();
+        testFacingPagesSwapMargins();
+        testStaleFirstLineStartsAtTop();
+        testForeignLayoutIsBrokenAgain();
+        testEndMarkCountsInLastLineHeight();
+        testSplitTableLeavesCaptionRoom();
+        testCellPictureCaptionTakesRoom();
+        testCellPictureIsNotCutInHalf();
+        testSavedSplitPictureRowShrinks();
+        testLineBreaksBesideInlinePicture();
         testCrypto();
         testLineMetrics();
         testHwp3();

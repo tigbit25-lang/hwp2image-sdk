@@ -460,6 +460,48 @@ public final class Device {
         return adv / scale;
     }
 
+    /**
+     * [한글] 글자 모양만 칠한다 (글자 층에는 넣지 않음). 그림자·양각처럼 같은 글자를 겹쳐 그릴 때 쓴다.
+     * Fills only the shape of a character, leaving it out of the text layer: for shadows and relief.
+     */
+    public void fillCharShape(FontSet fonts, int codePoint, double x, double baseline, double size, double scaleX,
+            int argb) {
+        if (codePoint <= 32 || TextPainter.isInvisible(codePoint) || fonts.drawsBoxed(codePoint)) return;
+        if (fonts.drawsShape(codePoint)) {
+            fillPath(SymbolShapes.path(codePoint, x, baseline, size, scaleX), argb, Rasterizer.NONZERO);
+            return;
+        }
+        int[] glyph = {0};
+        int faceIndex = fonts.find(codePoint, glyph);
+        if (glyph[0] == 0) return;
+        Path path = GlyphCache.glyphPath(fonts.faces().get(faceIndex), glyph[0], size, scaleX, x);
+        fillPath(path.transformed(1, 0, 0, 1, 0, baseline), argb, Rasterizer.NONZERO);
+    }
+
+    /**
+     * [한글] 외곽선 글자: 속은 희고 둘레만 `width` 굵기의 선으로 그린다. 글자는 글자 층에 남는다.
+     * Draws a character as an outline, `width` HWPUNIT thick, with a white inside.
+     */
+    public void drawCharOutline(FontSet fonts, int codePoint, double x, double baseline, double size, double scaleX,
+            int argb, double width, int type, double advance) {
+        int[] glyph = {0};
+        int faceIndex = codePoint > 32 ? fonts.find(codePoint, glyph) : 0;
+        if (glyph[0] == 0 || TextPainter.isInvisible(codePoint) || fonts.drawsBoxed(codePoint)
+                || fonts.drawsShape(codePoint)) {
+            drawChar(fonts, codePoint, x, baseline, size, scaleX, argb, advance);
+            return;
+        }
+        FontFace face = fonts.faces().get(faceIndex);
+        Path path = GlyphCache.glyphPath(face, glyph[0], size, scaleX, x).transformed(1, 0, 0, 1, 0, baseline);
+        // [한글] 두 배 굵기로 둘레를 그은 뒤 속을 흰색으로 채운다. 획이 겹치는 자리의 안쪽 선이 남지 않는다.
+        // Stroked at twice the width, then filled white: lines where strokes overlap do not show.
+        ShapeRenderer.stroke(this, path, width * 2, argb, type);
+        fillPath(path, Bitmap.argb(255, 255, 255, 255), Rasterizer.NONZERO);
+        if (sink != null) {
+            sink.drawTextOnly(face, glyph[0], codePoint, x, baseline, size, scaleX, advance);
+        }
+    }
+
     /** Intersects the clip with a rectangle; undo with popClip(). */
     public void pushClip(double x, double y, double w, double h) {
         if (sink != null) {

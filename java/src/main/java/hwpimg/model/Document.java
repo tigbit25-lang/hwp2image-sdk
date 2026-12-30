@@ -76,6 +76,101 @@ public final class Document {
     }
 
     /**
+     * [한글] 비율로 정한 크기는 개체 요소에 한컴이 계산해 둔 현재 크기가 있으면 그것을 쓴다.
+     * A relative size takes the size Hancom worked out and stored with the shape, when there is one.
+     */
+    public static void useCurrentSize(ObjectPlacement p, ShapeGeometry g) {
+        if (p.widthRelTo != 4 && g.currentWidth > 0) {
+            p.width = g.currentWidth;
+            p.widthRelTo = 4;
+        }
+        if (p.heightRelTo != 2 && g.currentHeight > 0) {
+            p.height = g.currentHeight;
+            p.heightRelTo = 2;
+        }
+    }
+
+    /**
+     * [한글] 비율(1/100 %)로 적힌 개체 크기를 HWPUNIT 으로 바꾼다. 500%를 넘는 값은 비율이 아니라 다른 프로그램이
+     * 기준만 잘못 적은 길이로 보고 그대로 둔다.
+     * Turns relative object sizes into lengths. Values beyond 500 percent are lengths whose reference was
+     * written wrongly by another program.
+     */
+    public static void resolveRelativeSizes(DocInfo info, ArrayList<Paragraph> paras, SizeFrame frame, int depth) {
+        if (depth > 16) return;
+        int most = 50000;
+        for (Paragraph para : paras) {
+            double paraWidth = frame.column;
+            if (para.paraShapeId >= 0 && para.paraShapeId < info.paraShapes.size()) {
+                ParaShape ps = info.paraShapes.get(para.paraShapeId);
+                paraWidth = Math.max(0.0, paraWidth - ps.leftMargin - ps.rightMargin);
+            }
+            for (Control c : para.controls) {
+                TableControl table = c instanceof TableControl ? (TableControl) c : null;
+                PictureControl picture = c instanceof PictureControl ? (PictureControl) c : null;
+                GenericControl generic = c instanceof GenericControl ? (GenericControl) c : null;
+                ObjectPlacement p = table != null ? table.placement : picture != null ? picture.placement
+                        : generic != null ? generic.placement : null;
+                if (table != null && p.widthRelTo >= 0 && p.widthRelTo < 4) {
+                    // [한글] 표의 높이는 행이 정한다. 칸 너비의 합과 맞지 않는 너비 비율은 한컴 PDF 에서 기준 너비 전체가 되고, 더해진
+                    // 너비는 첫 열이 갖는다 (issue8733).
+                    // Rows decide a table's height. A width that does not agree with the cells becomes the whole reference width,
+                    // and the first column takes the difference.
+                    double[] refs = {frame.paperWidth, frame.pageWidth, frame.column, paraWidth};
+                    double ref = refs[p.widthRelTo];
+                    double cells = 0;
+                    for (TableCell cell : table.cells) {
+                        cells += cell.row == 0 ? cell.width : 0;
+                    }
+                    double wanted = ref * p.width / 10000.0;
+                    if (cells > 0 && Math.abs(wanted - cells) <= cells * 0.02) {
+                        p.width = (int) MathUtil.lround(wanted);
+                    } else if (cells > 0 && ref > cells) {
+                        for (TableCell cell : table.cells) {
+                            cell.width += cell.col == 0 ? (int) MathUtil.lround(ref - cells) : 0;
+                        }
+                        p.width = (int) MathUtil.lround(ref);
+                    } else {
+                        p.width = (int) MathUtil.lround(cells > 0 ? cells : ref);
+                    }
+                    p.widthRelTo = 4;
+                }
+                if (table != null) {
+                    p.heightRelTo = 2;
+                }
+                if (p != null) {
+                    double[] widths = {frame.paperWidth, frame.pageWidth, frame.column, paraWidth};
+                    if (p.widthRelTo >= 0 && p.widthRelTo < 4 && p.width > 0 && p.width <= most) {
+                        p.width = (int) MathUtil.lround(widths[p.widthRelTo] * p.width / 10000.0);
+                    }
+                    if (p.heightRelTo >= 0 && p.heightRelTo < 2 && p.height > 0 && p.height <= most) {
+                        p.height = (int) MathUtil.lround((p.heightRelTo == 0 ? frame.paperHeight
+                                : frame.pageHeight) * p.height / 10000.0);
+                    }
+                    p.widthRelTo = 4;
+                    p.heightRelTo = 2;
+                }
+                SizeFrame inner = frame.copy();
+                if (table != null) {
+                    for (TableCell cell : table.cells) {
+                        if (cell.listIndex < 0 || cell.listIndex >= table.lists.size()) continue;
+                        inner.column = Math.max(0, cell.width - cell.padding[0] - cell.padding[1]);
+                        resolveRelativeSizes(info, table.lists.get(cell.listIndex), inner, depth + 1);
+                    }
+                    continue;
+                }
+                if (generic != null && generic.hasPlacement) {
+                    inner.column = Math.max(0, generic.placement.width - generic.textMargin[0]
+                            - generic.textMargin[1]);
+                }
+                for (ArrayList<Paragraph> list : c.lists) {
+                    resolveRelativeSizes(info, list, inner, depth + 1);
+                }
+            }
+        }
+    }
+
+    /**
      * A text box whose stored object height was not updated after it grew with its text (its
      * matrix makes it taller, which Hancom draws and lays out): the object takes that height.
      */
@@ -164,6 +259,62 @@ public final class Document {
         g.textVertAlign = 1;
         for (int i = 0; i < g.textMargin.length; i++) {
             g.textMargin[i] = button ? 0 : 141;
+        }
+    }
+
+    /**
+     * [한글] 읽은 구역을 마무리한다: 비율로 적힌 개체 크기를 길이로 바꾸고, 문서와 구역의 시작 번호(규격 표 14, 129, 133)를
+     * 그 구역 첫 문단의 '새 번호로 시작' 컨트롤로 넣는다.
+     * Finishes the sections after reading: relative object sizes become lengths, and the numbers the document and
+     * its sections start at become new-number controls of the section's first paragraph.
+     */
+    public static void finishSections(Document doc) {
+        DocInfo info = doc.docInfo;
+        for (int s = 0; s < doc.sections.size(); s++) {
+            Section sec = doc.sections.get(s);
+            PageDef pd = sec.pageDef;
+            SizeFrame frame = new SizeFrame();
+            frame.paperWidth = pd.paperWidth();
+            frame.paperHeight = pd.paperHeight();
+            frame.pageWidth = Math.max(0, pd.paperWidth() - pd.marginLeft - pd.marginRight - (pd.binding() == 2 ? 0
+                    : pd.marginGutter));
+            frame.pageHeight = Math.max(0, pd.paperHeight() - pd.marginTop - pd.marginBottom - pd.marginHeader
+                    - pd.marginFooter - (pd.binding() == 2 ? pd.marginGutter : 0));
+            frame.column = frame.pageWidth;
+            resolveRelativeSizes(info, sec.paragraphs, frame, 0);
+            if (sec.paragraphs.isEmpty() || sec.sectionDef == null) continue;
+            SectionDefControl def = sec.sectionDef;
+            // Number types: 0 page, 1 footnote, 2 endnote, 3 picture, 4 table, 5 equation.
+            int[] start = {def.startNumbers[0], 0, 0, def.startNumbers[1], def.startNumbers[2], def.startNumbers[3]};
+            if (def.footnoteShape.numbering == 1) {
+                start[1] = Math.max(1, def.footnoteShape.startNumber);
+            }
+            if (def.endnoteShape.numbering == 1) {
+                start[2] = Math.max(1, def.endnoteShape.startNumber);
+            }
+            if (s == 0) {
+                if (start[1] == 0 && def.footnoteShape.startNumber > 1) {
+                    start[1] = def.footnoteShape.startNumber;
+                }
+                if (start[2] == 0 && def.endnoteShape.startNumber > 1) {
+                    start[2] = def.endnoteShape.startNumber;
+                }
+                for (int t = 0; t < 6; t++) {
+                    if (start[t] == 0 && info.beginNumbers[t] > 1) {
+                        start[t] = info.beginNumbers[t];
+                    }
+                }
+            }
+            ArrayList<Control> numbers = new ArrayList<>();
+            for (int t = 0; t < 6; t++) {
+                if (start[t] <= 0) continue;
+                GenericControl c = new GenericControl(ControlKind.NEW_NUMBER, 0);
+                c.numberType = t;
+                c.newNumber = start[t];
+                numbers.add(c);
+            }
+            ArrayList<Control> controls = sec.paragraphs.get(0).controls;
+            controls.addAll(0, numbers);
         }
     }
 }

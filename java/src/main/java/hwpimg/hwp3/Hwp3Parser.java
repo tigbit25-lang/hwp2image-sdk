@@ -45,6 +45,7 @@ import hwpimg.util.BoolList;
 import hwpimg.util.ByteList;
 import hwpimg.util.IntList;
 import hwpimg.util.Lists;
+import hwpimg.util.MathUtil;
 import hwpimg.util.Pair;
 import hwpimg.util.Str;
 
@@ -69,6 +70,7 @@ public final class Hwp3Parser {
     private static final int DOC_INFO_SIZE = 128;
     private static final int SUMMARY_SIZE = 1008;
     private static final int MAX_DEPTH = 16;
+    private static final double PI = 3.14159265358979323846;
 
     private static final int[] COLORS = {0x000000, 0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF,
             0xFFFFFF};
@@ -85,7 +87,7 @@ public final class Hwp3Parser {
     private Map<String, Integer> borderFillIds = new TreeMap<>();
     private Map<String, Integer> tabDefIds = new TreeMap<>();
     private Map<String, Integer> pictureIds = new TreeMap<>();
-    private Map<Integer, Pair<Integer, Integer>> columnDefs = new TreeMap<>(); // para shape id -> (columns, gap)
+    private Map<Integer, Columns> columnDefs = new TreeMap<>(); // by para shape id
     private int columnWidth = 0;
 
     private interface NeedFn {
@@ -129,6 +131,20 @@ public final class Hwp3Parser {
         public int attr = 0;
     }
 
+    public static class Columns {
+        public int count;
+        public int gap;
+        public int line;
+
+        public Columns() {}
+
+        public Columns(int count, int gap, int line) {
+            this.count = count;
+            this.gap = gap;
+            this.line = line;
+        }
+    }
+
     private Hwp3Parser(Document doc) { this.doc = doc; }
 
     private static int u16At(ByteList b, int at) {
@@ -145,6 +161,30 @@ public final class Hwp3Parser {
         if (at + 3 >= b.size()) return 0;
         return (long) b.get(at) | ((long) b.get(at + 1) << 8) | ((long) b.get(at + 2) << 16)
                 | ((long) b.get(at + 3) << 24);
+    }
+
+    // [한글] 부호 있는 1바이트 퍼센트 값 (-100..100, 범위 밖은 0).
+    private static int percentAt(ByteList b, int at) {
+        if (at >= b.size()) return 0;
+        int v = (byte) b.get(at);
+        return v >= -100 && v <= 100 ? v : 0;
+    }
+
+    private static int i32At(ByteList b, int at) { return (int) u32At(b, at); }
+
+    /** An elliptic arc as a polygon: centre c, half axes u and v (any parallelogram),
+            clockwise from angle a over `sweep`. */
+    // [한글] 기울어진 타원의 호를 점 목록으로. 중심 c, 두 반축 벡터 u, v, 시작 각 a, 도는 각 sweep (라디안).
+    private static IntList arcPoints(double cx, double cy, double ux, double uy, double vx, double vy, double a,
+            double sweep) {
+        int steps = 72;
+        IntList out = new IntList();
+        for (int k = 0; k <= steps; k++) {
+            double t = a + sweep * k / steps;
+            out.add((int) MathUtil.lround(cx + ux * Math.cos(t) + vx * Math.sin(t)));
+            out.add((int) MathUtil.lround(cy + uy * Math.cos(t) + vy * Math.sin(t)));
+        }
+        return out;
     }
 
     /** HWP 3.x eight-colour palette (black, blue, green, cyan, red, magenta, yellow, white) as COLORREF. */
@@ -309,12 +349,19 @@ public final class Hwp3Parser {
                 fn.lineLength = -4;
                 break;
         }
-        if (u16At(di, 102) != 0) {
-            fn.belowLine = u16At(di, 102) * 4;
-        }
+        // [한글] 각주 간격 (규격 표 3): 104 본문과 구분선, 106 구분선과 각주, 108 각주와 각주. 100 은 각주 시작 번호,
+        // 110 은 번호 뒤 ')' (0 이면 붙이지 않음).
+        // Gaps: body to separator (104), separator to note (106), note to note (108). 100 = first number, 110 = suffix.
         if (u16At(di, 104) != 0) {
-            fn.betweenNotes = u16At(di, 104) * 4;
+            fn.aboveLine = u16At(di, 104) * 4;
         }
+        if (u16At(di, 106) != 0) {
+            fn.belowLine = u16At(di, 106) * 4;
+        }
+        if (u16At(di, 108) != 0) {
+            fn.betweenNotes = u16At(di, 108) * 4;
+        }
+        fn.suffix = di.get(110) >= 0x20 && di.get(110) < 0x7F ? (char) di.get(110) : (char) 0;
         boolean compressed = di.get(124) != 0;
         int infoBlockLength = u16At(di, 126);
         int bodyStart = SIGNATURE_SIZE + DOC_INFO_SIZE + SUMMARY_SIZE + infoBlockLength;
@@ -353,6 +400,13 @@ public final class Hwp3Parser {
             GenericControl nn = new GenericControl(ControlKind.NEW_NUMBER, 0);
             nn.numberType = 0;
             nn.newNumber = startPage;
+            section.paragraphs.get(0).controls.add(0, nn);
+        }
+        int startNote = u16At(di, 100);
+        if (startNote > 1 && !section.paragraphs.isEmpty()) {
+            GenericControl nn = new GenericControl(ControlKind.NEW_NUMBER, 0);
+            nn.numberType = 1;
+            nn.newNumber = startNote;
             section.paragraphs.get(0).controls.add(0, nn);
         }
         doc.sections.add(section);
@@ -528,6 +582,9 @@ public final class Hwp3Parser {
         if ((raw.attr & 0x40) != 0) {
             attr |= 1L << 16; // subscript
         }
+        if ((raw.attr & 0x80) != 0) {
+            attr |= 1L << 25; // spaces as wide as the font's own
+        }
         cs.attr = attr;
         cs.underlineColor = cs.textColor;
         int id = doc.docInfo.charShapes.size();
@@ -558,7 +615,7 @@ public final class Hwp3Parser {
             td.stops.add(t);
         }
         int columns = r.readU8();
-        r.readU8(); // column divider
+        int columnLine = r.readU8(); // 0 none, 1-4 kinds of divider
         int columnGap = r.readU16();
         r.skip(4);
         int shade = r.readU8();
@@ -611,7 +668,7 @@ public final class Hwp3Parser {
         }
         int id = internParaShape(ps);
         if (columns > 1) {
-            columnDefs.put(id, new Pair<>(Math.min(columns, 255), columnGap * 4));
+            columnDefs.put(id, new Columns(Math.min(columns, 255), columnGap * 4, columnLine));
         }
         return id;
     }
@@ -735,7 +792,21 @@ public final class Hwp3Parser {
                 }
             }
             Paragraph para = new Paragraph();
-            para.paraShapeId = paraShapeId;
+            // [한글] 문단 플래그: 비트 3 블록 보호 시작, 4 중간, 5 끝, 6 외톨이줄 보호. 블록 보호는 HWP 5 의 문단 보호로 바꾼다.
+            // '다음 문단과 함께'로는 바꾸지 않는다: 한컴은 여러 쪽에 걸친 블록을 쪽마다 새로 시작하지 않는다 (hwp3-sample16).
+            // Protected blocks become "keep lines", not "keep with next" (Hancom does not hold such a block together); bit 6 is widow control.
+            int shapeId = paraShapeId;
+            if ((flags & 0x78) != 0) {
+                ParaShape kept = doc.docInfo.paraShapes.get(paraShapeId).copy();
+                if ((flags & 0x40) != 0) {
+                    kept.attr1 |= 1L << 16;
+                }
+                if ((flags & 0x38) != 0) {
+                    kept.attr1 |= 1L << 18;
+                }
+                shapeId = internParaShape(kept);
+            }
+            para.paraShapeId = shapeId;
             para.styleId = style;
             IntList slotText = new IntList(charCount, 0);
             int[] slot = {0};
@@ -832,12 +903,18 @@ public final class Hwp3Parser {
             columnBreakNext = (flags & 0x01) != 0;
             // Columns come with the paragraph shape: a change starts a new column layout.
             if (depth == 0) {
-                Pair<Integer, Integer> cd = columnDefs.get(paraShapeId);
-                int count = cd == null ? 1 : cd.first;
+                Columns cd = columnDefs.get(paraShapeId);
+                int count = cd == null ? 1 : cd.count;
                 if (count != columns || (out.isEmpty() && count > 1)) {
                     GenericControl col = new GenericControl(ControlKind.COLUMN_DEF, 0);
                     col.columnCount = count;
-                    col.columnGap = cd == null ? 0 : cd.second;
+                    col.columnGap = cd == null ? 0 : cd.gap;
+                    if (cd != null && cd.line > 0) {
+                        // Divider kinds in menu order, taken like the cell lines: thin, thick, dotted, double.
+                        BorderLine divider = cellLine(Math.min(cd.line, 4));
+                        col.columnLineType = divider.type;
+                        col.columnLineWidth = divider.width;
+                    }
                     para.controls.add(0, col);
                     if (!out.isEmpty()) {
                         para.breakType |= 2;
@@ -1334,6 +1411,10 @@ public final class Hwp3Parser {
             if (!name.isEmpty()) {
                 pic.binDataId = pictureId(name);
             }
+            // [한글] 밝기, 명암 (-100..100), 효과 (1 회색조, 2 흑백).
+            pic.brightness = percentAt(info, 339);
+            pic.contrast = percentAt(info, 340);
+            pic.effect = info.get(341) <= 2 ? info.get(341) : 0;
             attachCaption(pic, info, caption);
             return pic;
         }
@@ -1388,7 +1469,9 @@ public final class Hwp3Parser {
             // [한글] 글상자 내용이 개체 머리 안에 들어 있는 문서도 있다: 기본 88바이트 뒤, 그러데이션(비트 16) 28바이트와
             // 그림 무늬(비트 17) 32바이트 다음에 두 길이와 문단 목록이 온다. 머리 길이가 그만큼 될 때만 거기서 읽는다.
             // Some writers keep the text list inside the object header, after the optional gradient and picture parts.
-            int inside = 88 + ((options & (1L << 17)) != 0 ? 32 : 0) + ((options & (1L << 16)) != 0 ? 28 : 0);
+            int gradientAt = 88 + ((options & (1L << 17)) != 0 ? 32 : 0);
+            int bitmapAt = gradientAt + ((options & (1L << 16)) != 0 ? 28 : 0);
+            int inside = bitmapAt + ((options & (1L << 18)) != 0 ? 278 : 0) + ((options & (1L << 20)) != 0 ? 3 : 0);
             boolean boxed = (options & (1L << 19)) != 0;
             if (boxed && h.size() > inside + 8 && u32At(h, inside) + u32At(h, inside + 4) + inside + 8 <= h.size()) {
                 int from = inside + 8 + (int) u32At(h, inside);
@@ -1401,6 +1484,24 @@ public final class Hwp3Parser {
             ByteList detail1 = r.readBytes((int) Math.min(r.readU32(), r.remaining()));
             ByteList detail2 = r.readBytes((int) Math.min(r.readU32(), r.remaining()));
             if (kind == 0) continue; // container
+            // [한글] 확장된 곡선(종류 10)의 점마다 1바이트인 선 속성은 길이(np×8)에 들지 않은 채 뒤에 올 수 있다. 다음 개체 머리가
+            // 그만큼 뒤에서 시작할 때만 읽는다.
+            if (kind == 10 && detail1.size() >= 4 && detail2.size() == u32At(detail1, 0) * 8) {
+                int np = (int) u32At(detail1, 0);
+                int here = r.position();
+                NeedFn headAt = (at) -> {
+                    if (at + 4 > r.length()) return at == r.length();
+                    r.seek(at);
+                    long next = r.readU32();
+                    return next >= 44 && next <= r.remaining();
+                };
+                boolean follow = np > 0 && np <= r.remaining() && !headAt.call(here) && headAt.call(here + np);
+                r.seek(here);
+                if (follow) {
+                    ByteList kinds = r.readBytes(np);
+                    detail2.addAll(kinds);
+                }
+            }
             GenericControl obj = new GenericControl(ControlKind.SHAPE, Document.ctrlId('$', 'd', 'r', 'w'));
             ShapeGeometry g = obj.geometry;
             g.inGroup = true;
@@ -1413,10 +1514,15 @@ public final class Hwp3Parser {
             g.lineType = (lineColor & NO_COLOR) != 0 ? 0 : lineStyle <= 4 ? (int) lineStyle + 1 : 1;
             g.lineColor = (int) (lineColor & 0xFFFFFF);
             g.lineWidth = Math.max(lineWidth, g.lineType != 0 ? 1 : 0);
-            // Fill: the face colour (hatches and bitmap patterns drawn as the face colour).
+            // Fill: the face colour, with a hatch (bit 24) over it.
             if ((faceColor & NO_COLOR) == 0 && kind != 1) {
                 g.fill.fillType = 1;
                 g.fill.backgroundColor = (int) (faceColor & 0xFFFFFF);
+            }
+            if ((pattern & (1L << 24)) != 0 && (pattern & 0xFFFFFF) <= 5 && kind != 1) {
+                g.fill.fillType = 1;
+                g.fill.patternType = (int) (pattern & 0xFFFFFF);
+                g.fill.patternColor = (int) (u32At(h, 72) & 0xFFFFFF);
             }
             // Line ends: 1 arrow, 3 square (seen in Hancom output); 2 and 4 taken as diamond and circle.
             if (startArrow > 0 && startArrow < 5) {
@@ -1428,7 +1534,7 @@ public final class Hwp3Parser {
                 g.tailSize = 0;
             }
             // Gradient attribute (bit 16) follows the rotation attribute (bit 17, 32 bytes).
-            int gradAt = 88 + ((options & (1L << 17)) != 0 ? 32 : 0);
+            int gradAt = gradientAt;
             if ((options & (1L << 16)) != 0 && h.size() >= gradAt + 28 && kind != 1) {
                 g.fill.fillType = 4;
                 g.fill.gradientColors = IntList.values((int) (u32At(h, gradAt) & 0xFFFFFF),
@@ -1437,6 +1543,36 @@ public final class Hwp3Parser {
                 g.fill.gradientAngle = (int) (u32At(h, gradAt + 12) % 360);
                 g.fill.gradientCenterX = (int) Math.min(100, u32At(h, gradAt + 16));
                 g.fill.gradientCenterY = (int) Math.min(100, u32At(h, gradAt + 20));
+            }
+            // [한글] 비트맵 무늬(비트 18, 278바이트): 16 부터 파일 이름 261바이트. 비트 3 이면 개체 크기에 맞춤, 아니면 바둑판.
+            if ((options & (1L << 18)) != 0 && h.size() >= bitmapAt + 278 && kind != 1) {
+                String name = Johab.decodeKchar(h, bitmapAt + 16, 261);
+                if (!name.isEmpty()) {
+                    g.fill.fillType |= 2;
+                    g.fill.imageBinDataId = pictureId(name);
+                    g.fill.imageMode = (options & 8) != 0 ? 5 : 0;
+                    if ((options & (1L << 20)) != 0) {
+                        g.fill.imageBrightness = percentAt(h, bitmapAt + 278);
+                        g.fill.imageContrast = percentAt(h, bitmapAt + 279);
+                        if (h.size() > bitmapAt + 280 && h.get(bitmapAt + 280) <= 2) {
+                            g.fill.imageEffect = h.get(bitmapAt + 280);
+                        }
+                    }
+                }
+            }
+            // Rotation attribute: centre, then three corners of the turned box; ignored when it cannot belong to the object.
+            double[] corner = {0, 0, 0, 0, 0, 0};
+            boolean turned = (options & (1L << 17)) != 0 && h.size() >= 120;
+            for (int k = 0; k < 6 && turned; k++) {
+                corner[k] = (double) i32At(h, 96 + 4 * k) * 4;
+                double side = k % 2 == 0 ? w : hgt;
+                if (corner[k] < -side - 400 || corner[k] > 2 * side + 400) {
+                    turned = false;
+                }
+            }
+            if (turned && Math.abs((corner[2] - corner[0]) * (corner[5] - corner[3])
+                    - (corner[3] - corner[1]) * (corner[4] - corner[2])) < 1) {
+                turned = false;
             }
             long flip = detail1.size() >= 4 ? u32At(detail1, 0) : 0;
             boolean flipH = (flip & 1) != 0;
@@ -1460,14 +1596,82 @@ public final class Hwp3Parser {
                     break;
                 case 3:
                 case 8:
-                    g.type = ShapeGeometry.ELLIPSE;
-                    break;
+                    {
+                        g.type = ShapeGeometry.ELLIPSE;
+                        if (kind != 8) break;
+                        // Turned or cut ellipse: the first detail holds the two end points of the arc.
+                        double cx = w / 2.0;
+                        double cy = hgt / 2.0;
+                        double ux = cx;
+                        double uy = 0;
+                        double vx = 0;
+                        double vy = cy;
+                        if (turned) {
+                            cx = (corner[0] + corner[4]) / 2;
+                            cy = (corner[1] + corner[5]) / 2;
+                            ux = (corner[2] - corner[0]) / 2;
+                            uy = (corner[3] - corner[1]) / 2;
+                            vx = (corner[4] - corner[2]) / 2;
+                            vy = (corner[5] - corner[3]) / 2;
+                        }
+                        double det = ux * vy - uy * vx;
+                        double from = 0;
+                        double sweep = 2 * PI;
+                        if (detail1.size() >= 16 && Math.abs(det) > 1) {
+                            double[] angle = new double[2];
+                            for (int k = 0; k < 2; k++) {
+                                double px = i32At(detail1, 8 * k) * 4.0 - cx;
+                                double py = i32At(detail1, 8 * k + 4) * 4.0 - cy;
+                                angle[k] = Math.atan2((ux * py - uy * px) / det, (px * vy - py * vx) / det);
+                            }
+                            boolean whole = i32At(detail1, 0) == i32At(detail1, 8)
+                                    && i32At(detail1, 4) == i32At(detail1, 12);
+                            if (!whole) {
+                                from = angle[0];
+                                sweep = angle[1] - angle[0];
+                                while (sweep <= 0) {
+                                    sweep += 2 * PI;
+                                }
+                            }
+                        }
+                        boolean cut = sweep < 2 * PI - 1e-6;
+                        if (!cut && !turned) break;
+                        g.type = ShapeGeometry.POLYGON;
+                        g.points = arcPoints(cx, cy, ux, uy, vx, vy, from, sweep);
+                        if (cut && (options & 2) != 0) { // pie
+                            int x0 = g.points.get(0);
+                            int y0 = g.points.get(1);
+                            g.points.addAll(IntList.values((int) cx, (int) cy, x0, y0));
+                        } else if (cut) {
+                            g.fill.fillType = 0;
+                        } else {
+                            g.points.set(g.points.size() - 2, g.points.get(0));
+                            g.points.set(g.points.size() - 1, g.points.get(1));
+                        }
+                        break;
+                    }
                 case 4:
                 case 9:
                     {
                         // Quarter ellipse from the top-left to the bottom-right corner, centred bottom-left.
                         g.type = ShapeGeometry.ARC;
                         g.arcType = (options & 2) != 0 ? 1 : 0;
+                        if (kind == 9 && turned) {
+                            // Quarter arc from the first corner to the third, bulging towards the second.
+                            double ox = corner[0] + corner[4] - corner[2];
+                            double oy = corner[1] + corner[5] - corner[3];
+                            g.type = ShapeGeometry.POLYGON;
+                            g.points = arcPoints(ox, oy, corner[0] - ox, corner[1] - oy, corner[4] - ox,
+                                    corner[5] - oy, 0, PI / 2);
+                            if (g.arcType == 1) {
+                                int x0 = g.points.get(0);
+                                int y0 = g.points.get(1);
+                                g.points.addAll(IntList.values((int) ox, (int) oy, x0, y0));
+                            } else {
+                                g.fill.fillType = 0;
+                            }
+                            break;
+                        }
                         int cx = flipH ? g.originalWidth : 0;
                         int cy = flipV ? 0 : g.originalHeight;
                         int ax = cx;
@@ -1486,19 +1690,25 @@ public final class Hwp3Parser {
                 case 7:
                 case 10:
                     {
-                        g.type = ShapeGeometry.POLYGON;
+                        g.type = kind == 5 ? ShapeGeometry.POLYGON : ShapeGeometry.CURVE;
                         long n = detail1.size() >= 4 ? u32At(detail1, 0) : 0;
                         for (long i = 0; i < n && (int) (i * 8 + 8) <= detail2.size(); i++) {
                             g.points.add((int) u32At(detail2, (int) (i * 8)) * 4);
                             g.points.add((int) u32At(detail2, (int) (i * 8 + 4)) * 4);
                         }
-                        boolean closed = kind == 5 && (options & 32) != 0;
+                        int count2 = g.points.size() / 2;
+                        // Kind 7 is curved throughout; kind 10 has a byte for each point (0 = straight to the next).
+                        for (int k = 0; kind != 5 && k < count2; k++) {
+                            int at = (int) n * 8 + k;
+                            g.segmentTypes.add(kind == 7 || at >= detail2.size() || detail2.get(at) != 0 ? 1 : 0);
+                        }
+                        boolean closed = (options & 32) != 0;
                         if (closed && g.points.size() >= 4) {
                             g.points.add(g.points.get(0));
                             g.points.add(g.points.get(1));
                         }
-                        if (kind != 5) {
-                            g.fill.fillType = 0; // curves stay open
+                        if (kind != 5 && !closed) {
+                            g.fill.fillType = 0; // open curves are not filled
                         }
                         break;
                     }

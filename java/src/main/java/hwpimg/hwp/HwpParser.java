@@ -57,6 +57,7 @@ import java.util.ArrayList;
  * [한글] HWP 5.0 (CFB) 문서를 읽어 문서 모델로 만든다.
  *
  * Reads an HWP 5.0 file (CFB container) into the shared document model.
+ * 본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
  */
 public final class HwpParser {
     private static final int MAX_NESTING = 32;
@@ -160,6 +161,7 @@ public final class HwpParser {
         if (doc.sections.isEmpty()) {
             throw new HwpException(ErrorCode.CORRUPT_FILE, "No BodyText sections");
         }
+        Document.finishSections(doc);
         return doc;
     }
 
@@ -281,6 +283,17 @@ public final class HwpParser {
         for (Record rec : records) {
             ByteReader r = new ByteReader(buf, rec.offset, rec.size);
             switch (rec.tag) {
+                case HwpTag.DOCUMENT_PROPERTIES:
+                    {
+                        // [한글] 구역 수 다음에 문서의 시작 번호 여섯 개 (규격 표 14): 쪽, 각주, 미주, 그림, 표, 수식.
+                        if (r.remaining() >= 14) {
+                            r.readU16();
+                            for (int k2 = 0; k2 < info.beginNumbers.length; k2++) {
+                                info.beginNumbers[k2] = r.readU16();
+                            }
+                        }
+                        break;
+                    }
                 case HwpTag.ID_MAPPINGS:
                     {
                         r.readI32(); // bin data count
@@ -408,8 +421,8 @@ public final class HwpParser {
                             cs.baseSize = r.readI32();
                             if (cs.baseSize > 409600) cs.baseSize = 1000; // 4096pt 를 넘는 깨진 값. A damaged value.
                             cs.attr = r.readU32();
-                            r.readI8();
-                            r.readI8();
+                            cs.shadowX = r.readI8();
+                            cs.shadowY = r.readI8();
                             cs.textColor = (int) r.readU32();
                             cs.underlineColor = (int) r.readU32();
                             cs.shadeColor = (int) r.readU32();
@@ -848,6 +861,8 @@ public final class HwpParser {
                 p.outerMargin[i] = r.readI16();
             }
         }
+        p.widthRelTo = Math.min(4, (int) ((p.attr >> 15) & 0x7));
+        p.heightRelTo = Math.min(2, (int) ((p.attr >> 18) & 0x3));
     }
 
     // [한글] 양식 개체 속성 값: "이름:형식:값" (wstring 은 "이름:wstring:글자수:글자"). 없으면 빈 글.
@@ -922,6 +937,12 @@ public final class HwpParser {
                         sec.lineGrid = r.readU16();
                         r.skip(6); // character grid, default tab
                         sec.outlineNumberingId = r.readU16();
+                        // [한글] 구역의 시작 번호 (규격 표 129): 쪽, 그림, 표, 수식. 0 이면 앞 구역에 이어서 센다.
+                        if (r.remaining() >= 8) {
+                            for (int k2 = 0; k2 < sec.startNumbers.length; k2++) {
+                                sec.startNumbers[k2] = r.readU16();
+                            }
+                        }
                     }
                 }
             }
@@ -937,10 +958,11 @@ public final class HwpParser {
                     long attr = r.readU32();
                     ns.placement = (int) ((attr >> 8) & 0x3);
                     ns.numberFormat = (int) (attr & 0xFF);
-                    r.readU16(); // user symbol
+                    ns.userChar = (char) r.readU16();
                     ns.prefix = (char) r.readU16();
                     ns.suffix = (char) r.readU16();
-                    r.readU16(); // start number
+                    ns.startNumber = r.readU16();
+                    ns.numbering = (int) ((attr >> 10) & 0x3);
                     ns.lineLength = r.readI32();
                     ns.aboveLine = r.readU16();
                     ns.belowLine = r.readU16();
@@ -1023,11 +1045,14 @@ public final class HwpParser {
             }
             // The object placement (position on the page) lives in the CTRL_HEADER.
             if (shape.kind() == ControlKind.PICTURE) {
-                parsePlacement(ctrl, ((PictureControl) shape).placement);
+                PictureControl pic = (PictureControl) shape;
+                parsePlacement(ctrl, pic.placement);
+                Document.useCurrentSize(pic.placement, pic.geometry);
             } else {
                 GenericControl g = (GenericControl) shape;
                 parsePlacement(ctrl, g.placement);
                 g.hasPlacement = true;
+                Document.useCurrentSize(g.placement, g.geometry);
                 Document.adoptCurrentSize(g);
             }
             return shape;
@@ -1718,6 +1743,13 @@ public final class HwpParser {
             i[0]++;
             cell.listIndex = table.lists.size();
             table.lists.add(parseParagraphRun(ch, i, count > 0 ? count : -1));
+            // [한글] 목록 헤더 속성 19-20번 비트: 문단의 줄바꿈 (1 자간을 조종하여 한 줄을 유지).
+            // Bits 19-20 of the list header: 1 keeps each paragraph on one line.
+            if (((listAttr >> 19) & 0x3) == 1) {
+                for (Paragraph para : Lists.back(table.lists)) {
+                    para.oneLine = true;
+                }
+            }
             table.cells.add(cell);
         }
         keepCountedMargins(table, doubtful);

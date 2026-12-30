@@ -24,10 +24,19 @@ public final class CharStyle {
     public boolean underline = false;
     public boolean underlineAbove = false;
     public int underlineColor = 0;
+    public int underlineShape = 1; // Device.LINE_*, or 12 and 13 for one and two waves
     public boolean strike = false;
+    public int strikeShape = 1;
     public int strikeColor = 0;
+    public int outline = 0; // 외곽선 종류: Device.LINE_*, 0 없음 (굵은 실선은 outlineThick)
+    public boolean outlineThick = false;
+    public int shadow = 0; // 그림자: 0 없음, 1 비연속, 2 연속
+    public int shadowColor = 0;
+    public double shadowX = 0; // HWPUNIT, right and down
+    public double shadowY = 0;
+    public int relief = 0; // 1 양각, -1 음각
     public int shadeColor = 0; // ARGB, alpha 0 = none
-    public int emphasis = 0; // 강조점 종류 (HWP 글자 모양 비트 21-24)
+    public int emphasis = 0; // 강조점 종류 (HWP 글자 모양 비트 21-24): 0 없음, 1 점, 2 고리, 3 ˇ, 4 물결, 5 옆점, 6 쌍점, ...
     public double ascent = 0.86; // [한글] 글꼴 어센트 (글자 크기 배수). '위쪽' 세로 정렬 문단에서 쓴다. Em ascent of the face.
     public boolean bold = false;
     // [한글] metrics 가 이 글꼴 자신의 폭 표인지. Whether metrics is the face's own table.

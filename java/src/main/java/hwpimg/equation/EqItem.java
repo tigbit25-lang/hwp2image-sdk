@@ -18,4 +18,5 @@ public final class EqItem {
     public double x2 = 0; // line end
     public double y2 = 0;
     public double width = 0; // line thickness
+    public int color = -1; // 0x00RRGGBB, -1 = the colour of the equation
 }

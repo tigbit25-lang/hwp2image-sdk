@@ -63,6 +63,11 @@ public final class Paragraph {
      * 뺐을 때처럼. 이때는 줄을 새로 나눈다 (한컴도 인쇄할 때 다시 흘린다).
      */
     public boolean reflow = false;
+    /**
+     * [한글] 칸의 줄바꿈 설정이 '한 줄 유지'(자간을 조종하여 한 줄을 유지)인 칸 속 문단.
+     * In a cell set to keep each paragraph on one line.
+     */
+    public boolean oneLine = false;
 
     /** Highlighter pen ranges: characters [start, end) get a background of `color` (COLORREF). */
     public static class Highlight {
@@ -144,6 +149,7 @@ public final class Paragraph {
         c.rubies = Lists.copy(rubies, e -> e.copy());
         c.trackChanges = Lists.copy(trackChanges, e -> e.copy());
         c.reflow = reflow;
+        c.oneLine = oneLine;
         return c;
     }
 }

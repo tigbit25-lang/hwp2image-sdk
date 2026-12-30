@@ -37,6 +37,12 @@ public final class ParaShape {
     // Minimum space, percent (0..75) a space may shrink by to keep a line.
     public int minSpace() { return Math.min(75, (int) ((attr1 >> 9) & 0x7F)); }
 
+    /**
+     * [한글] 한 줄로 입력(문단 모양 속성2 비트 0-1): 줄을 나누지 않고 글자 사이를 좁혀 한 줄에 넣는다.
+     * The paragraph is kept on one line by narrowing its characters.
+     */
+    public boolean oneLine() { return (attr2 & 0x3) == 1; }
+
     /** Paragraph head: 0 none, 1 outline (the section's numbering), 2 numbering, 3 bullet. */
     public int headingType() { return (int) ((attr1 >> 23) & 0x3); }
 

@@ -25,12 +25,14 @@ public final class EqToken {
 
     public int type = END;
     public String text = "";
+    public boolean spaceBefore = false; // white space stands before the token
 
     /** Deep copy (C++ value semantics). */
     public EqToken copy() {
         EqToken c = new EqToken();
         c.type = type;
         c.text = text;
+        c.spaceBefore = spaceBefore;
         return c;
     }
 }

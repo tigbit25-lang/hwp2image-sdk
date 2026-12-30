@@ -164,6 +164,12 @@ public final class LineBreaker {
         DoubleList widths = new DoubleList(n, 0.0);
         DoubleList heights = new DoubleList(n, 0.0);
         BoolList isObject = new BoolList(n, false);
+        // [한글] 글자처럼 놓인 표·그림·도형. 앞 글자가 무엇이든 그 앞에서, 줄 머리에 올 수 있는 글자라면 그 뒤에서 줄을 나눌 수 있다.
+        // 수식은 앞뒤 글자와 한 낱말로 묶인다 (저장된 줄 48개와 21개에서 확인).
+        // Tables, pictures and shapes set as characters: a line may break before them after any character, and after them
+        // before any that may start a line. An equation stays with the word around it.
+        BoolList loose = new BoolList(n, false);
+        DoubleList marks = new DoubleList(n, 0.0); // 개체 글자 자신의 크기 / the size of an object's own character
         int objIdx = 0;
         int fieldIdx = 0;
         double defaultHeight = ctx.style(para.charShapeAt(0), Lang.LANG_HANGUL).size;
@@ -173,9 +179,11 @@ public final class LineBreaker {
             CharStyle st = ctx.styleFor(para.charShapeAt(k), cp);
             heights.set(k, st.size);
             if (cp == Document.OBJECT_CHAR) {
+                marks.set(k, st.size);
                 if (objIdx < objects.size()) {
                     ObjectPlacement pl = LineLayout.placementOf(objects.get(objIdx));
                     if (pl != null && pl.treatAsChar()) {
+                        loose.set(k, objects.get(objIdx).kind() != ControlKind.EQUATION);
                         widths.set(k, pl.width + pl.outerMargin[0] + pl.outerMargin[1]);
                         double objH = pl.height;
                         if (objects.get(objIdx).kind() == ControlKind.TABLE) {
@@ -192,9 +200,9 @@ public final class LineBreaker {
                                     pl.width) + cap.gap;
                         }
                         heights.set(k, objH + pl.outerMargin[2] + pl.outerMargin[3]);
-                        isObject.set(k, true);
+                        isObject.set(k, !pl.affectsLineSpacing());
                     } else {
-                        heights.set(k, 0);
+                        heights.set(k, st.size);
                     }
                 }
                 objIdx++;
@@ -220,10 +228,13 @@ public final class LineBreaker {
         double condense = ps.minSpace() / 100.0;
         int latinUnit = ps.latinBreakUnit();
         int otherUnit = ps.nonLatinBreakUnit();
+        // [한글] '한 줄로 입력' 문단은 아무리 길어도 나누지 않는다. 그릴 때 줄 너비에 맞게 좁힌다 (LineLayout, issue9085의 한컴 2024 PDF).
+        // A one-line paragraph is never broken; it is narrowed to the line when drawn.
+        boolean oneLine = ps.oneLine() || para.oneLine;
         RenderContext.ParaHeadText head = ctx.paraHead(para);
         double headWidth = head != null ? ctx.paraHeadWidth(para, head) : 0.0;
         while (true) {
-            double indentOff = first ? Math.max(0, ps.indent) : Math.max(0, -ps.indent);
+            double indentOff = first ? LineLayout.firstIndent(ctx, para, segWidth) : Math.max(0, -ps.indent);
             if (!first && head != null && head.head != null && head.head.autoIndent) {
                 indentOff = Math.max(indentOff, Math.max(0, ps.indent) + headWidth);
             }
@@ -255,10 +266,11 @@ public final class LineBreaker {
                     break;
                 }
                 boolean space = c == ' ' || c == 0x3000;
-                if (!space && k > lineStart && canBreakBefore(para.text, k, latinUnit, otherUnit)) {
+                if (!space && k > lineStart && (loose.get(k) || (loose.get(k - 1) && !startForbidden(c))
+                        || canBreakBefore(para.text, k, latinUnit, otherUnit))) {
                     lastBreak = k;
                 }
-                if (!space && k > lineStart && w + widths.get(k) - shrink > avail + 0.5) {
+                if (!oneLine && !space && k > lineStart && w + widths.get(k) - shrink > avail + 0.5) {
                     // [한글] 나눌 자리가 없어 글자 단위로 자를 때, 줄 맨 앞에 올 수 없는 글자(닫는 괄호 등)는
                     // 다음 줄로 넘기지 않고 이 줄 끝에 붙인다 (한컴 2024: 글자 사이를 좁혀 한 줄에 넣는다).
                     if (lastBreak > lineStart) {
@@ -286,9 +298,16 @@ public final class LineBreaker {
             double textH = 0; // tallest text, without objects: percent line spacing follows it
             for (int i = lineStart; i < k; i++) {
                 h = Math.max(h, heights.get(i));
-                if (!isObject.get(i)) {
-                    textH = Math.max(textH, heights.get(i));
-                }
+                textH = Math.max(textH, isObject.get(i) ? marks.get(i) : Math.max(heights.get(i), marks.get(i)));
+            }
+            // [한글] 마지막 줄의 높이와 줄 간격은 문단 끝 표시의 글자 크기도 센다. 개체만 있는 줄의 줄 간격은 개체 글자와 문단 끝
+            // 표시 가운데 큰 크기를 따른다 (저장된 줄 335개에서 예외 없음).
+            // The paragraph end mark counts in the last line's height and spacing; a line of objects alone takes its spacing
+            // from the larger of the object characters and the end mark.
+            if (k >= n) {
+                double endSize = ctx.style(para.charShapeAt(n), Lang.LANG_HANGUL).size;
+                h = Math.max(h, endSize);
+                textH = Math.max(textH, endSize);
             }
             if (h <= 0) {
                 h = defaultHeight;
