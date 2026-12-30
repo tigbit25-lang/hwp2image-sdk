@@ -1310,6 +1310,7 @@ bool Paginator::planCells(const model::TableControl& table, const PageLayout& pa
     // A repeat flag without title cells may lower the continued parts by the top outer margin.
     const bool gapped = table.repeatHeader && header <= 0 && margin[2] > 0;
     if (gapped) {
+        bool inlineTable = false;
         // 칸 속에 떠 있는 표가 있으면 전처럼 둔다 (inner-table-01: 저장된 줄이 그 표보다 먼저 만들어졌다).
         // Cells holding tables that are not inline are left to the usual split.
         for (const std::vector<model::Paragraph>& list : table.lists) {
@@ -1317,9 +1318,13 @@ bool Paginator::planCells(const model::TableControl& table, const PageLayout& pa
                 for (const auto& c : p.controls) {
                     const model::ObjectPlacement* pl = c->kind() == model::ControlKind::Table ? render::LineLayout::placementOf(*c) : nullptr;
                     if (pl != nullptr && !pl->treatAsChar()) return false;
+                    inlineTable = inlineTable || (pl != nullptr && pl->height > 5000);
                 }
             }
         }
+        // [한글] 글자처럼 놓인 큰 표가 든 칸이 있을 때만: 글만 든 표는 보통 방법이 한컴에 더 가깝다 (8141, kps-ai).
+        // Only for cells holding large inline tables; plain text cells are closer to Hancom with the usual split.
+        if (!inlineTable) return false;
     }
     const double below = render::TableRenderer::partGap(table) + std::max(0, margin[3]);
     const double gap = header > 0 || gapped ? std::max(0, margin[2]) : 0;  // placePending 의 gap 과 같다
