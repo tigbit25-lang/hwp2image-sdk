@@ -114,6 +114,29 @@ bool CellPager::applies(render::RenderContext& ctx, const model::TableControl& t
     return true;
 }
 
+// [한글] 개체만 있는데 줄 배치가 저장되지 않은 문단. A paragraph of objects alone saved without its line.
+bool CellPager::lostLine(const model::Paragraph& p) {
+    return p.lineSegs.empty() && !p.text.empty() &&
+           std::all_of(p.text.begin(), p.text.end(), [](char16_t ch) { return ch == model::OBJECT_CHAR || ch <= 32; });
+}
+
+// [한글] 칸의 문단마다 저장된 줄. 저장되지 않은 문단(lostLine)은 새로 만든 줄을 앞 문단 바로 아래에 둔다 (issue7062).
+// The stored lines of each paragraph; one saved without lines gets fresh ones right below the paragraph before it.
+std::vector<std::vector<model::LineSeg>> CellPager::linesOf(render::RenderContext& ctx, const std::vector<model::Paragraph>& list,
+                                                            double width) {
+    std::vector<std::vector<model::LineSeg>> out;
+    int32_t end = 0;
+    for (const model::Paragraph& p : list) {
+        out.push_back(p.lineSegs);
+        if (p.lineSegs.empty() && lostLine(p)) {
+            out.back() = ctx.lineSegs(p, width);
+            for (model::LineSeg& s : out.back()) s.vertPos += end;
+        }
+        if (!out.back().empty()) end = out.back().back().vertPos + out.back().back().lineHeight + out.back().back().lineSpacing;
+    }
+    return out;
+}
+
 // [한글] 한컴이 칸마다 나눠 저장한 표인가: 셀 단위로 나뉘는 표가 한 쪽보다 길고, 어느 칸의 줄 위치가 처음으로 되돌아간다.
 // 모든 문단이 저장된 줄을 갖고 각주·세로쓰기가 없어야 한다.
 // Whether the stored lines show that Hancom split this table cell by cell.
@@ -127,7 +150,7 @@ bool CellPager::savedByCells(render::RenderContext& ctx, const model::TableContr
         int32_t last = -1;
         int32_t lastStart = -1;
         for (const model::Paragraph& p : *list) {
-            if (!ctx.storedLinesFit(p)) return false;
+            if (!ctx.storedLinesFit(p) && !lostLine(p)) return false;
             for (const model::LineSeg& s : p.lineSegs) {
                 if (s.vertPos <= last && !(s.vertPos == last && s.columnStart != lastStart)) restarts++;
                 last = s.vertPos;
@@ -213,6 +236,7 @@ bool CellPager::layInner(render::RenderContext& ctx, double top, double partTop,
 // Lays the cell's next lines into this part, up to the line where the stored positions start over.
 bool CellPager::layPage(render::RenderContext& ctx, const std::vector<model::Paragraph>& list, double width, double cellTop,
                         double partTop, double partEnd, double padBottom, Progress& at, PartMap& parts) {
+    if (at.segs.empty()) at.segs = linesOf(ctx, list, width);
     double last = -1;  // 이 조각에 놓은 마지막 줄의 저장 위치
     if (at.inner != nullptr) {
         if (!layInner(ctx, partTop + std::max(0, at.inner->placement.outerMargin[2]), partTop, partEnd, padBottom, at, parts, last)) return false;
@@ -222,8 +246,8 @@ bool CellPager::layPage(render::RenderContext& ctx, const std::vector<model::Par
     for (; at.para < list.size(); at.para++, at.line = 0) {
         const model::Paragraph& para = list[at.para];
         if (at.tops.size() <= at.para) at.tops.resize(at.para + 1);
-        for (; at.line < para.lineSegs.size(); at.line++) {
-            const model::LineSeg& seg = para.lineSegs[at.line];
+        for (; at.line < at.segs[at.para].size(); at.line++) {
+            const model::LineSeg& seg = at.segs[at.para][at.line];
             // 같은 높이에 나란히 저장된 조각(개체를 피해 나뉜 한 줄)은 되돌아간 줄이 아니다.
             // Pieces of one line beside an object share a position and are not a restart.
             const bool piece = at.line > 0 && seg.vertPos == last && seg.columnStart != lastStart;
@@ -313,7 +337,7 @@ void CellPager::alignParts(render::RenderContext& ctx, const model::TableControl
             const std::vector<double>& t = state[i].tops[k];
             if (t.empty()) continue;
             for (size_t l = 0; l < t.size(); l++) {
-                reach(t[l], t[l] + list[k].lineSegs[l].lineHeight);
+                reach(t[l], t[l] + state[i].segs[k][l].lineHeight);
             }
             const model::TableControl* split = splittableIn(list[k]);
             for (const render::ParagraphRenderer::FloatSpot& f : render::ParagraphRenderer::floatSpots(

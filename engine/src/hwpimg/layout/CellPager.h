@@ -54,10 +54,13 @@ private:
         double innerY = 0;                           // 그 표가 그려질 위치 (표 좌표)
         double bottom = 0;                           // 놓은 내용의 아래 끝 (표 좌표)
         std::vector<std::vector<double>> tops;       // 놓은 줄의 위 (표 좌표)
+        std::vector<std::vector<model::LineSeg>> segs;  // 문단마다 저장된 줄 (linesOf)
         bool byLines = false;                        // 저장된 줄이 되돌아간 곳에서 나누는 표 (savedByCells)
     };
     typedef std::map<const model::TableControl*, std::vector<render::RenderContext::NestedPart>> PartMap;
 
+    static bool lostLine(const model::Paragraph& p);
+    static std::vector<std::vector<model::LineSeg>> linesOf(render::RenderContext& ctx, const std::vector<model::Paragraph>& list, double width);
     static bool savedByCells(render::RenderContext& ctx, const model::TableControl& table, double laterRoom);
     static void alignParts(render::RenderContext& ctx, const model::TableControl& table, const std::vector<double>& rowY,
                            const std::vector<double>& ends, std::vector<Progress>& state, PartMap& parts);
