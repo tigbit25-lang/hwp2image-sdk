@@ -36,17 +36,19 @@ Paginator::Paginator(render::RenderContext& ctx) : ctx_(ctx) {}
 
 namespace {
 // [한글] 한컴이 나눈 적이 없는 저장 배치인지 (다른 프로그램이 쓴 파일): 본문 아래로 잇달아 이어지는 줄이 본문 높이의 1.5배를
-// 넘거나, 줄의 가로 위치가 거의 모두 왼쪽 여백을 이미 품어 종이 기준이다. 한컴은 이런 문서의 줄 정보를 하나도 쓰지 않고 줄부터
+// 넘거나, 줄의 가로 위치가 거의 모두 왼쪽 여백을 이미 품어 본문 오른쪽을 넘는다 (종이 기준). 한컴은 이런 문서의 줄 정보를 하나도 쓰지 않고 줄부터
 // 다시 나눈다 (issue2019, hwpx-02의 한컴 PDF).
 // Whether Hancom never laid a section out (written by another program): lines run on below its body to over one
-// and a half times its height, or nearly every line's x already holds the left margin, being measured from the
-// paper. Hancom uses nothing of such a layout and breaks every line again.
+// and a half times its height, or nearly every line's x already holds the left margin so that lines pass the
+// body's right edge, being measured from the paper. Hancom uses nothing of such a layout and breaks every line again.
 bool foreignLayout(const model::Section& section) {
     const model::PageDef& pd = section.pageDef;
     const double bodyH = pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom - pd.marginFooter;
+    const int32_t bodyW = pd.paperWidth() - pd.marginLeft - pd.marginRight - pd.marginGutter;
     int32_t beyond = 0;
     int32_t lines = 0;
     int32_t fromPaper = 0;
+    bool past = false;
     double last = -1;
     for (const model::Paragraph& p : section.paragraphs) {
         for (const model::LineSeg& seg : p.lineSegs) {
@@ -56,9 +58,10 @@ bool foreignLayout(const model::Section& section) {
             if (seg.segmentWidth <= 0) continue;
             lines++;
             if (pd.marginLeft > 0 && seg.columnStart >= pd.marginLeft) fromPaper++;
+            past = past || seg.columnStart + seg.segmentWidth > bodyW + 100;
         }
     }
-    return lines >= 20 && fromPaper * 10 > lines * 9;
+    return past && lines >= 20 && fromPaper * 10 > lines * 9;
 }
 void rebreakAll(render::RenderContext& ctx, const std::vector<model::Paragraph>& paras) {
     for (const model::Paragraph& p : paras) {
