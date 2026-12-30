@@ -549,8 +549,10 @@ void Paginator::addPage() {
         b.x = o.x;
         b.y = pg.bodyY + top;
         b.zOrder = o.zOrder;
+        b.layer = pl->textWrap() == 2 ? 2 : pl->textWrap() == 3 ? 3 : 0;
         pg.blocks.push_back(b);
         columnHasContent_ = true;
+        if (b.layer != 0 && o.y < 0) continue;  // 글 앞·뒤 개체는 글을 밀지 않는다. Takes no room.
         prevBottom_ = top + blockHeight(*o.control, *pl);
         prevTop_ = 0;
         used = prevBottom_ + pl->outerMargin[3];
@@ -2947,14 +2949,16 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
             }
             bool part = b.sliceBottom >= 0 && b.sliceBottom < height - 1;
             tableNotes(table, 0, part ? b.sliceBottom : 1e18, y - page.bodyY + (part ? b.sliceBottom : height));
-        } else if ((wrap == 0 || wrap == 1) && pl->vertRelTo() == 2 && pl->flowWithText() && columnCount_ == 1 && pageIndex + 1 == pages_.size()) {
-            // A picture or drawing that runs past the bottom goes to the top of the next page
-            // (when it fits on a page); its paragraph stays.
+        } else if (pl->vertRelTo() == 2 && pl->flowWithText() && columnCount_ == 1 && pageIndex + 1 == pages_.size()) {
+            // [한글] 쪽 아래로 넘치는 그림과 도형은 다음 쪽 맨 위로 가고 문단은 남는다. 글 앞이나 글 뒤 개체, 쪽보다 큰 개체도
+            // 같다 (issue8660, issue9528의 한컴 2020 PDF).
+            // A picture or drawing that runs past the bottom goes to the top of the next page; its paragraph
+            // stays. So does one in front of or behind the text, or taller than the page.
             double h = blockHeight(*c, *pl);
             // A stored layout shows it: the next paragraph starts again on the next page just
             // below where the object went.
             bool moves = true;
-            if (!flowAll_ && !ctx_.synthesized(para) && !para.lineSegs.empty()) {
+            if (wrap <= 1 && !flowAll_ && !ctx_.synthesized(para) && !para.lineSegs.empty()) {
                 moves = false;
                 const std::vector<model::Paragraph>& ps = *sectionParas_;
                 if (sectionParas_ != nullptr && &para >= ps.data() && &para + 1 < ps.data() + ps.size()) {
@@ -2977,7 +2981,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                 b.y -= pl->vertOffset;
                 moves = false;
             }
-            if (moves && y + h > bottom + 1 && h <= page.bodyHeight && y > page.bodyY + 1) {
+            if (moves && y + h > bottom + 1 && y > page.bodyY + 1) {
                 PendingObject o;
                 o.control = c.get();
                 o.x = x;
