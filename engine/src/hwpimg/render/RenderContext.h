@@ -85,6 +85,9 @@ public:
         usable_[&para] = false;
         discarded_.insert(&para);
     }
+    /// [한글] 줄 나눔까지 믿을 수 없는 문단: 저장된 자리도 지키지 않고 다시 나눈다.
+    /// Has lineSegs() break the paragraph anew, without keeping its stored breaks.
+    void rebreakLines(const model::Paragraph& para) { usable_[&para] = false; }
     /// True when discardStoredLines() was called for the paragraph.
     /// [한글] 낡은 줄 정보를 버리고 다시 배치하기로 한 문단인지. 목록을 다시 잴 때도 처음과 같이
     /// "다시 배치한 목록"으로 다뤄야 표 높이 계산과 그리기가 같은 위치를 쓴다.

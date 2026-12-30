@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 
 namespace hwpimg {
 namespace layout {
@@ -35,10 +34,52 @@ const double FIRST_PART_ROW_GAP = 100.0;
 
 Paginator::Paginator(render::RenderContext& ctx) : ctx_(ctx) {}
 
+namespace {
+// [한글] 한컴이 나눈 적이 없는 저장 배치인지 (다른 프로그램이 쓴 파일): 본문 아래로 잇달아 이어지는 줄이 본문 높이의 1.5배를
+// 넘거나, 줄의 가로 위치가 거의 모두 왼쪽 여백을 이미 품어 종이 기준이다. 한컴은 이런 문서의 줄 정보를 하나도 쓰지 않고 줄부터
+// 다시 나눈다 (issue2019, hwpx-02의 한컴 PDF).
+// Whether Hancom never laid a section out (written by another program): lines run on below its body to over one
+// and a half times its height, or nearly every line's x already holds the left margin, being measured from the
+// paper. Hancom uses nothing of such a layout and breaks every line again.
+bool foreignLayout(const model::Section& section) {
+    const model::PageDef& pd = section.pageDef;
+    const double bodyH = pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom - pd.marginFooter;
+    int32_t beyond = 0;
+    int32_t lines = 0;
+    int32_t fromPaper = 0;
+    double last = -1;
+    for (const model::Paragraph& p : section.paragraphs) {
+        for (const model::LineSeg& seg : p.lineSegs) {
+            beyond = seg.vertPos > bodyH && seg.vertPos > last ? beyond + 1 : 0;
+            last = seg.vertPos;
+            if (beyond >= 3 && seg.vertPos > bodyH * 1.5) return true;
+            if (seg.segmentWidth <= 0) continue;
+            lines++;
+            if (pd.marginLeft > 0 && seg.columnStart >= pd.marginLeft) fromPaper++;
+        }
+    }
+    return lines >= 20 && fromPaper * 10 > lines * 9;
+}
+void rebreakAll(render::RenderContext& ctx, const std::vector<model::Paragraph>& paras) {
+    for (const model::Paragraph& p : paras) {
+        ctx.rebreakLines(p);
+        for (const auto& c : p.controls) {
+            for (const std::vector<model::Paragraph>& list : c->lists) rebreakAll(ctx, list);
+        }
+    }
+}
+} // namespace
+
 std::vector<PageLayout> Paginator::paginate() {
     const model::Document& doc = ctx_.document();
     int32_t waiting[2] = {-1, -1};  // footnotes, endnotes
-    for (const model::Section& sec : doc.sections) findNoteRestarts(sec.paragraphs, waiting, 0);
+    for (const model::Section& sec : doc.sections) {
+        findNoteRestarts(sec.paragraphs, waiting, 0);
+        neverPaged_ = neverPaged_ || foreignLayout(sec);
+    }
+    if (neverPaged_) {
+        for (const model::Section& sec : doc.sections) rebreakAll(ctx_, sec.paragraphs);
+    }
     for (size_t s = 0; s < doc.sections.size(); s++) {
         startSection(static_cast<int32_t>(s), doc.sections[s]);
         if (s + 1 == doc.sections.size() && !doc.sections[s].paragraphs.empty()) lastPara_ = &doc.sections[s].paragraphs.back();
@@ -251,7 +292,9 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
             }
             prev = &p;
         }
-        flowAll_ = restarts >= 3;
+        // [한글] 쪽 아래로 여러 줄이 이어지는 저장 위치는 쪽을 나눈 적이 없는 배치이므로 쓰지 않는다 (hwpx-02의 한컴 2024 PDF).
+        // Positions that run on past the page were never paginated, so they are not used.
+        flowAll_ = restarts >= 3 || neverPaged_;
         flowRestarts_ = flowAll_;
         // A stored layout made for another paper width (the first line of a one-column
         // section much narrower or wider than the body, with nothing wrapped beside it) is
@@ -427,7 +470,10 @@ void Paginator::closeColumnRegion() {
 void Paginator::setBody(PageLayout& page, const model::PageDef& pd, bool vertical) {
     page.vertical = vertical;
     if (!vertical) {
-        page.bodyX = pd.marginLeft + pd.marginGutter;
+        // [한글] 맞쪽 편집의 짝수 쪽은 왼쪽(+제본)과 오른쪽 여백이 바뀐다 (온새미로의 한컴 2020 PDF).
+        // Facing pages: an even page swaps its left (and binding) margin with its right one.
+        const bool mirrored = pd.binding() == 1 && page.pageNumber % 2 == 0;
+        page.bodyX = mirrored ? pd.marginRight : pd.marginLeft + pd.marginGutter;
         page.bodyY = pd.marginTop + pd.marginHeader;
         page.bodyWidth = std::max(1, pd.paperWidth() - pd.marginLeft - pd.marginRight - pd.marginGutter);
         page.bodyHeight = std::max(1, pd.paperHeight() - pd.marginTop - pd.marginHeader - pd.marginBottom -
@@ -1046,6 +1092,12 @@ void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
                     // A new page number of 0 stays 0, so that the page after a cover is page 1.
                     page.pageNumber = std::max(0, g->newNumber);
                     nextPageNumber_ = page.pageNumber + 1;
+                    // [한글] 쪽 번호의 홀짝이 바뀌면 맞쪽 편집의 여백도 바뀐다. 이미 놓인 것도 함께 옮긴다.
+                    // A new number can turn an odd page even: its margins swap, with what already stands there.
+                    const double before = page.bodyX;
+                    setBody(page, page.pageDef, page.vertical);
+                    for (PageLayout::Line& l : page.lines) l.x += page.bodyX - before;
+                    for (PageLayout::Block& b : page.blocks) b.x += page.bodyX - before;
                 }
                 break;
             default:
@@ -1578,7 +1630,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     overflowTop_ = true;
                     // [한글] 저장된 자리가 새 쪽 맨 위에서 문단 위 간격만큼 아래면 그 간격을 둔다 (한컴 2024).
                     // A line stored at its spacing below the top of a page keeps that spacing.
-                    vp = regionTop_ + (synth || seg.vertPos == ps.spacingBefore ? ps.spacingBefore : 0);
+                    vp = regionTop_ + (synth || flowRestarts_ || seg.vertPos == ps.spacingBefore ? ps.spacingBefore : 0);
                 }
                 paraTop = vp;
                 anchorPage = pages_.size() - 1;

@@ -467,8 +467,14 @@ void HwpxParser::parseHeader(const XmlElement& head) {
             // 적힌 그대로다 (한컴 2020 PDF로 확인).
             // Values written directly in <hh:paraPr>, outside <hp:switch>, are doubled as in HWP 5 in files
             // older than xmlVersion 1.4 only.
-            const int32_t marginScale = oldUnits_ && p->child("margin") != nullptr ? 2 : 1;
-            if (const XmlElement* m = p->find("margin")) {
+            // [한글] 옛 형식에서 switch 안의 두 값이 어긋나면 한컴은 기본 분기(두 배 값)를 읽는다 (issue8474의 한컴 2020 PDF).
+            // In those old files Hancom reads the default branch (doubled values) of a switch.
+            const XmlElement* branches = p->child("switch");
+            const XmlElement* fallback = oldUnits_ && branches != nullptr ? branches->child("default") : nullptr;
+            const bool doubled = oldUnits_ && (p->child("margin") != nullptr || (fallback != nullptr && fallback->child("margin") != nullptr));
+            const int32_t marginScale = doubled ? 2 : 1;
+            const XmlElement* margins = fallback != nullptr && fallback->child("margin") != nullptr ? fallback->child("margin") : p->find("margin");
+            if (const XmlElement* m = margins) {
                 if (const XmlElement* e = m->child("intent")) ps.indent = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("left")) ps.leftMargin = e->attrInt("value", 0);
                 if (const XmlElement* e = m->child("right")) ps.rightMargin = e->attrInt("value", 0);
@@ -897,6 +903,10 @@ std::shared_ptr<Control> HwpxParser::parseCtrl(const XmlElement& el) {
             pd.width = pp->attrInt("width", pd.width);
             pd.height = pp->attrInt("height", pd.height);
             pd.attr = pp->attr("landscape") == "NARROWLY" ? 1 : 0;
+            // [한글] 제본 방법은 HWP 5.0 의 비트 1-2 와 같은 자리에 둔다. Binding at the bits HWP 5.0 uses.
+            const std::string gutter = pp->attr("gutterType");
+            if (gutter == "LEFT_RIGHT") pd.attr |= 1 << 1;
+            else if (gutter == "TOP_BOTTOM") pd.attr |= 2 << 1;
             if (const XmlElement* m = pp->child("margin")) {
                 pd.marginLeft = m->attrInt("left", pd.marginLeft);
                 pd.marginRight = m->attrInt("right", pd.marginRight);

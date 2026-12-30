@@ -176,6 +176,7 @@ private:
     double splitTop_ = 0;  // its top on this page
     bool hideFirstEmptyLine_ = false;  // the section hides an empty line at the top of a page
     bool overflowTop_ = false;         // the column was just opened by text running past the last one
+    bool neverPaged_ = false;    // the saved layout never broke pages: nothing of it is used
     bool flowRestarts_ = false;  // flowed only because its stored positions keep restarting at 0
     bool flowAll_ = false;   // the section's stored positions are unusable: lines follow each other
     const model::Paragraph* flowFrom_ = nullptr;
