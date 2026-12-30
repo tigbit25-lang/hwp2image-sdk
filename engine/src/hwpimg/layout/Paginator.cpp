@@ -399,6 +399,7 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
         // after them no longer hold; the whole section is flowed instead. A paragraph whose only
         // fault is an object far taller than its stored line is flowed from there on: the
         // positions before it still hold.
+        bool inside = true;
         flowFrom_ = nullptr;
         for (const model::Paragraph& p : section.paragraphs) {
             if (flowAll_ || flowFrom_ != nullptr) break;
@@ -410,9 +411,12 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
                 }
             }
             if (text && !render::RenderContext::storedLinesUsable(p, ctx_.document().docInfo)) {
-                if (render::RenderContext::tallInlineObject(p)) flowFrom_ = &p;
+                // [한글] 앞의 저장된 줄이 모두 본문 안에 있으면 앞 자리는 믿을 수 있으므로 여기서부터만 이어 배치한다.
+                // When every stored line before it lies inside the body, those positions hold: only the rest is flowed.
+                if (inside || render::RenderContext::tallInlineObject(p)) flowFrom_ = &p;
                 else flowAll_ = true;
             }
+            for (const model::LineSeg& seg : p.lineSegs) inside = inside && seg.vertPos + seg.textHeight <= bodyH + 1;
         }
     }
     if (pages_.empty()) {
