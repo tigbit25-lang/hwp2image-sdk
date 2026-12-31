@@ -34,6 +34,22 @@ std::u16string compact(const std::u16string& s) {
     return out;
 }
 
+// [한글] 폭 표마다 옛 한컴 글꼴인지. 글자 하나의 폭을 구할 때마다 보므로 이름 비교는 한 번만 해 둔다.
+// Whether each width table belongs to an old Hancom face: asked for every character, so the names are
+// compared once.
+struct OldFonts {
+    bool flags[hancom_metrics::FONT_COUNT];
+    int32_t first;  // the table the old faces share
+
+    OldFonts() : first(-1) {
+        for (int32_t i = 0; i < hancom_metrics::FONT_COUNT; ++i) {
+            flags[i] = std::u16string(hancom_metrics::FONT_NAMES[i]) == u"HFT";
+            if (flags[i] && first < 0) first = i;
+        }
+    }
+};
+const OldFonts OLD_FONTS;
+
 } // namespace
 
 // [한글] 글꼴 이름(별칭 포함)으로 폭 표 번호. 굵게 표가 따로 있으면 그것을. 그 밖의 한글 글꼴은 공통 한글 표, 모르면 -1.
@@ -86,9 +102,7 @@ int32_t HancomMetrics::find(const std::u16string& face, int32_t type, const std:
         return other >= 0 ? other : HAANSOFT_BATANG;
     }
     if (type == 2 && font == HAANSOFT_BATANG) {
-        for (int32_t i = 0; i < hancom_metrics::FONT_COUNT; ++i) {
-            if (oldHancomFont(i)) return i;
-        }
+        if (OLD_FONTS.first >= 0) return OLD_FONTS.first;
     }
     return font;
 }
@@ -146,7 +160,7 @@ int32_t HancomMetrics::boldExtra(int32_t font, int32_t codePoint) {
 // [한글] 옛 한컴 HFT 글꼴의 폭 표인지 (공백 폭을 한글 쪽으로 잡는 글꼴).
 bool HancomMetrics::oldHancomFont(int32_t font) {
     return font >= hancom_metrics::FONT_COUNT ||
-           (font >= 0 && std::u16string(hancom_metrics::FONT_NAMES[font]) == u"HFT");
+           (font >= 0 && OLD_FONTS.flags[font]);
 }
 
 // [한글] 글자 폭 (1000 단위). 표에 없으면 -1 (그때는 내장 글꼴 폭을 씀).
@@ -179,9 +193,7 @@ int32_t HancomMetrics::width(int32_t font, int32_t codePoint) {
         }
         if (w >= 0) return w;
     }
-    if (font >= hancom_metrics::FONT_COUNT) {
-        for (font = 0; !oldHancomFont(font);) ++font;
-    }
+    if (font >= hancom_metrics::FONT_COUNT) font = OLD_FONTS.first;
     // [한글] 옛 한컴 글꼴의 가운뎃점은 0.385 em, 다른 기호는 전각 한 칸, 반각 기호와 하이픈점(U+2027)은 반 칸.
     // Old faces: middle dot 0.385 em, other symbols a full cell, half-width ones half a cell.
     if (old && codePoint == 0xB7) return 385;
