@@ -1286,6 +1286,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
     }
     double keepDown = -1;  // bottom of the lowest tall line kept in this part
     double cutAt = limit;
+    bool spanCut = false;  // the cut was moved up by a line of a cell spanning rows
     for (const model::TableCell& c : table.cells) {
         int32_t r0 = std::min(c.row, nRows);
         int32_t r1 = std::min(c.row + c.rowSpan, nRows);
@@ -1367,6 +1368,12 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                     keepDown = std::max(keepDown, b);
                     continue;
                 }
+                // [한글] 여러 행을 합친 칸의 줄 때문에 옮겨진 위치에 걸렸지만 쪽 끝 안에 들어가는 한 행짜리 칸의 첫 줄도 이 조각에 둔다.
+                // So does the first line of a one-row cell when a line of a cell spanning rows moved the cut up.
+                if (spanCut && r1 - r0 == 1 && firstLine && a < cutAt && b > cutAt && b <= limit - pad[3]) {
+                    keepDown = std::max(keepDown, b);
+                    continue;
+                }
                 if (a < cutAt && (b > cutAt || b > limit - pad[3] || spacingOut) && a > from + 1) {
                     // [한글] 여러 행에 걸친 칸의 줄이 걸리고 그 줄 위와 자르는 위치 사이에 행 경계가 있으면 그
                     // 경계에서 자른다. 다른 칸의 행은 이 조각에 두고, 걸린 줄만 다음 조각 맨 위로 넘어간다
@@ -1381,6 +1388,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                         }
                     }
                     cutAt = edge > 0 ? edge : a;
+                    spanCut = spanCut || r1 - r0 > 1;
                 }
             }
             // Floating objects that would cross the cut start the next part, unless taller than a page.
