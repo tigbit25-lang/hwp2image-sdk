@@ -536,6 +536,29 @@ bool CellPager::plan(render::RenderContext& ctx, const model::TableControl& tabl
                 heights[static_cast<size_t>(c.row + c.rowSpan - 1)] += need - bottom;
                 settled = false;
             }
+            // [한글] 여러 행을 합친 칸이 이 조각에서 끝나면, 글을 앞 쪽에 다 그렸어도 이 조각에 글 전체의 높이만큼은 있어야 한다.
+            // 모자라면 걸친 마지막 행이 커진다 (한컴 2020 PDF: 재난문자 표준문안 17번 행).
+            // A spanning cell ending in this part keeps room for all its text there, even when the pages before drew it.
+            for (size_t i = 0; i < table.cells.size() && byLines && settled && from > 0; i++) {
+                const model::TableCell& c = table.cells[i];
+                const size_t last = static_cast<size_t>(c.row + c.rowSpan);
+                if (c.rowSpan <= 1 || rowY[static_cast<size_t>(c.row)] >= from - 1 || rowY[last - 1] < from - 1 || rowY[last] > end + 1) continue;
+                const int32_t* pad = render::TableRenderer::padding(table, c);
+                double text = 0;
+                int32_t lastTop = -1;
+                bool whole = true;  // 쪽을 넘지 않은 글 / text that stays on one page
+                for (const std::vector<model::LineSeg>& p : state[i].segs) {
+                    for (const model::LineSeg& l : p) {
+                        whole = whole && l.vertPos >= lastTop;
+                        lastTop = l.vertPos;
+                        text = std::max(text, static_cast<double>(l.vertPos + l.lineHeight));
+                    }
+                }
+                const double lack = pad[2] + text + pad[3] - (rowY[last] - from);
+                if (!whole || lack <= 1) continue;
+                heights[last - 1] += lack;
+                settled = false;
+            }
             // 다음 행이 들어가지 않아 남은 자리는 앞 행이 쪽 끝까지 늘어나 채운다.
             // The row before the one that does not fit reaches the part's end.
             // 저장된 높이보다 커진 행은 늘어나지 않고 글 아래에서 끝난다.
