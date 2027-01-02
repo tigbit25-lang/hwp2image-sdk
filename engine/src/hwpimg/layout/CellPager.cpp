@@ -424,6 +424,11 @@ void CellPager::alignParts(render::RenderContext& ctx, const model::TableControl
             reached[r][n] = std::max({reached[r][n], cells[i].content[n] + render::TableRenderer::padding(table, c)[3], rowY[r] + c.height});
         }
     }
+    // [한글] 여러 행을 합친 칸이 걸치는 행은 쪽 끝까지 늘어난다 (m008). / A row a spanning cell runs through is filled to the page end.
+    for (const model::TableCell& c : table.cells) {
+        if (c.rowSpan <= 1) continue;
+        for (size_t r = static_cast<size_t>(c.row); r < static_cast<size_t>(c.row + c.rowSpan) && r < reached.size(); r++) reached[r].clear();
+    }
     for (size_t i = 0; i < table.cells.size(); i++) {
         const model::TableCell& c = table.cells[i];
         // [한글] 반복을 켠 한 칸 너비 표는 첫 행 뒤의 칸을 조각마다 가운데로 옮기지 않는다 (issue1949, 1770, 9009).
