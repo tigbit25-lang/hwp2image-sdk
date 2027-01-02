@@ -72,23 +72,38 @@ std::u16string LineLayout::fieldText(RenderContext& ctx, const model::Control& c
     return u"";
 }
 
-// [한글] 글자 폭: 한컴 글자 폭 표가 있으면 그것을, 없으면 내장 글꼴의 폭을 쓴다 (장평 반영).
-double LineLayout::advance(const CharStyle& style, int32_t codePoint, double size) {
+// [한글] 한글이 글자를 재는 단위 (HWPUNIT). The unit Hancom measures characters in.
+static const double WIDTH_UNIT = 4;
+
+// [한글] 글자 크기에 대한 글자 폭의 비율 (장평 앞): 한컴 글자 폭 표가 있으면 그것을, 없으면 내장 글꼴의 폭을 쓴다.
+// Advance as a fraction of the font size, before the character scale.
+static double widthRatio(const CharStyle& style, int32_t codePoint) {
     // [한글] 고정폭 빈칸(U+2007 로 읽음)은 글꼴과 관계없이 글자 크기의 1/4 폭이다. 한컴 2024 PDF 35개 문서에서
     // 앞뒤 글자의 간격으로 잰 값이다 (자간과 장평을 뺀 값).
     // A fixed-width space is a quarter of the font size wide, whatever the font.
-    if (codePoint == 0x2007) return size * 0.25 * style.scaleX;
+    if (codePoint == 0x2007) return 0.25;
     // [한글] '글꼴에 어울리는 빈칸'을 끈 글자(기본)의 빈칸은 글꼴과 관계없이 글자 크기의 절반 폭이다
     // (한컴 2024: 맑은 고딕처럼 빈칸이 좁은 글꼴도 절반 폭으로 놓는다).
     // Without "use font space" a space is half the font size wide, whatever the font.
     // [한글] 묶음 빈칸(U+00A0)도 같다. / So is a non-breaking space.
-    if ((codePoint == ' ' || codePoint == 0xA0) && !style.fontSpace) return size * 0.5 * style.scaleX;
+    if ((codePoint == ' ' || codePoint == 0xA0) && !style.fontSpace) return 0.5;
     // [한글] 숨은 하이픈은 폭이 없다 (줄 끝에서만 '-' 를 그린다).
     if (codePoint == model::SOFT_HYPHEN) return 0;
     int32_t w = font::HancomMetrics::width(style.metrics, codePoint);
     if (w >= 0 && style.bold) w += font::HancomMetrics::boldExtra(style.metrics, codePoint);
-    if (w >= 0) return w * size / 1000.0 * style.scaleX;
-    return font::TextPainter::advance(*style.fonts, codePoint, size, style.scaleX);
+    if (w >= 0) return w / 1000.0;
+    return font::TextPainter::advance(*style.fonts, codePoint, 1000.0, 1.0) / 1000.0;
+}
+
+// [한글] 한글은 글자를 1/1800 인치(4 HWPUNIT) 단위로 잰다: 글자 크기와 거기에 장평을 곱한 값은 끝수를 버리고 글자 폭은 반올림한다.
+// 함초롬바탕 10pt 의 한글은 970 이 아니라 972, 10.5pt 글자는 1050 이 아니라 1048 이다 (한컴 PDF의 글자 자리 약 14만 개에서 잼).
+// Hancom measures characters in 1/1800 inch (4 HWPUNIT): the font size and its scaled width are cut down to whole units
+// and the advance is rounded (measured on about 140,000 characters of its PDFs).
+double LineLayout::advance(const CharStyle& style, int32_t codePoint, double size) {
+    const double width = std::floor(style.scaleX * std::floor(size / WIDTH_UNIT + 1e-6) + 1e-6);
+    // [한글] 글자 크기로 정해지는 빈칸(1/2, 1/4)은 끝수를 버린다. Spaces set as a share of the font size are cut down.
+    const bool shareOfSize = codePoint == 0x2007 || ((codePoint == ' ' || codePoint == 0xA0) && !style.fontSpace);
+    return std::floor(widthRatio(style, codePoint) * width + (shareOfSize ? 1e-6 : 0.5 + 1e-7)) * WIDTH_UNIT;
 }
 
 // [한글] 한컴이 사용자 영역 글자 조각으로 쓰는 10 이상의 원문자/네모 숫자를 숫자로 읽는다.
@@ -161,8 +176,10 @@ double LineLayout::composeWidth(RenderContext& ctx, int32_t charShapeId, const m
 // [한글] 스타일의 크기로 잰 글자 폭.
 double LineLayout::charWidth(const CharStyle& style, int32_t codePoint) {
     double w = advance(style, codePoint, style.size);
-    // [한글] 자간은 글자 폭에 대한 비율이다 (한컴 2024).
-    return w + w * style.spacing;
+    // [한글] 자간은 글자 폭에 대한 비율이고, 같은 단위로 반올림한다 (반은 0에서 먼 쪽으로).
+    // Letter spacing is a share of the advance, rounded to the same unit (halves away from zero).
+    const double extra = w / WIDTH_UNIT * style.spacing;
+    return w + std::round(extra + (extra < 0 ? -1e-7 : 1e-7)) * WIDTH_UNIT;
 }
 
 // [한글] 한 줄(LineSeg)의 글자와 개체를 가로로 배치해 항목 목록을 만든다.
@@ -173,6 +190,42 @@ double LineLayout::firstIndent(RenderContext& ctx, const model::Paragraph& para,
     if (indent <= 0) return 0;
     const double size = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
     return width - indent < size * 1.2 ? 0 : indent;
+}
+
+double LineLayout::hangingIndent(RenderContext& ctx, const model::Paragraph& para, double width) {
+    const double indent = std::max(0, -ctx.paraShape(para.paraShapeId).indent);
+    if (indent <= 0) return 0;
+    const double size = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
+    return width - indent < size * 1.2 ? 0 : indent;
+}
+
+double LineLayout::tabEnd(const model::TabDef* tabs, double pen, double left, double width, double follow, bool lastTab,
+                          int32_t& leader) {
+    double stop = -1;
+    int32_t type = 0;
+    leader = 0;
+    if (tabs != nullptr) {
+        for (const model::TabStop& t : tabs->stops) {
+            // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
+            // A right or centre stop without room for the text that follows is passed over.
+            const double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
+            if (t.position - left - need > pen + 1) {
+                stop = std::min(static_cast<double>(t.position) - left, width);
+                type = t.type;
+                leader = t.leader;
+                break;
+            }
+        }
+        if (stop < 0 && tabs->autoTabRight && lastTab) {
+            stop = width;
+            type = 1;
+        }
+    }
+    if (stop < 0) stop = (std::floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
+    double next = stop;
+    if (type == 1 || type == 3) next = stop - follow;
+    else if (type == 2) next = std::min(stop - follow / 2, std::max(stop, width) - follow);
+    return std::max(next, pen);
 }
 
 std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model::Paragraph& para,
@@ -189,7 +242,8 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
     const model::ParaShape& ps = ctx.paraShape(para.paraShapeId);
     bool firstLine = segIndex == 0;
     bool lastLine = segIndex + 1 == static_cast<int32_t>(segs.size());
-    double indentOff = firstLine ? firstIndent(ctx, para, seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth) : std::max(0, -ps.indent);
+    const double lineWidth = seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth;
+    double indentOff = firstLine ? firstIndent(ctx, para, lineWidth) : hangingIndent(ctx, para, lineWidth);
     const RenderContext::ParaHeadText* head = ctx.paraHead(para);
     if (!firstLine && head != nullptr && head->head != nullptr && head->head->autoIndent) {
         // Automatic hanging indent: later lines start under the text after the number.
@@ -231,7 +285,8 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
             it.style = &ctx.style(shapeId, model::LANG_LATIN);
             if (objIdx < objects.size()) {
                 it.control = objects[objIdx];
-                const model::ObjectPlacement* pl = placementOf(*it.control);
+                const model::ObjectPlacement* pl = ctx.refitted(*it.control);
+                if (pl == nullptr) pl = placementOf(*it.control);
                 if (pl != nullptr && pl->treatAsChar()) {
                     it.width = pl->width + pl->outerMargin[0] + pl->outerMargin[1];
                 }
@@ -299,31 +354,8 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         for (size_t j = i + 1; j < items.size(); j++) {
             if (items[j].kind == TAB) lastTab = false;
         }
-        double stop = -1;
-        int32_t type = 0;
         int32_t leader = 0;
-        if (tabs != nullptr) {
-            for (const model::TabStop& t : tabs->stops) {
-                // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
-                // A right or centre stop without room for the text that follows is passed over.
-                const double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
-                if (t.position - left - need > pen + 1) {
-                    stop = std::min(static_cast<double>(t.position) - left, width);
-                    type = t.type;
-                    leader = t.leader;
-                    break;
-                }
-            }
-            if (stop < 0 && tabs->autoTabRight && lastTab) {
-                stop = width;
-                type = 1;
-            }
-        }
-        if (stop < 0) stop = (std::floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
-        double next = stop;
-        if (type == 1 || type == 3) next = stop - follow;
-        else if (type == 2) next = std::min(stop - follow / 2, std::max(stop, width) - follow);
-        if (next < pen) next = pen;
+        const double next = tabEnd(tabs, pen, left, width, follow, lastTab, leader);
         it.width = next - pen;
         it.leader = leader;
         pen = next;

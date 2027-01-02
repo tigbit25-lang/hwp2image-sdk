@@ -164,7 +164,21 @@ public final class EqSymbols {
         }
     }
 
+    /**
+     * [한글] ASCII 영문을 대문자로 (명령어 비교용). 한글은 over, OVER, Over 만 명령으로 읽고 oVer 처럼 섞어 쓴 낱말은 글자로
+     * 찍으므로 그런 낱말은 바꾸지 않고 돌려준다.
+     *
+     * Commands are read in lower case, upper case or with a capital first letter only; other spellings are
+     * plain letters and come back unchanged, matching no command.
+     */
     public static String upper(String s) {
+        boolean low = false;
+        boolean capital = false; // after the first letter
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) >= 'a' && s.charAt(i) <= 'z') low = true;
+            if (i > 0 && s.charAt(i) >= 'A' && s.charAt(i) <= 'Z') capital = true;
+        }
+        if (low && capital) return s;
         StringBuilder r = new StringBuilder(s);
         for (int k = 0; k < r.length(); k++) {
             if (r.charAt(k) >= 'a' && r.charAt(k) <= 'z') {

@@ -6,6 +6,7 @@
 
 #include "hwpimg/font/TextPainter.h"
 #include "hwpimg/render/LineLayout.h"
+#include "hwpimg/render/EquationRenderer.h"
 #include "hwpimg/render/RenderContext.h"
 #include "hwpimg/render/ParagraphRenderer.h"
 #include "hwpimg/render/TableRenderer.h"
@@ -115,6 +116,12 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     size_t n = para.text.size();
     std::vector<double> widths(n, 0.0);
     std::vector<double> heights(n, 0.0);
+    // [한글] 글자마다 더해지는 자간. 줄 끝 글자의 자간은 줄에 들어가는지 볼 때 세지 않는다 (저장된 줄 약 5만 개에서 확인).
+    // Letter spacing of each character. That of a line's last character does not count when the line is filled.
+    std::vector<double> spacings(n, 0.0);
+    // [한글] 줄 기준선은 글자와 개체의 기준선 위 높이 가운데 가장 큰 값이다 (수식이 든 저장된 줄 9,507개에서 확인).
+    // The line's baseline lies below its top by the largest ascent of its characters and objects.
+    std::vector<double> ascents(n, 0.0);
     std::vector<bool> isObject(n, false);
     // [한글] 글자처럼 놓인 표·그림·도형. 앞 글자가 무엇이든 그 앞에서, 줄 머리에 올 수 있는 글자라면 그 뒤에서 줄을 나눌 수 있다.
     // 수식은 앞뒤 글자와 한 낱말로 묶인다 (저장된 줄 48개와 21개에서 확인).
@@ -124,16 +131,21 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     std::vector<double> marks(n, 0.0);  // 개체 글자 자신의 크기 / the size of an object's own character
     size_t objIdx = 0;
     size_t fieldIdx = 0;
-    double defaultHeight = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
+    // [한글] 줄 높이는 상대 크기와 위·아래 첨자로 줄거나 늘기 전의 글자 크기를 따른다 (저장된 줄 236개에서 예외 없음).
+    // Line heights follow the font size before the relative size and super- or subscript apply.
+    double defaultHeight = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).lineSize;
     for (size_t k = 0; k < n;) {
         int32_t units = 1;
         int32_t cp = font::TextPainter::codePointAt(para.text, k, units);
         const CharStyle& st = ctx.styleFor(para.charShapeAt(static_cast<int32_t>(k)), cp);
-        heights[k] = st.size;
+        heights[k] = st.lineSize;
         if (cp == model::OBJECT_CHAR) {
-            marks[k] = st.size;
+            marks[k] = st.lineSize;
             if (objIdx < objects.size()) {
                 const model::ObjectPlacement* pl = LineLayout::placementOf(*objects[objIdx]);
+                if (pl != nullptr && pl->treatAsChar() && para.lineSegs.empty() && objects[objIdx]->kind() == model::ControlKind::Equation) {
+                    pl = EquationRenderer::refit(ctx, static_cast<const model::EquationControl&>(*objects[objIdx]));
+                }
                 if (pl != nullptr && pl->treatAsChar()) {
                     loose[k] = objects[objIdx]->kind() != model::ControlKind::Equation;
                     widths[k] = pl->width + pl->outerMargin[0] + pl->outerMargin[1];
@@ -141,9 +153,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                     if (objects[objIdx]->kind() == model::ControlKind::Table) {
                         // Rows grow to fit their text.
                         const auto& table = static_cast<const model::TableControl&>(*objects[objIdx]);
-                        double rowsH = TableRenderer::geometry(ctx, table).rowY.back();
-                        // [한글] 칸에도 저장된 줄 배치가 없으면 표의 저장 높이는 낡은 값이라 행 높이 합을 쓴다.
-                        objH = TableRenderer::hasStoredLines(table) ? std::max(objH, rowsH) : rowsH;
+                        objH = TableRenderer::inlineHeight(ctx, table);
                     }
                     const model::Caption& cap = objects[objIdx]->caption;
                     if (cap.list >= 0 && cap.list < static_cast<int32_t>(objects[objIdx]->lists.size()) &&
@@ -154,13 +164,16 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                     }
                     heights[k] = objH + pl->outerMargin[2] + pl->outerMargin[3];
                     isObject[k] = !pl->affectsLineSpacing();
+                    if (objects[objIdx]->kind() == model::ControlKind::Equation) {
+                        ascents[k] = pl->outerMargin[2] + ctx.equationAscent(static_cast<const model::EquationControl&>(*objects[objIdx]));
+                    }
                 } else {
-                    heights[k] = st.size;
+                    heights[k] = st.lineSize;
                 }
             }
             objIdx++;
         } else if (cp == '\t') {
-            widths[k] = 4000.0;
+            // 너비는 줄에서의 자리에 따라 다르므로 줄을 채울 때 구한다 / set while the line is filled
         } else if (cp == model::FIELD_CHAR) {
             if (fieldIdx < fields.size() && fields[fieldIdx]->kind() == model::ControlKind::Compose) {
                 const auto* g = static_cast<const model::GenericControl*>(fields[fieldIdx]);
@@ -169,6 +182,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
             fieldIdx++;
         } else if (cp != '\n' && cp != '\r') {
             widths[k] = LineLayout::charWidth(st, cp);
+            spacings[k] = widths[k] - LineLayout::advance(st, cp, st.size);
             // [한글] 세로쓰기: 한중일 글자는 정사각 칸만큼 내려간다 (drawLineVertical 과 같은 규칙).
             if (ctx.verticalText && cp >= 0x2E80) widths[k] = std::max(widths[k], st.size);
         }
@@ -187,8 +201,10 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     const bool oneLine = ps.oneLine() || para.oneLine;
     const RenderContext::ParaHeadText* head = ctx.paraHead(para);
     double headWidth = head != nullptr ? ctx.paraHeadWidth(para, *head) : 0.0;
+    const model::TabDef* tabs = ctx.tabDef(ps.tabDefId);
+    const double tabLeft = std::max(0, ps.leftMargin);
     while (true) {
-        double indentOff = first ? LineLayout::firstIndent(ctx, para, segWidth) : std::max(0, -ps.indent);
+        double indentOff = first ? LineLayout::firstIndent(ctx, para, segWidth) : LineLayout::hangingIndent(ctx, para, segWidth);
         if (!first && head != nullptr && head->head != nullptr && head->head->autoIndent) {
             indentOff = std::max(indentOff, std::max(0, ps.indent) + headWidth);
         }
@@ -196,6 +212,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         double w = 0;          // width of the line so far
         double shrink = 0;     // how much its inner spaces may shrink
         bool hasText = false;  // spaces before the first character never shrink
+        double textEnd = 0;    // where the last character that is no space ends
         size_t k = lineStart;
         size_t lastBreak = 0;  // index the line may end before, 0 = none
         // [한글] 정해진 줄 시작 위치가 있으면 다음 시작 위치(또는 강제 줄바꿈)까지가 한 줄이다.
@@ -224,7 +241,20 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                 (loose[k] || (loose[k - 1] && !startForbidden(c)) || canBreakBefore(para.text, k, latinUnit, otherUnit))) {
                 lastBreak = k;
             }
-            if (!oneLine && !space && k > lineStart && w + widths[k] - shrink > avail + 0.5) {
+            if (c == '\t') {
+                double follow = 0;
+                size_t j = k + 1;
+                for (; j < n && para.text[j] != '\t' && para.text[j] != '\n' && para.text[j] != '\r'; j++) follow += widths[j];
+                int32_t leader = 0;
+                const double pen = indentOff + (first ? headWidth : 0.0) + w;
+                widths[k] = LineLayout::tabEnd(tabs, pen, tabLeft, segWidth, follow, j >= n || para.text[j] != '\t', leader) - pen;
+            }
+            // [한글] 빈칸을 줄이지 않고 잰 글이 이미 줄 너비를 채웠으면 그 뒤로 새 낱말을 시작하지 않는다. 빈칸을 줄이는 것은 줄에
+            // 걸친 낱말을 마저 넣을 때뿐이다 (저장된 줄 약 2만 5천 개에서 확인).
+            // No new word starts once the text fills the line with its spaces at full width: shrinking them only makes
+            // room for the word that crosses the line's end.
+            if (!oneLine && !space && shrink > 0 && para.text[k - 1] == ' ' && textEnd >= avail) break;
+            if (!oneLine && !space && k > lineStart && w + widths[k] - spacings[k] - shrink > avail + 0.5) {
                 // [한글] 나눌 자리가 없어 글자 단위로 자를 때, 줄 맨 앞에 올 수 없는 글자(닫는 괄호 등)는
                 // 다음 줄로 넘기지 않고 이 줄 끝에 붙인다 (한컴 2024: 글자 사이를 좁혀 한 줄에 넣는다).
                 // Forced in-word breaks keep a closing mark on this line; the line is squeezed.
@@ -236,17 +266,20 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
             }
             w += widths[k];
             if (space) {
-                if (hasText) shrink += widths[k] * condense;
+                if (hasText) shrink += (widths[k] - spacings[k]) * condense;
             } else if (widths[k] > 0) {
                 hasText = true;
+                textEnd = w;
             }
             k++;
             if (space) lastBreak = k;
         }
         double h = 0;
+        double ascent = 0;
         double textH = 0;  // tallest text, without objects: percent line spacing follows it
         for (size_t i = lineStart; i < k; i++) {
             h = std::max(h, heights[i]);
+            ascent = std::max(ascent, ascents[i] > 0 ? ascents[i] : heights[i] * 0.85);
             textH = std::max(textH, isObject[i] ? marks[i] : std::max(heights[i], marks[i]));
         }
         // [한글] 마지막 줄의 높이와 줄 간격은 문단 끝 표시의 글자 크기도 센다. 개체만 있는 줄의 줄 간격은 개체 글자와 문단 끝
@@ -254,8 +287,9 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         // The paragraph end mark counts in the last line's height and spacing; a line of objects alone takes its spacing
         // from the larger of the object characters and the end mark.
         if (k >= n) {
-            const double endSize = ctx.style(para.charShapeAt(static_cast<int32_t>(n)), model::LANG_HANGUL).size;
+            const double endSize = ctx.style(para.charShapeAt(static_cast<int32_t>(n)), model::LANG_HANGUL).lineSize;
             h = std::max(h, endSize);
+            ascent = std::max(ascent, endSize * 0.85);
             textH = std::max(textH, endSize);
         }
         if (h <= 0) h = defaultHeight;
@@ -265,7 +299,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         seg.vertPos = static_cast<int32_t>(std::lround(y));
         seg.lineHeight = static_cast<int32_t>(std::lround(h));
         seg.textHeight = seg.lineHeight;
-        seg.baselineGap = static_cast<int32_t>(std::lround(h * 0.85));
+        seg.baselineGap = static_cast<int32_t>(std::lround(ascent > 0 ? ascent : h * 0.85));
         seg.lineSpacing = static_cast<int32_t>(std::lround(
             ps.lineSpacingType == model::LineSpacingType::Percent ? lineSpacing(ps, textH) : lineSpacing(ps, h)));
         seg.columnStart = ps.leftMargin;

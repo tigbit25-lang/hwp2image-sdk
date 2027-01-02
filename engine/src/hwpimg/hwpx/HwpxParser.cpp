@@ -51,7 +51,9 @@ int32_t parseColor(const std::string& s, int32_t fallback) {
 
 // [한글] 테두리 종류 이름(SOLID, DASH ...)을 번호로.
 int32_t borderType(const std::string& s) {
-    static const char* names[] = {"NONE", "SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE",
+    // HWPX 의 DOT 은 한글의 2번 선(긴 토막), DASH 는 3번 선(점)이다 (같은 문서의 HWP 와 HWPX 에서 확인).
+    // HWPX writes line 2 (long strokes) as DOT and line 3 (dots) as DASH.
+    static const char* names[] = {"NONE", "SOLID", "DOT", "DASH", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE",
                                   "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE",
                                   "THICK_3D", "THICK_3D_REVERS", "3D", "3D_REVERS"};
     for (int32_t i = 0; i < 18; i++) {
@@ -125,7 +127,7 @@ int32_t numberFormat(const std::string& name) {
 
 // [한글] 테두리/글자 선 종류를 HWP 5.0 의 값(규격 표 25: 0 실선 ... 12 물결 이중선)으로.
 int32_t lineShape(const std::string& name) {
-    static const char* names[13] = {"SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE",
+    static const char* names[13] = {"SOLID", "DOT", "DASH", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE",
                                     "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLEWAVE"};
     return indexOf(name, names, 13, 0);
 }
@@ -140,6 +142,9 @@ void readParaHead(const XmlElement& h, model::ParaHead& head) {
     head.widthAdjust = h.attrInt("widthAdjust", 0);
     head.textOffsetPercent = h.attr("textOffsetType") != "HWPUNIT";
     head.textOffset = h.attrInt("textOffset", 50);
+    // [한글] 길이로 적은 간격은 HWPX 의 다른 옛 길이 값처럼 두 배로 적혀 있다 (g193 의 한컴 PDF: 1000 이 5pt).
+    // A distance is written doubled, like the other old HWPX lengths.
+    if (!head.textOffsetPercent) head.textOffset /= 2;
     int64_t cs = h.attrLong("charPrIDRef", -1);
     head.charShapeId = cs < 0 || cs >= 0xFFFFFFFFLL ? -1 : static_cast<int32_t>(cs);
     head.numberFormat = indexOf(h.attr("numFormat"), NUMBER_FORMATS, 17, 0);
@@ -382,11 +387,7 @@ void HwpxParser::parseHeader(const XmlElement& head) {
                 stop.position = item->attrInt("pos", 0) / (doubled ? 2 : 1);
                 stop.type = indexOf(item->attr("type"), tabTypes, 4, 0);
                 std::string leader = item->attr("leader");
-                // Same numbering as HWP line types; other dash patterns are drawn dotted.
-                if (leader.empty() || leader == "NONE") stop.leader = 0;
-                else if (leader == "SOLID") stop.leader = 1;
-                else if (leader == "DASH") stop.leader = 2;
-                else stop.leader = 3;
+                stop.leader = leader.empty() ? 0 : borderType(leader);
                 td.stops.push_back(stop);
             }
             putAt(info.tabDefs, t->attrInt("id", 0), td);
@@ -830,6 +831,11 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                             } else {
                                 raw += 8;
                             }
+                        } else {
+                            // [한글] 필드 시작/끝, 책갈피, 찾아보기 표시처럼 그리지 않는 컨트롤도 줄 위치(textpos)에서는 8 자리다
+                            // (보도자료 틀의 누름틀 첫 줄, 한컴 2022/2024 PDF).
+                            // Controls we do not draw (field begin/end, bookmark, index mark) still take 8 text positions.
+                            raw += 8;
                         }
                     }
                 }

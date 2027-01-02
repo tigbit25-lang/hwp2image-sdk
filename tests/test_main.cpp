@@ -24,6 +24,7 @@
 #include "hwpimg/render/VectorSink.h"
 #include "hwpimg/render/BorderPainter.h"
 #include "hwpimg/render/ShapeRenderer.h"
+#include "hwpimg/equation/EqSymbols.h"
 #include "hwpimg/equation/EqLayout.h"
 #include "hwpimg/equation/EqParser.h"
 #include "hwpimg/model/ShapeMath.h"
@@ -718,8 +719,8 @@ void testShapes() {
     check((bmp.get(10, 30) & 0xFF) < 60, "rectangle outline drawn on its left edge");
     check(bmp.get(60, 60) == raster::Bitmap::argb(255, 255, 255, 255), "nothing drawn outside the box");
 
-    // [한글] 파선은 한컴 2024처럼 짧은 토막(굵기의 1.5배)과 그보다 긴 간격(2.5배)으로 그린다.
-    // Dashed lines use short strokes with longer gaps, as Hancom 2024 draws them.
+    // [한글] 2번 선은 한컴처럼 긴 토막(굵기의 7.5배)과 그보다 짧은 간격(4.2배)으로 그린다.
+    // Line type 2 uses long strokes with shorter gaps, as Hancom draws it.
     {
         raster::Bitmap db(100, 10, raster::Bitmap::argb(255, 255, 255, 255));
         render::Device ddev(db, fonts.glyphCache(), 72);
@@ -732,16 +733,16 @@ void testShapes() {
             if (ink && !prev) runs++;
             prev = ink;
         }
-        check(runs >= 11 && runs <= 14 && inked < 50, "dashed line drawn as short strokes with longer gaps");
+        check(runs >= 4 && runs <= 5 && inked > 55 && inked < 75, "dashed line drawn as long strokes with shorter gaps");
     }
 
-    // [한글] 가는 파선은 토막을 1화소로 늘리지 않고, 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소
+    // [한글] 가는 점선은 토막을 1화소로 늘리지 않고, 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소
     // 간격으로 촘촘하게 그린다 (한컴 PDF의 0.36pt 파선은 1.2pt 주기).
-    // A thin dashed line becomes dense one-pixel dots instead of widely spaced strokes.
+    // A thin dotted line becomes dense one-pixel dots instead of widely spaced strokes.
     {
         raster::Bitmap db(100, 10, raster::Bitmap::argb(255, 255, 255, 255));
         render::Device ddev(db, fonts.glyphCache(), 72);
-        ddev.drawLine(0, 500, 10000, 500, 36, raster::Bitmap::argb(255, 0, 0, 0), render::Device::LINE_DASH);
+        ddev.drawLine(0, 500, 10000, 500, 36, raster::Bitmap::argb(255, 0, 0, 0), render::Device::LINE_DOT);
         int32_t runs = 0, inked = 0;
         bool prev = false;
         for (int32_t x = 0; x < 100; x++) {
@@ -750,7 +751,7 @@ void testShapes() {
             if (ink && !prev) runs++;
             prev = ink;
         }
-        check(runs >= 45 && inked <= 55, "thin dashed line drawn as dense one-pixel dots");
+        check(runs >= 45 && inked <= 55, "thin dotted line drawn as dense one-pixel dots");
     }
 
     // Line with an arrowhead at its end: the head is wider than the line.
@@ -2354,9 +2355,9 @@ void testInlineObjectUnderline() {
 
 // [한글] 밑줄은 줄의 글 영역(줄 정보 폭) 오른쪽 끝을 넘지 않는다 (한컴 2024: 칸 끝을 넘는 빈칸 밑줄을 끊음).
 // An underline stops at the right end of the line's text area.
-// [한글] 파선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (한컴 2024).
-// Dash tab leaders are drawn as middle dots at mid height, not as a line near the baseline.
-void testDashLeaderDrawsMiddleDots() {
+// [한글] 점선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (한컴 2024).
+// Dotted tab leaders are drawn as middle dots at mid height, not as a line near the baseline.
+void testDotLeaderDrawsMiddleDots() {
     model::Document doc;
     model::CharShape cs;
     cs.baseSize = 2000;
@@ -2367,7 +2368,7 @@ void testDashLeaderDrawsMiddleDots() {
     model::TabDef td;
     model::TabStop stop;
     stop.position = 18000;
-    stop.leader = 2;  // 파선
+    stop.leader = 3;  // 점선
     td.stops.push_back(stop);
     doc.docInfo.tabDefs.push_back(td);
     model::Paragraph para;
@@ -2392,8 +2393,104 @@ void testDashLeaderDrawsMiddleDots() {
         }
         return n;
     };
-    check(inkRows(15, 18) == 0, "no dash leader line near the baseline");
+    check(inkRows(15, 18) == 0, "no leader line near the baseline");
     check(inkRows(6, 15) > 10, "middle dots drawn at mid height");
+}
+
+// [한글] 줄 배치가 저장되지 않은 문단: 상대 크기는 줄 높이를 바꾸지 않고, 탭은 탭 자리까지의 너비로 세고, 엉뚱하게 적힌 수식 상자는
+// 조판한 크기로 바뀐다.
+// Paragraphs without stored lines: the relative size leaves the line height alone, tabs count with their real width,
+// and a wrong equation box is replaced by the laid-out size.
+void testUnstoredLines() {
+    model::Document doc;
+    model::CharShape cs;
+    cs.baseSize = 1000;
+    for (int32_t& v : cs.relSizes) v = 140;
+    doc.docInfo.charShapes.push_back(cs);
+    for (int32_t& v : cs.relSizes) v = 100;
+    doc.docInfo.charShapes.push_back(cs);
+    model::ParaShape ps;
+    ps.tabDefId = 0;
+    doc.docInfo.paraShapes.push_back(ps);
+    model::TabDef td;
+    for (int32_t k = 1; k <= 4; k++) {
+        model::TabStop stop;
+        stop.position = 6000 * k;
+        td.stops.push_back(stop);
+    }
+    doc.docInfo.tabDefs.push_back(td);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+
+    model::Paragraph para;
+    para.text = u"\uAC00\uB098";
+    std::vector<model::LineSeg> lines = render::LineBreaker::breakLines(ctx, para, 20000);
+    check(lines.size() == 1 && lines[0].lineHeight == 1000, "relative size does not change the line height");
+
+    model::Paragraph tabbed;
+    tabbed.charShapeRuns.push_back(model::CharShapeRun{0, 1});
+    tabbed.text = u"a\tb\tc\td";  // d ends near 18500
+    check(render::LineBreaker::breakLines(ctx, tabbed, 19500).size() == 1, "tabs up to their stops fit in the line");
+    check(render::LineBreaker::breakLines(ctx, tabbed, 18050).size() == 2, "tabs count with their real width");
+
+    model::Paragraph math;
+    math.charShapeRuns.push_back(model::CharShapeRun{0, 1});
+    math.text = std::u16string(1, model::OBJECT_CHAR);
+    auto eq = std::unique_ptr<model::EquationControl>(new model::EquationControl());
+    eq->script = u"x";
+    eq->fontSize = 1000;
+    eq->baseline = 85;
+    eq->placement.attr = 1;
+    eq->placement.width = 9000;
+    eq->placement.height = 5000;
+    const model::EquationControl* raw = eq.get();
+    math.controls.push_back(std::move(eq));
+    lines = render::LineBreaker::breakLines(ctx, math, 20000);
+    const model::ObjectPlacement* box = ctx.refitted(*raw);
+    check(box != nullptr && box->width < 2000 && box->height < 2000, "a wrong equation box is measured again");
+    check(lines.size() == 1 && lines[0].lineHeight < 2000, "the line takes the equation's own height");
+
+    // [한글] 글자 폭은 4 HWPUNIT 단위다: 10pt 함초롬바탕 한글 970 은 972, 10.5pt 의 1050 은 1048, 자간 -5% 는 -12.5 단위에서 -13 단위.
+    // Characters are measured in units of 4 HWPUNIT.
+    render::CharStyle st;
+    st.metrics = font::HancomMetrics::find(u"\uD568\uCD08\uB86C\uBC14\uD0D5");
+    check(std::fabs(render::LineLayout::advance(st, 0xAC00, 1000) - 972) < 0.01, "an advance is rounded to 4 HWPUNIT");
+    check(std::fabs(render::LineLayout::advance(st, 0xAC00, 1400) - 1360) < 0.01, "half a unit rounds up");
+    check(std::fabs(render::LineLayout::advance(st, ' ', 1100) - 548) < 0.01, "a space of half the font size is cut down");
+    st.scaleX = 0.95;
+    check(std::fabs(render::LineLayout::advance(st, 0xAC00, 900) - 828) < 0.01, "the scaled font width is cut down first");
+
+    // [한글] 줄 끝 글자의 자간은 세지 않는다 (좁은 자간이면 줄에 덜 들어간다). 빈칸을 줄이는 문단도 줄에 걸친 낱말까지만 넣는다.
+    // The last character's letter spacing does not count; shrinking spaces only admits the word crossing the end.
+    model::CharShape tight = doc.docInfo.charShapes[1];
+    for (int32_t& v : tight.spacings) v = -10;
+    doc.docInfo.charShapes.push_back(tight);
+    render::RenderContext ctx2(doc, fonts);
+    model::Paragraph word;
+    word.charShapeRuns.push_back(model::CharShapeRun{0, 2});
+    word.text = u"\uAC00\uB098 \uB2E4\uB77C";
+    const double em = render::LineLayout::advance(ctx2.style(2, model::LANG_HANGUL), 0xAC00, 1000);
+    double total = em;
+    for (size_t k = 0; k + 1 < word.text.size(); k++) {
+        total += render::LineLayout::charWidth(ctx2.styleFor(2, word.text[k]), word.text[k]);
+    }
+    check(render::LineBreaker::breakLines(ctx2, word, total).size() == 1, "the line holds the word up to its last character");
+    check(render::LineBreaker::breakLines(ctx2, word, total - 4).size() == 2, "the last character counts without its spacing");
+
+    doc.docInfo.paraShapes[0].attr1 |= 50LL << 9;  // spaces may shrink to half
+    render::RenderContext ctx3(doc, fonts);
+    model::Paragraph three;
+    three.charShapeRuns.push_back(model::CharShapeRun{0, 1});
+    three.text = u"\uAC00\uB098 \uB2E4\uB77C \uB9C8";
+    const double cell = render::LineLayout::advance(ctx3.style(1, model::LANG_HANGUL), 0xAC00, 1000);
+    lines = render::LineBreaker::breakLines(ctx3, three, cell * 4 + 300);
+    check(lines.size() == 2 && lines[1].textStart == 6, "shrunken spaces make room for the word that crosses the end");
+    three.text = u"\uAC00 \uB098 \uB2E4 \uB77C \uB9C8 \uBC14 \uC0AC";  // the last word fits with every space halved
+    check(render::LineBreaker::breakLines(ctx3, three, cell * 6 + 2504).size() == 1, "a word starts in a line not yet full");
+    check(render::LineBreaker::breakLines(ctx3, three, cell * 6 + 2500).size() == 2, "no new word starts after the text fills the line");
+
+    check(equation::EqSymbols::upper(u"Over") == u"OVER" && equation::EqSymbols::upper(u"oVer") == u"oVer",
+          "equation commands in mixed case are plain letters");
 }
 
 void testUnderlineStopsAtLineEnd() {
@@ -3183,7 +3280,7 @@ void testFixedWidthSpaceIsQuarterEm() {
     render::RenderContext ctx(doc, fonts);
     const render::CharStyle& st = ctx.style(0, model::LANG_LATIN);
     double w = render::LineLayout::advance(st, 0x2007, 1000);
-    check(std::fabs(w - 250 * st.scaleX) < 0.5, "a fixed-width space is a quarter of the font size wide");
+    check(std::fabs(w - 248) < 0.5, "a fixed-width space is a quarter of the font size wide, cut down to 4 HWPUNIT");
 }
 
 void testSpaceAndLetterSpacingWidths() {
@@ -3206,10 +3303,10 @@ void testSpaceAndLetterSpacingWidths() {
     check(font::HancomMetrics::width(malgun, ' ') == 351, "Malgun Gothic's own space is 0.351 em");
     check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(0, ' '), ' ') - 500) < 0.5,
           "a space is half an em without use-font-space");
-    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(1, ' '), ' ') - 351) < 0.5,
+    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(1, ' '), ' ') - 352) < 0.5,
           "use-font-space keeps the font's space");
     double digit = font::HancomMetrics::width(malgun, '0');
-    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) < 0.5,
+    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) <= 4,
           "letter spacing is a share of the glyph's width");
     check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(2, 0xAC00), 0xAC00) - 900) < 0.5,
           "letter spacing on a full-width glyph");
@@ -8854,7 +8951,8 @@ int main(int argc, char** argv) {
     testInconsistentCellWidthsFollowTableWidth();
     testInlineObjectUnderline();
     testUnderlineStopsAtLineEnd();
-    testDashLeaderDrawsMiddleDots();
+    testDotLeaderDrawsMiddleDots();
+    testUnstoredLines();
     testRowSplitTableKeepsMergedCellWhole();
     testStaleSpanKeepsOneRowHeights();
     testLastEmptyParagraphOpensPage();

@@ -81,6 +81,14 @@ public:
     /// 글자 1000에서 43856은 들여 쓰고 44306부터는 쓰지 않음).
     /// First line indent, not used where it would leave room for hardly one character.
     static double firstIndent(RenderContext& ctx, const model::Paragraph& para, double width);
+    /// [한글] 둘째 줄부터의 내어쓰기. 첫 줄 들여쓰기처럼 글자 하나 남짓도 남지 않는 좁은 줄에는 쓰지 않는다 (보도자료 표의 한컴 2022 PDF).
+    /// Hanging indent of the later lines, with the same limit.
+    static double hangingIndent(RenderContext& ctx, const model::Paragraph& para, double width);
+
+    /// [한글] 자리 pen(줄 왼쪽 끝에서 잰 값)에 있는 탭이 끝나는 자리. follow 는 다음 탭까지의 글 너비, leader 는 채움 모양.
+    /// Where a tab at `pen` ends, measured from the line's left edge; `follow` is the width of the text up to the next tab.
+    static double tabEnd(const model::TabDef* tabs, double pen, double left, double width, double follow, bool lastTab,
+                         int32_t& leader);
 
     /// Width of a character in HWPUNIT (advance plus letter spacing).
     static double charWidth(const CharStyle& style, int32_t codePoint);

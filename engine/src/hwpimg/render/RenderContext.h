@@ -80,6 +80,14 @@ public:
     bool storedLinesTooWide(const model::Paragraph& para);
     /// True when lineSegs() had to break the paragraph itself.
     bool synthesized(const model::Paragraph& para) const;
+
+    /// [한글] 다시 잰 수식 상자(EquationRenderer::refit). 재지 않은 개체면 nullptr.
+    /// The box of an equation measured again, or null.
+    const model::ObjectPlacement* refitted(const model::Control& control) const;
+    const model::ObjectPlacement* keepRefitted(const model::Control& control, const model::ObjectPlacement& box, double ascent);
+    /// [한글] 수식 상자 위 끝에서 기준선까지 (다시 잰 높이면 조판한 값, 아니면 저장된 기준선 비율).
+    /// From the top of an equation's box to its baseline.
+    double equationAscent(const model::EquationControl& eq) const;
     /// Has lineSegs() break the paragraph here from now on (its stored lines are stale).
     void discardStoredLines(const model::Paragraph& para) {
         usable_[&para] = false;
@@ -220,6 +228,8 @@ private:
     const model::Document& doc_;
     font::FontManager& fonts_;
     std::map<int64_t, CharStyle> styles_;
+    std::map<const model::Control*, model::ObjectPlacement> refitted_;
+    std::map<const model::Control*, double> refittedAscents_;
     std::map<int32_t, bool> hftSpace_;
     std::map<const model::Control*, int32_t> objectNumbers_;
     bool objectNumbersReady_ = false;

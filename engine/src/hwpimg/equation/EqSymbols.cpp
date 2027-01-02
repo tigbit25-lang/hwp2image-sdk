@@ -288,8 +288,18 @@ const char16_t* const GLUED_FUNCTIONS[] = {u"arcsin", u"arccos", u"arctan", u"co
                                            u"log",    u"ln",     u"exp"};
 } // namespace
 
-// [한글] ASCII 영문을 대문자로 (명령어 비교용).
+// [한글] ASCII 영문을 대문자로 (명령어 비교용). 한글은 over, OVER, Over 만 명령으로 읽고 oVer 처럼 섞어 쓴 낱말은 글자로 찍으므로
+// (issue10147 의 한컴 2020 PDF), 그런 낱말은 바꾸지 않고 돌려준다.
+// Commands are read in lower case, upper case or with a capital first letter only; other spellings are plain
+// letters and come back unchanged, matching no command.
 std::u16string EqSymbols::upper(const std::u16string& s) {
+    bool low = false;
+    bool capital = false;  // after the first letter
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] >= u'a' && s[i] <= u'z') low = true;
+        if (i > 0 && s[i] >= u'A' && s[i] <= u'Z') capital = true;
+    }
+    if (low && capital) return s;
     std::u16string r = s;
     for (char16_t& c : r) {
         if (c >= u'a' && c <= u'z') c = static_cast<char16_t>(c - u'a' + u'A');

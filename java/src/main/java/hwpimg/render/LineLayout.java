@@ -119,21 +119,40 @@ public final class LineLayout {
         return "";
     }
 
-    // Advance without letter spacing: Hancom widths when known, else the font's own.
-    public static double advance(CharStyle style, int codePoint, double size) {
+    /** [한글] 한글이 글자를 재는 단위 (HWPUNIT). The unit Hancom measures characters in. */
+    private static final double WIDTH_UNIT = 4;
+
+    /**
+     * [한글] 글자 크기에 대한 글자 폭의 비율 (장평 앞): 한컴 글자 폭 표가 있으면 그것을, 없으면 내장 글꼴의 폭을 쓴다.
+     * Advance as a fraction of the font size, before the character scale.
+     */
+    private static double widthRatio(CharStyle style, int codePoint) {
         // [한글] 고정폭 빈칸(U+2007 로 읽음)은 글꼴과 관계없이 글자 크기의 1/4 폭이다. 한컴 2024 PDF 35개 문서에서
         // 앞뒤 글자의 간격으로 잰 값이다 (자간과 장평을 뺀 값).
         // A fixed-width space is a quarter of the font size wide, whatever the font.
-        if (codePoint == 0x2007) return size * 0.25 * style.scaleX;
+        if (codePoint == 0x2007) return 0.25;
         // [한글] '글꼴에 어울리는 빈칸'을 끈 글자(기본)의 빈칸은 글꼴과 관계없이 글자 크기의 절반 폭이다.
         // [한글] 묶음 빈칸(U+00A0)도 같다. / So is a non-breaking space.
-        if ((codePoint == ' ' || codePoint == 0xA0) && !style.fontSpace) return size * 0.5 * style.scaleX;
+        if ((codePoint == ' ' || codePoint == 0xA0) && !style.fontSpace) return 0.5;
         // [한글] 숨은 하이픈은 폭이 없다 (줄 끝에서만 '-' 를 그린다).
         if (codePoint == Document.SOFT_HYPHEN) return 0;
         int w = HancomMetrics.width(style.metrics, codePoint);
         if (w >= 0 && style.bold) w += HancomMetrics.boldExtra(style.metrics, codePoint);
-        if (w >= 0) return w * size / 1000.0 * style.scaleX;
-        return TextPainter.advance(style.fonts, codePoint, size, style.scaleX);
+        if (w >= 0) return w / 1000.0;
+        return TextPainter.advance(style.fonts, codePoint, 1000.0, 1.0) / 1000.0;
+    }
+
+    /**
+     * [한글] 자간을 뺀 글자 폭. 한글은 글자를 1/1800 인치(4 HWPUNIT) 단위로 잰다: 글자 크기와 거기에 장평을 곱한 값은 끝수를
+     * 버리고 글자 폭은 반올림한다 (한컴 PDF의 글자 자리 약 14만 개에서 잼).
+     * Advance without letter spacing. Hancom measures characters in 1/1800 inch (4 HWPUNIT): the font size and its
+     * scaled width are cut down to whole units and the advance is rounded.
+     */
+    public static double advance(CharStyle style, int codePoint, double size) {
+        final double width = Math.floor(style.scaleX * Math.floor(size / WIDTH_UNIT + 1e-6) + 1e-6);
+        // [한글] 글자 크기로 정해지는 빈칸(1/2, 1/4)은 끝수를 버린다. Spaces set as a share of the font size are cut down.
+        final boolean shareOfSize = codePoint == 0x2007 || ((codePoint == ' ' || codePoint == 0xA0) && !style.fontSpace);
+        return Math.floor(widthRatio(style, codePoint) * width + (shareOfSize ? 1e-6 : 0.5 + 1e-7)) * WIDTH_UNIT;
     }
 
     /**
@@ -223,8 +242,11 @@ public final class LineLayout {
     /** Width of a character in HWPUNIT (advance plus letter spacing). */
     public static double charWidth(CharStyle style, int codePoint) {
         double w = advance(style, codePoint, style.size);
-        // [한글] 자간은 글자 폭에 대한 비율이다 (한컴 2024).
-        return w + w * style.spacing;
+        // [한글] 자간은 글자 폭에 대한 비율이고, 같은 단위로 반올림한다 (반은 0에서 먼 쪽으로).
+        // Letter spacing is a share of the advance, rounded to the same unit (halves away from zero).
+        final double extra = w / WIDTH_UNIT * style.spacing;
+        final double units = Math.floor(Math.abs(extra) + 1e-7 + 0.5);
+        return w + (extra < 0 ? -units : units) * WIDTH_UNIT;
     }
 
     /**
@@ -243,6 +265,56 @@ public final class LineLayout {
     }
 
     /**
+     * [한글] 둘째 줄부터의 내어쓰기. 첫 줄 들여쓰기처럼 글자 하나 남짓도 남지 않는 좁은 줄에는 쓰지 않는다.
+     * Hanging indent of the later lines, with the same limit.
+     */
+    public static double hangingIndent(RenderContext ctx, Paragraph para, double width) {
+        double indent = Math.max(0, -ctx.paraShape(para.paraShapeId).indent);
+        if (indent <= 0) return 0;
+        double size = ctx.style(para.charShapeAt(0), Lang.LANG_HANGUL).size;
+        return width - indent < size * 1.2 ? 0 : indent;
+    }
+
+    /**
+     * [한글] 자리 pen(줄 왼쪽 끝에서 잰 값)에 있는 탭이 끝나는 자리. follow 는 다음 탭까지의 글 너비, leader 는 채움 모양.
+     * Where a tab at `pen` ends, measured from the line's left edge; `follow` is the width of the text up to
+     * the next tab, `leader` receives the fill.
+     */
+    public static double tabEnd(TabDef tabs, double pen, double left, double width, double follow, boolean lastTab,
+            int[] leader) {
+        double stop = -1;
+        int type = 0;
+        leader[0] = 0;
+        if (tabs != null) {
+            for (TabStop t : tabs.stops) {
+                // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
+                // A right or centre stop without room for the text that follows is passed over.
+                final double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
+                if (t.position - left - need > pen + 1) {
+                    stop = Math.min((double) t.position - left, width);
+                    type = t.type;
+                    leader[0] = t.leader;
+                    break;
+                }
+            }
+            if (stop < 0 && tabs.autoTabRight && lastTab) {
+                stop = width;
+                type = 1;
+            }
+        }
+        if (stop < 0) {
+            stop = (Math.floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
+        }
+        double next = stop;
+        if (type == 1 || type == 3) {
+            next = stop - follow;
+        } else if (type == 2) {
+            next = Math.min(stop - follow / 2, Math.max(stop, width) - follow);
+        }
+        return Math.max(next, pen);
+    }
+
+    /**
      * Lays out line `segIndex` of `para`. `segs` are the paragraph's segments (stored or synthesized);
      * `areaWidth` is used when the segment has no width.
      */
@@ -258,8 +330,8 @@ public final class LineLayout {
         ParaShape ps = ctx.paraShape(para.paraShapeId);
         boolean firstLine = segIndex == 0;
         boolean lastLine = segIndex + 1 == segs.size();
-        double indentOff = firstLine ? firstIndent(ctx, para, seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth)
-                : Math.max(0, -ps.indent);
+        final double lineWidth = seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth;
+        double indentOff = firstLine ? firstIndent(ctx, para, lineWidth) : hangingIndent(ctx, para, lineWidth);
         RenderContext.ParaHeadText head = ctx.paraHead(para);
         if (!firstLine && head != null && head.head != null && head.head.autoIndent) {
             // Automatic hanging indent: later lines start under the text after the number.
@@ -302,7 +374,8 @@ public final class LineLayout {
                 it.style = ctx.style(shapeId, Lang.LANG_LATIN);
                 if (objIdx < objects.size()) {
                     it.control = objects.get(objIdx);
-                    ObjectPlacement pl = placementOf(it.control);
+                    ObjectPlacement pl = ctx.refitted(it.control);
+                    if (pl == null) pl = placementOf(it.control);
                     if (pl != null && pl.treatAsChar()) {
                         it.width = pl.width + pl.outerMargin[0] + pl.outerMargin[1];
                     }
@@ -373,40 +446,10 @@ public final class LineLayout {
                     lastTab = false;
                 }
             }
-            double stop = -1;
-            int type = 0;
-            int leader = 0;
-            if (tabs != null) {
-                for (TabStop t : tabs.stops) {
-                    // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
-                    // A right or centre stop without room for the text that follows is passed over.
-                    final double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
-                    if (t.position - left - need > pen + 1) {
-                        stop = Math.min((double) t.position - left, width);
-                        type = t.type;
-                        leader = t.leader;
-                        break;
-                    }
-                }
-                if (stop < 0 && tabs.autoTabRight && lastTab) {
-                    stop = width;
-                    type = 1;
-                }
-            }
-            if (stop < 0) {
-                stop = (Math.floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
-            }
-            double next = stop;
-            if (type == 1 || type == 3) {
-                next = stop - follow;
-            } else if (type == 2) {
-                next = Math.min(stop - follow / 2, Math.max(stop, width) - follow);
-            }
-            if (next < pen) {
-                next = pen;
-            }
+            int[] leader = {0};
+            final double next = tabEnd(tabs, pen, left, width, follow, lastTab, leader);
             it.width = next - pen;
-            it.leader = leader;
+            it.leader = leader[0];
             pen = next;
         }
         // 3. Alignment.

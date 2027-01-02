@@ -27,7 +27,7 @@ public final class TableControl extends Control {
 
     /**
      * Cell zones (셀 영역): a border fill given to a block of cells, whose background is drawn
-     * over the cells' own.
+     * under the cells' own.
      */
     public static class Zone {
         public int row0 = 0;

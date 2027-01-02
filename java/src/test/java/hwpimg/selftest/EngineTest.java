@@ -30,6 +30,7 @@ import hwpimg.equation.EqBox;
 import hwpimg.equation.EqLayout;
 import hwpimg.equation.EqNode;
 import hwpimg.equation.EqParser;
+import hwpimg.equation.EqSymbols;
 import hwpimg.font.EmbeddedFonts;
 import hwpimg.font.FontFace;
 import hwpimg.font.FontManager;
@@ -796,7 +797,7 @@ public final class EngineTest {
         check(((inside >> 16) & 0xFF) > 200 && (inside & 0xFF) < 50, "rectangle filled with its colour");
         check((bmp.get(10, 30) & 0xFF) < 60, "rectangle outline drawn on its left edge");
         check(bmp.get(60, 60) == Bitmap.argb(255, 255, 255, 255), "nothing drawn outside the box");
-        // [한글] 파선은 한컴 2024처럼 짧은 토막(굵기의 1.5배)과 그보다 긴 간격(2.5배)으로 그린다.
+        // [한글] 2번 선은 한컴처럼 긴 토막(굵기의 7.5배)과 그보다 짧은 간격(4.2배)으로 그린다.
         {
             Bitmap db = new Bitmap(100, 10, Bitmap.argb(255, 255, 255, 255));
             Device ddev = new Device(db, fonts.glyphCache(), 72);
@@ -814,13 +815,14 @@ public final class EngineTest {
                 }
                 prev = ink;
             }
-            check(runs >= 11 && runs <= 14 && inked < 50, "dashed line drawn as short strokes with longer gaps");
+            check(runs >= 4 && runs <= 5 && inked > 55 && inked < 75,
+                    "dashed line drawn as long strokes with shorter gaps");
         }
-        // [한글] 가는 파선은 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소 간격으로 촘촘하게 그린다.
+        // [한글] 가는 점선은 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소 간격으로 촘촘하게 그린다.
         {
             Bitmap db = new Bitmap(100, 10, Bitmap.argb(255, 255, 255, 255));
             Device ddev = new Device(db, fonts.glyphCache(), 72);
-            ddev.drawLine(0, 500, 10000, 500, 36, Bitmap.argb(255, 0, 0, 0), Device.LINE_DASH);
+            ddev.drawLine(0, 500, 10000, 500, 36, Bitmap.argb(255, 0, 0, 0), Device.LINE_DOT);
             int runs = 0;
             int inked = 0;
             boolean prev = false;
@@ -834,7 +836,7 @@ public final class EngineTest {
                 }
                 prev = ink;
             }
-            check(runs >= 45 && inked <= 55, "thin dashed line drawn as dense one-pixel dots");
+            check(runs >= 45 && inked <= 55, "thin dotted line drawn as dense one-pixel dots");
         }
         // Line with an arrowhead at its end: the head is wider than the line.
         {
@@ -2955,8 +2957,8 @@ public final class EngineTest {
         check(!red.test(25, 20) && !red.test(25, 45), "the underline is only at the box bottom");
     }
 
-    private static void testDashLeaderDrawsMiddleDots() {
-        // [한글] 파선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (C++ 시험과 같음).
+    private static void testDotLeaderDrawsMiddleDots() {
+        // [한글] 점선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (C++ 시험과 같음).
         Document doc = new Document();
         CharShape cs = new CharShape();
         cs.baseSize = 2000;
@@ -2967,7 +2969,7 @@ public final class EngineTest {
         hwpimg.model.TabDef td = new hwpimg.model.TabDef();
         hwpimg.model.TabStop stop = new hwpimg.model.TabStop();
         stop.position = 18000;
-        stop.leader = 2; // 파선
+        stop.leader = 3; // 점선
         td.stops.add(stop);
         doc.docInfo.tabDefs.add(td);
         Paragraph para = new Paragraph();
@@ -2992,8 +2994,105 @@ public final class EngineTest {
             }
             return n;
         };
-        check(inkRows.apply(15, 18) == 0, "no dash leader line near the baseline");
+        check(inkRows.apply(15, 18) == 0, "no leader line near the baseline");
         check(inkRows.apply(6, 15) > 10, "middle dots drawn at mid height");
+    }
+
+    private static void testUnstoredLines() {
+        // [한글] 줄 배치가 저장되지 않은 문단: 상대 크기와 줄 높이, 탭 너비, 다시 잰 수식 상자 (C++ 시험과 같음).
+        Document doc = new Document();
+        for (int rel : new int[] {140, 100}) {
+            CharShape cs = new CharShape();
+            cs.baseSize = 1000;
+            java.util.Arrays.fill(cs.relSizes, rel);
+            doc.docInfo.charShapes.add(cs);
+        }
+        ParaShape ps = new ParaShape();
+        ps.tabDefId = 0;
+        doc.docInfo.paraShapes.add(ps);
+        hwpimg.model.TabDef td = new hwpimg.model.TabDef();
+        for (int k = 1; k <= 4; k++) {
+            hwpimg.model.TabStop stop = new hwpimg.model.TabStop();
+            stop.position = 6000 * k;
+            td.stops.add(stop);
+        }
+        doc.docInfo.tabDefs.add(td);
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+
+        Paragraph para = new Paragraph();
+        para.text = "가나";
+        java.util.ArrayList<LineSeg> lines = LineBreaker.breakLines(ctx, para, 20000);
+        check(lines.size() == 1 && lines.get(0).lineHeight == 1000, "relative size does not change the line height");
+
+        CharShapeRun plain = new CharShapeRun();
+        plain.charShapeId = 1;
+        Paragraph tabbed = new Paragraph();
+        tabbed.charShapeRuns.add(plain);
+        tabbed.text = "a\tb\tc\td"; // d ends near 18500
+        check(LineBreaker.breakLines(ctx, tabbed, 19500).size() == 1, "tabs up to their stops fit in the line");
+        check(LineBreaker.breakLines(ctx, tabbed, 18050).size() == 2, "tabs count with their real width");
+
+        Paragraph math = new Paragraph();
+        math.charShapeRuns.add(plain);
+        math.text = String.valueOf((char) Document.OBJECT_CHAR);
+        hwpimg.model.EquationControl eq = new hwpimg.model.EquationControl();
+        eq.script = "x";
+        eq.fontSize = 1000;
+        eq.baseline = 85;
+        eq.placement.attr = 1;
+        eq.placement.width = 9000;
+        eq.placement.height = 5000;
+        math.controls.add(eq);
+        lines = LineBreaker.breakLines(ctx, math, 20000);
+        ObjectPlacement box = ctx.refitted(eq);
+        check(box != null && box.width < 2000 && box.height < 2000, "a wrong equation box is measured again");
+        check(lines.size() == 1 && lines.get(0).lineHeight < 2000, "the line takes the equation's own height");
+        // [한글] 글자 폭은 4 HWPUNIT 단위다. Characters are measured in units of 4 HWPUNIT.
+        CharStyle st = new CharStyle();
+        st.metrics = HancomMetrics.find("함초롬바탕");
+        check(Math.abs(LineLayout.advance(st, 0xAC00, 1000) - 972) < 0.01, "an advance is rounded to 4 HWPUNIT");
+        check(Math.abs(LineLayout.advance(st, 0xAC00, 1400) - 1360) < 0.01, "half a unit rounds up");
+        check(Math.abs(LineLayout.advance(st, ' ', 1100) - 548) < 0.01, "a space of half the font size is cut down");
+        st.scaleX = 0.95;
+        check(Math.abs(LineLayout.advance(st, 0xAC00, 900) - 828) < 0.01, "the scaled font width is cut down first");
+
+        // [한글] 줄 끝 글자의 자간은 세지 않는다. 빈칸을 줄이는 문단도 줄에 걸친 낱말까지만 넣는다.
+        // The last character's letter spacing does not count; shrinking spaces only admits the word crossing the end.
+        CharShape tight = new CharShape();
+        tight.baseSize = 1000;
+        java.util.Arrays.fill(tight.relSizes, 100);
+        java.util.Arrays.fill(tight.spacings, -10);
+        doc.docInfo.charShapes.add(tight);
+        RenderContext ctx2 = new RenderContext(doc, new FontManager());
+        CharShapeRun narrow = new CharShapeRun();
+        narrow.charShapeId = 2;
+        Paragraph word = new Paragraph();
+        word.charShapeRuns.add(narrow);
+        word.text = "가나 다라";
+        double total = LineLayout.advance(ctx2.styleFor(2, 0xAC00), 0xAC00, 1000);
+        for (int k = 0; k + 1 < word.text.length(); k++) {
+            total += LineLayout.charWidth(ctx2.styleFor(2, word.text.charAt(k)), word.text.charAt(k));
+        }
+        check(LineBreaker.breakLines(ctx2, word, total).size() == 1, "the line holds the word up to its last character");
+        check(LineBreaker.breakLines(ctx2, word, total - 4).size() == 2,
+                "the last character counts without its spacing");
+
+        ps.attr1 |= 50L << 9; // spaces may shrink to half
+        RenderContext ctx3 = new RenderContext(doc, new FontManager());
+        Paragraph three = new Paragraph();
+        three.charShapeRuns.add(plain);
+        three.text = "가나 다라 마";
+        double cell = LineLayout.advance(ctx3.styleFor(1, 0xAC00), 0xAC00, 1000);
+        lines = LineBreaker.breakLines(ctx3, three, cell * 4 + 300);
+        check(lines.size() == 2 && lines.get(1).textStart == 6,
+                "shrunken spaces make room for the word that crosses the end");
+        three.text = "가 나 다 라 마 바 사"; // the last word fits with every space halved
+        check(LineBreaker.breakLines(ctx3, three, cell * 6 + 2504).size() == 1, "a word starts in a line not yet full");
+        check(LineBreaker.breakLines(ctx3, three, cell * 6 + 2500).size() == 2,
+                "no new word starts after the text fills the line");
+
+        check(EqSymbols.upper("Over").equals("OVER") && EqSymbols.upper("oVer").equals("oVer"),
+                "equation commands in mixed case are plain letters");
     }
 
     private static void testUnderlineStopsAtLineEnd() {
@@ -5016,7 +5115,7 @@ public final class EngineTest {
         RenderContext ctx = new RenderContext(doc, fonts);
         CharStyle st = ctx.style(0, Lang.LANG_LATIN);
         double w = LineLayout.advance(st, 0x2007, 1000);
-        check(Math.abs(w - 250 * st.scaleX) < 0.5, "a fixed-width space is a quarter of the font size wide");
+        check(Math.abs(w - 248) < 0.5, "a fixed-width space is a quarter of the font size wide, cut down to 4 HWPUNIT");
     }
 
     private static void testSpaceAndLetterSpacingWidths() {
@@ -5043,10 +5142,10 @@ public final class EngineTest {
         check(HancomMetrics.width(malgun, ' ') == 351, "Malgun Gothic's own space is 0.351 em");
         check(Math.abs(LineLayout.charWidth(ctx.styleFor(0, ' '), ' ') - 500) < 0.5,
                 "a space is half an em without use-font-space");
-        check(Math.abs(LineLayout.charWidth(ctx.styleFor(1, ' '), ' ') - 351) < 0.5,
+        check(Math.abs(LineLayout.charWidth(ctx.styleFor(1, ' '), ' ') - 352) < 0.5,
                 "use-font-space keeps the font's space");
         double digit = HancomMetrics.width(malgun, '0');
-        check(Math.abs(LineLayout.charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) < 0.5,
+        check(Math.abs(LineLayout.charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) <= 4,
                 "letter spacing is a share of the glyph's width");
         check(Math.abs(LineLayout.charWidth(ctx.styleFor(2, 0xAC00), 0xAC00) - 900) < 0.5,
                 "letter spacing on a full-width glyph");
@@ -7876,7 +7975,8 @@ public final class EngineTest {
         testInconsistentCellWidthsFollowTableWidth();
         testInlineObjectUnderline();
         testUnderlineStopsAtLineEnd();
-        testDashLeaderDrawsMiddleDots();
+        testDotLeaderDrawsMiddleDots();
+        testUnstoredLines();
         testMovedTableKeepsTopMargin();
         testCellSplitTableKeepsTopMargin();
         testContinuedTitledPartLeavesTopMargin();

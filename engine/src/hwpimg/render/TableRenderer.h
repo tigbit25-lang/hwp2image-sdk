@@ -37,6 +37,11 @@ public:
     static bool rowSavedSplit(const model::TableControl& table, int32_t r);
     // 칸 문단에 저장된 줄 배치가 하나라도 있는지 (없으면 표의 저장 높이를 믿지 않는다).
     static bool hasStoredLines(const model::TableControl& table);
+    /// [한글] 줄을 직접 나눈 문단에서 글자처럼 놓인 표의 높이. 칸에도 저장된 줄 배치가 없으면 표의 저장 높이는 낡은 값이라
+    /// 행 높이 합을 쓴다.
+    /// Height of a table set as a character in a line broken here. Without stored lines in its cells the
+    /// table's stored height is stale and the sum of its rows counts.
+    static double inlineHeight(RenderContext& ctx, const model::TableControl& table);
     static const TableGeometry& geometry(RenderContext& ctx, const model::TableControl& table);
 
     /// Cell padding (the table's when the cell has none).

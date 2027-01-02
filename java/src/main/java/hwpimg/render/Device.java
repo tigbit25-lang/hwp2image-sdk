@@ -322,9 +322,10 @@ public final class Device {
         double by = y2 * scale;
         double w = width * scale;
         switch (type) {
-            // [한글] 한컴 2024 PDF는 파선과 점선을 모두 짧은 토막으로 그린다 (토막 약 1.3~1.5배 굵기, 간격 약 2~2.5배).
+            // [한글] 한컴 PDF에서 잰 토막과 간격 (굵기의 배수): 2번 선은 7~7.9와 4.2, 3번 선은 1.3~1.5와 2~2.5.
+            // Strokes and gaps measured in Hancom PDFs, in line widths.
             case LINE_DASH:
-                patternLine(ax, ay, bx, by, w, argb, DoubleList.values(1.5, 2.5));
+                patternLine(ax, ay, bx, by, w, argb, DoubleList.values(7.5, 4.2));
                 return;
             case LINE_LONG_DASH:
                 patternLine(ax, ay, bx, by, w, argb, DoubleList.values(8, 3));
@@ -562,7 +563,7 @@ public final class Device {
         };
         switch (type) {
             case LINE_DASH:
-                pattern.call(DoubleList.values(1.5, 2.5));
+                pattern.call(DoubleList.values(7.5, 4.2));
                 break;
             case LINE_LONG_DASH:
                 pattern.call(DoubleList.values(8, 3));
