@@ -440,6 +440,23 @@ bool RenderContext::synthesized(const model::Paragraph& para) const {
     return !storedLinesUsable(para, doc_.docInfo);
 }
 
+const model::ObjectPlacement* RenderContext::refitted(const model::Control& control) const {
+    auto it = refitted_.find(&control);
+    return it == refitted_.end() ? nullptr : &it->second;
+}
+
+const model::ObjectPlacement* RenderContext::keepRefitted(const model::Control& control, const model::ObjectPlacement& box,
+                                                          double ascent) {
+    if (ascent > 0) refittedAscents_[&control] = ascent;
+    return &refitted_.emplace(&control, box).first->second;
+}
+
+double RenderContext::equationAscent(const model::EquationControl& eq) const {
+    auto it = refittedAscents_.find(&eq);
+    if (it != refittedAscents_.end()) return it->second;
+    return eq.placement.height * (eq.baseline > 0 && eq.baseline <= 100 ? eq.baseline : 85) / 100.0;
+}
+
 // [한글] 문단 머리(개요 번호, 문단 번호, 글머리표) 글자. 처음 불릴 때 문서 전체 번호를 한 번에 센다.
 // 머리가 없는 문단은 nullptr.
 const RenderContext::ParaHeadText* RenderContext::paraHead(const model::Paragraph& para) {
@@ -582,6 +599,7 @@ char16_t RenderContext::bulletChar(char16_t c) {
         int32_t alike = font::FontSet::symbolLookAlike(c);
         return static_cast<char16_t>(alike != 0 ? alike : 0x2022);
     }
+    if (c == 0x2022) return 0x25CF;  // [한글] '•' 글머리표는 한컴 2024가 '●'로 찍는다 (PDF)
     if (c == 0xAD) return u'-';  // soft hyphen used as a dash bullet
     return c;
 }

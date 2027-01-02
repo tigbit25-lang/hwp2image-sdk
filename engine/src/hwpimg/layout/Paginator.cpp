@@ -1834,7 +1834,7 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 // text start below the ones already there instead of on top of them.
                 // (그 개체는 문단 위 여백 앞, 즉 문단 맨 위에 놓인다. 저장 위치를 쓰는 경우와 같은 규칙)
                 if (anchorOnlyPara(para)) {
-                    double top = synth ? vp : std::max(regionTop_, vp - ps.spacingBefore);
+                    double top = std::max(regionTop_, vp - ps.spacingBefore);
                     paraTop = belowFloats(top, 1);
                 }
                 size_t before = pages_.back().blocks.size();
@@ -1882,11 +1882,27 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 }
             }
             if (ownTables > 1) anchorOnly = false;
+            // [한글] 글자처럼 놓인 개체가 함께 있으면 줄에 보이는 것이 있으므로 본문 줄처럼 개체 아래로 간다 (한컴 2024).
+            // An object set as a character makes the line visible: it goes below like a line of text.
+            // 문단 기준 개체는 줄과 나란히 놓이도록 저장되므로 (m046 51쪽) 종이·쪽 기준 개체일 때만이다.
+            // Only for objects placed on the paper or page; those placed from the paragraph are stored beside its line.
+            bool showsInline = false;
+            bool onPaper = false;
+            for (const auto& c : para.controls) {
+                const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
+                if (pl == nullptr) continue;
+                showsInline = showsInline || (pl->treatAsChar() && pl->height > 0);
+                onPaper = onPaper || (!pl->treatAsChar() && pl->textWrap() == 1 && pl->vertRelTo() != 2);
+            }
+            if (showsInline && onPaper) anchorOnly = false;
             double pushed = anchorOnly && j == 0 && floatsPlaced ? vp : belowFloats(vp, adv);
             if (pushed > vp) vp = pushed;
             // An empty paragraph that starts on the page stays there even when it runs past the
             // bottom; it would only open a blank page.
-            bool keepBlank = (blank && vp < pages_.back().bodyHeight - notesHeight_) || spacingPushedBlank;
+            bool keepBlank = (blank && !synth && vp < pages_.back().bodyHeight - notesHeight_) || spacingPushedBlank;
+            // [한글] 표 하나만 품은 문단의 줄은 자리를 차지하지 않으므로, 표 아래에 줄 자리가 없어도 이 쪽에 남는다.
+            // The line of a paragraph holding only one table takes no room, so it stays even without room below the table.
+            if (synth && j == 0 && anchorOnly && !showsInline && floatsPlaced && vp < pages_.back().bodyHeight - notesHeight_) keepBlank = true;
             // [한글] 여러 단 구역에서, 저장 위치가 0(한컴이 새 쪽·단 맨 위에 둔 줄)인 빈 문단이 본문 아래로 넘치면
             // 한컴 2024처럼 다음 쪽(단)으로 넘긴다. 뒤 문단도 그 아래에서 시작한다. 문서 끝 빈 문단은 그대로 둔다
             // (빈 쪽만 열게 된다).
@@ -1896,12 +1912,39 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                 &para != lastPara_) {
                 keepBlank = false;
             }
+            // [한글] 저장된 줄이 없는 문단의 표가 다음 쪽으로 이어지면, 이 쪽에 자리가 남아도 줄은 표의 나머지가 끝난 뒤에 온다 (한컴 2024).
+            // When a table of a paragraph without stored lines continues on the next page, its line comes after the rest
+            // of the table even with room left here.
+            auto tableGoesOn = [&]() {
+                for (const Pending& w : pending_) {
+                    if (w.sliceTop <= 0) continue;
+                    for (const auto& c : para.controls) {
+                        if (c.get() == w.table) return true;
+                    }
+                }
+                return false;
+            };
+            if (synth && j == 0 && !parallel_ && columnHasContent_ && !showsInline && anchorOnlyPara(para) && tableGoesOn()) {
+                for (int32_t guard = 0; guard < MAX_PAGES && tableGoesOn(); guard++) nextColumn();
+                vp = belowFloats(regionTop_, adv);
+            }
             if (vp + fit > (pages_.back().bodyHeight - notesHeight_) && columnHasContent_ && !keepBlank) {
                 nextColumn();
                 overflowTop_ = true;
                 vp = belowFloats(regionTop_, adv);
             }
             if (synth) synthBase = vp - seg.vertPos;
+            // [한글] 나뉜 표만 품은 문단의 줄은 나머지 표 옆에 있는 것과 같아 자리를 차지하지 않는다. 다음 문단은 표 끝 바로 아래에서
+            // 시작한다 (한컴 2024: 저장된 줄이 없는 문서 g083).
+            // The line of a paragraph holding only a split table takes no room below the table's rest either.
+            if (synth && j == 0 && segs.size() == 1 && floatsPlaced && ownTables <= 1 && pages_.size() - 1 > anchorPage &&
+                anchorOnlyPara(para) && !showsInline) {
+                if (!controlsApplied) applyPageControls(para, 0);
+                flow_ = vp;
+                nextLineY_ = vp;
+                columnHasContent_ = true;
+                return;
+            }
             // "Hide the first empty line": an empty paragraph pushed to the top of a page by
             // the text before it takes no room there.
             if (hideFirstEmptyLine_ && blank && overflowTop_ && !columnHasContent_ && segs.size() == 1) {
@@ -2552,7 +2595,15 @@ bool Paginator::leavesFloatsBehind(const model::Paragraph& para, const model::Li
         const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
         if (pl == nullptr || pl->treatAsChar()) continue;
         if (pl->textWrap() != 1 || pl->vertRelTo() != 2 || pl->vertAlign() != 0 || pl->flowWithText() || pl->vertOffset < 0) return false;
-        if (first.vertPos + 100 >= pl->vertOffset + pl->outerMargin[2] + pl->height + pl->outerMargin[3]) return false;
+        const double extent = pl->vertOffset + pl->outerMargin[2] + pl->height + pl->outerMargin[3];
+        if (first.vertPos + 100 >= extent) return false;
+        // [한글] 다음 문단이 개체 아래에 저장돼 있으면 개체도 새 쪽에 있다 (1312000-201400067 의 214쪽).
+        // The next paragraph stored below the object means the object is on the new page too.
+        // 이 문단의 줄 바로 아래에서 이어지는 문단은 그렇지 않다. Not when it just follows this paragraph's own line.
+        if (nextPara_ != nullptr && !nextPara_->lineSegs.empty() && nextPara_->lineSegs[0].vertPos >= pl->height &&
+            nextPara_->lineSegs[0].vertPos > first.vertPos + first.lineHeight + std::max(0, first.lineSpacing) + 2000) {
+            return false;
+        }
         if (startTop + pl->vertOffset >= pages_.back().bodyHeight) return false;
         any = true;
     }

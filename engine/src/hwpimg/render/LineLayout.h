@@ -85,6 +85,11 @@ public:
     /// Hanging indent of the later lines, with the same limit.
     static double hangingIndent(RenderContext& ctx, const model::Paragraph& para, double width);
 
+    /// [한글] 자리 pen(줄 왼쪽 끝에서 잰 값)에 있는 탭이 끝나는 자리. follow 는 다음 탭까지의 글 너비, leader 는 채움 모양.
+    /// Where a tab at `pen` ends, measured from the line's left edge; `follow` is the width of the text up to the next tab.
+    static double tabEnd(const model::TabDef* tabs, double pen, double left, double width, double follow, bool lastTab,
+                         int32_t& leader);
+
     /// Width of a character in HWPUNIT (advance plus letter spacing).
     static double charWidth(const CharStyle& style, int32_t codePoint);
     // Advance without letter spacing: Hancom widths when known, else the font's own.

@@ -182,6 +182,35 @@ double LineLayout::hangingIndent(RenderContext& ctx, const model::Paragraph& par
     return width - indent < size * 1.2 ? 0 : indent;
 }
 
+double LineLayout::tabEnd(const model::TabDef* tabs, double pen, double left, double width, double follow, bool lastTab,
+                          int32_t& leader) {
+    double stop = -1;
+    int32_t type = 0;
+    leader = 0;
+    if (tabs != nullptr) {
+        for (const model::TabStop& t : tabs->stops) {
+            // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
+            // A right or centre stop without room for the text that follows is passed over.
+            const double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
+            if (t.position - left - need > pen + 1) {
+                stop = std::min(static_cast<double>(t.position) - left, width);
+                type = t.type;
+                leader = t.leader;
+                break;
+            }
+        }
+        if (stop < 0 && tabs->autoTabRight && lastTab) {
+            stop = width;
+            type = 1;
+        }
+    }
+    if (stop < 0) stop = (std::floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
+    double next = stop;
+    if (type == 1 || type == 3) next = stop - follow;
+    else if (type == 2) next = std::min(stop - follow / 2, std::max(stop, width) - follow);
+    return std::max(next, pen);
+}
+
 std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model::Paragraph& para,
                                                  const std::vector<model::LineSeg>& segs, int32_t segIndex,
                                                  double areaWidth) {
@@ -239,7 +268,8 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
             it.style = &ctx.style(shapeId, model::LANG_LATIN);
             if (objIdx < objects.size()) {
                 it.control = objects[objIdx];
-                const model::ObjectPlacement* pl = placementOf(*it.control);
+                const model::ObjectPlacement* pl = ctx.refitted(*it.control);
+                if (pl == nullptr) pl = placementOf(*it.control);
                 if (pl != nullptr && pl->treatAsChar()) {
                     it.width = pl->width + pl->outerMargin[0] + pl->outerMargin[1];
                 }
@@ -307,31 +337,8 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
         for (size_t j = i + 1; j < items.size(); j++) {
             if (items[j].kind == TAB) lastTab = false;
         }
-        double stop = -1;
-        int32_t type = 0;
         int32_t leader = 0;
-        if (tabs != nullptr) {
-            for (const model::TabStop& t : tabs->stops) {
-                // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
-                // A right or centre stop without room for the text that follows is passed over.
-                const double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
-                if (t.position - left - need > pen + 1) {
-                    stop = std::min(static_cast<double>(t.position) - left, width);
-                    type = t.type;
-                    leader = t.leader;
-                    break;
-                }
-            }
-            if (stop < 0 && tabs->autoTabRight && lastTab) {
-                stop = width;
-                type = 1;
-            }
-        }
-        if (stop < 0) stop = (std::floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
-        double next = stop;
-        if (type == 1 || type == 3) next = stop - follow;
-        else if (type == 2) next = std::min(stop - follow / 2, std::max(stop, width) - follow);
-        if (next < pen) next = pen;
+        const double next = tabEnd(tabs, pen, left, width, follow, lastTab, leader);
         it.width = next - pen;
         it.leader = leader;
         pen = next;

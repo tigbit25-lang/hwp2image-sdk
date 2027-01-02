@@ -811,6 +811,11 @@ bool TableRenderer::hasStoredLines(const model::TableControl& table) {
     return false;
 }
 
+double TableRenderer::inlineHeight(RenderContext& ctx, const model::TableControl& table) {
+    const double rows = geometry(ctx, table).rowY.back();
+    return hasStoredLines(table) ? std::max<double>(table.placement.height, rows) : rows;
+}
+
 void TableRenderer::draw(RenderContext& ctx, Device& dev, const model::TableControl& table, double x, double y) {
     drawSlice(ctx, dev, table, x, y, 0, geometry(ctx, table).rowY.back());
 }
