@@ -44,24 +44,13 @@ const model::TableControl* splittableIn(const model::Paragraph& para) {
     return nullptr;
 }
 
-/// [한글] 행의 칸이 모두 한 줄 높이로 저장되어 글에 맞춰 늘어난 행인가 (TableRenderer::drawnFill 과 같은 기준).
-/// Whether every cell of the row is stored no higher than one line, so that the row grew to its text.
-bool grownRow(render::RenderContext& ctx, const model::TableControl& table, const std::vector<double>& colX, size_t row) {
-    const int32_t cols = static_cast<int32_t>(colX.size()) - 1;
-    bool any = false;
+/// [한글] 행이 저장된 높이보다 커졌는가 (글에 맞춰 늘어난 행). / Whether the row is higher than stored: it grew to its text.
+bool grownRow(const model::TableControl& table, size_t row, double height) {
     for (const model::TableCell& c : table.cells) {
         if (static_cast<size_t>(c.row) > row || static_cast<size_t>(c.row + c.rowSpan) <= row) continue;
-        if (c.rowSpan != 1 || c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) return false;
-        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
-        if (list.empty()) return false;
-        const int32_t* pad = render::TableRenderer::padding(table, c);
-        const double width = std::max(0.0, colX[static_cast<size_t>(std::min(c.col + c.colSpan, cols))] -
-                                               colX[static_cast<size_t>(std::min(c.col, cols))] - pad[0] - pad[1]);
-        const model::LineSeg& line = ctx.lineSegs(list[0], width)[0];
-        if (c.height > pad[2] + line.lineHeight + std::max(0, line.lineSpacing) + pad[3]) return false;
-        any = true;
+        if (c.rowSpan != 1 || c.height >= height - 1) return false;
     }
-    return any;
+    return true;
 }
 
 /// [한글] from 에서 시작하는(또는 from 이 든) 행의 한 행짜리 칸에 저장된 줄 위치가 되돌아간 곳이 있는가.
@@ -544,9 +533,9 @@ bool CellPager::plan(render::RenderContext& ctx, const model::TableControl& tabl
             }
             // 다음 행이 들어가지 않아 남은 자리는 앞 행이 쪽 끝까지 늘어나 채운다.
             // The row before the one that does not fit reaches the part's end.
-            // 한 줄 높이로 저장된 행은 늘어나지 않고 글 아래에서 끝난다.
-            // A row stored one line high does not: it ends below its text.
-            if (byLines && settled && unused > 1 && !grownRow(ctx, table, g.colX, nextRow - 1)) {
+            // 저장된 높이보다 커진 행은 늘어나지 않고 글 아래에서 끝난다.
+            // A row that outgrew its stored height does not: it ends below its text.
+            if (byLines && settled && unused > 1 && !grownRow(table, nextRow - 1, heights[nextRow - 1])) {
                 heights[nextRow - 1] += unused;
                 settled = false;
             }
