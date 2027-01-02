@@ -3362,6 +3362,12 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                 }
                 // Almost nothing of the table fits: it starts on the next page instead.
                 bool sliver = b.sliceBottom < 1500 && y > page.bodyY + 1;
+                // [한글] 행 경계에서만 나누는 표는 첫 행이 다 들어가지 않으면 다음 쪽에서 시작한다 (한컴 2020 PDF: 위임전결 표).
+                // A table that splits only between rows starts on the next page when its first row does not fit.
+                if (table.pageBreak == 1 && y > page.bodyY + 1) {
+                    const double first = render::TableRenderer::geometry(ctx_, table).rowY[1];
+                    sliver = sliver || (b.sliceBottom < first - 1 && first <= page.bodyHeight);
+                }
                 // [한글] 반복되는 제목 행만 들어가도(내용 행은 하나도 안 들어감) 다음 쪽에서 시작한다.
                 // 한컴 2024는 제목 행만 쪽 끝에 남기지 않는다.
                 // Only the repeated title rows fit: the table starts on the next page as well.

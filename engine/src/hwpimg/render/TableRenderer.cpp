@@ -1936,7 +1936,7 @@ double TableRenderer::pulledPartEnd(RenderContext& ctx, const model::TableContro
     if (target <= rowTop + 1) return end;
     // 이 행에 남은 것이 없으면(다음 조각이 행 아래에서 시작) 개체를 품은 칸도 막지 않는다 (doc02 72쪽).
     // Cells holding objects do not matter when nothing of the row is left for the next part.
-    const bool restEmpty = nextPartTop(ctx, table, end) > end + 0.5;
+    const bool restEmpty = nextPartTop(ctx, table, end, true) > end + 0.5;
     double lifted = target;
     for (const model::TableCell& c : table.cells) {
         int32_t r0 = std::min(c.row, nRows);
@@ -2273,7 +2273,7 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
                     // [한글] 시작을 올릴 수 없으면 그 행을 모자란 만큼 키운다. 그러지 않으면 내려 그린 칸의 마지막 줄이 행 아래
                     // 경계에서 잘린다 (pps_design_eval 15쪽).
                     // When the start cannot move up, the row grows instead, or the last line would be cut at its bottom.
-                    if (cutText && growRow >= 0) {
+                    if (growRow >= 0) {
                         TableGeometry& own = ctx.tableGeometries.find(&table)->second;
                         for (int32_t r = growRow + 1; r <= nRows; r++) own.rowY[static_cast<size_t>(r)] += grow;
                     }
