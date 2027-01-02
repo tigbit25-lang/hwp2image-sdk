@@ -1813,11 +1813,9 @@ double TableRenderer::drawnFill(RenderContext& ctx, const model::TableControl& t
         const int32_t c1 = std::min(c.col + c.colSpan, nCols);
         const double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
         const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
-        // [한글] 한 줄 높이로 저장된 행만: 글에 맞춰 늘어난 행이다. 더 높게 저장된 행은 쪽 끝까지 늘어난다.
-        // Only rows stored one line high, which grew to their text; a row stored higher is filled to the page end.
         if (list.empty()) return fill;
-        const model::LineSeg& line = ctx.lineSegs(list[0], innerW)[0];
-        if (c.height > pad[2] + line.lineHeight + std::max(0, line.lineSpacing) + pad[3]) return fill;
+        // [한글] 저장된 행 높이까지는 늘어난다. / The part is filled as far as the stored row height.
+        end = std::max(end, top + c.height);
         const std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
         double first = carry != nullptr && ci < carry->size() && (*carry)[ci] >= 0 && (*carry)[ci] < sliceTop - 0.5 ? (*carry)[ci] : -1;
         double last = -1;

@@ -422,17 +422,17 @@ void CellPager::alignParts(render::RenderContext& ctx, const model::TableControl
             }
         }
     }
-    // [한글] 한 줄 높이로 저장된 행이 나뉜 조각은 쪽 끝까지 늘어나지 않으므로, 가장 긴 칸의 글 아래까지를 그 조각의 높이로 본다.
-    // A part of a row stored one line high is not filled to the page end: it is as high as its longest cell.
+    // [한글] 나뉜 행의 조각은 가장 긴 칸의 글 아래와 저장된 행 높이 가운데 아래쪽까지만 내려온다 (TableRenderer::drawnFill 과 같음).
+    // A part of a split row reaches the end of its longest cell or the stored row height, whichever is lower.
     std::vector<std::vector<double>> reached(rowY.size() - 1);
     for (size_t i = 0; i < table.cells.size(); i++) {
         const model::TableCell& c = table.cells[i];
         const size_t r = static_cast<size_t>(c.row);
         if (!cells[i].split || c.rowSpan != 1) continue;
-        if (reached[r].empty() && !grownRow(ctx, table, colX, r)) continue;
         if (reached[r].empty()) reached[r].assign(ends.size(), -1.0);
         for (size_t n = 0; n < ends.size(); n++) {
-            if (cells[i].content[n] >= 0) reached[r][n] = std::max(reached[r][n], cells[i].content[n] + render::TableRenderer::padding(table, c)[3]);
+            if (cells[i].content[n] < 0) continue;
+            reached[r][n] = std::max({reached[r][n], cells[i].content[n] + render::TableRenderer::padding(table, c)[3], rowY[r] + c.height});
         }
     }
     for (size_t i = 0; i < table.cells.size(); i++) {
