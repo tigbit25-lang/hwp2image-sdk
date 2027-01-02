@@ -1552,7 +1552,6 @@ public final class HwpxParser {
                 String kind = el.attr("type", "");
                 IntList inner = new IntList();
                 for (XmlElement pt : passed.childrenNamed("point")) {
-                    if (pt.attrInt("type", 0) != 2) continue; // 양 끝 점은 3과 26
                     inner.add(pt.attrInt("x", 0));
                     inner.add(pt.attrInt("y", 0));
                 }

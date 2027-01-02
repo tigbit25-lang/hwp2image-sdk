@@ -77,7 +77,12 @@ public final class EquationRenderer {
         // In a paragraph measured again a box far too small is ignored: the equation is drawn at its own size from the top.
         boolean overflows = fitted != null && h < box.height() * 0.7;
         double s = !overflows && box.height() > h * 1.05 ? Math.max(0.5, h / box.height()) : 1.0;
-        double sx = Math.max(0.6, Math.min(1.15, w / (box.width * s))) * s;
+        // [한글] 한글은 상자가 낮아도 글자를 줄이지 않는다 (줄 사이와 분수·괄호 높이가 우리보다 낮을 뿐). 세로 자리만 줄이고
+        // 글자 크기는 지키되, 상자가 아주 낮으면 (70% 아래) 글자도 함께 줄인다.
+        // Hancom does not shrink the characters: its rows, fractions and brackets are only lower than ours. Positions
+        // close up vertically and the characters keep their size, unless the box is far lower.
+        final double g = Math.min(1.0, s / 0.7);
+        double sx = Math.max(0.6, Math.min(1.15, w / (box.width * g))) * g;
         double baseline = !changed && !overflows && eq.baseline > 0 && eq.baseline <= 100
                 ? y + h * eq.baseline / 100.0 : y + box.ascent * s;
         double left = x + (w - box.width * sx) / 2;
@@ -88,8 +93,9 @@ public final class EquationRenderer {
                 FontSet set = it.style == EqNode.STYLE_ITALIC ? italic : it.style == EqNode.STYLE_BOLD ? bold : roman;
                 // A vertically stretched glyph is drawn larger and narrowed back to its width.
                 double stretch = it.scaleY > 0 ? it.scaleY : 1.0;
-                dev.drawChar(set, it.codePoint, left + it.x * sx, baseline + it.y * s, it.size * s * stretch,
-                        sx / s / stretch, ink, 0);
+                final double size1 = stretch > 1.01 ? s : g; // 늘린 괄호는 줄인 높이를 따른다
+                dev.drawChar(set, it.codePoint, left + it.x * sx, baseline + it.y * s, it.size * size1 * stretch,
+                        sx / size1 / stretch, ink, 0);
             } else {
                 dev.drawLine(left + it.x * sx, baseline + it.y * s, left + it.x2 * sx, baseline + it.y2 * s,
                         it.width * s, ink, Device.LINE_SOLID);

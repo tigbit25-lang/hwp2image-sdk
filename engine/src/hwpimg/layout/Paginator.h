@@ -58,6 +58,7 @@ private:
     bool textStoredBelow(const model::TableControl& table, double top, double bodyHeight) const;
 
     // Whether the first line, stored at the top of the next page, left its objects where the paragraph began.
+    bool plainTextAround(const model::Paragraph& para) const;
     bool leavesFloatsBehind(const model::Paragraph& para, const model::LineSeg& first, double startTop) const;
     double unusedTableOffset(const model::Paragraph& para) const;
     bool storedPageStart(const model::Paragraph& para) const;
@@ -209,6 +210,8 @@ private:
     double nextShift_ = 0;
     const model::Control* headers_[3] = {nullptr, nullptr, nullptr};  // both, even, odd
     const model::Control* footers_[3] = {nullptr, nullptr, nullptr};
+    int32_t headerSection_[3] = {0, 0, 0};  // section each one was set in
+    int32_t footerSection_[3] = {0, 0, 0};
     const model::GenericControl* pageNumberPos_ = nullptr;
     std::vector<Pending> pending_;
     // Page on which a waiting table was put off to the next page while text flows on (see placePending).

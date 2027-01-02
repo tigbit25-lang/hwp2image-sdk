@@ -1280,19 +1280,20 @@ void testCellFillsMeetWithoutSeam() {
 }
 
 void testConnectorRoutes() {
-    // 꺾인 연결선은 안쪽 점을 지나고, 곡선 연결선은 그 점을 모서리로 둥글게 돈다. 직선은 두 점뿐이다.
-    // A bent connector passes its inner points; a curved one rounds them; a straight one has none.
+    // 연결선은 점 목록을 따른다 (시작점과 끝점이 목록과 달라도). 꺾인 연결선은 안쪽 점을 지나고, 곡선 연결선은 그 점을 모서리로 둥글게 돈다. 직선은 두 점뿐이다.
+    // A connector follows its list of points, even where its plain ends differ. A bent one passes its
+    // inner points; a curved one rounds them; a straight one has none.
     model::ShapeGeometry g;
     g.type = model::ShapeGeometry::LINE;
     g.points = {0, 0, 1000, 600};
     model::ShapeGeometry bent = g;
-    bent.setConnector(1, {500, 0, 500, 600});
-    check(bent.points == std::vector<int32_t>({0, 0, 500, 0, 500, 600, 1000, 600}) && bent.segmentTypes.empty(), "bent connector points");
+    bent.setConnector(1, {0, 90, 500, 90, 500, 690, 1000, 690});
+    check(bent.points == std::vector<int32_t>({0, 90, 500, 90, 500, 690, 1000, 690}) && bent.segmentTypes.empty(), "bent connector points");
     model::ShapeGeometry straight = g;
-    straight.setConnector(0, {500, 0, 500, 600});
-    check(straight.points.size() == 4, "straight connector keeps two points");
+    straight.setConnector(0, {0, 90, 500, 90, 1000, 90});
+    check(straight.points == std::vector<int32_t>({0, 90, 1000, 90}), "straight connector keeps two points");
     model::ShapeGeometry curved = g;
-    curved.setConnector(2, {500, 0, 500, 600});
+    curved.setConnector(2, {0, 0, 500, 0, 500, 600, 1000, 600});
     const raster::Path path = render::ShapeRenderer::outline(curved);
     const std::vector<double>& c = path.coords();
     check(path.verbs().size() == 3 && c.size() == 14 && c[6] == 500 && c[7] == 300 && c[12] == 1000 && c[13] == 600,
@@ -8421,7 +8422,7 @@ void testLineMetrics() {
     int32_t hcr = HancomMetrics::find(u"\ud568\ucd08\ub86c\ubc14\ud0d5");  // 함초롬바탕
     check(hcr >= 0, "Hancom metrics know HCR Batang");
     check(HancomMetrics::width(hcr, 0xAC00) == 970, "HCR Batang Hangul width");
-    check(HancomMetrics::width(hcr, ' ') == 500, "Hancom spaces are half an em");
+    check(HancomMetrics::width(hcr, ' ') == 300, "HCR Batang's own space is 0.3 em");
     check(HancomMetrics::find(u"times new roman") == HancomMetrics::find(u"Times New Roman"),
           "face lookup ignores case");
     check(HancomMetrics::width(HancomMetrics::find(u"Times New Roman"), 0xAC00) == 1000,
@@ -8439,6 +8440,16 @@ void testLineMetrics() {
     std::u16string soft = u"Word\ufff0processor";
     check(LineBreaker::canBreakBefore(soft, 5, 0, 0), "break after a soft hyphen");
     check(!LineBreaker::canBreakBefore(soft, 4, 0, 0), "no break before a soft hyphen");
+    // 저장된 줄에서 확인한 규칙 / rules read from stored lines
+    check(LineBreaker::canBreakBefore(u"----", 2, 2, 1), "character unit splits a run of hyphens");
+    check(!LineBreaker::canBreakBefore(u"----", 2, 0, 1), "word unit keeps a run of hyphens");
+    check(LineBreaker::canBreakBefore(u"BAS(\uBE4C\uB529)", 3, 0, 1), "break before a bracket that holds Hangul");
+    check(!LineBreaker::canBreakBefore(u"unit(SU)", 4, 0, 1), "no break before a bracket that holds Latin");
+    check(LineBreaker::canBreakBefore(u"\uC81C\u318D\uAC1C", 1, 0, 1), "break before the letter used as a middle dot");
+    check(!LineBreaker::canBreakBefore(u"\uC81C\u318D\uAC1C", 1, 0, 0), "word unit keeps the letter used as a middle dot");
+    check(LineBreaker::canBreakBefore(u"5\uFF5E9", 2, 0, 1), "break after a full-width tilde");
+    check(!LineBreaker::canBreakBefore(u"5\uFF5E9", 1, 0, 1), "no break before a full-width tilde");
+    check(!LineBreaker::canBreakBefore(u"<\uC81C", 1, 0, 1), "no line ends with a less-than sign");
     check(hwpimg::font::TextPainter::isInvisible(hwpimg::model::SOFT_HYPHEN), "a soft hyphen is not drawn inside a line");
     check(!hwpimg::font::TextPainter::isInvisible(0xAD), "a U+00AD in the text is drawn");
     // [한글] 한 자리 네모 숫자 (U+F02B6 = 네모 6), 두 자리 네모 10.

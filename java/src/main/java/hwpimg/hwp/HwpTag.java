@@ -17,6 +17,7 @@ public final class HwpTag {
     public static final int BULLET = 0x18;
     public static final int PARA_SHAPE = 0x19;
     public static final int STYLE = 0x1A;
+    public static final int TRACK_CHANGE = 0x60; // 변경 추적 하나 (종류, 날짜, 감춤)
     public static final int PARA_HEADER = 0x42;
     public static final int PARA_TEXT = 0x43;
     public static final int PARA_CHAR_SHAPE = 0x44;

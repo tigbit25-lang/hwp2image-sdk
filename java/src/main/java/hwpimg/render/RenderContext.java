@@ -111,10 +111,14 @@ public final class RenderContext {
         public double y;
         public final double from, to;
 
-        public NestedPart(double y, double from, double to) {
+        /** 앞 조각에서 넘어온 줄 (TableRenderer.carryCrossing), 없으면 null / lines carried over from the piece before. */
+        public final double[] carry;
+
+        public NestedPart(double y, double from, double to, double[] carry) {
             this.y = y;
             this.from = from;
             this.to = to;
+            this.carry = carry;
         }
     }
 
@@ -158,6 +162,26 @@ public final class RenderContext {
     }
 
     public final java.util.List<NestedFill> nestedFills = new ArrayList<>();
+
+    /** [한글] 칸에서 잘리지 않는 개체와 그 자리 (cellFloats). / An object its cell does not clip, and its place. */
+    public static final class CellFloat {
+        public final Control control;
+        public final double x, y;
+
+        public CellFloat(Control control, double x, double y) {
+            this.control = control;
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    /**
+     * [한글] 칸 속 글에 고정됐지만 종이나 쪽 기준 자리에 놓이고 쪽 영역 제한이 없는 개체. 가장 바깥 표를 다 그린 뒤에 그린다.
+     * 표 밖이거나 나뉜 칸이면 null.
+     * Objects anchored in a cell but placed on the paper or page: drawn after the outermost table. Null outside tables
+     * and in split cells.
+     */
+    public ArrayList<CellFloat> cellFloats = null;
     /** [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만). */
     public boolean listParagraphBorders = false;
     /** [한글] 세로쓰기 구역의 문단을 나누는 중: 한중일 글자 폭을 글자 크기(정사각 칸)로 잰다. */
@@ -314,6 +338,9 @@ public final class RenderContext {
             return Lang.LANG_HANJA;
         }
         if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF)) return Lang.LANG_JAPANESE;
+        // [한글] 굽은 따옴표는 기호 글꼴이 아니라 영문 글꼴로 놓는다 (한컴 2018~2024 PDF 30여 개에서 확인).
+        // Curly quotes are set in the Latin face, not the symbol one.
+        if (c == 0x2018 || c == 0x2019 || c == 0x201C || c == 0x201D) return Lang.LANG_LATIN;
         if (c < 0x0250 || (c >= 0x1E00 && c <= 0x1EFF)) {
             // ASCII punctuation counts as Latin, except a few marks Korean fonts usually carry.
             return Lang.LANG_LATIN;
@@ -629,6 +656,14 @@ public final class RenderContext {
             int to = j + 1 < segs.size() ? segs.get(j + 1).textStart : n;
             if (from < 0 || from > n || to < from) return false;
             if (segs.get(j).segmentWidth <= 0) continue;
+            // [한글] 글만 있는 문단의 두 줄이 같은 자리에 저장돼 있으면 (쪽이나 칸 맨 위가 아닌데) 줄 정보가 깨진 것이다.
+            // Two lines of plain text stored at one place, away from the top of a page or cell, would print over each
+            // other: Hancom lays such a paragraph out again.
+            if (j > 0 && para.controls.isEmpty() && segs.get(j).vertPos > 0 && segs.get(j).vertPos == segs.get(j - 1).vertPos
+                    && segs.get(j).lineHeight > 0 && segs.get(j).columnStart == segs.get(j - 1).columnStart
+                    && from > segs.get(j - 1).textStart) {
+                return false;
+            }
             // Even narrow glyphs take about a third of the font size.
             int chars = 0;
             for (int i = from; i < to; i++) {

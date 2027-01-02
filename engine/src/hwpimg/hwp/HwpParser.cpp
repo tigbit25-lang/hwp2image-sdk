@@ -229,6 +229,18 @@ void HwpParser::parseDocInfo() {
     for (const auto& rec : records) {
         ByteReader r(buf_, rec->offset, rec->size);
         switch (rec->tag) {
+        case HwpTag::TRACK_CHANGE: {
+            // [한글] 종류(16 넣음, 17 지움, 18·19 모양 바꿈) 2바이트, 날짜 등 20바이트, 그다음 감춤 여부.
+            // Type (17 is a deletion), 20 bytes of date and author, then whether it is hidden.
+            const int32_t type = r.readU16();
+            bool hidden = false;
+            if (type == 17 && r.remaining() >= 24) {
+                r.skip(20);
+                hidden = r.readU32() == 1;
+            }
+            hiddenChanges_.push_back(hidden);
+            break;
+        }
         case HwpTag::DOCUMENT_PROPERTIES: {
             // [한글] 구역 수 다음에 문서의 시작 번호 여섯 개 (규격 표 14): 쪽, 각주, 미주, 그림, 표, 수식.
             if (r.remaining() >= 14) {
@@ -568,6 +580,7 @@ std::vector<model::Paragraph> HwpParser::parseParagraphRun(const std::vector<std
                                                            size_t& index, int32_t maxCount) {
     std::vector<model::Paragraph> out;
     int32_t taken = 0;
+    std::vector<model::LineSeg> handed;  // 지운 문단이 남긴 줄
     nesting_++;
     while (index < siblings.size() && siblings[index]->tag == HwpTag::PARA_HEADER) {
         if (maxCount >= 0 && taken >= maxCount) break;
@@ -579,7 +592,19 @@ std::vector<model::Paragraph> HwpParser::parseParagraphRun(const std::vector<std
             continue;
         }
         try {
-            out.push_back(parseParagraph(*siblings[index]));
+            model::Paragraph para = parseParagraph(*siblings[index]);
+            // [한글] 끝까지 지워져 감춰진 문단은 줄도 차지하지 않는다. 다음 문단과 한 줄로 이어졌으면 저장된 줄은 지운 문단에
+            // 있으므로 넘겨준다 (한컴 PDF로 확인).
+            // A paragraph deleted whole takes no line. Joined to the next one, it may hold the stored line of both.
+            const bool gone = deletedParagraph_ && index + 1 < siblings.size() && siblings[index + 1]->tag == HwpTag::PARA_HEADER
+                && (maxCount < 0 || taken < maxCount);
+            if (!handed.empty() && para.lineSegs.empty()) para.lineSegs = handed;
+            handed.clear();
+            if (gone) {
+                if (para.lineSegs.size() == 1) handed = para.lineSegs;
+            } else {
+                out.push_back(std::move(para));
+            }
         } catch (const HwpException&) {
             doc_.damaged = true;  // a damaged paragraph is left out, the rest is kept
         }
@@ -614,6 +639,31 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
         }
     }
 
+    // [한글] 변경 추적에서 지운 글자 가운데 감추기로 저장된 것은 인쇄되지 않으므로 넣지 않는다 (HWPX의 hide="1"과 같음).
+    // 저장된 줄 정보는 이미 감춘 모습의 것이다.
+    // Deleted text recorded as hidden is not printed; the stored lines already leave it out.
+    std::vector<int64_t> deleted;  // 시작, 끝 쌍
+    for (const auto& child : header.children) {
+        if (child->tag != HwpTag::PARA_RANGE_TAG) continue;
+        ByteReader r(buf_, child->offset, child->size);
+        while (r.remaining() >= 12) {
+            const int64_t a = r.readU32();
+            const int64_t b = r.readU32();
+            const int64_t tag = r.readU32();
+            const size_t id = static_cast<size_t>(tag & 0xFFFFFF);
+            if (((tag >> 24) & 0xFF) != 17 || id >= hiddenChanges_.size() || !hiddenChanges_[id]) continue;
+            deleted.push_back(a);
+            deleted.push_back(b);
+        }
+    }
+    auto isDeleted = [&deleted](int64_t at) {
+        for (size_t i = 0; i < deleted.size(); i += 2) {
+            if (at >= deleted[i] && at < deleted[i + 1]) return true;
+        }
+        return false;
+    };
+    bool endDeleted = false;
+
     std::vector<int32_t> rawPos; // raw code-unit position of each text character
     size_t nextCtrl = 0;
     // 안내문뿐인 누름틀 안 (필드 시작 3 ~ 필드 끝 4): 글자를 넣지 않는다 (인쇄되지 않음).
@@ -630,6 +680,22 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
                 para.reflow = true;
                 pos++;
                 continue;
+            }
+            if (!deleted.empty() && isDeleted(pos)) {
+                if (ch == 13) endDeleted = true;
+                if (ch >= 32 || isCharControl(ch)) {
+                    pos++;
+                    if (ch == 13) break;
+                    continue;
+                }
+                // 지운 개체는 그리지 않는다. 필드와 구역 정의 등은 그대로 읽는다. / A deleted object is not drawn.
+                if (ch == 9 || (isExtendedControl(ch) && nextCtrl < ctrls.size() && isObjectControl(*ctrls[nextCtrl]))) {
+                    if (ch != 9) ctrls.erase(ctrls.begin() + static_cast<std::ptrdiff_t>(nextCtrl));
+                    const int32_t skip = units - pos < 8 ? units - pos : 8;
+                    r.skip((skip - 1) * 2);
+                    pos += skip;
+                    continue;
+                }
             }
             if (ch >= 32) {
                 if (oldPrivateUse_ && ch >= 0xA000 && ch <= 0xA8FF) {
@@ -702,6 +768,7 @@ model::Paragraph HwpParser::parseParagraph(const Record& header) {
         }
     }
     para.controls = ctrls;
+    deletedParagraph_ = endDeleted && para.text.empty() && para.controls.empty();
 
     auto toIndex = [&rawPos](int64_t raw) -> int32_t {
         int32_t i = 0;
@@ -1317,10 +1384,9 @@ void HwpParser::parseShapeData(const Record& data, model::ShapeGeometry& g) {
                     for (int32_t k = 0; k < count; k++) {
                         const int32_t x = r.readI32();
                         const int32_t y = r.readI32();
-                        if (r.readU16() == 2) {  // 안쪽 점 (양 끝 점은 3과 26)
-                            inner.push_back(x);
-                            inner.push_back(y);
-                        }
+                        r.readU16();  // 점 종류 (첫 점 3, 안쪽 2, 마지막 26)
+                        inner.push_back(x);
+                        inner.push_back(y);
                     }
                     g.setConnector(static_cast<int32_t>(std::min<int64_t>(kind, 9) / 3), inner);
                 }

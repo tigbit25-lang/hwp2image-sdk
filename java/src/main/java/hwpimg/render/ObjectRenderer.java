@@ -122,7 +122,7 @@ public final class ObjectRenderer {
                         for (RenderContext.NestedPart p : pieces) {
                             if (window && (y + p.y < winTop - 1 || y + p.y >= winBottom)) continue;
                             // 행 안의 빈 자리에서 끝나면 아래 선을 그 끝에 긋는다. / A piece ending in a row's empty rest is closed there.
-                            TableRenderer.drawSlice(ctx, dev, table, x, y + p.y, p.from, p.to, p.to < h - 1 ? 1 : 0);
+                            TableRenderer.drawSlice(ctx, dev, table, x, y + p.y, p.from, p.to, p.to < h - 1 ? 1 : 0, p.carry);
                         }
                     } else if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom)
                             && (!edgeTop || sliceEdge(ctx, table, winTop - y))
@@ -273,7 +273,10 @@ public final class ObjectRenderer {
             }
             if (g.textVertAlign != 0) {
                 double innerH = box[3] - g.textMargin[2] - g.textMargin[3];
-                double room = innerH - ParagraphRenderer.listHeight(ctx, list, inner);
+                // [한글] 글상자 안에서 위아래로 글을 밀어내는 개체(표 등)도 내용의 높이에 넣는다. 한컴은 그 개체까지 들어가게
+                // 글상자를 키워 저장하므로, 글만 세면 글이 아래로 밀린다.
+                // Objects that push the text of the box up and down count as content: Hancom grows the box to hold them.
+                double room = innerH - Math.max(ParagraphRenderer.listHeight(ctx, list, inner), ParagraphRenderer.flowingExtent(ctx, list, inner));
                 if (room > 0) {
                     double offset = g.textVertAlign == 1 ? room / 2 : room;
                     // [한글] 글 뒤·글 앞에 놓인 문단 기준 개체(글상자 안의 표 등)가 정렬로 내린 자리에서 글상자 아래를
@@ -283,6 +286,9 @@ public final class ObjectRenderer {
                     top += offset;
                 }
             }
+            // [한글] 글상자 안 개체도 칸처럼 글 영역 위 끝보다 위로 나가지 않는다 (한컴 2024).
+            // Objects in a text box stay below the top of its text, as in a cell.
+            ctx.cellListTop = top;
             ParagraphRenderer.drawList(ctx, dev, list, box[0] + g.textMargin[0], top, inner);
         }
         // Members of a group: their matrices place them in the top-level group's box.

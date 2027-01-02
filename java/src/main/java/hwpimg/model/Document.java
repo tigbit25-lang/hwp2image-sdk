@@ -91,6 +91,34 @@ public final class Document {
     }
 
     /**
+     * [한글] 칸 간격이 있는 표: 칸 사이와 표 둘레가 그만큼 벌어지고 칸마다 테두리를 따로 그린다 (한컴 2020 PDF: 표 너비 = 칸 너비의
+     * 합 + (열 수 + 1) x 간격). 칸의 자리를 간격의 반씩(표 끝에서는 전부) 넓히고 넓힌 만큼을 칸 여백에 더한다.
+     * A table with cell spacing: each cell takes half the spacing around it (all of it at the table's edge) into its
+     * place and its padding, so lines and rows are worked out as in any table; only its box is drawn gap inside.
+     */
+    public static void spreadCellSpacing(TableControl table) {
+        final int s = table.cellSpacing;
+        if (s <= 0 || s > 5000) return;
+        int rows = table.rows;
+        int cols = table.cols;
+        for (TableCell c : table.cells) {
+            rows = Math.max(rows, c.row + c.rowSpan);
+            cols = Math.max(cols, c.col + c.colSpan);
+        }
+        for (TableCell c : table.cells) {
+            final boolean own = c.ownMargins || c.padding[0] != 0 || c.padding[1] != 0 || c.padding[2] != 0 || c.padding[3] != 0;
+            c.gap[0] = c.col == 0 ? s : s - s / 2;
+            c.gap[1] = c.col + c.colSpan == cols ? s : s / 2;
+            c.gap[2] = c.row == 0 ? s : s - s / 2;
+            c.gap[3] = c.row + c.rowSpan == rows ? s : s / 2;
+            for (int k = 0; k < 4; k++) c.padding[k] = (own ? c.padding[k] : table.padding[k]) + c.gap[k];
+            c.ownMargins = true;
+            c.width += c.gap[0] + c.gap[1];
+            if (c.height > 0) c.height += c.gap[2] + c.gap[3];
+        }
+    }
+
+    /**
      * [한글] 비율(1/100 %)로 적힌 개체 크기를 HWPUNIT 으로 바꾼다. 500%를 넘는 값은 비율이 아니라 다른 프로그램이
      * 기준만 잘못 적은 길이로 보고 그대로 둔다.
      * Turns relative object sizes into lengths. Values beyond 500 percent are lengths whose reference was
@@ -152,6 +180,7 @@ public final class Document {
                 }
                 SizeFrame inner = frame.copy();
                 if (table != null) {
+                    spreadCellSpacing(table);
                     for (TableCell cell : table.cells) {
                         if (cell.listIndex < 0 || cell.listIndex >= table.lists.size()) continue;
                         inner.column = Math.max(0, cell.width - cell.padding[0] - cell.padding[1]);

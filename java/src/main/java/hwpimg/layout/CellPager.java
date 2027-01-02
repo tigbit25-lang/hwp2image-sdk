@@ -63,6 +63,7 @@ public final class CellPager {
         int para = 0;
         int line = 0;
         TableControl inner = null;  // 나뉘어 이어지는 칸 속 표
+        double[] carry = null;      // 다음 조각으로 넘어가는 그 표의 줄 (TableRenderer.carryCrossing)
         double innerFrom = 0;       // 그 표에서 다음에 놓을 자리
         double innerY = 0;          // 그 표가 그려질 위치 (표 좌표)
         double bottom = 0;          // 놓은 내용의 아래 끝 (표 좌표)
@@ -237,6 +238,30 @@ public final class CellPager {
         return heights;
     }
 
+    /** [한글] y 가 든 행의 한 행짜리 칸에 y 아래로 남은 줄이 없는가. / Whether the one-row cells of the row at `y` have no line below it. */
+    private static boolean rowDone(RenderContext ctx, TableControl table, DoubleList rowY, double y) {
+        int row = 0;
+        while (row + 2 < rowY.size() && rowY.get(row + 1) <= y) row++;
+        DoubleList colX = TableRenderer.geometry(ctx, table).colX;
+        final int cols = colX.size() - 1;
+        for (TableCell c : table.cells) {
+            if (c.row != row || c.rowSpan != 1) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            int[] pad = TableRenderer.padding(table, c);
+            double width = Math.max(0.0, colX.get(Math.min(c.col + c.colSpan, cols)) - colX.get(Math.min(c.col, cols)) - pad[0] - pad[1]);
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, width, null);
+            for (int k = 0; k < list.size(); k++) {
+                if (!list.get(k).controls.isEmpty()) return false;
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), width);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    if (rowY.get(row) + pad[2] + tops.get(k).get(i) + segs.get(i).lineHeight > y) return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private static boolean finished(ArrayList<Paragraph> list, Progress at) {
         return at.inner == null && at.para >= list.size();
     }
@@ -274,20 +299,36 @@ public final class CellPager {
                 to = next;
                 // [한글] 저장된 줄이 행 안에서 되돌아간 칸 속 표는 한컴이 그 행의 줄 사이에서 나눈 표다 (m008 5·6쪽, m045 77쪽).
                 // A nested table whose stored lines start over inside the row was split between those lines.
-                if (at.byLines && splitInRow(t, rowY, to)) {
+                // 나란한 칸의 표는 언제나 줄 사이에서 나눈다 (한컴 2020 PDF: 신·구조문 대비표 속 별표).
+                // One in side-by-side cells always splits between lines.
+                if (!at.byLines || splitInRow(t, rowY, to)) {
                     double limit = room - padBottom - Math.max(0, t.placement.outerMargin[3]);
                     double cut = TableRenderer.cut(ctx, t, at.innerFrom, limit - at.innerFrom, ctx.bodyHeight);
                     double line = TableRenderer.storedCut(ctx, t, at.innerFrom, cut);
                     if (line > to + 1 && line <= limit + 1) {
+                        double rowBottom = height;
+                        for (int k = rowY.size() - 2; k >= 0; k--) {
+                            if (rowY.get(k) > line) rowBottom = rowY.get(k);
+                        }
                         next = line;
                         to = line;
+                        // [한글] 그 행의 한 행짜리 칸이 모두 이 조각에서 끝나면 조각은 쪽 끝까지 가고 다음 조각은 다음 행에서
+                        // 시작한다. 여러 행에 걸친 칸의 남은 줄은 다음 조각에서 이어진다 (한컴 2020 PDF).
+                        // When every one-row cell of the row ends here, the part goes down to its end and the next one
+                        // starts with the row below; the lines left in a cell spanning rows go on there.
+                        if (!at.byLines && rowBottom > limit && rowDone(ctx, t, rowY, line)) {
+                            to = limit;
+                            next = rowBottom;
+                        }
                     }
                 }
             }
             if (to <= at.innerFrom + 1) return false;
         }
         ArrayList<RenderContext.NestedPart> list = parts.at(t);
-        list.add(new RenderContext.NestedPart(top - at.innerY, at.innerFrom, to));
+        list.add(new RenderContext.NestedPart(top - at.innerY, at.innerFrom, to, at.carry));
+        at.carry = null;
+        if (!at.byLines && next > to + 1 && next < height - 1) at.carry = TableRenderer.carryCrossing(ctx, t, to, next, null);
         at.innerFrom = next;
         at.bottom = Math.max(at.bottom, top + to - list.get(list.size() - 1).from);
         if (next >= height - 1) {

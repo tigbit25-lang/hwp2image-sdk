@@ -81,6 +81,7 @@ void drawBlock(RenderContext& ctx, Device& dev, const layout::PageLayout::Block&
         // A part of a table split inside a row is drawn down to the bottom of the body, as Hancom does.
         double end = b.y + b.headerHeight + b.sliceBottom - std::max(0.0, b.sliceTop);
         double fill = TableRenderer::partFill(ctx, table, b.sliceBottom, end, limit);
+        fill = TableRenderer::drawnFill(ctx, table, std::max(0.0, b.sliceTop), b.sliceBottom, fill, &b.carry);
         // [한글] 칸 속 표의 반복 제목 행(nestedHeader)은 drawSlice 가 조각 맨 위에 그린다.
         double own = b.headerHeight - b.nestedHeader;
         if (own > 0) {

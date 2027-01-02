@@ -27,6 +27,7 @@ struct HwpTag {
     static const int32_t BULLET = 0x18;
     static const int32_t PARA_SHAPE = 0x19;
     static const int32_t STYLE = 0x1A;
+    static const int32_t TRACK_CHANGE = 0x60;  // 변경 추적 하나 (종류, 날짜, 감춤)
 
     static const int32_t PARA_HEADER = 0x42;
     static const int32_t PARA_TEXT = 0x43;

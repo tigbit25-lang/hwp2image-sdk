@@ -82,6 +82,10 @@ int32_t RenderContext::langOf(int32_t c) {
         return model::LANG_HANJA;
     }
     if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF)) return model::LANG_JAPANESE;
+    // [한글] 굽은 따옴표는 기호 글꼴이 아니라 영문 글꼴로 놓는다 (영문 글꼴이 HCI Poppy 인 글의 따옴표 폭이 기호 글꼴과
+    // 관계없이 같다. 한컴 2018~2024 PDF 30여 개에서 확인).
+    // Curly quotes are set in the Latin face, not the symbol one.
+    if (c == 0x2018 || c == 0x2019 || c == 0x201C || c == 0x201D) return model::LANG_LATIN;
     if (c < 0x0250 || (c >= 0x1E00 && c <= 0x1EFF)) {
         // ASCII punctuation counts as Latin, except a few marks Korean fonts usually carry.
         return model::LANG_LATIN;
@@ -288,6 +292,14 @@ bool RenderContext::storedLinesUsable(const model::Paragraph& para, const model:
         int32_t to = j + 1 < segs.size() ? segs[j + 1].textStart : n;
         if (from < 0 || from > n || to < from) return false;
         if (segs[j].segmentWidth <= 0) continue;
+        // [한글] 글만 있는 문단의 두 줄이 같은 자리에 저장돼 있으면 (쪽이나 칸 맨 위가 아닌데) 줄 정보가 깨진 것이다.
+        // 그대로 쓰면 두 줄이 겹쳐 찍힌다 (한컴 2020은 다시 나눠 차례로 놓는다).
+        // Two lines of plain text stored at one place, away from the top of a page or cell, would print over each
+        // other: Hancom lays such a paragraph out again.
+        if (j > 0 && para.controls.empty() && segs[j].vertPos > 0 && segs[j].vertPos == segs[j - 1].vertPos && segs[j].lineHeight > 0 &&
+            segs[j].columnStart == segs[j - 1].columnStart && from > segs[j - 1].textStart) {
+            return false;
+        }
         // Even narrow glyphs take about a third of the font size.
         int32_t chars = 0;
         for (int32_t i = from; i < to; i++) {

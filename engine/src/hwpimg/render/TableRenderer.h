@@ -172,6 +172,12 @@ public:
     /// bottom `partBottom` (absolute) when it continues on the next page: to 1 pt plus the
     /// table's bottom outer margin above `limit` (the body bottom, absolute; 0 for none). Only a
     /// part ending inside a row, or on a row edge that a cell spanning rows crosses, is filled.
+    /// [한글] 늘려 그릴 양(partFill)을 실제로 그리는 양으로 고친다: 한 줄 높이로 저장되어 글에 맞춰 늘어난 행은
+    /// 쪽 끝이 아니라 마지막 줄과 칸 아래 여백에서 끝난다 (한컴의 신·구조문 표).
+    /// How far a part is really drawn: a row stored one line high that grew to its text ends
+    /// below its last line and padding instead of at the page end.
+    static double drawnFill(RenderContext& ctx, const model::TableControl& table, double sliceTop, double sliceBottom,
+                            double fill, const std::vector<double>* carry);
     /// [한글] 행 안에서 끊긴 조각(pageBreak 2)을 쪽 끝까지 늘려 그릴 양. 끝은 본문 아래(limit)보다 1pt에 표 아래
     /// 바깥 여백을 더한 만큼 위. 행 경계에서 끊긴 조각은 여러 행을 합친 칸이 그 경계를 가로지를 때만 늘린다.
     static double partFill(RenderContext& ctx, const model::TableControl& table, double sliceBottom,
