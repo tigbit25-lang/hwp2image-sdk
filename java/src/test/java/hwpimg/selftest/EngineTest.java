@@ -3047,6 +3047,50 @@ public final class EngineTest {
         ObjectPlacement box = ctx.refitted(eq);
         check(box != null && box.width < 2000 && box.height < 2000, "a wrong equation box is measured again");
         check(lines.size() == 1 && lines.get(0).lineHeight < 2000, "the line takes the equation's own height");
+        // [한글] 글자 폭은 4 HWPUNIT 단위다. Characters are measured in units of 4 HWPUNIT.
+        CharStyle st = new CharStyle();
+        st.metrics = HancomMetrics.find("함초롬바탕");
+        check(Math.abs(LineLayout.advance(st, 0xAC00, 1000) - 972) < 0.01, "an advance is rounded to 4 HWPUNIT");
+        check(Math.abs(LineLayout.advance(st, 0xAC00, 1400) - 1360) < 0.01, "half a unit rounds up");
+        check(Math.abs(LineLayout.advance(st, ' ', 1100) - 548) < 0.01, "a space of half the font size is cut down");
+        st.scaleX = 0.95;
+        check(Math.abs(LineLayout.advance(st, 0xAC00, 900) - 828) < 0.01, "the scaled font width is cut down first");
+
+        // [한글] 줄 끝 글자의 자간은 세지 않는다. 빈칸을 줄이는 문단도 줄에 걸친 낱말까지만 넣는다.
+        // The last character's letter spacing does not count; shrinking spaces only admits the word crossing the end.
+        CharShape tight = new CharShape();
+        tight.baseSize = 1000;
+        java.util.Arrays.fill(tight.relSizes, 100);
+        java.util.Arrays.fill(tight.spacings, -10);
+        doc.docInfo.charShapes.add(tight);
+        RenderContext ctx2 = new RenderContext(doc, new FontManager());
+        CharShapeRun narrow = new CharShapeRun();
+        narrow.charShapeId = 2;
+        Paragraph word = new Paragraph();
+        word.charShapeRuns.add(narrow);
+        word.text = "가나 다라";
+        double total = LineLayout.advance(ctx2.styleFor(2, 0xAC00), 0xAC00, 1000);
+        for (int k = 0; k + 1 < word.text.length(); k++) {
+            total += LineLayout.charWidth(ctx2.styleFor(2, word.text.charAt(k)), word.text.charAt(k));
+        }
+        check(LineBreaker.breakLines(ctx2, word, total).size() == 1, "the line holds the word up to its last character");
+        check(LineBreaker.breakLines(ctx2, word, total - 4).size() == 2,
+                "the last character counts without its spacing");
+
+        ps.attr1 |= 50L << 9; // spaces may shrink to half
+        RenderContext ctx3 = new RenderContext(doc, new FontManager());
+        Paragraph three = new Paragraph();
+        three.charShapeRuns.add(plain);
+        three.text = "가나 다라 마";
+        double cell = LineLayout.advance(ctx3.styleFor(1, 0xAC00), 0xAC00, 1000);
+        lines = LineBreaker.breakLines(ctx3, three, cell * 4 + 300);
+        check(lines.size() == 2 && lines.get(1).textStart == 6,
+                "shrunken spaces make room for the word that crosses the end");
+        three.text = "가 나 다 라 마 바 사"; // the last word fits with every space halved
+        check(LineBreaker.breakLines(ctx3, three, cell * 6 + 2504).size() == 1, "a word starts in a line not yet full");
+        check(LineBreaker.breakLines(ctx3, three, cell * 6 + 2500).size() == 2,
+                "no new word starts after the text fills the line");
+
         check(EqSymbols.upper("Over").equals("OVER") && EqSymbols.upper("oVer").equals("oVer"),
                 "equation commands in mixed case are plain letters");
     }
@@ -5071,7 +5115,7 @@ public final class EngineTest {
         RenderContext ctx = new RenderContext(doc, fonts);
         CharStyle st = ctx.style(0, Lang.LANG_LATIN);
         double w = LineLayout.advance(st, 0x2007, 1000);
-        check(Math.abs(w - 250 * st.scaleX) < 0.5, "a fixed-width space is a quarter of the font size wide");
+        check(Math.abs(w - 248) < 0.5, "a fixed-width space is a quarter of the font size wide, cut down to 4 HWPUNIT");
     }
 
     private static void testSpaceAndLetterSpacingWidths() {
@@ -5098,10 +5142,10 @@ public final class EngineTest {
         check(HancomMetrics.width(malgun, ' ') == 351, "Malgun Gothic's own space is 0.351 em");
         check(Math.abs(LineLayout.charWidth(ctx.styleFor(0, ' '), ' ') - 500) < 0.5,
                 "a space is half an em without use-font-space");
-        check(Math.abs(LineLayout.charWidth(ctx.styleFor(1, ' '), ' ') - 351) < 0.5,
+        check(Math.abs(LineLayout.charWidth(ctx.styleFor(1, ' '), ' ') - 352) < 0.5,
                 "use-font-space keeps the font's space");
         double digit = HancomMetrics.width(malgun, '0');
-        check(Math.abs(LineLayout.charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) < 0.5,
+        check(Math.abs(LineLayout.charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) <= 4,
                 "letter spacing is a share of the glyph's width");
         check(Math.abs(LineLayout.charWidth(ctx.styleFor(2, 0xAC00), 0xAC00) - 900) < 0.5,
                 "letter spacing on a full-width glyph");
