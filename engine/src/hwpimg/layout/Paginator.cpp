@@ -869,13 +869,10 @@ double Paginator::placePending(bool columnOnly) {
         std::vector<double> carry = byLines ? lineCarry : render::TableRenderer::carriedLines(ctx_, *p.table, p.sliceTop, end, p.carry);
         // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
         // The next part skips the empty rest of the row this part ends in.
-        double nextTop = byLines ? lineTop : render::TableRenderer::nextPartTop(ctx_, *p.table, end);
-        // [한글] 다음 단으로 이어질 때, 그 행을 지나 아래로 걸친 칸은 남은 높이를 다음 단에서 그대로 쓴다 (n029 504쪽).
-        // In the next column a cell spanning past that row keeps its rest, so nothing is skipped.
-        if (!byLines && nextTop > end + 0.5 && p.columnOffset >= 0 && !parallel_ && column_ + 1 < columnCount_ &&
-            render::TableRenderer::spansPast(ctx_, *p.table, end, nextTop)) {
-            nextTop = end;
-        }
+        // 다음 단으로 이어질 때는 걸친 칸에 그 행 안의 줄이 남았으면 건너뛰지 않는다 (n029 129쪽).
+        // In the next column a line of a spanning cell left inside the row keeps the rest.
+        const bool nextColumn = p.columnOffset >= 0 && !parallel_ && column_ + 1 < columnCount_;
+        double nextTop = byLines ? lineTop : render::TableRenderer::nextPartTop(ctx_, *p.table, end, nextColumn);
         // [한글] 밀려서 다음 조각으로 넘어가는 줄이 있는 칸이 이 행 안에서 끝나면, 남은 행이 저장 위치로는 비어 있어도
         // 건너뛰지 않는다. 건너뛰면 그 칸이 다음 조각에 없어 넘어간 줄이 어느 쪽에도 그려지지 않는다.
         // The rest of the row is not skipped when a cell ending in it carries a line to the next part.
