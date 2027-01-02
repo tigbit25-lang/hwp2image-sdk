@@ -1155,6 +1155,7 @@ double TableRenderer::tightCut(RenderContext& ctx, const model::TableControl& ta
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 const double b = top + pad[2] + tops[k][i] + segs[i].lineHeight;
                 const bool restart = !list[k].lineSegs.empty() && goesBack(segs, i, before);
+                before = segs[i].vertPos;
                 if (restart && b <= end + 0.5 && b > target - pad[3] - TIGHT_SLACK) return storedCut(ctx, table, from, end);
                 // [한글] 행의 첫 줄부터 그렇게 빠듯하고 저장된 배치에 그 행을 나눈 흔적이 없으면 행째로 다음 쪽에 둔다.
                 // When even the row's first line is that tight and the row was not stored split, the whole row moves on.
@@ -1162,7 +1163,6 @@ double TableRenderer::tightCut(RenderContext& ctx, const model::TableControl& ta
                     b > target - pad[3] && !rowSavedSplit(table, c.row)) {
                     return top;
                 }
-                before = segs[i].vertPos;
             }
         }
     }

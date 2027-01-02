@@ -147,11 +147,13 @@ public final class HancomMetrics {
     }
 
     public static int boldExtra(int font, int codePoint) {
-        // [한글] 옛 한컴 글꼴의 굵은 글자는 한 글자에 0.05 em 씩 넓다 (빈칸과 아래아점, 홑따옴표는 그대로). HCI 영문 글꼴은
-        // 굵은 글꼴이 따로 있어 넓어지지 않는다. 한컴 2024 PDF에서 잰 값.
-        // Bold text in the old faces is 0.05 em wider per character, except spaces, araea and single quotes.
+        // [한글] 옛 한컴 글꼴의 굵은 글자는 한 글자에 0.05 em 씩 넓다 (빈칸과 아래아점은 그대로). HCI 영문 글꼴은
+        // 굵은 글꼴이 따로 있어 가운뎃점만 넓어진다. 한컴 PDF에서 잰 값.
+        // Bold text in the old faces is 0.05 em wider per character, except spaces and araea; in the HCI faces
+        // only the middle dot is.
+        if (font >= 0 && codePoint == 0xB7 && oldHancomFont(font)) return 50;
         if (font != HancomMetricsData.FONT_COUNT + HCI_POPPY && font != HancomMetricsData.FONT_COUNT + HCI_HOLLYHOCK && oldHancomFont(font) && codePoint > 0x20 && codePoint != 0xA0 &&
-            codePoint != 0x318D && codePoint != 0x2018 && codePoint != 0x2019) {
+            codePoint != 0x318D) {
             return 50;
         }
         return 0;

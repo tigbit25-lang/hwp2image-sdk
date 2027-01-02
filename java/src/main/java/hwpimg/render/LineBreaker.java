@@ -101,6 +101,7 @@ public final class LineBreaker {
             case '(':
             case '[':
             case '{':
+            case '<':
             case 0x2018:
             case 0x201C:
             case 0x3008:
@@ -116,15 +117,38 @@ public final class LineBreaker {
         }
     }
 
+    // [한글] 한글처럼 글자마다 나뉘는 부호: 전각 부호, 화살표, 수학 기호, 도형, 낫표 (저장된 줄에서 확인).
+    // Symbols that break like Hangul: full-width marks, arrows, mathematical signs, shapes and corner brackets.
+    private static boolean isWideSymbol(int c) {
+        return c == 0xF7 || c == 0xD7 || (c >= 0x2190 && c <= 0x22FF) || (c >= 0x25A0 && c <= 0x26FF) || (c >= 0x3001 && c <= 0x303F)
+                || (c >= 0xFF01 && c <= 0xFF5E);
+    }
+
     // True when a line may end just before text[k], given the paragraph's break units.
     public static boolean canBreakBefore(String text, int k, int latinUnit, int otherUnit) {
         if (k == 0 || k >= text.length()) return false;
         int c = text.charAt(k);
         int prev = text.charAt(k - 1);
         if (c >= 0xDC00 && c <= 0xDFFF) return false; // inside a surrogate pair
-        if (prev == ' ' || prev == 0x3000) return true;
+        if (prev == ' ' || prev == 0x3000 || prev == 0x2007) return true;
         if (prev == Document.SOFT_HYPHEN) return true; // [한글] 숨은 하이픈 뒤에서 나눌 수 있다
+        // [한글] 가운뎃점 대신 쓰는 아래아(ㆍ)는 글자 단위로 나누는 문단에서 줄 머리에 올 수 있다 (저장된 줄 391개 가운데 388개).
+        // The letter used as a middle dot may start a line where Hangul breaks between letters.
+        if (c == 0x318D && otherUnit == 1 && isHangul(prev)) return true;
         if (startForbidden(c) || endForbidden(prev)) return false;
+        // [한글] 영문을 글자 단위로 나누면 숫자와 반각 부호 사이에서도 나눈다 ("-----" 등, 저장된 줄 1,301개에서 확인).
+        // Where Latin breaks between letters, so do digits and ASCII marks.
+        if (latinUnit == 2 && (c < 0x80 || prev < 0x80)) return true;
+        if (otherUnit == 1) {
+            // [한글] 여는 괄호는 뒤따르는 글자를 따른다: 괄호 안이 한글로 시작하면 영문이나 부호 뒤에서도 그 앞에서 나눈다.
+            // An opening bracket goes with what follows it: before one holding Hangul a line may break after anything.
+            if (endForbidden(c)) {
+                int next = k + 1;
+                while (next < text.length() && endForbidden(text.charAt(next))) next++;
+                if (next < text.length() && (isHangul(text.charAt(next)) || isIdeograph(text.charAt(next)))) return true;
+            }
+            if ((isWideSymbol(c) && c != 0xFF5E) || isWideSymbol(prev)) return true;
+        }
         boolean cl = isLatinLetter(c);
         boolean pl = isLatinLetter(prev);
         if (cl && pl) return latinUnit == 2;

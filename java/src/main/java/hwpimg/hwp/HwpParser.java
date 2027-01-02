@@ -1493,10 +1493,9 @@ public final class HwpParser {
                         for (int k = 0; k < count; k++) {
                             int x = r.readI32();
                             int y = r.readI32();
-                            if (r.readU16() == 2) { // 안쪽 점 (양 끝 점은 3과 26)
-                                inner.add(x);
-                                inner.add(y);
-                            }
+                            r.readU16(); // 점 종류 (첫 점 3, 안쪽 2, 마지막 26)
+                            inner.add(x);
+                            inner.add(y);
                         }
                         g.setConnector((int) (Math.min(kind, 9L) / 3), inner);
                     }

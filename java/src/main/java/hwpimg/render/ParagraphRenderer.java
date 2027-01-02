@@ -661,7 +661,19 @@ public final class ParagraphRenderer {
                 s.y = Math.max(s.y, ctx.floatMinY + pl.outerMargin[2]);
             }
             // [한글] 칸 속 문단 기준 개체는 위로 비켜 놓아도 칸 위 끝(목록 위)보다 위로 나가지 않는다 (한컴 2024).
-            if (pl.vertRelTo() == 2) s.y = Math.max(s.y, listTop);
+            // 글과 겹치지 않는 개체는 위 바깥 여백만큼 내려 놓인다. / Its top outer margin stays clear when text does not run over it.
+            final double ceiling = listTop + (pl.textWrap() <= 1 ? pl.outerMargin[2] : 0);
+            final boolean lifted = pl.vertRelTo() == 2 && s.y < ceiling;
+            if (lifted) s.y = ceiling;
+            // [한글] 칸 위 끝에 걸린 위아래 배치 개체가 여럿이면 겹치지 않고 차례로 아래에 놓인다.
+            // Several objects above and below text held at the cell's top go one below another.
+            if (lifted && pl.textWrap() == 1 && !pl.allowOverlap()) {
+                for (FloatSpot o : spots) {
+                    ObjectPlacement op = LineLayout.placementOf(o.control);
+                    if (op.textWrap() != 1 || op.vertRelTo() != 2) continue;
+                    s.y = Math.max(s.y, o.y + o.height + op.outerMargin[3] + pl.outerMargin[2]);
+                }
+            }
             // Only square-wrapped objects: the stored lines already place objects above and below text.
             if (pl.textWrap() == 0 && pl.vertRelTo() == 2 && pl.flowWithText() && !pl.allowOverlap()) {
                 for (int pass = 0; pass < 16; pass++) {
@@ -716,6 +728,10 @@ public final class ParagraphRenderer {
             ObjectPlacement pl = LineLayout.placementOf(s.control);
             if (ctx.masterPage && pl.textWrap() == 0 && pl.horzRelTo() == 0
                     && (s.x < -1 || s.x + pl.width > ctx.paperWidth + 1)) {
+                continue;
+            }
+            if (ctx.cellFloats != null && pl.vertRelTo() != 2 && pl.textWrap() == 3 && !pl.flowWithText()) {
+                ctx.cellFloats.add(new RenderContext.CellFloat(s.control, s.x, s.y));
                 continue;
             }
             ObjectRenderer.draw(ctx, dev, s.control, s.x, s.y);
@@ -801,19 +817,21 @@ public final class ParagraphRenderer {
         // 간격은 개체 자리 위에 더하지 않는다 (한컴 2024 표지).
         if (prevEnd <= 0) {
             double room = 0;
+            double stack = 0; // several placed above and below text go one below another
             for (Control c : para.controls) {
                 if (!Document.isObjectKind(c.kind())) continue;
                 ObjectPlacement pl = LineLayout.placementOf(c);
                 if (pl == null || pl.treatAsChar() || pl.vertRelTo() != 2 || pl.textWrap() > 1) continue;
-                room = Math.max(room, (double) (Math.max(0, pl.vertOffset) + pl.outerMargin[2] + pl.height
-                        + pl.outerMargin[3]));
+                final double full = (double) pl.outerMargin[2] + pl.height + pl.outerMargin[3];
+                room = Math.max(room, Math.max(0, pl.vertOffset) + full);
+                stack = Math.max(stack, (double) Math.max(0, pl.vertOffset)) + full;
             }
-            if (room > 0 && Math.abs(top - room) <= 100) return 0;
+            if (room > 0 && (Math.abs(top - room) <= 100 || Math.abs(top - stack) <= 100)) return 0;
         }
         // [한글] 첫 줄이 문단 위 간격만큼만 내려와 있으면 위아래 배치 개체도 간격 앞(문단 위 끝)에서 잰다 (doc01 5쪽 그림).
         // The paragraph's own spacing does not lower its objects.
         final double before = ctx.paraShape(para.paraShapeId).spacingBefore;
-        if (prevEnd > 0 && before > 0 && Math.abs(top - prevEnd - before) <= 1) return prevEnd;
+        if (before > 0 && Math.abs(top - prevEnd - before) <= 1) return prevEnd;
         return top;
     }
 
@@ -1077,12 +1095,14 @@ public final class ParagraphRenderer {
                         // positions) would print on top of it: it follows that line instead.
                         base = lastEnd - seg.vertPos;
                     } else if (t.isEmpty() && columns[0] == 1 && seg.vertPos == lastVp && base + seg.vertPos < lastEnd - 1
-                            && seg.vertPos <= Math.max(0, ctx.paraShape(para.paraShapeId).spacingBefore) && lastInlineTable
+                            && seg.vertPos <= Math.max(0, ctx.paraShape(para.paraShapeId).spacingBefore)
+                            && (lastInlineTable || (lastHadText && !lastHadControls))
                             && holdsInlineTable(para) && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
                         // [한글] 글자처럼 놓인 표만 한 줄인 문단이 이어지고 둘 다 쪽 맨 위 위치로 저장돼 있으면, 앞 표가 쪽을
                         // 채워 한컴이 다음 쪽에 놓은 것이다. 저장 위치가 줄어들지 않아 끊긴 곳으로 보이지 않으므로 따로 잇는다.
                         // Paragraphs of inline tables both stored at the top of a page: the second one was on
                         // the next page, though its position does not go back. It follows the first.
+                        // 글 한 줄 다음의 표도 같다 (한컴 2020 PDF: 표 이름만 앞 쪽에 남음). / So did a table after a line of text.
                         base = lastEnd - seg.vertPos;
                     } else if (!t.isEmpty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1
                             && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {

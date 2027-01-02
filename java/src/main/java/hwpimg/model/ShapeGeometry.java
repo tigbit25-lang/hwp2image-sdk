@@ -55,17 +55,20 @@ public final class ShapeGeometry {
     public int roundRate = 0; // RECT: corner radius in percent of the shorter side
     public int arcType = 0; // ARC: 0 arc, 1 pie, 2 chord
     /**
-     * [한글] 연결선이 지나는 안쪽 점을 시작점과 끝점 사이에 넣는다. route: 0 직선, 1 꺾임, 2 곡선.
-     * Puts a connector's inner points between its start and end: 0 straight, 1 bent, 2 curved.
+     * [한글] 연결선을 지나는 점의 목록(x, y 쌍, 첫 점이 시작점이고 마지막 점이 끝점)으로 놓는다. route: 0 직선, 1 꺾임, 2 곡선.
+     * 이어진 개체를 옮기면 한컴은 이 목록만 고치고 시작점과 끝점은 그대로 두므로, 목록이 있으면 목록을 따른다.
+     * Sets a connector to the points it passes, its start and end included: 0 straight, 1 bent, 2 curved.
+     * Hancom may leave the plain start and end behind when a joined object moves, so the list wins.
      */
-    public void setConnector(int route, IntList inner) {
-        if (route < 1 || route > 2 || points.size() != 4) return;
-        IntList head = points.sub(0, 2);
-        IntList tail = points.sub(2, 4);
+    public void setConnector(int route, IntList passed) {
+        if (route < 0 || route > 2 || points.size() != 4 || passed.size() < 4) return;
         points.clear();
-        points.addAll(head);
-        points.addAll(inner);
-        points.addAll(tail);
+        if (route == 0) {
+            points.addAll(passed.sub(0, 2));
+            points.addAll(passed.sub(passed.size() - 2, passed.size()));
+            return;
+        }
+        points.addAll(passed);
         if (route == 2) segmentTypes.assign(1, 1);
     }
     // LINE: start and end (a connector also has the points it passes, segmentTypes[0] = 1 when curved); ARC: centre, axis 1, axis 2; POLYGON/CURVE: the points (x, y pairs).

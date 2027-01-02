@@ -634,6 +634,7 @@ public final class TableRenderer {
             DoubleList own = new DoubleList(nRows, -1.0);
             DoubleList ownText = new DoubleList(nRows, 0.0);  // 한 행짜리 칸 전부의 내용 높이
             DoubleList spanNeed = new DoubleList(table.cells.size(), 0.0);
+            DoubleList spanText = new DoubleList(table.cells.size(), 0.0);  // 저장 높이를 빼고 내용만으로 본 높이
             for (int i = 0; i < table.cells.size(); i++) {
                 TableCell c = table.cells.get(i);
                 int r0 = Math.min(c.row, nRows);
@@ -646,8 +647,8 @@ public final class TableRenderer {
                     int c1 = Math.min(c.col + c.colSpan, nCols);
                     double innerW = Math.max(0.0, g.colX.get(c1) - g.colX.get(c0) - pad[0] - pad[1]);
                     ArrayList<Paragraph> list = table.lists.get(c.listIndex);
-                    need = Math.max(need, Math.max(textHeight(ctx, c, list, innerW), heldExtent(ctx, list, innerW,
-                            false)) + pad[2] + pad[3]);
+                    spanText.set(i, Math.max(textHeight(ctx, c, list, innerW), heldExtent(ctx, list, innerW, false)) + pad[2] + pad[3]);
+                    need = Math.max(need, spanText.get(i));
                 }
                 spanNeed.set(i, need);
                 if (r1 - r0 == 1 && c.height > 0) {
@@ -692,15 +693,31 @@ public final class TableRenderer {
             // With rows that store no height, the stored heights below them are lost to an even split. When
             // every row at the larger of its stored and its content height adds up to the table's height, use those.
             DoubleList natural = new DoubleList(nRows + 1, 0.0);
+            final int[] unstored = new int[nRows + 1];  // 그 행 앞까지 높이 없는 행의 수
             boolean everyRow = true;
             for (int r = 0; r < nRows; r++) {
+                unstored[r + 1] = unstored[r] + (own.get(r) < 0 ? 1 : 0);
                 everyRow = everyRow && ownText.get(r) > 0;
                 natural.set(r + 1, natural.get(r) + ownText.get(r));
             }
-            for (int i = 0; i < table.cells.size() && everyRow; i++) {
-                int r0 = Math.min(table.cells.get(i).row, nRows);
-                int r1 = Math.min(table.cells.get(i).row + table.cells.get(i).rowSpan, nRows);
-                everyRow = r1 <= r0 || natural.get(r1) - natural.get(r0) >= spanNeed.get(i) - 1;
+            // [한글] 높이 없는 행을 둘 이상 지나는 걸친 칸의 저장 높이는 그 행들을 넣기 전의 것이라 내용 높이만 채우면 된다
+            // (한컴 2020 PDF: 62행 평가표). 그런 표는 다른 걸친 칸이 모자라면 마지막 행을 키운다.
+            // The stored height of a cell spanning two or more rows without a height is stale: its text has to fit, no
+            // more. In such a table the other spanning cells make their last row taller when they fall short.
+            boolean anyStale = false;
+            for (TableCell c : table.cells) {
+                anyStale = anyStale || staleSpan(c, Math.min(c.row, nRows), Math.min(c.row + c.rowSpan, nRows), unstored);
+            }
+            for (int k = 0; k < table.cells.size() && everyRow; k++) {
+                final int i = anyStale && !growOrder.isEmpty() ? growOrder.get(k) : k;
+                TableCell c = table.cells.get(i);
+                int r0 = Math.min(c.row, nRows);
+                int r1 = Math.min(c.row + c.rowSpan, nRows);
+                if (r1 <= r0) continue;
+                final double more = (staleSpan(c, r0, r1, unstored) ? spanText.get(i) : spanNeed.get(i)) - (natural.get(r1) - natural.get(r0));
+                if (more <= 1) continue;
+                everyRow = anyStale;
+                for (int r = r1; r <= nRows && anyStale; r++) natural.set(r, natural.get(r) + more);
             }
             // [한글] 쪽을 넘는 표는 첫 조각의 높이만 저장하므로 합을 견줄 수 없다. 높이 없는 행이 있고 합이 한 쪽보다 길면
             // 마찬가지로 저장 높이와 내용 높이 가운데 큰 값을 쓴다 (n061 449쪽의 한컴 2024 PDF).
@@ -709,7 +726,8 @@ public final class TableRenderer {
             // The stored height of the first part falling on the end of a row confirms the heights as well.
             boolean anyZero = false;
             for (TableCell c : table.cells) anyZero = anyZero || c.height <= 0;
-            boolean split = table.pageBreak == 2 && anyZero;
+            // (나누지 않는 표도 한 쪽보다 길면 나뉜다. / A table set not to split does split when it is longer than a page.)
+            boolean split = (table.pageBreak == 2 || (natural.back() > ctx.bodyHeight && ctx.bodyHeight > 0)) && anyZero;
             boolean onRowEdge = false;
             for (int k = 0; k < natural.size(); k++) {
                 onRowEdge = onRowEdge || Math.abs(natural.get(k) - table.placement.height) <= 1;
@@ -1882,6 +1900,61 @@ public final class TableRenderer {
     }
 
     /**
+     * [한글] 늘려 그릴 양(partFill)을 실제로 그리는 양으로 고친다: 한 줄 높이로 저장되어 글에 맞춰 늘어난 행은
+     * 쪽 끝이 아니라 마지막 줄과 칸 아래 여백에서 끝난다 (한컴의 신·구조문 표).
+     * How far a part is really drawn: a row stored one line high that grew to its text ends
+     * below its last line and padding instead of at the page end.
+     */
+    public static double drawnFill(RenderContext ctx, TableControl table, double sliceTop, double sliceBottom, double fill, double[] carry) {
+        final TableGeometry g = geometry(ctx, table);
+        if (fill < 0 || table.pageBreak != 2 || sliceBottom < 0 || sliceBottom >= g.rowY.back() - 1) return fill;
+        final int rows = g.rowY.size() - 1;
+        final int nCols = g.colX.size() - 1;
+        double end = -1;
+        boolean goesOn = false;
+        for (int ci = 0; ci < table.cells.size(); ci++) {
+            TableCell c = table.cells.get(ci);
+            final double top = g.rowY.get(Math.min(c.row, rows));
+            final double bottom = g.rowY.get(Math.min(c.row + c.rowSpan, rows));
+            if (top >= sliceBottom - 1 || bottom <= sliceBottom + 1) continue;
+            if (c.rowSpan != 1 || c.listIndex < 0 || c.listIndex >= table.lists.size()) return fill;
+            final int[] pad = padding(table, c);
+            final double innerW = Math.max(0.0, g.colX.get(Math.min(c.col + c.colSpan, nCols)) - g.colX.get(Math.min(c.col, nCols)) - pad[0] - pad[1]);
+            ArrayList<Paragraph> list = table.lists.get(c.listIndex);
+            // [한글] 한 줄 높이로 저장된 행만: 글에 맞춰 늘어난 행이다. 더 높게 저장된 행은 쪽 끝까지 늘어난다.
+            // Only rows stored one line high, which grew to their text; a row stored higher is filled to the page end.
+            if (list.isEmpty()) return fill;
+            final LineSeg line = ctx.lineSegs(list.get(0), innerW).get(0);
+            if (c.height > pad[2] + line.lineHeight + Math.max(0, line.lineSpacing) + pad[3]) return fill;
+            ArrayList<DoubleList> tops = ParagraphRenderer.lineTops(ctx, list, innerW, null);
+            double first = carry != null && ci < carry.length && carry[ci] >= 0 && carry[ci] < sliceTop - 0.5 ? carry[ci] : -1;
+            double last = -1;
+            boolean more = false;
+            for (int k = 0; k < list.size() && !more; k++) {
+                if (holdsObjectPara(list.get(k))) return fill;
+                ArrayList<LineSeg> segs = ctx.lineSegs(list.get(k), innerW);
+                for (int i = 0; i < segs.size() && i < tops.get(k).size(); i++) {
+                    final double a = top + pad[2] + tops.get(k).get(i);
+                    final double b = a + segs.get(i).lineHeight;
+                    if (first < 0 ? b <= sliceTop + 0.5 : a < first - 0.5) continue;
+                    if (first < 0) first = a;
+                    final double moved = sliceTop > top + 1 ? Math.max(0.0, sliceTop + pad[2] - first) : 0.0;
+                    if (b + moved > sliceBottom + 0.5) {
+                        more = true;
+                        break;
+                    }
+                    last = b + moved + pad[3];
+                }
+            }
+            // [한글] 앞 쪽들에서 글이 끝난 칸은 세지 않는다. / A cell whose text ended on a page before does not count.
+            if (last < 0) continue;
+            goesOn = goesOn || more;
+            end = Math.max(end, last);
+        }
+        return goesOn && end > sliceTop + 1 ? Math.min(fill, end - sliceBottom) : fill;
+    }
+
+    /**
      * How far a part of a table that splits inside rows (pageBreak 2) is drawn down below its
      * bottom `partBottom` (absolute) when it continues on the next page: to 1 pt plus the
      * table's bottom outer margin above `limit` (the body bottom, absolute; 0 for none). Only a
@@ -1966,6 +2039,36 @@ public final class TableRenderer {
         return fill;
     }
 
+    private static boolean staleSpan(TableCell c, int r0, int r1, int[] unstored) {
+        return r1 - r0 > 2 && c.height > 0 && unstored[r1] - unstored[r0] >= 2;
+    }
+
+    /**
+     * [한글] 배경과 테두리를 그릴 상자: 칸 간격이 있는 표는 칸 자리보다 그만큼 안쪽이다.
+     * The box to paint and to border: inside the cell's place by the table's cell spacing.
+     */
+    private static void inset(TableCell c, double[] cx, double[] cy, double[] cw, double[] ch) {
+        cx[0] += c.gap[0];
+        cy[0] += c.gap[2];
+        cw[0] = Math.max(0.0, cw[0] - c.gap[0] - c.gap[1]);
+        ch[0] = Math.max(0.0, ch[0] - c.gap[2] - c.gap[3]);
+    }
+
+    /** [한글] 그 행에서 시작하는 칸에 글도 개체도 없는가. / Whether the cells starting in the row hold neither text nor objects. */
+    private static boolean blankRow(TableControl table, double rowTop, TableGeometry g) {
+        for (TableCell c : table.cells) {
+            if (c.row < 0 || c.row >= g.rowY.size() || Math.abs(g.rowY.get(c.row) - rowTop) > 0.5) continue;
+            if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;
+            for (Paragraph p : table.lists.get(c.listIndex)) {
+                if (!p.controls.isEmpty()) return false;
+                for (int i = 0; i < p.text.length(); i++) {
+                    if (" \t\r\n".indexOf(p.text.charAt(i)) < 0) return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /**
      * Where the next part starts after a part ending at `end`: the bottom of the row that
      * `end` is inside when nothing of that row (no line, no object) is left below `end`.
@@ -2022,6 +2125,10 @@ public final class TableRenderer {
         }
         // [한글] 가운데 정렬 칸만 걸친 행은 남은 빈 자리가 줄 하나보다 크면 다음 쪽에 그대로 둔다.
         // 표의 마지막 행이면 다음 쪽에 빈 상자만 남으므로 두지 않는다.
+        // [한글] 글이 하나도 없는 마지막 행(서식의 빈 행)이 처음부터 남은 높이가 본문 절반에 가까울 만큼 크면 다음 쪽에 그대로 잇는다
+        // (한컴 2020 PDF: 둘째 행이 통째로 빈 2행 서식).
+        // A last row without any text whose rest is still tall goes on, empty, on the next page.
+        if (rowBottom >= g.rowY.back() - 1 && ctx.bodyHeight > 0 && rowBottom - end > ctx.bodyHeight * 0.3 && blankRow(table, rowTop, g)) return end;
         if (rowBottom < g.rowY.back() - 1 && centeredRestCarries(ctx, table, end, rowTop, rowBottom)) return end;
         return rowBottom;
     }
@@ -2800,6 +2907,8 @@ public final class TableRenderer {
         double dy = y - sliceTop;
         double sliceH = sliceBottom - sliceTop;
         double width = g.colX.back();
+        ArrayList<RenderContext.CellFloat> pageFloats = new ArrayList<>(); // 칸에서 잘리지 않는 개체 (cellFloats)
+        final ArrayList<RenderContext.CellFloat> outerFloats = ctx.cellFloats;
         double borderSlack = 60; // keep border lines on the table's outer edges visible
         if (partial) {
             double top = sliceTop > 0 ? y - nested.height : y - borderSlack;
@@ -2854,6 +2963,7 @@ public final class TableRenderer {
                 double[] cw = {0};
                 double[] ch = {0};
                 box.call(c, cx, cy, cw, ch);
+                inset(c, cx, cy, cw, ch);
                 fillCell(ctx, dev, bf, cx[0], cy[0], cw[0], ch[0]);
             }
         }
@@ -2865,6 +2975,7 @@ public final class TableRenderer {
             double[] cw = {0};
             double[] ch = {0};
             box.call(c, cx, cy, cw, ch);
+            inset(c, cx, cy, cw, ch);
             fillCell(ctx, dev, bf, cx[0], cy[0], cw[0], ch[0]);
         }
         for (TableCell c : visible) {
@@ -3161,7 +3272,9 @@ public final class TableRenderer {
                     ctx.sliceWinBottom = 0;
                     ctx.sliceWinFill = 0;
                 }
+                ctx.cellFloats = crossesCut ? null : outerFloats != null ? outerFloats : pageFloats;
                 ParagraphRenderer.drawList(ctx, dev, list, cx[0] + pad[0], top, innerW);
+                ctx.cellFloats = outerFloats;
                 ctx.sliceWinTop = winTop;
                 ctx.sliceWinBottom = winBottom;
                 ctx.sliceWinFill = winFill;
@@ -3231,11 +3344,13 @@ public final class TableRenderer {
                 ch[0] -= dy + sliceTop - cy[0];
                 cy[0] = dy + sliceTop;
             }
+            inset(c, cx, cy, cw, ch);
             BorderPainter.borders(dev, bf, cx[0], cy[0], cw[0], ch[0]);
         }
         if (partial) {
             dev.popClip();
         }
+        for (RenderContext.CellFloat f : pageFloats) ObjectRenderer.draw(ctx, dev, f.control, f.x, f.y);
     }
 
     private TableRenderer() {}
