@@ -263,6 +263,9 @@ void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::Gen
                 top += offset;
             }
         }
+        // [한글] 글상자 안 개체도 칸처럼 글 영역 위 끝보다 위로 나가지 않는다 (한컴 2024).
+        // Objects in a text box stay below the top of its text, as in a cell.
+        ctx.cellListTop = top;
         ParagraphRenderer::drawList(ctx, dev, list, box[0] + g.textMargin[0], top, inner);
     }
     // Members of a group: their matrices place them in the top-level group's box.

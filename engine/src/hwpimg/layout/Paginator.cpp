@@ -22,9 +22,9 @@ const double BACKWARD_TOLERANCE = 1.0;
 // [한글] 저장된 첫 조각 높이를 따르는 한도 (HU, 행 한두 개).
 const double STORED_PART_SLACK = 5000.0;
 const int32_t MAX_PAGES = 100000;
-// 행 경계에서만 나누는 표가 이어지는 쪽에서 바깥 여백 외에 더 남기는 자리 (1pt, 한컴 2024 실측).
+// 행 경계에서만 나누는 표가 이어지는 쪽에서 바깥 여백 외에 더 남기는 자리 (약 0.85pt, 한컴 2024 실측 83~86 HU).
 // Extra room a row-split table leaves free on a continuation page besides its outer margins.
-const double ROW_SPLIT_RESERVE = 100.0;
+const double ROW_SPLIT_RESERVE = 85.0;
 
 // [한글] 칸 안에서 나누는 표의 첫 조각을 행 안에서 자를 때 더 남기는 자리 (1pt, 한컴 2024 저장 높이로 확인).
 // Extra room the first part of a cell-splitting table leaves when it is cut inside a row.
@@ -783,9 +783,9 @@ double Paginator::placePending(bool columnOnly) {
         // [한글] 행 경계에서만 나누는 표(pageBreak 1)는 한컴 2024가 이어지는 쪽에서 표 위·아래 바깥 여백을
         // 모두 남기고, 거기에 1pt(100 HU)를 더 남긴다. 자체 제작 시험 문서(바깥 여백 0/141/1000, 제목 행
         // 2000/5000, 반복 켬/끔, 아래 여백 2834/5000)를 한컴 2024로 출력해 쪽마다 들어간 행 높이 합으로
-        // 역산한 값이다: 남는 자리 = 위 여백 + 아래 여백 + (83~112 HU), 칸 안 여백·테두리 굵기·세로
+        // 역산한 값이다: 남는 자리 = 위 여백 + 아래 여백 + (83~86 HU), 칸 안 여백·테두리 굵기·세로
         // 오프셋·문단 글자 크기와는 무관.
-        // Tables that split only at row boundaries leave both outer margins plus 1 pt free on a
+        // Tables that split only at row boundaries leave both outer margins plus about 0.85 pt free on a
         // continuation page (measured from Hancom 2024 output of purpose-made probe documents).
         // [한글] 칸 단위로 나누는 표(pageBreak 2)도 행 경계에서 자를 때는 위·아래 바깥 여백을 남긴다. 제목 행을
         // 반복해 조각을 위 바깥 여백만큼 내려 놓았으면(위의 gap) 그 여백은 이미 뺐으므로 아래 여백만 남긴다.
@@ -1207,6 +1207,17 @@ void Paginator::applyPageControls(const model::Paragraph& para, int32_t depth) {
         }
         int32_t apply = std::max(0, std::min(2, g->applyPage));
         PageLayout& page = pages_.back();
+        // [한글] 양쪽에 쓰는 머리말·꼬리말은 앞 구역에서 정한 짝수·홀수 쪽 것을 대신한다 (한컴 2024).
+        // One for both sides replaces those an earlier section set for even or odd pages.
+        if (g->kind() == model::ControlKind::Header || g->kind() == model::ControlKind::Footer) {
+            const bool head = g->kind() == model::ControlKind::Header;
+            const model::Control** kept = head ? headers_ : footers_;
+            int32_t* from = head ? headerSection_ : footerSection_;
+            for (int32_t side = 1; apply == 0 && side < 3; side++) {
+                if (from[side] < sectionIndex_) kept[side] = nullptr;
+            }
+            from[apply] = sectionIndex_;
+        }
         switch (g->kind()) {
             case model::ControlKind::Header:
                 headers_[apply] = g;
@@ -1955,6 +1966,13 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             }
         } else {
             vp = seg.vertPos + shift_;
+            // [한글] 첫 빈 줄을 감추는 구역에서 쪽 끝을 넘겨 저장된 빈 문단은 감춰진 줄이다: 새 쪽을 열지 않는다.
+            // Where a section hides the first empty lines of a page, an empty paragraph stored past the end of this page is such a hidden line: it opens no page.
+            if (hideFirstEmptyLine_ && j == 0 && segs.size() == 1 && para.controls.empty() && columnHasContent_ && seg.vertPos > 0 &&
+                seg.vertPos + seg.lineHeight > pages_.back().bodyHeight && vp >= flow_ - 1 && para.text.find_first_not_of(u" \n") == std::u16string::npos) {
+                if (!controlsApplied) applyPageControls(para, 0);
+                return;
+            }
             // [한글] 문단 가운데 줄이 나뉜 표의 마지막 조각 아래 자리로 저장되어 있어도, 표에 저장된 첫 조각이 그 줄까지 놓고 남은
             // 자리와 맞으면 줄은 표 위에 있다 (한컴 2020 PDF: 제목 상자와 표 이름을 한 문단에 둔 점검표).
             // A later line stored below the last part of a split table still goes above it when the table's stored
@@ -2396,6 +2414,12 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     if (vp + adv > pages_.back().bodyHeight - notesHeight_) {
                         nextColumn();
                         vp = belowFloats(regionTop_, adv, &para, true);
+                        // 그 쪽도 통째로 넘어온 개체로 차 있으면 더 넘긴다. / That page may be full of an object moved there as well.
+                        for (int32_t more = 0; more < 100 && vp > regionTop_ + 1 && vp + adv > pages_.back().bodyHeight - notesHeight_; more++) {
+                            columnHasContent_ = true;
+                            nextColumn();
+                            vp = belowFloats(regionTop_, adv, &para, true);
+                        }
                         shift_ = vp - seg.vertPos;
                         shiftedPage_ = pages_.size();
                         if (j == 0) paraTop = vp;

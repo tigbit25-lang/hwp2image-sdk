@@ -1155,7 +1155,6 @@ double TableRenderer::tightCut(RenderContext& ctx, const model::TableControl& ta
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 const double b = top + pad[2] + tops[k][i] + segs[i].lineHeight;
                 const bool restart = !list[k].lineSegs.empty() && goesBack(segs, i, before);
-                before = segs[i].vertPos;
                 if (restart && b <= end + 0.5 && b > target - pad[3] - TIGHT_SLACK) return storedCut(ctx, table, from, end);
                 // [한글] 행의 첫 줄부터 그렇게 빠듯하고 저장된 배치에 그 행을 나눈 흔적이 없으면 행째로 다음 쪽에 둔다.
                 // When even the row's first line is that tight and the row was not stored split, the whole row moves on.
@@ -1163,6 +1162,7 @@ double TableRenderer::tightCut(RenderContext& ctx, const model::TableControl& ta
                     b > target - pad[3] && !rowSavedSplit(table, c.row)) {
                     return top;
                 }
+                before = segs[i].vertPos;
             }
         }
     }
@@ -1793,6 +1793,59 @@ double nestedCutGap(RenderContext& ctx, const model::TableControl& table, double
     return gap;
 }
 }  // namespace
+
+double TableRenderer::drawnFill(RenderContext& ctx, const model::TableControl& table, double sliceTop, double sliceBottom,
+                                double fill, const std::vector<double>* carry) {
+    // Java mapping: TableRenderer.drawnFill
+    const TableGeometry& g = geometry(ctx, table);
+    if (fill < 0 || table.pageBreak != 2 || sliceBottom < 0 || sliceBottom >= g.rowY.back() - 1) return fill;
+    const int32_t rows = static_cast<int32_t>(g.rowY.size()) - 1;
+    const int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    double end = -1;
+    bool goesOn = false;
+    for (size_t ci = 0; ci < table.cells.size(); ci++) {
+        const model::TableCell& c = table.cells[ci];
+        const double top = g.rowY[static_cast<size_t>(std::min(c.row, rows))];
+        const double bottom = g.rowY[static_cast<size_t>(std::min(c.row + c.rowSpan, rows))];
+        if (top >= sliceBottom - 1 || bottom <= sliceBottom + 1) continue;
+        if (c.rowSpan != 1 || c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) return fill;
+        const int32_t* pad = padding(table, c);
+        const int32_t c0 = std::min(c.col, nCols);
+        const int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        const double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        // [한글] 한 줄 높이로 저장된 행만: 글에 맞춰 늘어난 행이다. 더 높게 저장된 행은 쪽 끝까지 늘어난다.
+        // Only rows stored one line high, which grew to their text; a row stored higher is filled to the page end.
+        if (list.empty()) return fill;
+        const model::LineSeg& line = ctx.lineSegs(list[0], innerW)[0];
+        if (c.height > pad[2] + line.lineHeight + std::max(0, line.lineSpacing) + pad[3]) return fill;
+        const std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        double first = carry != nullptr && ci < carry->size() && (*carry)[ci] >= 0 && (*carry)[ci] < sliceTop - 0.5 ? (*carry)[ci] : -1;
+        double last = -1;
+        bool more = false;
+        for (size_t k = 0; k < list.size() && !more; k++) {
+            if (holdsObjectPara(list[k])) return fill;
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                const double a = top + pad[2] + tops[k][i];
+                const double b = a + segs[i].lineHeight;
+                if (first < 0 ? b <= sliceTop + 0.5 : a < first - 0.5) continue;
+                if (first < 0) first = a;
+                const double shift = sliceTop > top + 1 ? std::max(0.0, sliceTop + pad[2] - first) : 0.0;
+                if (b + shift > sliceBottom + 0.5) {
+                    more = true;
+                    break;
+                }
+                last = b + shift + pad[3];
+            }
+        }
+        // [한글] 앞 쪽들에서 글이 끝난 칸은 세지 않는다. / A cell whose text ended on a page before does not count.
+        if (last < 0) continue;
+        goesOn = goesOn || more;
+        end = std::max(end, last);
+    }
+    return goesOn && end > sliceTop + 1 ? std::min(fill, end - sliceBottom) : fill;
+}
 
 double TableRenderer::partFill(RenderContext& ctx, const model::TableControl& table, double sliceBottom,
                                double partBottom, double limit) {

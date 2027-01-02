@@ -8440,6 +8440,16 @@ void testLineMetrics() {
     std::u16string soft = u"Word\ufff0processor";
     check(LineBreaker::canBreakBefore(soft, 5, 0, 0), "break after a soft hyphen");
     check(!LineBreaker::canBreakBefore(soft, 4, 0, 0), "no break before a soft hyphen");
+    // 저장된 줄에서 확인한 규칙 / rules read from stored lines
+    check(LineBreaker::canBreakBefore(u"----", 2, 2, 1), "character unit splits a run of hyphens");
+    check(!LineBreaker::canBreakBefore(u"----", 2, 0, 1), "word unit keeps a run of hyphens");
+    check(LineBreaker::canBreakBefore(u"BAS(\uBE4C\uB529)", 3, 0, 1), "break before a bracket that holds Hangul");
+    check(!LineBreaker::canBreakBefore(u"unit(SU)", 4, 0, 1), "no break before a bracket that holds Latin");
+    check(LineBreaker::canBreakBefore(u"\uC81C\u318D\uAC1C", 1, 0, 1), "break before the letter used as a middle dot");
+    check(!LineBreaker::canBreakBefore(u"\uC81C\u318D\uAC1C", 1, 0, 0), "word unit keeps the letter used as a middle dot");
+    check(LineBreaker::canBreakBefore(u"5\uFF5E9", 2, 0, 1), "break after a full-width tilde");
+    check(!LineBreaker::canBreakBefore(u"5\uFF5E9", 1, 0, 1), "no break before a full-width tilde");
+    check(!LineBreaker::canBreakBefore(u"<\uC81C", 1, 0, 1), "no line ends with a less-than sign");
     check(hwpimg::font::TextPainter::isInvisible(hwpimg::model::SOFT_HYPHEN), "a soft hyphen is not drawn inside a line");
     check(!hwpimg::font::TextPainter::isInvisible(0xAD), "a U+00AD in the text is drawn");
     // [한글] 한 자리 네모 숫자 (U+F02B6 = 네모 6), 두 자리 네모 10.

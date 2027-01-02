@@ -594,7 +594,19 @@ std::vector<ParagraphRenderer::FloatSpot> ParagraphRenderer::floatSpots(RenderCo
         // [한글] 칸 속 문단 기준 개체는 위로 비켜 놓아도 칸 위 끝(목록 위)보다 위로 나가지 않는다 (한컴 2024 표지:
         // 세로 오프셋 -1774, -1559 인 그림이 모두 칸 맨 위에 놓임).
         // Objects of a cell do not go above the cell's top.
-        if (pl->vertRelTo() == 2) s.y = std::max(s.y, listTop);
+        // 글과 겹치지 않는 개체는 위 바깥 여백만큼 내려 놓인다. / Its top outer margin stays clear when text does not run over it.
+        const double ceiling = listTop + (pl->textWrap() <= 1 ? pl->outerMargin[2] : 0);
+        const bool lifted = pl->vertRelTo() == 2 && s.y < ceiling;
+        if (lifted) s.y = ceiling;
+        // [한글] 칸 위 끝에 걸린 위아래 배치 개체가 여럿이면 겹치지 않고 차례로 아래에 놓인다.
+        // Several objects above and below text held at the cell's top go one below another.
+        if (lifted && pl->textWrap() == 1 && !pl->allowOverlap()) {
+            for (const FloatSpot& o : spots) {
+                const model::ObjectPlacement* op = LineLayout::placementOf(*o.control);
+                if (op->textWrap() != 1 || op->vertRelTo() != 2) continue;
+                s.y = std::max(s.y, o.y + o.height + op->outerMargin[3] + pl->outerMargin[2]);
+            }
+        }
         // Only square-wrapped objects: the stored lines already place objects above and below text.
         if (pl->textWrap() == 0 && pl->vertRelTo() == 2 && pl->flowWithText() && !pl->allowOverlap()) {
             for (int32_t pass = 0; pass < 16; pass++) {
@@ -712,14 +724,16 @@ double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragr
     // sits right below them (its spacing before is not added on top).
     if (prevEnd <= 0) {
         double room = 0;
+        double stack = 0;  // several placed above and below text go one below another
         for (const auto& c : para.controls) {
             if (!model::isObjectKind(c->kind())) continue;
             const model::ObjectPlacement* pl = LineLayout::placementOf(*c);
             if (pl == nullptr || pl->treatAsChar() || pl->vertRelTo() != 2 || pl->textWrap() > 1) continue;
-            room = std::max(room, static_cast<double>(std::max(0, pl->vertOffset) + pl->outerMargin[2] + pl->height +
-                                                      pl->outerMargin[3]));
+            const double full = static_cast<double>(pl->outerMargin[2]) + pl->height + pl->outerMargin[3];
+            room = std::max(room, std::max(0, pl->vertOffset) + full);
+            stack = std::max(stack, static_cast<double>(std::max(0, pl->vertOffset))) + full;
         }
-        if (room > 0 && std::abs(top - room) <= 100) return 0;
+        if (room > 0 && (std::abs(top - room) <= 100 || std::abs(top - stack) <= 100)) return 0;
     }
     // [한글] 첫 줄이 문단 위 간격만큼만 내려와 있으면 위아래 배치 개체도 간격 앞(문단 위 끝)에서 잰다 (doc01 5쪽 그림).
     // The paragraph's own spacing does not lower its objects.

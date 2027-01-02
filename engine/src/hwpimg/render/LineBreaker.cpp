@@ -52,12 +52,19 @@ bool startForbidden(int32_t c) {
 // [한글] 줄 맨 끝에 오면 안 되는 글자 (여는 괄호, 따옴표 등).
 bool endForbidden(int32_t c) {
     switch (c) {
-        case '(': case '[': case '{': case 0x2018: case 0x201C: case 0x3008: case 0x300A: case 0x300C:
+        case '(': case '[': case '{': case '<': case 0x2018: case 0x201C: case 0x3008: case 0x300A: case 0x300C:
         case 0x300E: case 0x3010: case 0x3014: case 0xFF08:
             return true;
         default:
             return false;
     }
+}
+
+// [한글] 한글처럼 글자마다 나뉘는 부호: 전각 부호, 화살표, 수학 기호, 도형, 낫표 (저장된 줄에서 확인).
+// Symbols that break like Hangul: full-width marks, arrows, mathematical signs, shapes and corner brackets.
+bool isWideSymbol(int32_t c) {
+    return c == 0xF7 || c == 0xD7 || (c >= 0x2190 && c <= 0x22FF) || (c >= 0x25A0 && c <= 0x26FF) || (c >= 0x3001 && c <= 0x303F) ||
+           (c >= 0xFF01 && c <= 0xFF5E);
 }
 
 } // namespace
@@ -70,9 +77,25 @@ bool LineBreaker::canBreakBefore(const std::u16string& text, size_t k, int32_t l
     int32_t c = text[k];
     int32_t prev = text[k - 1];
     if (c >= 0xDC00 && c <= 0xDFFF) return false;  // inside a surrogate pair
-    if (prev == ' ' || prev == 0x3000) return true;
+    if (prev == ' ' || prev == 0x3000 || prev == 0x2007) return true;
     if (prev == model::SOFT_HYPHEN) return true;  // [한글] 숨은 하이픈 뒤에서 나눌 수 있다
+    // [한글] 가운뎃점 대신 쓰는 아래아(ㆍ)는 글자 단위로 나누는 문단에서 줄 머리에 올 수 있다 (저장된 줄 391개 가운데 388개).
+    // The letter used as a middle dot may start a line where Hangul breaks between letters.
+    if (c == 0x318D && otherUnit == 1 && isHangul(prev)) return true;
     if (startForbidden(c) || endForbidden(prev)) return false;
+    // [한글] 영문을 글자 단위로 나누면 숫자와 반각 부호 사이에서도 나눈다 ("-----" 등, 저장된 줄 1,301개에서 확인).
+    // Where Latin breaks between letters, so do digits and ASCII marks.
+    if (latinUnit == 2 && (c < 0x80 || prev < 0x80)) return true;
+    if (otherUnit == 1) {
+        // [한글] 여는 괄호는 뒤따르는 글자를 따른다: 괄호 안이 한글로 시작하면 영문이나 부호 뒤에서도 그 앞에서 나눈다.
+        // An opening bracket goes with what follows it: before one holding Hangul a line may break after anything.
+        if (endForbidden(c)) {
+            size_t next = k + 1;
+            while (next < text.size() && endForbidden(text[next])) next++;
+            if (next < text.size() && (isHangul(text[next]) || isIdeograph(text[next]))) return true;
+        }
+        if ((isWideSymbol(c) && c != 0xFF5E) || isWideSymbol(prev)) return true;
+    }
     bool cl = isLatinLetter(c);
     bool pl = isLatinLetter(prev);
     if (cl && pl) return latinUnit == 2;
