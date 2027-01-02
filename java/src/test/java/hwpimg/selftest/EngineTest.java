@@ -3209,6 +3209,21 @@ public final class EngineTest {
         RenderContext ctx = new RenderContext(new Document(), new FontManager());
         check(Math.abs(TableRenderer.nextPartTop(ctx, t, 2500) - 4000) < 0.5,
                 "the empty rest of a row beside a spanning cell is skipped");
+        // [한글] 걸친 칸이 그 행에서 끝나는데 줄이 남았으면 건너뛰지 않는다. 건너뛰면 그 줄이 어느 쪽에도 없다.
+        // A line left in a spanning cell that ends with the row keeps the rest, or no page would show it.
+        LineSeg low = new LineSeg();
+        low.lineHeight = 1000;
+        low.textHeight = 1000;
+        low.segmentWidth = 9000;
+        low.textStart = 1;
+        low.vertPos = 6000;
+        t.lists.get(0).get(0).text = "xy";
+        t.lists.get(0).get(0).lineSegs.add(low);
+        RenderContext ctx2 = new RenderContext(new Document(), new FontManager());
+        check(Math.abs(TableRenderer.nextPartTop(ctx2, t, 2500) - 4000) < 0.5,
+                "a line further down in the spanning cell does not keep an empty rest");
+        check(Math.abs(TableRenderer.nextPartTop(ctx2, t, 5500) - 5500) < 0.5,
+                "a line left in a spanning cell ending with the row keeps the rest");
     }
 
     private static void testInlineTableFittingPageKeepsStoredRows() {

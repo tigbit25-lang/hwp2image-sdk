@@ -1735,8 +1735,10 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
         if (!(top < end && bottom > end)) continue;
         // [한글] 여러 행에 걸친 칸에 남은 줄은 빈 자리 건너뛰기를 막지 않는다. 한컴은 그 줄을 다음 조각 맨 위부터 놓고, 자리가
         // 모자라면 걸친 마지막 행을 키운다 (growSpans, issue8141 37쪽). 자르는 위치에 걸친 개체가 있을 때만 막는다.
+        // 이 행에서 끝나는 칸에 줄이 남았으면 이어 놓을 자리가 없어지므로 건너뛰지 않는다.
         // Lines left in a cell spanning rows do not block the skip: they go on at the top of the next part, and the
         // last spanned row grows when they need more room (growSpans). Only an object across the cut blocks it.
+        // Lines left in a cell that ends with this row do block it: they would have no place in the next part.
         const bool spans = bottom > rowBottom + 1 || top < rowTop - 1;
         if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
         const int32_t* pad = padding(table, c);
@@ -1752,7 +1754,7 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 double a = contentTop + tops[k][i];
                 double b = a + segs[i].lineHeight;
-                if (spans ? (spansBlock && b > end && a < rowBottom) : b > end) return end;
+                if (spans ? ((spansBlock || bottom <= rowBottom + 1) && b > end && a < rowBottom) : b > end) return end;
             }
             for (const ParagraphRenderer::FloatSpot& f :
                  ParagraphRenderer::floatSpots(ctx, list[k], contentTop + anchors[k], 0, innerW)) {

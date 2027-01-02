@@ -2223,6 +2223,18 @@ void testNextPartSkipsEmptyRestBesideSpan() {
     render::RenderContext ctx(doc, fonts);
     check(std::fabs(render::TableRenderer::nextPartTop(ctx, t, 2500) - 4000) < 0.5,
           "the empty rest of a row beside a spanning cell is skipped");
+    // [한글] 걸친 칸이 그 행에서 끝나는데 줄이 남았으면 건너뛰지 않는다. 건너뛰면 그 줄이 어느 쪽에도 없다.
+    // A line left in a spanning cell that ends with the row keeps the rest, or no page would show it.
+    model::LineSeg low = t.lists[0][0].lineSegs[0];
+    low.textStart = 1;
+    low.vertPos = 6000;
+    t.lists[0][0].text = u"xy";
+    t.lists[0][0].lineSegs.push_back(low);
+    render::RenderContext ctx2(doc, fonts);
+    check(std::fabs(render::TableRenderer::nextPartTop(ctx2, t, 2500) - 4000) < 0.5,
+          "a line further down in the spanning cell does not keep an empty rest");
+    check(std::fabs(render::TableRenderer::nextPartTop(ctx2, t, 5500) - 5500) < 0.5,
+          "a line left in a spanning cell ending with the row keeps the rest");
 }
 
 void testOwnZeroCellMarginsKept() {
