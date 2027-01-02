@@ -489,6 +489,17 @@ public final class TableRenderer {
         return false;
     }
 
+    /**
+     * [한글] 줄을 직접 나눈 문단에서 글자처럼 놓인 표의 높이. 칸에도 저장된 줄 배치가 없으면 표의 저장 높이는 낡은 값이라
+     * 행 높이 합을 쓴다.
+     * Height of a table set as a character in a line broken here. Without stored lines in its cells the
+     * table's stored height is stale and the sum of its rows counts.
+     */
+    public static double inlineHeight(RenderContext ctx, TableControl table) {
+        double rows = geometry(ctx, table).rowY.back();
+        return hasStoredLines(table) ? Math.max(table.placement.height, rows) : rows;
+    }
+
     public static TableGeometry geometry(RenderContext ctx, TableControl table) {
         TableGeometry cached = ctx.tableGeometries.get(table);
         if (cached != null) return cached;
@@ -2828,17 +2839,8 @@ public final class TableRenderer {
             double fillBottom = sliceBottom < total ? dy + sliceBottom + fill : dy + sliceBottom - shrink;
             if (fillBottom > fillTop) fillCell(ctx, dev, tableFill, x, fillTop, width, fillBottom - fillTop);
         }
-        for (TableCell c : visible) {
-            BorderFill bf = ctx.borderFill(c.borderFillId);
-            if (bf == null) continue;
-            double[] cx = {0};
-            double[] cy = {0};
-            double[] cw = {0};
-            double[] ch = {0};
-            box.call(c, cx, cy, cw, ch);
-            fillCell(ctx, dev, bf, cx[0], cy[0], cw[0], ch[0]);
-        }
-        // Cell zones: their backgrounds cover the cells inside them.
+        // [한글] 셀 영역 배경은 칸 배경 아래에 칠한다: 자기 배경이 있는 칸은 그 색이 보인다 (한컴 PDF의 그리기 순서).
+        // Cell zones: their backgrounds lie under those of the cells, which show over them.
         for (TableControl.Zone z : table.zones) {
             BorderFill bf = ctx.borderFill(z.borderFillId);
             if (bf == null) continue;
@@ -2854,6 +2856,16 @@ public final class TableRenderer {
                 box.call(c, cx, cy, cw, ch);
                 fillCell(ctx, dev, bf, cx[0], cy[0], cw[0], ch[0]);
             }
+        }
+        for (TableCell c : visible) {
+            BorderFill bf = ctx.borderFill(c.borderFillId);
+            if (bf == null) continue;
+            double[] cx = {0};
+            double[] cy = {0};
+            double[] cw = {0};
+            double[] ch = {0};
+            box.call(c, cx, cy, cw, ch);
+            fillCell(ctx, dev, bf, cx[0], cy[0], cw[0], ch[0]);
         }
         for (TableCell c : visible) {
             if (c.listIndex < 0 || c.listIndex >= table.lists.size()) continue;

@@ -23,6 +23,7 @@ import hwpimg.model.Control;
 import hwpimg.model.ControlKind;
 import hwpimg.model.DocInfo;
 import hwpimg.model.Document;
+import hwpimg.model.EquationControl;
 import hwpimg.model.FaceName;
 import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
@@ -167,6 +168,8 @@ public final class RenderContext {
     private FontManager fonts;
     private Map<Long, CharStyle> styles = new TreeMap<>();
     private Map<Integer, Boolean> hftSpace = new TreeMap<>();
+    private Map<Control, ObjectPlacement> refitted = new IdentityHashMap<>();
+    private Map<Control, Double> refittedAscents = new IdentityHashMap<>();
     private Map<Control, Integer> objectNumbers = new IdentityHashMap<>();
     private boolean objectNumbersReady = false;
     private Map<Control, Section> noteSections = new IdentityHashMap<>(); // footnotes and endnotes
@@ -693,6 +696,27 @@ public final class RenderContext {
         return !storedLinesUsable(para, doc.docInfo);
     }
 
+    /** [한글] 다시 잰 수식 상자(EquationRenderer.refit). 재지 않은 개체면 null. The box of an equation measured again, or null. */
+    public ObjectPlacement refitted(Control control) {
+        return refitted.get(control);
+    }
+
+    public ObjectPlacement keepRefitted(Control control, ObjectPlacement box, double ascent) {
+        if (ascent > 0) refittedAscents.put(control, ascent);
+        refitted.put(control, box);
+        return box;
+    }
+
+    /**
+     * [한글] 수식 상자 위 끝에서 기준선까지 (다시 잰 높이면 조판한 값, 아니면 저장된 기준선 비율).
+     * From the top of an equation's box to its baseline.
+     */
+    public double equationAscent(EquationControl eq) {
+        Double own = refittedAscents.get(eq);
+        if (own != null) return own;
+        return eq.placement.height * (eq.baseline > 0 && eq.baseline <= 100 ? eq.baseline : 85) / 100.0;
+    }
+
     public ParaHeadText paraHead(Paragraph para) {
         if (!paraHeadsReady) {
             paraHeadsReady = true;
@@ -840,6 +864,7 @@ public final class RenderContext {
             int alike = FontSet.symbolLookAlike(c);
             return (char) (alike != 0 ? alike : 0x2022);
         }
+        if (c == 0x2022) return (char) 0x25CF; // [한글] '•' 글머리표는 한컴 2024가 '●'로 찍는다 (PDF)
         if (c == 0xAD) return '-'; // soft hyphen used as a dash bullet
         return c;
     }

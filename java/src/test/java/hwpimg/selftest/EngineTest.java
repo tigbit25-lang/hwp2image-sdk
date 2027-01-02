@@ -30,6 +30,7 @@ import hwpimg.equation.EqBox;
 import hwpimg.equation.EqLayout;
 import hwpimg.equation.EqNode;
 import hwpimg.equation.EqParser;
+import hwpimg.equation.EqSymbols;
 import hwpimg.font.EmbeddedFonts;
 import hwpimg.font.FontFace;
 import hwpimg.font.FontManager;
@@ -796,7 +797,7 @@ public final class EngineTest {
         check(((inside >> 16) & 0xFF) > 200 && (inside & 0xFF) < 50, "rectangle filled with its colour");
         check((bmp.get(10, 30) & 0xFF) < 60, "rectangle outline drawn on its left edge");
         check(bmp.get(60, 60) == Bitmap.argb(255, 255, 255, 255), "nothing drawn outside the box");
-        // [한글] 파선은 한컴 2024처럼 짧은 토막(굵기의 1.5배)과 그보다 긴 간격(2.5배)으로 그린다.
+        // [한글] 2번 선은 한컴처럼 긴 토막(굵기의 7.5배)과 그보다 짧은 간격(4.2배)으로 그린다.
         {
             Bitmap db = new Bitmap(100, 10, Bitmap.argb(255, 255, 255, 255));
             Device ddev = new Device(db, fonts.glyphCache(), 72);
@@ -814,13 +815,14 @@ public final class EngineTest {
                 }
                 prev = ink;
             }
-            check(runs >= 11 && runs <= 14 && inked < 50, "dashed line drawn as short strokes with longer gaps");
+            check(runs >= 4 && runs <= 5 && inked > 55 && inked < 75,
+                    "dashed line drawn as long strokes with shorter gaps");
         }
-        // [한글] 가는 파선은 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소 간격으로 촘촘하게 그린다.
+        // [한글] 가는 점선은 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소 간격으로 촘촘하게 그린다.
         {
             Bitmap db = new Bitmap(100, 10, Bitmap.argb(255, 255, 255, 255));
             Device ddev = new Device(db, fonts.glyphCache(), 72);
-            ddev.drawLine(0, 500, 10000, 500, 36, Bitmap.argb(255, 0, 0, 0), Device.LINE_DASH);
+            ddev.drawLine(0, 500, 10000, 500, 36, Bitmap.argb(255, 0, 0, 0), Device.LINE_DOT);
             int runs = 0;
             int inked = 0;
             boolean prev = false;
@@ -834,7 +836,7 @@ public final class EngineTest {
                 }
                 prev = ink;
             }
-            check(runs >= 45 && inked <= 55, "thin dashed line drawn as dense one-pixel dots");
+            check(runs >= 45 && inked <= 55, "thin dotted line drawn as dense one-pixel dots");
         }
         // Line with an arrowhead at its end: the head is wider than the line.
         {
@@ -2955,8 +2957,8 @@ public final class EngineTest {
         check(!red.test(25, 20) && !red.test(25, 45), "the underline is only at the box bottom");
     }
 
-    private static void testDashLeaderDrawsMiddleDots() {
-        // [한글] 파선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (C++ 시험과 같음).
+    private static void testDotLeaderDrawsMiddleDots() {
+        // [한글] 점선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (C++ 시험과 같음).
         Document doc = new Document();
         CharShape cs = new CharShape();
         cs.baseSize = 2000;
@@ -2967,7 +2969,7 @@ public final class EngineTest {
         hwpimg.model.TabDef td = new hwpimg.model.TabDef();
         hwpimg.model.TabStop stop = new hwpimg.model.TabStop();
         stop.position = 18000;
-        stop.leader = 2; // 파선
+        stop.leader = 3; // 점선
         td.stops.add(stop);
         doc.docInfo.tabDefs.add(td);
         Paragraph para = new Paragraph();
@@ -2992,8 +2994,61 @@ public final class EngineTest {
             }
             return n;
         };
-        check(inkRows.apply(15, 18) == 0, "no dash leader line near the baseline");
+        check(inkRows.apply(15, 18) == 0, "no leader line near the baseline");
         check(inkRows.apply(6, 15) > 10, "middle dots drawn at mid height");
+    }
+
+    private static void testUnstoredLines() {
+        // [한글] 줄 배치가 저장되지 않은 문단: 상대 크기와 줄 높이, 탭 너비, 다시 잰 수식 상자 (C++ 시험과 같음).
+        Document doc = new Document();
+        for (int rel : new int[] {140, 100}) {
+            CharShape cs = new CharShape();
+            cs.baseSize = 1000;
+            java.util.Arrays.fill(cs.relSizes, rel);
+            doc.docInfo.charShapes.add(cs);
+        }
+        ParaShape ps = new ParaShape();
+        ps.tabDefId = 0;
+        doc.docInfo.paraShapes.add(ps);
+        hwpimg.model.TabDef td = new hwpimg.model.TabDef();
+        for (int k = 1; k <= 4; k++) {
+            hwpimg.model.TabStop stop = new hwpimg.model.TabStop();
+            stop.position = 6000 * k;
+            td.stops.add(stop);
+        }
+        doc.docInfo.tabDefs.add(td);
+        RenderContext ctx = new RenderContext(doc, new FontManager());
+
+        Paragraph para = new Paragraph();
+        para.text = "가나";
+        java.util.ArrayList<LineSeg> lines = LineBreaker.breakLines(ctx, para, 20000);
+        check(lines.size() == 1 && lines.get(0).lineHeight == 1000, "relative size does not change the line height");
+
+        CharShapeRun plain = new CharShapeRun();
+        plain.charShapeId = 1;
+        Paragraph tabbed = new Paragraph();
+        tabbed.charShapeRuns.add(plain);
+        tabbed.text = "a\tb\tc\td"; // d ends near 18500
+        check(LineBreaker.breakLines(ctx, tabbed, 19500).size() == 1, "tabs up to their stops fit in the line");
+        check(LineBreaker.breakLines(ctx, tabbed, 18050).size() == 2, "tabs count with their real width");
+
+        Paragraph math = new Paragraph();
+        math.charShapeRuns.add(plain);
+        math.text = String.valueOf((char) Document.OBJECT_CHAR);
+        hwpimg.model.EquationControl eq = new hwpimg.model.EquationControl();
+        eq.script = "x";
+        eq.fontSize = 1000;
+        eq.baseline = 85;
+        eq.placement.attr = 1;
+        eq.placement.width = 9000;
+        eq.placement.height = 5000;
+        math.controls.add(eq);
+        lines = LineBreaker.breakLines(ctx, math, 20000);
+        ObjectPlacement box = ctx.refitted(eq);
+        check(box != null && box.width < 2000 && box.height < 2000, "a wrong equation box is measured again");
+        check(lines.size() == 1 && lines.get(0).lineHeight < 2000, "the line takes the equation's own height");
+        check(EqSymbols.upper("Over").equals("OVER") && EqSymbols.upper("oVer").equals("oVer"),
+                "equation commands in mixed case are plain letters");
     }
 
     private static void testUnderlineStopsAtLineEnd() {
@@ -7876,7 +7931,8 @@ public final class EngineTest {
         testInconsistentCellWidthsFollowTableWidth();
         testInlineObjectUnderline();
         testUnderlineStopsAtLineEnd();
-        testDashLeaderDrawsMiddleDots();
+        testDotLeaderDrawsMiddleDots();
+        testUnstoredLines();
         testMovedTableKeepsTopMargin();
         testCellSplitTableKeepsTopMargin();
         testContinuedTitledPartLeavesTopMargin();

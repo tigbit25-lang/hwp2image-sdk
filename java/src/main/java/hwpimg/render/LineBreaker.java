@@ -9,6 +9,7 @@ import hwpimg.model.Caption;
 import hwpimg.model.Control;
 import hwpimg.model.ControlKind;
 import hwpimg.model.Document;
+import hwpimg.model.EquationControl;
 import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
 import hwpimg.model.LineSeg;
@@ -16,6 +17,7 @@ import hwpimg.model.LineSpacingType;
 import hwpimg.model.ObjectPlacement;
 import hwpimg.model.ParaShape;
 import hwpimg.model.Paragraph;
+import hwpimg.model.TabDef;
 import hwpimg.model.TableControl;
 import hwpimg.util.BoolList;
 import hwpimg.util.DoubleList;
@@ -163,6 +165,9 @@ public final class LineBreaker {
         int n = para.text.length();
         DoubleList widths = new DoubleList(n, 0.0);
         DoubleList heights = new DoubleList(n, 0.0);
+        // [한글] 줄 기준선은 글자와 개체의 기준선 위 높이 가운데 가장 큰 값이다 (수식이 든 저장된 줄 9,507개에서 확인).
+        // The line's baseline lies below its top by the largest ascent of its characters and objects.
+        DoubleList ascents = new DoubleList(n, 0.0);
         BoolList isObject = new BoolList(n, false);
         // [한글] 글자처럼 놓인 표·그림·도형. 앞 글자가 무엇이든 그 앞에서, 줄 머리에 올 수 있는 글자라면 그 뒤에서 줄을 나눌 수 있다.
         // 수식은 앞뒤 글자와 한 낱말로 묶인다 (저장된 줄 48개와 21개에서 확인).
@@ -172,16 +177,22 @@ public final class LineBreaker {
         DoubleList marks = new DoubleList(n, 0.0); // 개체 글자 자신의 크기 / the size of an object's own character
         int objIdx = 0;
         int fieldIdx = 0;
-        double defaultHeight = ctx.style(para.charShapeAt(0), Lang.LANG_HANGUL).size;
+        // [한글] 줄 높이는 상대 크기와 위·아래 첨자로 줄거나 늘기 전의 글자 크기를 따른다 (저장된 줄 236개에서 예외 없음).
+        // Line heights follow the font size before the relative size and super- or subscript apply.
+        double defaultHeight = ctx.style(para.charShapeAt(0), Lang.LANG_HANGUL).lineSize;
         for (int k = 0; k < n; ) {
             int[] units = {1};
             int cp = TextPainter.codePointAt(para.text, k, units);
             CharStyle st = ctx.styleFor(para.charShapeAt(k), cp);
-            heights.set(k, st.size);
+            heights.set(k, st.lineSize);
             if (cp == Document.OBJECT_CHAR) {
-                marks.set(k, st.size);
+                marks.set(k, st.lineSize);
                 if (objIdx < objects.size()) {
                     ObjectPlacement pl = LineLayout.placementOf(objects.get(objIdx));
+                    if (pl != null && pl.treatAsChar() && para.lineSegs.isEmpty()
+                            && objects.get(objIdx).kind() == ControlKind.EQUATION) {
+                        pl = EquationRenderer.refit(ctx, (EquationControl) objects.get(objIdx));
+                    }
                     if (pl != null && pl.treatAsChar()) {
                         loose.set(k, objects.get(objIdx).kind() != ControlKind.EQUATION);
                         widths.set(k, pl.width + pl.outerMargin[0] + pl.outerMargin[1]);
@@ -189,9 +200,7 @@ public final class LineBreaker {
                         if (objects.get(objIdx).kind() == ControlKind.TABLE) {
                             // Rows grow to fit their text.
                             TableControl table = (TableControl) objects.get(objIdx);
-                            double rowsH = TableRenderer.geometry(ctx, table).rowY.back();
-                            // [한글] 칸에도 저장된 줄 배치가 없으면 표의 저장 높이는 낡은 값이라 행 높이 합을 쓴다.
-                            objH = TableRenderer.hasStoredLines(table) ? Math.max(objH, rowsH) : rowsH;
+                            objH = TableRenderer.inlineHeight(ctx, table);
                         }
                         Caption cap = objects.get(objIdx).caption;
                         if (cap.list >= 0 && cap.list < objects.get(objIdx).lists.size()
@@ -201,13 +210,16 @@ public final class LineBreaker {
                         }
                         heights.set(k, objH + pl.outerMargin[2] + pl.outerMargin[3]);
                         isObject.set(k, !pl.affectsLineSpacing());
+                        if (objects.get(objIdx).kind() == ControlKind.EQUATION) {
+                            ascents.set(k, pl.outerMargin[2] + ctx.equationAscent((EquationControl) objects.get(objIdx)));
+                        }
                     } else {
-                        heights.set(k, st.size);
+                        heights.set(k, st.lineSize);
                     }
                 }
                 objIdx++;
             } else if (cp == '\t') {
-                widths.set(k, 4000.0);
+                // 너비는 줄에서의 자리에 따라 다르므로 줄을 채울 때 구한다 / set while the line is filled
             } else if (cp == Document.FIELD_CHAR) {
                 if (fieldIdx < fields.size() && fields.get(fieldIdx).kind() == ControlKind.COMPOSE) {
                     GenericControl g = (GenericControl) fields.get(fieldIdx);
@@ -233,8 +245,11 @@ public final class LineBreaker {
         boolean oneLine = ps.oneLine() || para.oneLine;
         RenderContext.ParaHeadText head = ctx.paraHead(para);
         double headWidth = head != null ? ctx.paraHeadWidth(para, head) : 0.0;
+        TabDef tabs = ctx.tabDef(ps.tabDefId);
+        final double tabLeft = Math.max(0, ps.leftMargin);
         while (true) {
-            double indentOff = first ? LineLayout.firstIndent(ctx, para, segWidth) : Math.max(0, -ps.indent);
+            double indentOff = first ? LineLayout.firstIndent(ctx, para, segWidth)
+                    : LineLayout.hangingIndent(ctx, para, segWidth);
             if (!first && head != null && head.head != null && head.head.autoIndent) {
                 indentOff = Math.max(indentOff, Math.max(0, ps.indent) + headWidth);
             }
@@ -270,6 +285,17 @@ public final class LineBreaker {
                         || canBreakBefore(para.text, k, latinUnit, otherUnit))) {
                     lastBreak = k;
                 }
+                if (c == '\t') {
+                    double follow = 0;
+                    int j = k + 1;
+                    for (; j < n && para.text.charAt(j) != '\t' && para.text.charAt(j) != '\n'
+                            && para.text.charAt(j) != '\r'; j++) {
+                        follow += widths.get(j);
+                    }
+                    final double pen = indentOff + (first ? headWidth : 0.0) + w;
+                    widths.set(k, LineLayout.tabEnd(tabs, pen, tabLeft, segWidth, follow,
+                            j >= n || para.text.charAt(j) != '\t', new int[1]) - pen);
+                }
                 if (!oneLine && !space && k > lineStart && w + widths.get(k) - shrink > avail + 0.5) {
                     // [한글] 나눌 자리가 없어 글자 단위로 자를 때, 줄 맨 앞에 올 수 없는 글자(닫는 괄호 등)는
                     // 다음 줄로 넘기지 않고 이 줄 끝에 붙인다 (한컴 2024: 글자 사이를 좁혀 한 줄에 넣는다).
@@ -295,9 +321,11 @@ public final class LineBreaker {
                 }
             }
             double h = 0;
+            double ascent = 0;
             double textH = 0; // tallest text, without objects: percent line spacing follows it
             for (int i = lineStart; i < k; i++) {
                 h = Math.max(h, heights.get(i));
+                ascent = Math.max(ascent, ascents.get(i) > 0 ? ascents.get(i) : heights.get(i) * 0.85);
                 textH = Math.max(textH, isObject.get(i) ? marks.get(i) : Math.max(heights.get(i), marks.get(i)));
             }
             // [한글] 마지막 줄의 높이와 줄 간격은 문단 끝 표시의 글자 크기도 센다. 개체만 있는 줄의 줄 간격은 개체 글자와 문단 끝
@@ -305,8 +333,9 @@ public final class LineBreaker {
             // The paragraph end mark counts in the last line's height and spacing; a line of objects alone takes its spacing
             // from the larger of the object characters and the end mark.
             if (k >= n) {
-                double endSize = ctx.style(para.charShapeAt(n), Lang.LANG_HANGUL).size;
+                double endSize = ctx.style(para.charShapeAt(n), Lang.LANG_HANGUL).lineSize;
                 h = Math.max(h, endSize);
+                ascent = Math.max(ascent, endSize * 0.85);
                 textH = Math.max(textH, endSize);
             }
             if (h <= 0) {
@@ -320,7 +349,7 @@ public final class LineBreaker {
             seg.vertPos = (int) MathUtil.lround(y);
             seg.lineHeight = (int) MathUtil.lround(h);
             seg.textHeight = seg.lineHeight;
-            seg.baselineGap = (int) MathUtil.lround(h * 0.85);
+            seg.baselineGap = (int) MathUtil.lround(ascent > 0 ? ascent : h * 0.85);
             seg.lineSpacing = (int) MathUtil.lround(ps.lineSpacingType == LineSpacingType.PERCENT
                     ? lineSpacing(ps, textH) : lineSpacing(ps, h));
             seg.columnStart = ps.leftMargin;

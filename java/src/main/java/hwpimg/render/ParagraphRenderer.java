@@ -11,6 +11,7 @@ import hwpimg.model.Caption;
 import hwpimg.model.Control;
 import hwpimg.model.ControlKind;
 import hwpimg.model.Document;
+import hwpimg.model.EquationControl;
 import hwpimg.model.GenericControl;
 import hwpimg.model.Lang;
 import hwpimg.model.LineSeg;
@@ -92,8 +93,8 @@ public final class ParagraphRenderer {
 
     /** [한글] 강조점 가로 자리: 한컴 2024는 글자 칸 왼쪽에서 0.36 쯤에 찍는다 (PDF에서 잰 값). */
     private static final double EMPHASIS_ANCHOR = 0.36;
-    // [한글] 파선 탭 채움의 가운뎃점 간격 (글자 크기 배수, 한컴 2024 PDF 에서 잼: 14pt 에서 3.48pt).
-    private static final double DASH_LEADER_ADVANCE = 0.2486;
+    // [한글] 점선 탭 채움의 가운뎃점 간격 (글자 크기 배수, 한컴 2024 PDF 에서 잼: 14pt 에서 3.48pt).
+    private static final double DOT_LEADER_ADVANCE = 0.2486;
 
     private static void drawEmphasis(Device dev, int kind, double cx, double base, double size, int color) {
         double cy = base - size * 1.03; // 글자 위 끝 바로 위
@@ -487,16 +488,9 @@ public final class ParagraphRenderer {
                         double to = x + it.width - st.size * 0.3;
                         double ly = baseline + st.baselineShift - st.size * 0.05;
                         if (it.leader == Device.LINE_DOT) {
-                            double dot = Math.max(st.size * 0.08, 1.0 / dev.scale());
-                            double step = st.size * 0.25;
-                            double first = Math.ceil(from / step) * step; // aligned dots line up across lines
-                            for (double dx = first; dx + dot <= to; dx += step) {
-                                dev.fillRect(dx, ly - dot, dot, dot, st.color);
-                            }
-                        } else if (it.leader == Device.LINE_DASH) {
-                            // [한글] 파선 채움은 한컴 2024가 가운뎃점(U+00B7) 글자를 이어 찍어 그린다 (C++ 와 같음).
+                            // [한글] 점선 채움은 한컴 2024가 가운뎃점(U+00B7) 글자를 이어 찍어 그린다 (C++ 와 같음).
                             // 점 하나의 폭마다 찍고, 탭 앞뒤로 점 하나만큼 비운다.
-                            double step = st.size * DASH_LEADER_ADVANCE;
+                            double step = st.size * DOT_LEADER_ADVANCE;
                             double by = baseline + st.baselineShift;
                             for (double dx = x + step; dx + 2 * step <= x + it.width; dx += step) {
                                 dev.drawChar(st.fonts, 0x00B7, dx, by, st.size, st.scaleX, st.color, step);
@@ -525,9 +519,15 @@ public final class ParagraphRenderer {
                 case LineLayout.OBJECT:
                     {
                         if (it.control == null) break;
-                        ObjectPlacement pl = LineLayout.placementOf(it.control);
+                        ObjectPlacement pl = ctx.refitted(it.control);
+                        if (pl == null) pl = LineLayout.placementOf(it.control);
                         if (pl == null || !pl.treatAsChar()) break;
                         double boxH = pl.height + pl.outerMargin[2] + pl.outerMargin[3];
+                        // [한글] 줄을 직접 나눈 문단의 표는 줄 높이를 구할 때와 같은 높이로 놓는다.
+                        // In a line broken here a table stands with the height the line was made for.
+                        if (it.control.kind() == ControlKind.TABLE && ctx.synthesized(para)) {
+                            boxH += TableRenderer.inlineHeight(ctx, (TableControl) it.control) - pl.height;
+                        }
                         // A caption above or below the object is part of the character box.
                         double capAbove = 0;
                         Caption cap = it.control.caption;
@@ -540,8 +540,11 @@ public final class ParagraphRenderer {
                         }
                         // An object taller than the text ascent starts at the line top (the line was
                         // made tall enough for it).
-                        double top = Math.max(lineTop, baseline - boxH * OBJECT_ASCENT) + pl.outerMargin[2]
-                                + capAbove;
+                        // [한글] 수식은 저장된 기준선이 줄 기준선에 놓인다. An equation stands on its own baseline.
+                        final double rise = it.control.kind() == ControlKind.EQUATION
+                                ? pl.outerMargin[2] + capAbove + ctx.equationAscent((EquationControl) it.control)
+                                : boxH * OBJECT_ASCENT;
+                        double top = Math.max(lineTop, baseline - rise) + pl.outerMargin[2] + capAbove;
                         ObjectRenderer.draw(ctx, dev, it.control, x + pl.outerMargin[0], top);
                         // [한글] 밑줄 글자 모양을 가진 글자처럼 놓인 개체는 개체 상자(바깥 여백 포함) 아래 끝에 밑줄을 긋는다
                         // (한컴 2024 PDF에서 잼: 표 아래 바깥 여백 끝, 개체 글자 폭만큼).

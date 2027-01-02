@@ -243,6 +243,56 @@ public final class LineLayout {
     }
 
     /**
+     * [한글] 둘째 줄부터의 내어쓰기. 첫 줄 들여쓰기처럼 글자 하나 남짓도 남지 않는 좁은 줄에는 쓰지 않는다.
+     * Hanging indent of the later lines, with the same limit.
+     */
+    public static double hangingIndent(RenderContext ctx, Paragraph para, double width) {
+        double indent = Math.max(0, -ctx.paraShape(para.paraShapeId).indent);
+        if (indent <= 0) return 0;
+        double size = ctx.style(para.charShapeAt(0), Lang.LANG_HANGUL).size;
+        return width - indent < size * 1.2 ? 0 : indent;
+    }
+
+    /**
+     * [한글] 자리 pen(줄 왼쪽 끝에서 잰 값)에 있는 탭이 끝나는 자리. follow 는 다음 탭까지의 글 너비, leader 는 채움 모양.
+     * Where a tab at `pen` ends, measured from the line's left edge; `follow` is the width of the text up to
+     * the next tab, `leader` receives the fill.
+     */
+    public static double tabEnd(TabDef tabs, double pen, double left, double width, double follow, boolean lastTab,
+            int[] leader) {
+        double stop = -1;
+        int type = 0;
+        leader[0] = 0;
+        if (tabs != null) {
+            for (TabStop t : tabs.stops) {
+                // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
+                // A right or centre stop without room for the text that follows is passed over.
+                final double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
+                if (t.position - left - need > pen + 1) {
+                    stop = Math.min((double) t.position - left, width);
+                    type = t.type;
+                    leader[0] = t.leader;
+                    break;
+                }
+            }
+            if (stop < 0 && tabs.autoTabRight && lastTab) {
+                stop = width;
+                type = 1;
+            }
+        }
+        if (stop < 0) {
+            stop = (Math.floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
+        }
+        double next = stop;
+        if (type == 1 || type == 3) {
+            next = stop - follow;
+        } else if (type == 2) {
+            next = Math.min(stop - follow / 2, Math.max(stop, width) - follow);
+        }
+        return Math.max(next, pen);
+    }
+
+    /**
      * Lays out line `segIndex` of `para`. `segs` are the paragraph's segments (stored or synthesized);
      * `areaWidth` is used when the segment has no width.
      */
@@ -258,8 +308,8 @@ public final class LineLayout {
         ParaShape ps = ctx.paraShape(para.paraShapeId);
         boolean firstLine = segIndex == 0;
         boolean lastLine = segIndex + 1 == segs.size();
-        double indentOff = firstLine ? firstIndent(ctx, para, seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth)
-                : Math.max(0, -ps.indent);
+        final double lineWidth = seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth;
+        double indentOff = firstLine ? firstIndent(ctx, para, lineWidth) : hangingIndent(ctx, para, lineWidth);
         RenderContext.ParaHeadText head = ctx.paraHead(para);
         if (!firstLine && head != null && head.head != null && head.head.autoIndent) {
             // Automatic hanging indent: later lines start under the text after the number.
@@ -302,7 +352,8 @@ public final class LineLayout {
                 it.style = ctx.style(shapeId, Lang.LANG_LATIN);
                 if (objIdx < objects.size()) {
                     it.control = objects.get(objIdx);
-                    ObjectPlacement pl = placementOf(it.control);
+                    ObjectPlacement pl = ctx.refitted(it.control);
+                    if (pl == null) pl = placementOf(it.control);
                     if (pl != null && pl.treatAsChar()) {
                         it.width = pl.width + pl.outerMargin[0] + pl.outerMargin[1];
                     }
@@ -373,40 +424,10 @@ public final class LineLayout {
                     lastTab = false;
                 }
             }
-            double stop = -1;
-            int type = 0;
-            int leader = 0;
-            if (tabs != null) {
-                for (TabStop t : tabs.stops) {
-                    // [한글] 뒤따르는 글이 들어가지 않는 오른쪽·가운데 탭은 건너뛴다.
-                    // A right or centre stop without room for the text that follows is passed over.
-                    final double need = t.type == 1 || t.type == 3 ? follow : t.type == 2 ? follow / 2 : 0;
-                    if (t.position - left - need > pen + 1) {
-                        stop = Math.min((double) t.position - left, width);
-                        type = t.type;
-                        leader = t.leader;
-                        break;
-                    }
-                }
-                if (stop < 0 && tabs.autoTabRight && lastTab) {
-                    stop = width;
-                    type = 1;
-                }
-            }
-            if (stop < 0) {
-                stop = (Math.floor((pen + left) / DEFAULT_TAB) + 1) * DEFAULT_TAB - left;
-            }
-            double next = stop;
-            if (type == 1 || type == 3) {
-                next = stop - follow;
-            } else if (type == 2) {
-                next = Math.min(stop - follow / 2, Math.max(stop, width) - follow);
-            }
-            if (next < pen) {
-                next = pen;
-            }
+            int[] leader = {0};
+            final double next = tabEnd(tabs, pen, left, width, follow, lastTab, leader);
             it.width = next - pen;
-            it.leader = leader;
+            it.leader = leader[0];
             pen = next;
         }
         // 3. Alignment.

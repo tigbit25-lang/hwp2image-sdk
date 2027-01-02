@@ -11,6 +11,8 @@ import hwpimg.equation.EqNode;
 import hwpimg.equation.EqParser;
 import hwpimg.font.FontSet;
 import hwpimg.model.EquationControl;
+import hwpimg.model.ObjectPlacement;
+import hwpimg.util.MathUtil;
 
 /**
  * [한글] 수식을 그린다.
@@ -20,10 +22,46 @@ import hwpimg.model.EquationControl;
  */
 public final class EquationRenderer {
     private static final String EQUATION_FACE = "바탕"; // 바탕: serif, like the Hancom equation font
+    // [한글] 조판한 크기에 대한 한글의 상자 크기 (저장된 수식 33,452개의 가운데 값).
+    // Hancom's box sizes relative to ours (medians over 33,452 stored equations).
+    private static final double BOX_WIDTH = 1.03;
+    private static final double BOX_HEIGHT = 0.98;
+
+    /**
+     * [한글] 줄 배치가 저장되지 않은 문단의 수식은 한글이 크기를 다시 잰다. 저장된 상자가 글에 맞지 않으면 조판한 크기로 바꾼 상자를
+     * ctx 에 적어 두고, 아니면 저장된 상자를 그대로 쓴다. 너비는 다시 잰 값을 따르고, 높이는 저장된 값이 더 클 때만 줄어든다.
+     *
+     * Hancom measures equations again in paragraphs without stored lines. A stored box that does not suit
+     * the script is replaced by the laid-out size, kept in the context. The width follows the measured one;
+     * a stored height only shrinks.
+     */
+    public static ObjectPlacement refit(RenderContext ctx, EquationControl eq) {
+        ObjectPlacement known = ctx.refitted(eq);
+        if (known != null) return known;
+        ObjectPlacement box = eq.placement.copy();
+        double ascent = 0;
+        if (!eq.script.isEmpty() && box.width > 0 && box.height > 0) {
+            FontSet roman = ctx.fonts().resolve(EQUATION_FACE, false, false);
+            FontSet italic = ctx.fonts().resolve(EQUATION_FACE, false, true);
+            FontSet bold = ctx.fonts().resolve(EQUATION_FACE, true, false);
+            EqNode tree = EqParser.parse(eq.script);
+            EqBox own = new EqLayout(roman, italic, bold).layout(tree, eq.fontSize > 0 ? eq.fontSize : 1000, 0);
+            double w = own.width * BOX_WIDTH;
+            double h = own.height() * BOX_HEIGHT;
+            if (w > 0 && (box.width > w * 1.25 || box.width < w * 0.7)) box.width = (int) MathUtil.lround(w);
+            if (h > 0 && box.height > h * 1.12) {
+                box.height = (int) MathUtil.lround(h);
+                ascent = own.ascent * BOX_HEIGHT;
+            }
+        }
+        return ctx.keepRefitted(eq, box, ascent);
+    }
 
     public static void draw(RenderContext ctx, Device dev, EquationControl eq, double x, double y) {
-        double w = eq.placement.width;
-        double h = eq.placement.height;
+        ObjectPlacement fitted = ctx.refitted(eq);
+        boolean changed = fitted != null && fitted.height != eq.placement.height;
+        double w = fitted != null ? fitted.width : eq.placement.width;
+        double h = fitted != null ? fitted.height : eq.placement.height;
         if (eq.script.isEmpty() || w <= 0 || h <= 0) return;
         FontSet roman = ctx.fonts().resolve(EQUATION_FACE, false, false);
         FontSet italic = ctx.fonts().resolve(EQUATION_FACE, false, true);
@@ -35,9 +73,13 @@ public final class EquationRenderer {
         if (box.width <= 0) return;
         // Fit into the stored box: shrink when taller, then adjust the width a little
         // (the Hancom equation font is narrower or wider than the bundled serif).
-        double s = box.height() > h * 1.05 ? Math.max(0.5, h / box.height()) : 1.0;
+        // [한글] 다시 재는 문단에서 상자가 아주 작게 적혀 있으면 상자를 무시하고 제 크기로 위 끝에서부터 그린다.
+        // In a paragraph measured again a box far too small is ignored: the equation is drawn at its own size from the top.
+        boolean overflows = fitted != null && h < box.height() * 0.7;
+        double s = !overflows && box.height() > h * 1.05 ? Math.max(0.5, h / box.height()) : 1.0;
         double sx = Math.max(0.6, Math.min(1.15, w / (box.width * s))) * s;
-        double baseline = eq.baseline > 0 && eq.baseline <= 100 ? y + h * eq.baseline / 100.0 : y + box.ascent * s;
+        double baseline = !changed && !overflows && eq.baseline > 0 && eq.baseline <= 100
+                ? y + h * eq.baseline / 100.0 : y + box.ascent * s;
         double left = x + (w - box.width * sx) / 2;
         int color = RenderContext.colorRef(eq.color);
         for (EqItem it : box.items) {

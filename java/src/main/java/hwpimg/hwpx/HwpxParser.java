@@ -68,10 +68,12 @@ public final class HwpxParser {
     private static final double[] BORDER_WIDTHS_MM = {0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0, 1.5,
             2.0, 3.0, 4.0, 5.0};
 
-    private static final String[] NAMES = {"NONE", "SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH",
+    // HWPX 의 DOT 은 한글의 2번 선(긴 토막), DASH 는 3번 선(점)이다 (같은 문서의 HWP 와 HWPX 에서 확인).
+    // HWPX writes line 2 (long strokes) as DOT and line 3 (dots) as DASH.
+    private static final String[] NAMES = {"NONE", "SOLID", "DOT", "DASH", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH",
             "CIRCLE", "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE", "THICK_3D",
             "THICK_3D_REVERS", "3D", "3D_REVERS"};
-    private static final String[] LINE_SHAPE_NAMES = {"SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH",
+    private static final String[] LINE_SHAPE_NAMES = {"SOLID", "DOT", "DASH", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH",
             "CIRCLE", "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLEWAVE"};
     private static final String[] ALIGNS = {"LEFT", "CENTER", "RIGHT"};
     private static final String[] FORMATS = {"DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL",
@@ -264,6 +266,9 @@ public final class HwpxParser {
         head.widthAdjust = h.attrInt("widthAdjust", 0);
         head.textOffsetPercent = !h.attr("textOffsetType", "").equals("HWPUNIT");
         head.textOffset = h.attrInt("textOffset", 50);
+        // [한글] 길이로 적은 간격은 HWPX 의 다른 옛 길이 값처럼 두 배로 적혀 있다.
+        // A distance is written doubled, like the other old HWPX lengths.
+        if (!head.textOffsetPercent) head.textOffset /= 2;
         long cs = h.attrLong("charPrIDRef", -1);
         head.charShapeId = cs < 0 || cs >= 0xFFFFFFFFL ? -1 : (int) cs;
         head.numberFormat = indexOf(h.attr("numFormat", ""), FORMATS, 17, 0);
@@ -531,16 +536,7 @@ public final class HwpxParser {
                     stop.position = item.attrInt("pos", 0) / (doubled ? 2 : 1);
                     stop.type = indexOf(item.attr("type", ""), TAB_TYPES, 4, 0);
                     String leader = item.attr("leader", "");
-                    // Same numbering as HWP line types; other dash patterns are drawn dotted.
-                    if (leader.isEmpty() || leader.equals("NONE")) {
-                        stop.leader = 0;
-                    } else if (leader.equals("SOLID")) {
-                        stop.leader = 1;
-                    } else if (leader.equals("DASH")) {
-                        stop.leader = 2;
-                    } else {
-                        stop.leader = 3;
-                    }
+                    stop.leader = leader.isEmpty() ? 0 : borderType(leader);
                     td.stops.add(stop);
                 }
                 Lists.putAt(info.tabDefs, t.attrInt("id", 0), td, TabDef::new);
@@ -1073,6 +1069,10 @@ public final class HwpxParser {
                                 } else {
                                     raw[0] += 8;
                                 }
+                            } else {
+                                // [한글] 필드 시작/끝, 책갈피처럼 그리지 않는 컨트롤도 줄 위치(textpos)에서는 8 자리다.
+                                // Controls we do not draw still take 8 text positions.
+                                raw[0] += 8;
                             }
                         }
                     }
