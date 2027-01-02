@@ -167,6 +167,9 @@ public final class HwpParser {
 
     // [한글] 한컴 사용자 영역 글자를 U+A000~ 로 적은 옛 문서(5.0.1.5 까지)인지.
     private boolean oldPrivateUse = false;
+    /** [한글] 변경 추적 번호(1부터)마다: 지운 것이고 감추는가. / For each tracked change: a deletion kept out of view. */
+    private final ArrayList<Boolean> hiddenChanges = new ArrayList<>(java.util.Collections.singletonList(false));
+    private boolean deletedParagraph = false; // 방금 읽은 문단이 끝까지 지워져 감춰졌다
 
     // [한글] FileHeader 스트림은 있는데 서명이 깨져 있으면 형식 오류가 아니라 손상(CORRUPT_FILE)이다
     // (FileHeader 가 없을 때와 같다). 한글 문서의 CFB 구조 안에서 스트림 내용만 덮어써진 경우다.
@@ -283,6 +286,18 @@ public final class HwpParser {
         for (Record rec : records) {
             ByteReader r = new ByteReader(buf, rec.offset, rec.size);
             switch (rec.tag) {
+                case HwpTag.TRACK_CHANGE: {
+                    // [한글] 종류(16 넣음, 17 지움, 18·19 모양 바꿈) 2바이트, 날짜 등 20바이트, 그다음 감춤 여부.
+                    // Type (17 is a deletion), 20 bytes of date and author, then whether it is hidden.
+                    final int change = r.readU16();
+                    boolean hidden = false;
+                    if (change == 17 && r.remaining() >= 24) {
+                        r.skip(20);
+                        hidden = r.readU32() == 1;
+                    }
+                    hiddenChanges.add(hidden);
+                    break;
+                }
                 case HwpTag.DOCUMENT_PROPERTIES:
                     {
                         // [한글] 구역 수 다음에 문서의 시작 번호 여섯 개 (규격 표 14): 쪽, 각주, 미주, 그림, 표, 수식.
@@ -653,6 +668,7 @@ public final class HwpParser {
     private ArrayList<Paragraph> parseParagraphRun(ArrayList<Record> siblings, int[] index, int maxCount) {
         ArrayList<Paragraph> out = new ArrayList<>();
         int taken = 0;
+        ArrayList<LineSeg> handed = new ArrayList<>(); // 지운 문단이 남긴 줄
         nesting++;
         while (index[0] < siblings.size() && siblings.get(index[0]).tag == HwpTag.PARA_HEADER) {
             if (maxCount >= 0 && taken >= maxCount) break;
@@ -664,7 +680,19 @@ public final class HwpParser {
                 continue;
             }
             try {
-                out.add(parseParagraph(siblings.get(index[0])));
+                Paragraph para = parseParagraph(siblings.get(index[0]));
+                // [한글] 끝까지 지워져 감춰진 문단은 줄도 차지하지 않는다. 다음 문단과 한 줄로 이어졌으면 저장된 줄은 지운 문단에
+                // 있으므로 넘겨준다 (한컴 PDF로 확인).
+                // A paragraph deleted whole takes no line. Joined to the next one, it may hold the stored line of both.
+                final boolean gone = deletedParagraph && index[0] + 1 < siblings.size()
+                        && siblings.get(index[0] + 1).tag == HwpTag.PARA_HEADER && (maxCount < 0 || taken < maxCount);
+                if (!handed.isEmpty() && para.lineSegs.isEmpty()) para.lineSegs = handed;
+                handed = new ArrayList<>();
+                if (gone) {
+                    if (para.lineSegs.size() == 1) handed = para.lineSegs;
+                } else {
+                    out.add(para);
+                }
             } catch (RuntimeException e) {
                 doc.damaged = true; // a damaged paragraph is left out, the rest is kept
             }
@@ -672,6 +700,13 @@ public final class HwpParser {
         }
         nesting--;
         return out;
+    }
+
+    private static boolean inRanges(ArrayList<long[]> ranges, int at) {
+        for (long[] x : ranges) {
+            if (at >= x[0] && at < x[1]) return true;
+        }
+        return false;
     }
 
     private Paragraph parseParagraph(Record header) {
@@ -696,6 +731,23 @@ public final class HwpParser {
                 }
             }
         }
+        // [한글] 변경 추적에서 지운 글자 가운데 감추기로 저장된 것은 인쇄되지 않으므로 넣지 않는다 (HWPX의 hide="1"과 같음).
+        // 저장된 줄 정보는 이미 감춘 모습의 것이다.
+        // Deleted text recorded as hidden is not printed; the stored lines already leave it out.
+        ArrayList<long[]> deleted = new ArrayList<>(); // 시작, 끝
+        for (Record child : header.children) {
+            if (child.tag != HwpTag.PARA_RANGE_TAG) continue;
+            ByteReader r = new ByteReader(buf, child.offset, child.size);
+            while (r.remaining() >= 12) {
+                final long a = r.readU32();
+                final long b = r.readU32();
+                final long tag = r.readU32();
+                final int id = (int) (tag & 0xFFFFFF);
+                if (((tag >> 24) & 0xFF) != 17 || id >= hiddenChanges.size() || !hiddenChanges.get(id)) continue;
+                deleted.add(new long[] {a, b});
+            }
+        }
+        boolean endDeleted = false;
         StringBuilder chars = new StringBuilder();
         IntList rawPos = new IntList(); // raw code-unit position of each text character
         int nextCtrl = 0;
@@ -713,6 +765,22 @@ public final class HwpParser {
                     para.reflow = true;
                     pos++;
                     continue;
+                }
+                if (!deleted.isEmpty() && inRanges(deleted, pos)) {
+                    if (ch == 13) endDeleted = true;
+                    if (ch >= 32 || isCharControl(ch)) {
+                        pos++;
+                        if (ch == 13) break;
+                        continue;
+                    }
+                    // 지운 개체는 그리지 않는다. 필드와 구역 정의 등은 그대로 읽는다. / A deleted object is not drawn.
+                    if (ch == 9 || (isExtendedControl(ch) && nextCtrl < ctrls.size() && isObjectControl(ctrls.get(nextCtrl)))) {
+                        if (ch != 9) ctrls.remove(nextCtrl);
+                        final int skip = units - pos < 8 ? units - pos : 8;
+                        r.skip((skip - 1) * 2);
+                        pos += skip;
+                        continue;
+                    }
                 }
                 if (ch >= 32) {
                     if (oldPrivateUse && ch >= 0xA000 && ch <= 0xA8FF) {
@@ -796,6 +864,7 @@ public final class HwpParser {
         }
         para.text = chars.toString();
         para.controls = ctrls;
+        deletedParagraph = endDeleted && para.text.isEmpty() && para.controls.isEmpty();
         ToIndexFn toIndex = (raw) -> {
             int i = 0;
             while (i < rawPos.size() && rawPos.get(i) < raw) {

@@ -2349,6 +2349,14 @@ public final class Paginator {
                             && para != lastPara) {
                         keepBlank = false;
                     }
+                    // [한글] 쪽 맨 위에 저장된 빈 줄은, 다음 문단이 그 바로 아래에 저장돼 있으면 다음 쪽의 것이다 (한컴 2020 PDF).
+                    // So does one stored at the top of a page with the next paragraph right below it.
+                    if (blank && !synth && !spacingPushedBlank && !hideFirstEmptyLine && j[0] == 0 && segs.size() == 1
+                            && seg.vertPos == 0 && vp[0] > 0 && nextPara != null && !nextPara.lineSegs.isEmpty()
+                            && nextPara.lineSegs.get(0).vertPos == seg.lineHeight + seg.lineSpacing
+                                    + ctx.paraShape(nextPara.paraShapeId).spacingBefore) {
+                        keepBlank = false;
+                    }
                     // [한글] 저장된 줄이 없는 문단의 표가 다음 쪽으로 이어지면, 이 쪽에 자리가 남아도 줄은 표의 나머지가 끝난 뒤에 온다.
                     // When a table of a paragraph without stored lines continues on the next page, its line comes after
                     // the rest of the table even with room left here.
@@ -2368,7 +2376,8 @@ public final class Paginator {
                     // [한글] 나뉜 표만 품은 문단의 줄은 나머지 표 옆에 있는 것과 같아 자리를 차지하지 않는다. 다음 문단은 표 끝 바로
                     // 아래에서 시작한다 (한컴 2024).
                     // The line of a paragraph holding only a split table takes no room below the table's rest either.
-                    if (synth && j[0] == 0 && segs.size() == 1 && floatsPlaced && ownTables <= 1
+                    // 너비 0으로 저장된 줄도 그렇다. / So does a line stored with no width.
+                    if ((synth || seg.segmentWidth == 0) && j[0] == 0 && segs.size() == 1 && floatsPlaced && ownTables <= 1
                             && pages.size() - 1 > anchorPage && anchorOnlyPara(para) && !showsInline) {
                         if (!controlsApplied) applyPageControls(para, 0);
                         flow = vp[0];
@@ -3863,7 +3872,7 @@ public final class Paginator {
                 // [한글] 표는 아래 바깥 여백까지 본문 아래로 넘쳐도 이 쪽에 둔다. 다만 나뉜 채 저장된 표(저장 높이 < 전체 높이)는
                 // 한컴이 나눈 것이므로 아래 바깥 여백까지 들어가야 통째로 둔다.
                 // A table may reach below the body by its bottom margin, but one stored split has to fit with that margin.
-                final boolean storedSplit = table.pageBreak == 2 && fitHeight == height && pl.height > 0 && pl.height < height - 1;
+                final boolean storedSplit = table.pageBreak != 0 && fitHeight == height && pl.height > 0 && pl.height < height - 1;
                 final double slack = storedSplit ? 1 - Math.max(0, pl.outerMargin[3]) : Math.max(1, pl.outerMargin[3]);
                 // [한글] 쪽에서 나누지 않고 '쪽 영역 안으로 제한'도 하지 않은 표는 본문 아래로 넘쳐도 종이 안이면 그 자리에 둔다
                 // (한컴 2020 PDF: 본문 끝을 43pt 넘긴 신청서 표).
@@ -3897,7 +3906,7 @@ public final class Paginator {
                     // a cut that lands inside a row moves 1 pt (100 HU) up unless that would drop a line.
                     // 이 쪽의 각주 자리도 비운다. / Room for the page's footnotes stays free too.
                     double firstSpace = bottom - y[0] - (table.pageBreak == 0 ? 0.0 : notesHeight);
-                    if (table.pageBreak == 2) {
+                    if (table.pageBreak == 2 || storedSplit) {
                         firstSpace -= Math.max(0, pl.outerMargin[3]);
                     }
                     firstSpace -= TableRenderer.captionRoom(ctx, table);
@@ -4044,6 +4053,17 @@ public final class Paginator {
                                 }
                             }
                             if (!keepsRest && next - b.sliceBottom > padBottom) p.sliceTop = next;
+                        }
+                        // [한글] 마지막 행의 남은 부분이 비어 있어 건너뛸 때도, 다음 문단이 저장된 첫 조각을 뺀 나머지 바로 아래에 저장돼
+                        // 있으면 그 빈 나머지는 다음 쪽에 있다 (한컴 2020 PDF: 37787 규제영향분석서).
+                        // The empty rest of the last row stays for the next page when the next paragraph is stored right below it.
+                        if (!byLines && wrap == 1 && p.sliceTop >= height - 1 && table.pageBreak == 2 && columnCount == 1
+                                && nextPara != null && !nextPara.lineSegs.isEmpty() && anchorOnlyPara(para)
+                                && pl.height < height - 500 && pl.height >= b.sliceBottom - 1) {
+                            final double stored = nextPara.lineSegs.get(0).vertPos
+                                    - ctx.paraShape(nextPara.paraShapeId).spacingBefore
+                                    - Math.max(0, pl.outerMargin[2]) - Math.max(0, pl.outerMargin[3]);
+                            if (Math.abs(stored - (height - pl.height)) <= 3) p.sliceTop = pl.height;
                         }
                         if (endedInGap && !byLines) {
                             p.sliceTop = Math.max(p.sliceTop, TableRenderer.gapStart(ctx, table, b.sliceBottom));

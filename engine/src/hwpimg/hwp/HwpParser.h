@@ -66,6 +66,9 @@ private:
     model::Document& doc_;
     /// [한글] 한컴 사용자 영역 글자를 U+A000~ 로 적은 옛 문서(5.0.1.5 까지)인지.
     bool oldPrivateUse_ = false;
+    /// [한글] 변경 추적 번호(1부터)마다: 지운 것이고 감추는가. / For each tracked change: a deletion kept out of view.
+    std::vector<bool> hiddenChanges_ = {false};
+    bool deletedParagraph_ = false;  // 방금 읽은 문단이 끝까지 지워져 감춰졌다
     std::vector<uint8_t> buf_;  // stream currently being parsed (records point into it)
     bool compressed_ = true;
     static const int32_t MAX_NESTING = 32;
