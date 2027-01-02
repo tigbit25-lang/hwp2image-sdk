@@ -1282,7 +1282,7 @@ double TableRenderer::cut(RenderContext& ctx, const model::TableControl& table, 
                 // The whole shift counts only in a row that goes on past this page.
                 const double shift = continuedShift(ctx, table, g, c, from);
                 const bool goesOn = r1 - r0 == 1 && g.rowY[static_cast<size_t>(r1)] > from + space;
-                topPad = std::max(topPad, goesOn ? shift : std::min(shift, static_cast<double>(padding(table, c)[2])));
+                topPad = std::max(topPad, goesOn ? shift : 0.0);
             }
         }
         limit -= topPad;
