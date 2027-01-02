@@ -392,7 +392,9 @@ public final class RenderContext {
             substitute = fn.substituteName;
             // [한글] 한컴 2024에 없는 옛 HCI 글꼴(HCI Poppy 등)은 문서가 대체 글꼴을 적어 두었고 그 글꼴의
             // 너비 표가 있으면 대체 글꼴로 줄을 나누고 그린다 (한컴 2024 PDF에는 HCI 글꼴이 없다).
-            if (!ownFace && lang == Lang.LANG_LATIN && face.startsWith("HCI ") && HancomMetrics.find(fn.substituteName) >= 0) {
+            // 글꼴 종류가 한컴 글꼴(HFT)로 적혀 있으면 대체 글꼴이 있어도 HCI 글꼴의 폭 그대로다.
+            // Old HCI faces recorded as TrueType use the substitute the document names; HFT ones keep their own widths.
+            if (!ownFace && fn.type != 2 && lang == Lang.LANG_LATIN && face.startsWith("HCI ") && HancomMetrics.find(fn.substituteName) >= 0) {
                 face = fn.substituteName;
                 faceType = 0;
             }

@@ -58,6 +58,15 @@ public final class CellPager {
 
     private CellPager() {}
 
+    /** [한글] 행이 저장된 높이보다 커졌는가 (글에 맞춰 늘어난 행). / Whether the row is higher than stored: it grew to its text. */
+    private static boolean grownRow(TableControl table, int row, double height) {
+        for (TableCell c : table.cells) {
+            if (c.row > row || c.row + c.rowSpan <= row) continue;
+            if (c.rowSpan != 1 || c.height >= height - 1) return false;
+        }
+        return true;
+    }
+
     /** [한글] 한 칸을 어디까지 놓았는지. / How far a cell has been laid out. */
     private static final class Progress {
         int para = 0;
@@ -284,7 +293,7 @@ public final class CellPager {
             // Text goes down to the cell's bottom padding and the table's bottom margin above the part's end.
             to = room - padBottom - Math.max(0, t.placement.outerMargin[3]);
             if (to <= at.innerFrom + 1) return false;
-            next = TableRenderer.nextPartTop(ctx, t, to);
+            next = TableRenderer.nextPartTop(ctx, t, to, true);
             boolean edge = false;
             if (next > to + 0.5) {
                 for (int k = 0; k < rowY.size(); k++) edge = edge || Math.abs(rowY.get(k) - next) <= 0.5;
@@ -328,7 +337,10 @@ public final class CellPager {
         ArrayList<RenderContext.NestedPart> list = parts.at(t);
         list.add(new RenderContext.NestedPart(top - at.innerY, at.innerFrom, to, at.carry));
         at.carry = null;
-        if (!at.byLines && next > to + 1 && next < height - 1) at.carry = TableRenderer.carryCrossing(ctx, t, to, next, null);
+        if (!at.byLines && next > to + 1 && next < height - 1) {
+            at.carry = TableRenderer.carryCrossing(ctx, t, to, next, null);
+            TableRenderer.growSpans(ctx, t, to, next, at.carry);
+        }
         at.innerFrom = next;
         at.bottom = Math.max(at.bottom, top + to - list.get(list.size() - 1).from);
         if (next >= height - 1) {
@@ -424,29 +436,36 @@ public final class CellPager {
      */
     private static void alignParts(RenderContext ctx, TableControl table, DoubleList rowY, DoubleList ends, Progress[] state,
             PartMap parts) {
-        for (int i = 0; i < table.cells.size(); i++) {
+        final int partCount = ends.size();
+        final int count = table.cells.size();
+        final DoubleList colX = TableRenderer.geometry(ctx, table).colX;
+        final int cols = colX.size() - 1;
+        double[][] contents = new double[count][]; // 칸마다, 조각마다 내용의 아래 끝 (나뉘지 않은 칸은 null)
+        ArrayList<ArrayList<TableControl>> inners = new ArrayList<>(); // 나뉜 칸 속 표와 그 자리
+        ArrayList<DoubleList> innerYs = new ArrayList<>();
+        ArrayList<ArrayList<Integer>> anchors = new ArrayList<>();     // 그 표의 문단이 시작하는 조각
+        for (int i = 0; i < count; i++) {
             TableCell c = table.cells.get(i);
             ArrayList<Paragraph> list = listOf(table, c);
-            // [한글] 반복을 켠 한 칸 너비 표는 첫 행 뒤의 칸을 조각마다 가운데로 옮기지 않는다 (issue1949, 1770, 9009).
-            // One-column tables with a repeat flag keep the later rows' parts at the top.
-            if (c.vertAlign == 0 || (table.repeatHeader && c.row > 0 && table.cols == 1)) continue;
+            ArrayList<TableControl> inner = new ArrayList<>();
+            DoubleList innerY = new DoubleList();
+            ArrayList<Integer> anchor = new ArrayList<>();
+            inners.add(inner);
+            innerYs.add(innerY);
+            anchors.add(anchor);
             int[] pad = TableRenderer.padding(table, c);
             double cellTop = rowY.get(c.row);
             double cellBottom = rowY.get(c.row + c.rowSpan);
             // 나뉘지 않은 칸은 보통 표처럼 그릴 때 정렬한다 (TableRenderer.drawSlice).
             // A cell inside one part is aligned when it is drawn, as in any other table.
             boolean split = false;
-            for (int n = 0; n < ends.size(); n++) split = split || (ends.get(n) > cellTop + 1 && ends.get(n) < cellBottom - 1);
+            for (int n = 0; n < partCount; n++) split = split || (ends.get(n) > cellTop + 1 && ends.get(n) < cellBottom - 1);
             if (!split) continue;
-            DoubleList colX = TableRenderer.geometry(ctx, table).colX;
-            int cols = colX.size() - 1;
             double width = Math.max(0.0, colX.get(Math.min(c.col + c.colSpan, cols)) - colX.get(Math.min(c.col, cols))
                     - pad[0] - pad[1]);
-            double[] content = new double[ends.size()]; // 조각마다 내용의 아래 끝
+            double[] content = new double[partCount];
             java.util.Arrays.fill(content, -1.0);
-            ArrayList<TableControl> inner = new ArrayList<>(); // 나뉜 칸 속 표와 그 자리
-            DoubleList innerY = new DoubleList();
-            ArrayList<Integer> anchor = new ArrayList<>();     // 그 표의 문단이 시작하는 조각
+            contents[i] = content;
             ArrayList<DoubleList> tops = state[i].tops;
             for (int k = 0; k < list.size() && k < tops.size(); k++) {
                 DoubleList t = tops.get(k);
@@ -473,9 +492,47 @@ public final class CellPager {
                     }
                 }
             }
+        }
+        // [한글] 나뉜 행의 조각은 가장 긴 칸의 글 아래와 저장된 행 높이 가운데 아래쪽까지만 내려온다 (TableRenderer.drawnFill 과 같음).
+        // A part of a split row reaches the end of its longest cell or the stored row height, whichever is lower.
+        double[][] reached = new double[rowY.size() - 1][];
+        for (int i = 0; i < count; i++) {
+            TableCell c = table.cells.get(i);
+            final int r = c.row;
+            if (contents[i] == null || c.rowSpan != 1) continue;
+            if (reached[r] == null) {
+                reached[r] = new double[partCount];
+                java.util.Arrays.fill(reached[r], -1.0);
+            }
+            for (int n = 0; n < partCount; n++) {
+                if (contents[i][n] < 0) continue;
+                reached[r][n] = Math.max(reached[r][n],
+                        Math.max(contents[i][n] + TableRenderer.padding(table, c)[3], rowY.get(r) + c.height));
+            }
+        }
+        // [한글] 여러 행을 합친 칸이 걸치는 행은 쪽 끝까지 늘어난다 (m008). / A row a spanning cell runs through is filled to the page end.
+        for (TableCell c : table.cells) {
+            if (c.rowSpan <= 1) continue;
+            for (int r = c.row; r < c.row + c.rowSpan && r < reached.length; r++) reached[r] = null;
+        }
+        for (int i = 0; i < count; i++) {
+            TableCell c = table.cells.get(i);
+            // [한글] 반복을 켠 한 칸 너비 표는 첫 행 뒤의 칸을 조각마다 가운데로 옮기지 않는다 (issue1949, 1770, 9009).
+            // One-column tables with a repeat flag keep the later rows' parts at the top.
+            if (contents[i] == null || c.vertAlign == 0 || (table.repeatHeader && c.row > 0 && table.cols == 1)) continue;
+            int[] pad = TableRenderer.padding(table, c);
+            double cellBottom = rowY.get(c.row + c.rowSpan);
+            double[] content = contents[i];
+            double[] low = reached[c.row];
+            ArrayList<DoubleList> tops = state[i].tops;
+            ArrayList<TableControl> inner = inners.get(i);
+            DoubleList innerY = innerYs.get(i);
+            ArrayList<Integer> anchor = anchors.get(i);
             double[] shift = new double[ends.size()];
             for (int n = 0; n < ends.size(); n++) {
-                double spare = Math.min(ends.get(n), cellBottom) - pad[3] - content[n];
+                double end = Math.min(ends.get(n), cellBottom);
+                if (c.rowSpan == 1 && low != null && ends.get(n) < cellBottom - 1 && low[n] >= 0) end = Math.min(end, low[n]);
+                double spare = end - pad[3] - content[n];
                 if (content[n] >= 0 && spare > 1) shift[n] = c.vertAlign == 1 ? spare / 2 : spare;
             }
             for (DoubleList t : tops) {
@@ -576,9 +633,34 @@ public final class CellPager {
                     heights[c.row + c.rowSpan - 1] += need - bottom;
                     settled = false;
                 }
+                // [한글] 여러 행을 합친 칸이 이 조각에서 끝나면, 글을 앞 쪽에 다 그렸어도 이 조각에 글 전체의 높이만큼은 있어야 한다.
+                // 모자라면 걸친 마지막 행이 커진다 (한컴 2020 PDF: 재난문자 표준문안 17번 행).
+                // A spanning cell ending in this part keeps room for all its text there, even when the pages before drew it.
+                for (int i = 0; i < table.cells.size() && byLines && settled && from > 0; i++) {
+                    TableCell c = table.cells.get(i);
+                    final int last = c.row + c.rowSpan;
+                    if (c.rowSpan <= 1 || rowY.get(c.row) >= from - 1 || rowY.get(last - 1) < from - 1 || rowY.get(last) > end + 1) continue;
+                    int[] pad = TableRenderer.padding(table, c);
+                    double text = 0;
+                    int lastTop = -1;
+                    boolean whole = true; // 쪽을 넘지 않은 글 / text that stays on one page
+                    for (ArrayList<LineSeg> p : state[i].segs) {
+                        for (LineSeg l : p) {
+                            whole = whole && l.vertPos >= lastTop;
+                            lastTop = l.vertPos;
+                            text = Math.max(text, (double) (l.vertPos + l.lineHeight));
+                        }
+                    }
+                    final double lack = pad[2] + text + pad[3] - (rowY.get(last) - from);
+                    if (!whole || lack <= 1) continue;
+                    heights[last - 1] += lack;
+                    settled = false;
+                }
                 // 다음 행이 들어가지 않아 남은 자리는 앞 행이 쪽 끝까지 늘어나 채운다.
                 // The row before the one that does not fit reaches the part's end.
-                if (byLines && settled && unused > 1) {
+                // 저장된 높이보다 커진 행은 늘어나지 않고 글 아래에서 끝난다.
+                // A row that outgrew its stored height does not: it ends below its text.
+                if (byLines && settled && unused > 1 && !grownRow(table, nextRow - 1, heights[nextRow - 1])) {
                     heights[nextRow - 1] += unused;
                     settled = false;
                 }

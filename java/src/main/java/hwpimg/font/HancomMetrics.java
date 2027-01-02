@@ -15,7 +15,6 @@ package hwpimg.font;
 public final class HancomMetrics {
     // 폭 표(HancomMetricsData)에서의 번호
     private static final int HAANSOFT_BATANG = 6;
-    private static final int HUMAN_MYEONGJO = 17;
     private static final int HANCOM_GOTHIC = 33;
     // [한글] KoPub 글꼴은 한컴 2024에 들어 있지 않아, 그 글꼴로 쓴 글을 한컴이 한컴바탕으로 놓는다.
     // KoPub faces do not come with Hancom 2024, which sets their text in Haansoft Batang.
@@ -152,6 +151,15 @@ public final class HancomMetrics {
         // Bold text in the old faces is 0.05 em wider per character, except spaces and araea; in the HCI faces
         // only the middle dot is.
         if (font >= 0 && codePoint == 0xB7 && oldHancomFont(font)) return 50;
+        // [한글] HCI Poppy 와 HCI Hollyhock 의 굵은 글꼴에서 폭이 따로인 글자 (한컴 PDF에서 잼).
+        // Characters whose width differs in the bold fonts of HCI Poppy and HCI Hollyhock.
+        if (font == HancomMetricsData.FONT_COUNT + HCI_POPPY || font == HancomMetricsData.FONT_COUNT + HCI_HOLLYHOCK) {
+            final int table = font == HancomMetricsData.FONT_COUNT + HCI_POPPY ? HancomFaceWidthsData.BOLD_HCI_POPPY
+                    : HancomFaceWidthsData.BOLD_HCI_HOLLYHOCK;
+            final int w = lookup(HancomFaceWidthsData.CODE_POINTS, HancomFaceWidthsData.WIDTHS, HancomFaceWidthsData.OFFSETS[table],
+                    HancomFaceWidthsData.OFFSETS[table + 1], codePoint);
+            return w >= 0 ? w - width(font, codePoint) : 0;
+        }
         if (font != HancomMetricsData.FONT_COUNT + HCI_POPPY && font != HancomMetricsData.FONT_COUNT + HCI_HOLLYHOCK && oldHancomFont(font) && codePoint > 0x20 && codePoint != 0xA0 &&
             codePoint != 0x318D) {
             return 50;
@@ -201,13 +209,13 @@ public final class HancomMetrics {
         if (old && codePoint == 0xB7) return 385;
         if (old && codePoint == 0x2027) return 500;
         if (old && codePoint >= 0xFF61 && codePoint <= 0xFF65) return 500;
-        if (old && (codePoint == 0x2022 || codePoint == 0x2024 || codePoint == 0x2026 || codePoint == 0x203B || (codePoint >= 0x2150 && codePoint < 0xE000) ||
-                    (codePoint >= 0xF900 && codePoint < 0xFF61) || (codePoint >= 0xFFE0 && codePoint <= 0xFFE6))) {
+        if (old && (codePoint == 0x2022 || codePoint == 0x2023 || codePoint == 0x2024 || codePoint == 0x2032 || codePoint == 0x2033 || codePoint == 0x2026 || codePoint == 0x203B || (codePoint >= 0x2150 && codePoint < 0xE000) ||
+                    (codePoint >= 0xF900 && codePoint < 0xFF61) || (codePoint >= 0xFFE0 && codePoint <= 0xFFEE))) {
             return 1000;
         }
-        // [한글] 곱하기·나누기 표(× ÷)는 옛 한컴 글꼴과 휴먼명조 글에서 0.62 em 이다 (한컴 2024 PDF에서 잼).
-        // Multiplication and division signs are 0.62 em wide in the old faces and HumanMyeongjo.
-        if ((codePoint == 0xD7 || codePoint == 0xF7) && (old || font == HUMAN_MYEONGJO)) return 620;
+        // [한글] 곱하기·나누기 표(× ÷)는 옛 한컴 글꼴에서 0.62 em 이다 (한컴 2024 PDF에서 잼). 휴먼명조는 PDF에 든 글꼴의 폭대로 한 칸.
+        // Multiplication and division signs are 0.62 em wide in the old faces; HumanMyeongjo has full-width ones.
+        if ((codePoint == 0xD7 || codePoint == 0xF7) && old) return 620;
         int w = lookup(HancomMetricsData.CODE_POINTS, HancomMetricsData.WIDTHS, HancomMetricsData.OFFSETS[font],
                            HancomMetricsData.OFFSETS[font + 1], codePoint);
         if (w >= 0) return w;
