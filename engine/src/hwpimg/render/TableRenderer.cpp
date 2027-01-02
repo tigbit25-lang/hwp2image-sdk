@@ -7,6 +7,7 @@
 #include "hwpimg/render/LineLayout.h"
 
 #include "hwpimg/render/BorderPainter.h"
+#include "hwpimg/render/ObjectRenderer.h"
 #include "hwpimg/render/ParagraphRenderer.h"
 
 #include <algorithm>
@@ -484,6 +485,7 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         std::vector<double> own(static_cast<size_t>(nRows), -1.0);
         std::vector<double> ownText(static_cast<size_t>(nRows), 0.0);  // 한 행짜리 칸 전부의 내용 높이
         std::vector<double> spanNeed(table.cells.size(), 0.0);
+        std::vector<double> spanText(table.cells.size(), 0.0);  // 저장 높이를 빼고 내용만으로 본 높이
         for (size_t i = 0; i < table.cells.size(); i++) {
             const model::TableCell& c = table.cells[i];
             int32_t r0 = std::min(c.row, nRows);
@@ -496,7 +498,8 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
                 int32_t c1 = std::min(c.col + c.colSpan, nCols);
                 double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
                 const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
-                need = std::max(need, std::max(textHeight(ctx, c, list, innerW), heldExtent(ctx, list, innerW, false)) + pad[2] + pad[3]);
+                spanText[i] = std::max(textHeight(ctx, c, list, innerW), heldExtent(ctx, list, innerW, false)) + pad[2] + pad[3];
+                need = std::max(need, spanText[i]);
             }
             spanNeed[i] = need;
             if (r1 - r0 == 1 && c.height > 0) own[static_cast<size_t>(r0)] = std::max(own[static_cast<size_t>(r0)], need);
@@ -537,22 +540,42 @@ const TableGeometry& TableRenderer::geometry(RenderContext& ctx, const model::Ta
         // With rows that store no height, the stored heights below them are lost to an even split. When
         // every row at the larger of its stored and its content height adds up to the table's height, use those.
         std::vector<double> natural(static_cast<size_t>(nRows) + 1, 0.0);
+        std::vector<int32_t> unstored(static_cast<size_t>(nRows) + 1, 0);  // 그 행 앞까지 높이 없는 행의 수
         bool everyRow = true;
         for (int32_t r = 0; r < nRows; r++) {
+            unstored[static_cast<size_t>(r) + 1] = unstored[static_cast<size_t>(r)] + (own[static_cast<size_t>(r)] < 0 ? 1 : 0);
             everyRow = everyRow && ownText[static_cast<size_t>(r)] > 0;
             natural[static_cast<size_t>(r) + 1] = natural[static_cast<size_t>(r)] + ownText[static_cast<size_t>(r)];
         }
-        for (size_t i = 0; i < table.cells.size() && everyRow; i++) {
-            const int32_t r0 = std::min(table.cells[i].row, nRows);
-            const int32_t r1 = std::min(table.cells[i].row + table.cells[i].rowSpan, nRows);
-            everyRow = r1 <= r0 || natural[static_cast<size_t>(r1)] - natural[static_cast<size_t>(r0)] >= spanNeed[i] - 1;
+        // [한글] 높이 없는 행을 둘 이상 지나는 걸친 칸의 저장 높이는 그 행들을 넣기 전의 것이라 내용 높이만 채우면 된다
+        // (한컴 2020 PDF: 62행 평가표에서 높이 없는 두 행이 제 글만큼만 차지함). 그런 표는 다른 걸친 칸이 모자라면 마지막 행을 키운다.
+        // The stored height of a cell spanning two or more rows without a height is stale: its text has to fit, no
+        // more. In such a table the other spanning cells make their last row taller when they fall short.
+        const auto staleSpan = [&](const model::TableCell& c, int32_t r0, int32_t r1) {
+            return r1 - r0 > 2 && c.height > 0 && unstored[static_cast<size_t>(r1)] - unstored[static_cast<size_t>(r0)] >= 2;
+        };
+        const bool anyStale = std::any_of(table.cells.begin(), table.cells.end(), [&](const model::TableCell& c) {
+            return staleSpan(c, std::min(c.row, nRows), std::min(c.row + c.rowSpan, nRows));
+        });
+        for (size_t k = 0; k < table.cells.size() && everyRow; k++) {
+            const size_t i = anyStale && !growOrder.empty() ? growOrder[k] : k;
+            const model::TableCell& c = table.cells[i];
+            const int32_t r0 = std::min(c.row, nRows);
+            const int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+            if (r1 <= r0) continue;
+            const double more = (staleSpan(c, r0, r1) ? spanText[i] : spanNeed[i]) - (natural[static_cast<size_t>(r1)] - natural[static_cast<size_t>(r0)]);
+            if (more <= 1) continue;
+            everyRow = anyStale;
+            for (int32_t r = r1; r <= nRows && anyStale; r++) natural[static_cast<size_t>(r)] += more;
         }
         // [한글] 쪽을 넘는 표는 첫 조각의 높이만 저장하므로 합을 견줄 수 없다. 높이 없는 행이 있고 합이 한 쪽보다 길면
         // 마찬가지로 저장 높이와 내용 높이 가운데 큰 값을 쓴다 (n061 449쪽의 한컴 2024 PDF).
         // A table crossing pages stores only its first part's height, so its sum cannot be compared.
         // [한글] 저장된 첫 조각의 높이가 어느 행의 끝과 맞아도 그 행 높이가 맞다 (71352 21쪽의 한컴 2024 PDF).
         // The stored height of the first part falling on the end of a row confirms the heights as well.
-        const bool split = table.pageBreak == 2 && std::any_of(table.cells.begin(), table.cells.end(), [](const model::TableCell& c) { return c.height <= 0; });
+        // (나누지 않는 표도 한 쪽보다 길면 나뉜다. / A table set not to split does split when it is longer than a page.)
+        const bool split = (table.pageBreak == 2 || (natural.back() > ctx.bodyHeight && ctx.bodyHeight > 0)) &&
+                           std::any_of(table.cells.begin(), table.cells.end(), [](const model::TableCell& c) { return c.height <= 0; });
         const bool crossesPages = split && ((natural.back() > ctx.bodyHeight && ctx.bodyHeight > 0 && table.placement.height <= ctx.bodyHeight) ||
                                             std::any_of(natural.begin() + 1, natural.end(), [&table](double y) { return std::fabs(y - table.placement.height) <= 1; }));
         if (!keepRows && everyRow && (crossesPages || std::fabs(natural.back() - table.placement.height) <= 1)) g.rowY = natural;
@@ -1667,6 +1690,20 @@ static bool centeredRestCarries(RenderContext& ctx, const model::TableControl& t
     return any && pitch > 0 && rowBottom - end > pitch;
 }
 
+namespace {
+/// [한글] 그 행에서 시작하는 칸에 글도 개체도 없는가. / Whether the cells starting in the row hold neither text nor objects.
+bool blankRow(const model::TableControl& table, double rowTop, const TableGeometry& g) {
+    for (const model::TableCell& c : table.cells) {
+        if (c.row < 0 || static_cast<size_t>(c.row) >= g.rowY.size() || std::fabs(g.rowY[static_cast<size_t>(c.row)] - rowTop) > 0.5) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        for (const model::Paragraph& p : table.lists[static_cast<size_t>(c.listIndex)]) {
+            if (!p.controls.empty() || p.text.find_first_not_of(u" \t\r\n") != std::u16string::npos) return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
 double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl& table, double end) {
     // [한글] 조각이 행 안에서 끝났는데 그 행에 자르는 위치 아래로 남은 줄이나 개체가 없으면(저장된 행
     // 높이의 남는 자리뿐), 다음 조각은 그 행 아래 경계에서 시작한다. 한컴은 쪽에서 나눈 행을 앞 쪽의
@@ -1717,6 +1754,10 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
     // 표의 마지막 행이면 다음 쪽에 빈 상자만 남으므로 두지 않는다.
     // The empty rest of a row of centred cells taller than a line stays for the next part, except in the
     // last row, where nothing but an empty box would be left.
+    // [한글] 글이 하나도 없는 마지막 행(서식의 빈 행)이 처음부터 남은 높이가 본문 절반에 가까울 만큼 크면 다음 쪽에 그대로 잇는다
+    // (한컴 2020 PDF: 둘째 행이 통째로 빈 2행 서식).
+    // A last row without any text whose rest is still tall goes on, empty, on the next page.
+    if (rowBottom >= g.rowY.back() - 1 && ctx.bodyHeight > 0 && rowBottom - end > ctx.bodyHeight * 0.3 && blankRow(table, rowTop, g)) return end;
     if (rowBottom < g.rowY.back() - 1 && centeredRestCarries(ctx, table, end, rowTop, rowBottom)) return end;
     return rowBottom;
 }
@@ -2465,6 +2506,8 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
     double dy = y - sliceTop;
     double sliceH = sliceBottom - sliceTop;
     double width = g.colX.back();
+    std::vector<RenderContext::CellFloat> pageFloats;  // 칸에서 잘리지 않는 개체 (cellFloats)
+    std::vector<RenderContext::CellFloat>* const outerFloats = ctx.cellFloats;
     const double borderSlack = 60;  // keep border lines on the table's outer edges visible
     if (partial) {
         double top = sliceTop > 0 ? y - nested.height : y - borderSlack;
@@ -2493,6 +2536,15 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         if (fill != 0 && g.rowY[static_cast<size_t>(r0)] < sliceBottom && g.rowY[static_cast<size_t>(r1)] > sliceBottom - 1) {
             ch = dy + sliceBottom + fill - cy;
         }
+    };
+
+    // [한글] 배경과 테두리를 그릴 상자: 칸 간격이 있는 표는 칸 자리보다 그만큼 안쪽이다.
+    // The box to paint and to border: inside the cell's place by the table's cell spacing.
+    auto inset = [](const model::TableCell& c, double& cx, double& cy, double& cw, double& ch) {
+        cx += c.gap[0];
+        cy += c.gap[2];
+        cw = std::max(0.0, cw - c.gap[0] - c.gap[1]);
+        ch = std::max(0.0, ch - c.gap[2] - c.gap[3]);
     };
 
     // [한글] 칸 배경의 가장자리를 화소 경계에 맞춘다. 화소 중간에서 맞닿은 두 배경은 경계 화소가 둘 다 옅게 칠해져
@@ -2528,6 +2580,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             }
             double cx, cy, cw, ch;
             box(*c, cx, cy, cw, ch);
+            inset(*c, cx, cy, cw, ch);
             fillCell(*bf, cx, cy, cw, ch);
         }
     }
@@ -2536,6 +2589,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         if (bf == nullptr) continue;
         double cx, cy, cw, ch;
         box(*c, cx, cy, cw, ch);
+        inset(*c, cx, cy, cw, ch);
         fillCell(*bf, cx, cy, cw, ch);
     }
     for (const model::TableCell* c : visible) {
@@ -2833,7 +2887,9 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
                 ctx.sliceWinBottom = 0;
                 ctx.sliceWinFill = 0;
             }
+            ctx.cellFloats = crossesCut ? nullptr : outerFloats != nullptr ? outerFloats : &pageFloats;
             ParagraphRenderer::drawList(ctx, dev, list, cx + pad[0], top, innerW);
+            ctx.cellFloats = outerFloats;
             ctx.sliceWinTop = winTop;
             ctx.sliceWinBottom = winBottom;
             ctx.sliceWinFill = winFill;
@@ -2870,6 +2926,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             ch -= dy + sliceTop - cy;
             cy = dy + sliceTop;
         }
+        inset(*c, cx, cy, cw, ch);
         BorderPainter::borders(dev, *bf, cx, cy, cw, ch);
     };
     for (const model::TableCell* c : visible) {
@@ -2895,6 +2952,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         }
     }
     if (partial) dev.popClip();
+    for (const RenderContext::CellFloat& f : pageFloats) ObjectRenderer::draw(ctx, dev, *f.control, f.x, f.y);
 }
 
 } // namespace render

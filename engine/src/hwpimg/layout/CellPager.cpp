@@ -63,6 +63,31 @@ bool splitInRow(const model::TableControl& table, const std::vector<double>& row
     return false;
 }
 
+/// [한글] y 가 든 행의 한 행짜리 칸에 y 아래로 남은 줄이 없는가. / Whether the one-row cells of the row at `y` have no line below it.
+bool rowDone(render::RenderContext& ctx, const model::TableControl& table, const std::vector<double>& rowY, double y) {
+    size_t row = 0;
+    while (row + 2 < rowY.size() && rowY[row + 1] <= y) row++;
+    const render::TableGeometry& g = render::TableRenderer::geometry(ctx, table);
+    const int32_t cols = static_cast<int32_t>(g.colX.size()) - 1;
+    for (const model::TableCell& c : table.cells) {
+        if (static_cast<size_t>(c.row) != row || c.rowSpan != 1) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        const int32_t* pad = render::TableRenderer::padding(table, c);
+        const double width = std::max(0.0, g.colX[static_cast<size_t>(std::min(c.col + c.colSpan, cols))] -
+                                               g.colX[static_cast<size_t>(std::min(c.col, cols))] - pad[0] - pad[1]);
+        const std::vector<std::vector<double>> tops = render::ParagraphRenderer::lineTops(ctx, list, width);
+        for (size_t k = 0; k < list.size(); k++) {
+            if (!list[k].controls.empty()) return false;
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], width);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                if (rowY[row] + pad[2] + tops[k][i] + segs[i].lineHeight > y) return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool holdsNote(const std::vector<model::Paragraph>& list) {
     for (const model::Paragraph& p : list) {
         for (const auto& c : p.controls) {
@@ -213,16 +238,31 @@ bool CellPager::layInner(render::RenderContext& ctx, double top, double partTop,
             to = next;
             // [한글] 저장된 줄이 행 안에서 되돌아간 칸 속 표는 한컴이 그 행의 줄 사이에서 나눈 표다 (m008 5·6쪽, m045 77쪽).
             // A nested table whose stored lines start over inside the row was split between those lines.
-            if (at.byLines && splitInRow(t, rowY, to)) {
+            // 나란한 칸의 표는 언제나 줄 사이에서 나눈다 (한컴 2020 PDF: 신·구조문 대비표 속 별표).
+            // One in side-by-side cells always splits between lines.
+            if (!at.byLines || splitInRow(t, rowY, to)) {
                 const double limit = room - padBottom - std::max(0, t.placement.outerMargin[3]);
                 const double cut = render::TableRenderer::cut(ctx, t, at.innerFrom, limit - at.innerFrom, ctx.bodyHeight);
                 const double line = render::TableRenderer::storedCut(ctx, t, at.innerFrom, cut);
-                if (line > to + 1 && line <= limit + 1) to = next = line;
+                if (line > to + 1 && line <= limit + 1) {
+                    const double rowBottom = *std::upper_bound(rowY.begin(), rowY.end() - 1, line);
+                    to = next = line;
+                    // [한글] 그 행의 한 행짜리 칸이 모두 이 조각에서 끝나면 조각은 쪽 끝까지 가고 다음 조각은 다음 행에서 시작한다.
+                    // 여러 행에 걸친 칸의 남은 줄은 다음 조각에서 이어진다 (한컴 2020 PDF).
+                    // When every one-row cell of the row ends here, the part goes down to its end and the next one
+                    // starts with the row below; the lines left in a cell spanning rows go on there.
+                    if (!at.byLines && rowBottom > limit && rowDone(ctx, t, rowY, line)) {
+                        to = limit;
+                        next = rowBottom;
+                    }
+                }
             }
         }
         if (to <= at.innerFrom + 1) return false;
     }
-    parts[&t].push_back({top - at.innerY, at.innerFrom, to});
+    parts[&t].push_back({top - at.innerY, at.innerFrom, to, at.carry});
+    at.carry.clear();
+    if (!at.byLines && next > to + 1 && next < height - 1) render::TableRenderer::carryCrossing(ctx, t, to, next, at.carry);
     at.innerFrom = next;
     at.bottom = std::max(at.bottom, top + to - parts[&t].back().from);
     if (next >= height - 1) {

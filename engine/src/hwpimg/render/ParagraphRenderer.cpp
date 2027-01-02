@@ -644,6 +644,10 @@ void ParagraphRenderer::drawFloats(RenderContext& ctx, Device& dev, const model:
             (s->x < -1 || s->x + pl->width > ctx.paperWidth + 1)) {
             continue;
         }
+        if (ctx.cellFloats != nullptr && pl->vertRelTo() != 2 && pl->textWrap() == 3 && !pl->flowWithText()) {
+            ctx.cellFloats->push_back({s->control, s->x, s->y});
+            continue;
+        }
         ObjectRenderer::draw(ctx, dev, *s->control, s->x, s->y);
     }
 }
@@ -720,7 +724,7 @@ double ParagraphRenderer::floatAnchorTop(RenderContext& ctx, const model::Paragr
     // [한글] 첫 줄이 문단 위 간격만큼만 내려와 있으면 위아래 배치 개체도 간격 앞(문단 위 끝)에서 잰다 (doc01 5쪽 그림).
     // The paragraph's own spacing does not lower its objects.
     const double before = ctx.paraShape(para.paraShapeId).spacingBefore;
-    if (prevEnd > 0 && before > 0 && std::abs(top - prevEnd - before) <= 1) return prevEnd;
+    if (before > 0 && std::abs(top - prevEnd - before) <= 1) return prevEnd;
     return top;
 }
 
@@ -983,12 +987,14 @@ std::vector<std::vector<double>> ParagraphRenderer::lineTops(RenderContext& ctx,
                     // positions) would print on top of it: it follows that line instead.
                     base = lastEnd - seg.vertPos;
                 } else if (t.empty() && columns == 1 && seg.vertPos == lastVp && base + seg.vertPos < lastEnd - 1 &&
-                           seg.vertPos <= std::max(0, ctx.paraShape(para.paraShapeId).spacingBefore) && lastInlineTable &&
+                           seg.vertPos <= std::max(0, ctx.paraShape(para.paraShapeId).spacingBefore) &&
+                           (lastInlineTable || (lastHadText && !lastHadControls)) &&
                            holdsInlineTable(para) && seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {
                     // [한글] 글자처럼 놓인 표만 한 줄인 문단이 이어지고 둘 다 쪽 맨 위 위치로 저장돼 있으면, 앞 표가 쪽을
                     // 채워 한컴이 다음 쪽에 놓은 것이다. 저장 위치가 줄어들지 않아 끊긴 곳으로 보이지 않으므로 따로 잇는다.
                     // Paragraphs of inline tables both stored at the top of a page: the second one was on
                     // the next page, though its position does not go back. It follows the first.
+                    // 글 한 줄 다음의 표도 같다 (한컴 2020 PDF: 표 이름만 앞 쪽에 남음). / So did a table after a line of text.
                     base = lastEnd - seg.vertPos;
                 } else if (!t.empty() && seg.vertPos <= lastVp && base + seg.vertPos < lastEnd - 1 &&
                            seg.columnStart == lastColumnStart && seg.segmentWidth == lastSegWidth) {

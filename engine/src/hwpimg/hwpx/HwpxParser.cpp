@@ -1268,7 +1268,6 @@ void HwpxParser::parseShape(const XmlElement& el, model::ShapeGeometry& g) {
             const std::string kind = el.attr("type");
             std::vector<int32_t> inner;
             for (const XmlElement* pt : passed->childrenNamed("point")) {
-                if (pt->attrInt("type", 0) != 2) continue;  // 양 끝 점은 3과 26
                 inner.push_back(pt->attrInt("x", 0));
                 inner.push_back(pt->attrInt("y", 0));
             }

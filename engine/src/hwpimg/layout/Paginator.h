@@ -58,6 +58,7 @@ private:
     bool textStoredBelow(const model::TableControl& table, double top, double bodyHeight) const;
 
     // Whether the first line, stored at the top of the next page, left its objects where the paragraph began.
+    bool plainTextAround(const model::Paragraph& para) const;
     bool leavesFloatsBehind(const model::Paragraph& para, const model::LineSeg& first, double startTop) const;
     double unusedTableOffset(const model::Paragraph& para) const;
     bool storedPageStart(const model::Paragraph& para) const;

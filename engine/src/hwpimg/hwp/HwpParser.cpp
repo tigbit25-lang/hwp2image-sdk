@@ -1317,10 +1317,9 @@ void HwpParser::parseShapeData(const Record& data, model::ShapeGeometry& g) {
                     for (int32_t k = 0; k < count; k++) {
                         const int32_t x = r.readI32();
                         const int32_t y = r.readI32();
-                        if (r.readU16() == 2) {  // 안쪽 점 (양 끝 점은 3과 26)
-                            inner.push_back(x);
-                            inner.push_back(y);
-                        }
+                        r.readU16();  // 점 종류 (첫 점 3, 안쪽 2, 마지막 26)
+                        inner.push_back(x);
+                        inner.push_back(y);
                     }
                     g.setConnector(static_cast<int32_t>(std::min<int64_t>(kind, 9) / 3), inner);
                 }

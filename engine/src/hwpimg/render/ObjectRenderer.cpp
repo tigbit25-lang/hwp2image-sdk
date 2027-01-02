@@ -117,7 +117,7 @@ void ObjectRenderer::draw(RenderContext& ctx, Device& dev, const model::Control&
                 for (const RenderContext::NestedPart& p : pieces->second) {
                     if (window && (y + p.y < winTop - 1 || y + p.y >= winBottom)) continue;
                     // 행 안의 빈 자리에서 끝나면 아래 선을 그 끝에 긋는다. / A piece ending in a row's empty rest is closed there.
-                    TableRenderer::drawSlice(ctx, dev, table, x, y + p.y, p.from, p.to, p.to < h - 1 ? 1 : 0);
+                    TableRenderer::drawSlice(ctx, dev, table, x, y + p.y, p.from, p.to, p.to < h - 1 ? 1 : 0, p.carry.empty() ? nullptr : &p.carry);
                 }
             } else if (table.pageBreak == 2 && winTop < winBottom && (edgeTop || edgeBottom) &&
                 (!edgeTop || sliceEdge(winTop - y)) && (!edgeBottom || sliceEdge(winBottom - y))) {
@@ -250,7 +250,10 @@ void ObjectRenderer::drawShape(RenderContext& ctx, Device& dev, const model::Gen
         }
         if (g.textVertAlign != 0) {
             double innerH = box[3] - g.textMargin[2] - g.textMargin[3];
-            double room = innerH - ParagraphRenderer::listHeight(ctx, list, inner);
+            // [한글] 글상자 안에서 위아래로 글을 밀어내는 개체(표 등)도 내용의 높이에 넣는다. 한컴은 그 개체까지 들어가게 글상자를
+            // 키워 저장하므로, 글만 세면 글이 아래로 밀린다.
+            // Objects that push the text of the box up and down count as content: Hancom grows the box to hold them.
+            double room = innerH - std::max(ParagraphRenderer::listHeight(ctx, list, inner), ParagraphRenderer::flowingExtent(ctx, list, inner));
             if (room > 0) {
                 double offset = g.textVertAlign == 1 ? room / 2 : room;
                 // [한글] 글 뒤·글 앞에 놓인 문단 기준 개체(글상자 안의 표 등)가 정렬로 내린 자리에서 글상자 아래를

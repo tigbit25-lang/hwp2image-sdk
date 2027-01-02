@@ -178,6 +178,7 @@ public:
     /// A piece of a table inside such a cell: from ~ to of the table, drawn `y` below its place.
     struct NestedPart {
         double y, from, to;
+        std::vector<double> carry;  // 앞 조각에서 넘어온 줄 (TableRenderer::carryCrossing) / lines carried over from the piece before
     };
     std::map<const model::TableControl*, std::vector<NestedPart>> nestedParts;
     /// [한글] 본문 폭이 다른 쪽에 맞춰 줄 폭을 고친 머리말·꼬리말 문단 (머리말, 폭 → 문단).
@@ -214,6 +215,15 @@ public:
         double x, y, sliceTop, sliceBottom, fill;
     };
     std::vector<NestedFill> nestedFills;
+    /// [한글] 칸 속 글에 고정됐지만 종이나 쪽 기준 자리에 놓이고 쪽 영역 제한이 없는 개체. 칸에서 잘리지 않으므로 가장 바깥
+    /// 표를 다 그린 뒤에 그린다. cellFloats 는 그런 개체를 모을 곳이고, 표 밖이거나 나뉜 칸이면 비어 있다(nullptr).
+    /// Objects anchored in a cell but placed on the paper or page: the cell does not clip them, so they
+    /// are drawn after the outermost table. Null outside tables and in split cells.
+    struct CellFloat {
+        const model::Control* control;
+        double x, y;
+    };
+    std::vector<CellFloat>* cellFloats = nullptr;
     /// [한글] 머리말·꼬리말 목록을 그리는 중: 문단 테두리 선도 그린다 (칸·글상자 속 문단은 배경만).
     /// Drawing a header or footer list: paragraph border lines are drawn too.
     bool listParagraphBorders = false;

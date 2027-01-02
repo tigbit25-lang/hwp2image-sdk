@@ -315,6 +315,9 @@ struct TableCell {
     int32_t textDirection = 0;         // 0 horizontal, 1 vertical (Latin turned), 2 vertical (all upright)
     int32_t listIndex = -1;            // index into Control::lists
     bool header = false;               // title cell, repeated on each page when the table asks
+    /// [한글] 칸 간격(표의 cellSpacing)으로 칸 테두리가 자리 안쪽에 놓이는 거리 (왼, 오른, 위, 아래). spreadCellSpacing 참고.
+    /// How far inside its place the cell's box lies because of the table's cell spacing (left, right, top, bottom).
+    int32_t gap[4] = {0, 0, 0, 0};
     bool ownMargins = false;           // 칸 자체 여백 사용 (HWPX hasMargin="1", HWP 칸 속성 bit 0)
 };
 
@@ -414,11 +417,18 @@ struct ShapeGeometry {
     int32_t fillAlpha = 0;
     int32_t roundRate = 0;  // RECT: corner radius in percent of the shorter side
     int32_t arcType = 0;    // ARC: 0 arc, 1 pie, 2 chord
-    /// [한글] 연결선이 지나는 안쪽 점을 시작점과 끝점 사이에 넣는다. route: 0 직선, 1 꺾임, 2 곡선.
-    /// Puts a connector's inner points between its start and end: 0 straight, 1 bent, 2 curved.
-    void setConnector(int32_t route, const std::vector<int32_t>& inner) {
-        if (route < 1 || route > 2 || points.size() != 4) return;
-        points.insert(points.begin() + 2, inner.begin(), inner.end());
+    /// [한글] 연결선을 지나는 점의 목록(x, y 쌍, 첫 점이 시작점이고 마지막 점이 끝점)으로 놓는다. route: 0 직선, 1 꺾임, 2 곡선.
+    /// 이어진 개체를 옮기면 한컴은 이 목록만 고치고 시작점과 끝점은 그대로 두므로, 목록이 있으면 목록을 따른다.
+    /// Sets a connector to the points it passes, its start and end included: 0 straight, 1 bent, 2 curved.
+    /// Hancom may leave the plain start and end behind when a joined object moves, so the list wins.
+    void setConnector(int32_t route, const std::vector<int32_t>& passed) {
+        if (route < 0 || route > 2 || points.size() != 4 || passed.size() < 4) return;
+        if (route == 0) {
+            points.assign(passed.begin(), passed.begin() + 2);
+            points.insert(points.end(), passed.end() - 2, passed.end());
+            return;
+        }
+        points = passed;
         if (route == 2) segmentTypes.assign(1, 1);
     }
     // LINE: start and end (a connector also has the points it passes, segmentTypes[0] = 1 when curved); ARC: centre, axis 1, axis 2; POLYGON/CURVE: the points (x, y pairs).
@@ -582,6 +592,32 @@ struct SizeFrame {
     double paperWidth = 0, paperHeight = 0, pageWidth = 0, pageHeight = 0, column = 0;
 };
 
+/// [한글] 칸 간격이 있는 표: 칸 사이와 표 둘레가 그만큼 벌어지고 칸마다 테두리를 따로 그린다 (한컴 2020 PDF: 표 너비 = 칸 너비의
+/// 합 + (열 수 + 1) x 간격). 칸의 자리를 간격의 반씩(표 끝에서는 전부) 넓히고 넓힌 만큼을 칸 여백에 더해, 줄 나눔과 행 높이는 간격이
+/// 없는 표와 같은 식으로 구한다. 테두리와 배경만 gap 만큼 안쪽에 그린다.
+/// A table with cell spacing: each cell takes half the spacing around it (all of it at the table's edge) into its
+/// place and its padding, so lines and rows are worked out as in any table; only its box is drawn gap inside.
+inline void spreadCellSpacing(TableControl& table) {
+    const int32_t s = table.cellSpacing;
+    if (s <= 0 || s > 5000) return;
+    int32_t rows = table.rows, cols = table.cols;
+    for (const TableCell& c : table.cells) {
+        rows = std::max(rows, c.row + c.rowSpan);
+        cols = std::max(cols, c.col + c.colSpan);
+    }
+    for (TableCell& c : table.cells) {
+        const bool own = c.ownMargins || c.padding[0] != 0 || c.padding[1] != 0 || c.padding[2] != 0 || c.padding[3] != 0;
+        c.gap[0] = c.col == 0 ? s : s - s / 2;
+        c.gap[1] = c.col + c.colSpan == cols ? s : s / 2;
+        c.gap[2] = c.row == 0 ? s : s - s / 2;
+        c.gap[3] = c.row + c.rowSpan == rows ? s : s / 2;
+        for (int32_t k = 0; k < 4; k++) c.padding[k] = (own ? c.padding[k] : table.padding[k]) + c.gap[k];
+        c.ownMargins = true;
+        c.width += c.gap[0] + c.gap[1];
+        if (c.height > 0) c.height += c.gap[2] + c.gap[3];
+    }
+}
+
 /// [한글] 비율(1/100 %)로 적힌 개체 크기를 HWPUNIT 으로 바꾼다. 500%를 넘는 값은 비율이 아니라 다른 프로그램이
 /// 기준만 잘못 적은 길이로 보고 그대로 둔다.
 /// Turns relative object sizes into lengths. Values beyond 500 percent are lengths whose reference was
@@ -636,6 +672,7 @@ inline void resolveRelativeSizes(const DocInfo& info, std::vector<Paragraph>& pa
             }
             SizeFrame inner = frame;
             if (table != nullptr) {
+                spreadCellSpacing(*table);
                 for (const TableCell& cell : table->cells) {
                     if (cell.listIndex < 0 || cell.listIndex >= static_cast<int32_t>(table->lists.size())) continue;
                     inner.column = std::max(0, cell.width - cell.padding[0] - cell.padding[1]);

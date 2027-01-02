@@ -50,6 +50,7 @@ private:
         size_t para = 0;
         size_t line = 0;
         const model::TableControl* inner = nullptr;  // 나뉘어 이어지는 칸 속 표
+        std::vector<double> carry;  // 다음 조각으로 넘어가는 그 표의 줄 (TableRenderer::carryCrossing)
         double innerFrom = 0;                        // 그 표에서 다음에 놓을 자리
         double innerY = 0;                           // 그 표가 그려질 위치 (표 좌표)
         double bottom = 0;                           // 놓은 내용의 아래 끝 (표 좌표)
