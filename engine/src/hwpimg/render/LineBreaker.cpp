@@ -188,7 +188,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     const RenderContext::ParaHeadText* head = ctx.paraHead(para);
     double headWidth = head != nullptr ? ctx.paraHeadWidth(para, *head) : 0.0;
     while (true) {
-        double indentOff = first ? LineLayout::firstIndent(ctx, para, segWidth) : std::max(0, -ps.indent);
+        double indentOff = first ? LineLayout::firstIndent(ctx, para, segWidth) : LineLayout::hangingIndent(ctx, para, segWidth);
         if (!first && head != nullptr && head->head != nullptr && head->head->autoIndent) {
             indentOff = std::max(indentOff, std::max(0, ps.indent) + headWidth);
         }

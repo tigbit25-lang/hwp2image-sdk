@@ -81,6 +81,9 @@ public:
     /// 글자 1000에서 43856은 들여 쓰고 44306부터는 쓰지 않음).
     /// First line indent, not used where it would leave room for hardly one character.
     static double firstIndent(RenderContext& ctx, const model::Paragraph& para, double width);
+    /// [한글] 둘째 줄부터의 내어쓰기. 첫 줄 들여쓰기처럼 글자 하나 남짓도 남지 않는 좁은 줄에는 쓰지 않는다 (보도자료 표의 한컴 2022 PDF).
+    /// Hanging indent of the later lines, with the same limit.
+    static double hangingIndent(RenderContext& ctx, const model::Paragraph& para, double width);
 
     /// Width of a character in HWPUNIT (advance plus letter spacing).
     static double charWidth(const CharStyle& style, int32_t codePoint);

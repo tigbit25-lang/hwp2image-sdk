@@ -830,6 +830,11 @@ model::Paragraph HwpxParser::parseParagraph(const XmlElement& p) {
                             } else {
                                 raw += 8;
                             }
+                        } else {
+                            // [한글] 필드 시작/끝, 책갈피, 찾아보기 표시처럼 그리지 않는 컨트롤도 줄 위치(textpos)에서는 8 자리다
+                            // (보도자료 틀의 누름틀 첫 줄, 한컴 2022/2024 PDF).
+                            // Controls we do not draw (field begin/end, bookmark, index mark) still take 8 text positions.
+                            raw += 8;
                         }
                     }
                 }

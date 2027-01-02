@@ -57,6 +57,8 @@ private:
     double placePending(bool columnOnly = false);
     bool textStoredBelow(const model::TableControl& table, double top, double bodyHeight) const;
 
+    // Whether the first line, stored at the top of the next page, left its objects where the paragraph began.
+    bool leavesFloatsBehind(const model::Paragraph& para, const model::LineSeg& first, double startTop) const;
     double unusedTableOffset(const model::Paragraph& para) const;
     bool storedPageStart(const model::Paragraph& para) const;
     void startSection(int32_t index, const model::Section& section);

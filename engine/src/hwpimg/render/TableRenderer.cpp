@@ -2511,14 +2511,8 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         const double bottom = sliceBottom < total ? dy + sliceBottom + fill : dy + sliceBottom - shrink;
         if (bottom > top) fillCell(*bf, x, top, width, bottom - top);
     }
-    for (const model::TableCell* c : visible) {
-        const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
-        if (bf == nullptr) continue;
-        double cx, cy, cw, ch;
-        box(*c, cx, cy, cw, ch);
-        fillCell(*bf, cx, cy, cw, ch);
-    }
-    // Cell zones: their backgrounds cover the cells inside them.
+    // [한글] 셀 영역 배경은 칸 배경 아래에 칠한다: 자기 배경이 있는 칸은 그 색이 보인다 (한컴 2020·2022·2024 PDF의 그리기 순서).
+    // Cell zones: their backgrounds lie under those of the cells, which show over them.
     for (const model::TableControl::Zone& z : table.zones) {
         const model::BorderFill* bf = ctx.borderFill(z.borderFillId);
         if (bf == nullptr) continue;
@@ -2531,6 +2525,13 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
             box(*c, cx, cy, cw, ch);
             fillCell(*bf, cx, cy, cw, ch);
         }
+    }
+    for (const model::TableCell* c : visible) {
+        const model::BorderFill* bf = ctx.borderFill(c->borderFillId);
+        if (bf == nullptr) continue;
+        double cx, cy, cw, ch;
+        box(*c, cx, cy, cw, ch);
+        fillCell(*bf, cx, cy, cw, ch);
     }
     for (const model::TableCell* c : visible) {
         if (c->listIndex < 0 || c->listIndex >= static_cast<int32_t>(table.lists.size())) continue;

@@ -1703,6 +1703,8 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
     double synthBase = flow_;
     double paraTop = flow_ + ps.spacingBefore;
     size_t anchorPage = pages_.size() - 1;
+    const size_t startPage = anchorPage;  // 이 문단이 시작하려던 쪽과 자리 / where the paragraph would have started
+    const double startTop = flow_ + ps.spacingBefore;
     double anchorX = columnX();
     bool controlsApplied = false;
     bool floatsPlaced = false;
@@ -2394,7 +2396,16 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
             // When the next paragraph is stored below by just the table's height and margins, the stored
             // layout put the table at the paragraph's top without its vertical offset.
             if (!flowed && !synth) paraTop -= unusedTableOffset(para);
-            placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
+            // [한글] '쪽 영역 안으로 제한'하지 않은 위아래 배치 개체에 밀린 첫 줄이 다음 쪽 맨 위에 저장돼 있고 그 위에 개체 자리가 없으면,
+            // 개체는 문단이 시작하던 앞 쪽 자리에 남는다 (보도자료 로고 상자의 한컴 2022 PDF).
+            // An object above and below text that is not kept inside the page pushed the first line to the next page:
+            // stored at the top there with no room for the object, the object stays where the paragraph began.
+            if (!flowed && !synth && columnCount_ == 1 && anchorPage == startPage + 1 && startTop < pages_[startPage].bodyHeight &&
+                (para.breakType & 5) == 0 && leavesFloatsBehind(para, seg, startTop)) {
+                placeFloats(para, startPage, pages_[startPage].bodyY + startTop, anchorX, 0);
+            } else {
+                placeFloats(para, anchorPage, pages_[anchorPage].bodyY + paraTop, anchorX, 0);
+            }
             // A table set in the line as a character goes below the paragraph's own object
             // placed above and below text (the stored line may sit on top of it); when it no
             // longer fits there it moves to the next page (on pages of one column).
@@ -2532,6 +2543,20 @@ double Paginator::ownFloatRoom(const model::Paragraph& para, double room) const 
         if (extent > 0 && room >= whole - 600 && room <= whole + 2000) best = std::max(best, whole);
     }
     return best;
+}
+
+bool Paginator::leavesFloatsBehind(const model::Paragraph& para, const model::LineSeg& first, double startTop) const {
+    bool any = false;
+    for (const auto& c : para.controls) {
+        if (!model::isObjectKind(c->kind())) continue;
+        const model::ObjectPlacement* pl = render::LineLayout::placementOf(*c);
+        if (pl == nullptr || pl->treatAsChar()) continue;
+        if (pl->textWrap() != 1 || pl->vertRelTo() != 2 || pl->vertAlign() != 0 || pl->flowWithText() || pl->vertOffset < 0) return false;
+        if (first.vertPos + 100 >= pl->vertOffset + pl->outerMargin[2] + pl->height + pl->outerMargin[3]) return false;
+        if (startTop + pl->vertOffset >= pages_.back().bodyHeight) return false;
+        any = true;
+    }
+    return any;
 }
 
 double Paginator::unusedTableOffset(const model::Paragraph& para) const {
@@ -2830,7 +2855,7 @@ int32_t Paginator::floatLine(const model::Paragraph& para, const model::Control&
     // [한글] 쪽이나 종이 기준으로 놓인 개체는 그 개체가 적힌 줄이 다음 쪽에 있으면 다음 쪽에 놓인다.
     // An object placed from the page or the paper goes to the page of the line that holds its anchor.
     const bool fromPage = pl != nullptr && (pl->vertRelTo() == 0 || pl->vertRelTo() == 1);
-    if (pl == nullptr || !(fromPage || (pl->textWrap() == 1 && pl->vertRelTo() == 2))) return 0;
+    if (pl == nullptr || !(fromPage || (pl->textWrap() >= 1 && pl->vertRelTo() == 2))) return 0;
     const std::vector<model::LineSeg>& segs = ctx_.lineSegs(para, columnWidth());
     if (segs.size() < 2) return 0;
     std::vector<const model::Control*> objects;
@@ -2925,9 +2950,9 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
             if (pl->vertRelTo() <= 1 && pl->vertAlign() == 0) y += std::max(0, pl->outerMargin[2]);
             if (pl->horzRelTo() <= 1 && pl->horzAlign() == 0) x += std::max(0, pl->outerMargin[0]);
         }
-        // [한글] 쪽 영역 안으로 제한한 위아래 배치 표는 세로 위치가 음수여도 문단 맨 위보다 올라가지 않는다.
-        // A top-and-bottom table kept inside the page never rises above its paragraph's top.
-        if (c->kind() == model::ControlKind::Table && pl->textWrap() == 1 && pl->vertRelTo() == 2 && pl->flowWithText() &&
+        // [한글] 쪽 영역 안으로 제한한 위아래 배치·어울림 표는 세로 위치가 음수여도 문단 맨 위보다 올라가지 않는다.
+        // A table kept inside the page, with text around it or above and below, never rises above its paragraph's top.
+        if (c->kind() == model::ControlKind::Table && pl->textWrap() <= 1 && pl->vertRelTo() == 2 && pl->flowWithText() &&
             pl->vertOffset < 0) {
             y -= pl->vertOffset;
         }

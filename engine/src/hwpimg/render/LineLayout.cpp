@@ -175,6 +175,13 @@ double LineLayout::firstIndent(RenderContext& ctx, const model::Paragraph& para,
     return width - indent < size * 1.2 ? 0 : indent;
 }
 
+double LineLayout::hangingIndent(RenderContext& ctx, const model::Paragraph& para, double width) {
+    const double indent = std::max(0, -ctx.paraShape(para.paraShapeId).indent);
+    if (indent <= 0) return 0;
+    const double size = ctx.style(para.charShapeAt(0), model::LANG_HANGUL).size;
+    return width - indent < size * 1.2 ? 0 : indent;
+}
+
 std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model::Paragraph& para,
                                                  const std::vector<model::LineSeg>& segs, int32_t segIndex,
                                                  double areaWidth) {
@@ -189,7 +196,8 @@ std::vector<LineLayout::Item> LineLayout::layout(RenderContext& ctx, const model
     const model::ParaShape& ps = ctx.paraShape(para.paraShapeId);
     bool firstLine = segIndex == 0;
     bool lastLine = segIndex + 1 == static_cast<int32_t>(segs.size());
-    double indentOff = firstLine ? firstIndent(ctx, para, seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth) : std::max(0, -ps.indent);
+    const double lineWidth = seg.segmentWidth > 0 ? seg.segmentWidth : areaWidth;
+    double indentOff = firstLine ? firstIndent(ctx, para, lineWidth) : hangingIndent(ctx, para, lineWidth);
     const RenderContext::ParaHeadText* head = ctx.paraHead(para);
     if (!firstLine && head != nullptr && head->head != nullptr && head->head->autoIndent) {
         // Automatic hanging indent: later lines start under the text after the number.
