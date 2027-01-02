@@ -2328,7 +2328,9 @@ void Paginator::placeParagraph(const model::Paragraph& para) {
                     if (tg.rowY.size() > 1 && ((part > head + 1 && part > tg.rowY[1] + 1) || savedHere)) {
                         shift_ += prevBottom_ - vp;
                         vp = prevBottom_;
-                        paraTop = vp;
+                        // 표는 앞 줄의 줄 간격과 문단 아래 간격 아래에서 시작한다.
+                        // The table starts below the last line's spacing and its paragraph's space after.
+                        paraTop = std::max(vp, flow_);
                         lineAfterRest = savedHere;
                     }
                 }
