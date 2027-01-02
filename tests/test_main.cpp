@@ -2450,6 +2450,45 @@ void testUnstoredLines() {
     check(box != nullptr && box->width < 2000 && box->height < 2000, "a wrong equation box is measured again");
     check(lines.size() == 1 && lines[0].lineHeight < 2000, "the line takes the equation's own height");
 
+    // [한글] 글자 폭은 4 HWPUNIT 단위다: 10pt 함초롬바탕 한글 970 은 972, 10.5pt 의 1050 은 1048, 자간 -5% 는 -12.5 단위에서 -13 단위.
+    // Characters are measured in units of 4 HWPUNIT.
+    render::CharStyle st;
+    st.metrics = font::HancomMetrics::find(u"\uD568\uCD08\uB86C\uBC14\uD0D5");
+    check(std::fabs(render::LineLayout::advance(st, 0xAC00, 1000) - 972) < 0.01, "an advance is rounded to 4 HWPUNIT");
+    check(std::fabs(render::LineLayout::advance(st, 0xAC00, 1400) - 1360) < 0.01, "half a unit rounds up");
+    check(std::fabs(render::LineLayout::advance(st, ' ', 1100) - 548) < 0.01, "a space of half the font size is cut down");
+    st.scaleX = 0.95;
+    check(std::fabs(render::LineLayout::advance(st, 0xAC00, 900) - 828) < 0.01, "the scaled font width is cut down first");
+
+    // [한글] 줄 끝 글자의 자간은 세지 않는다 (좁은 자간이면 줄에 덜 들어간다). 빈칸을 줄이는 문단도 줄에 걸친 낱말까지만 넣는다.
+    // The last character's letter spacing does not count; shrinking spaces only admits the word crossing the end.
+    model::CharShape tight = doc.docInfo.charShapes[1];
+    for (int32_t& v : tight.spacings) v = -10;
+    doc.docInfo.charShapes.push_back(tight);
+    render::RenderContext ctx2(doc, fonts);
+    model::Paragraph word;
+    word.charShapeRuns.push_back(model::CharShapeRun{0, 2});
+    word.text = u"\uAC00\uB098 \uB2E4\uB77C";
+    const double em = render::LineLayout::advance(ctx2.style(2, model::LANG_HANGUL), 0xAC00, 1000);
+    double total = em;
+    for (size_t k = 0; k + 1 < word.text.size(); k++) {
+        total += render::LineLayout::charWidth(ctx2.styleFor(2, word.text[k]), word.text[k]);
+    }
+    check(render::LineBreaker::breakLines(ctx2, word, total).size() == 1, "the line holds the word up to its last character");
+    check(render::LineBreaker::breakLines(ctx2, word, total - 4).size() == 2, "the last character counts without its spacing");
+
+    doc.docInfo.paraShapes[0].attr1 |= 50LL << 9;  // spaces may shrink to half
+    render::RenderContext ctx3(doc, fonts);
+    model::Paragraph three;
+    three.charShapeRuns.push_back(model::CharShapeRun{0, 1});
+    three.text = u"\uAC00\uB098 \uB2E4\uB77C \uB9C8";
+    const double cell = render::LineLayout::advance(ctx3.style(1, model::LANG_HANGUL), 0xAC00, 1000);
+    lines = render::LineBreaker::breakLines(ctx3, three, cell * 4 + 300);
+    check(lines.size() == 2 && lines[1].textStart == 6, "shrunken spaces make room for the word that crosses the end");
+    three.text = u"\uAC00 \uB098 \uB2E4 \uB77C \uB9C8 \uBC14 \uC0AC";  // the last word fits with every space halved
+    check(render::LineBreaker::breakLines(ctx3, three, cell * 6 + 2504).size() == 1, "a word starts in a line not yet full");
+    check(render::LineBreaker::breakLines(ctx3, three, cell * 6 + 2500).size() == 2, "no new word starts after the text fills the line");
+
     check(equation::EqSymbols::upper(u"Over") == u"OVER" && equation::EqSymbols::upper(u"oVer") == u"oVer",
           "equation commands in mixed case are plain letters");
 }
@@ -3241,7 +3280,7 @@ void testFixedWidthSpaceIsQuarterEm() {
     render::RenderContext ctx(doc, fonts);
     const render::CharStyle& st = ctx.style(0, model::LANG_LATIN);
     double w = render::LineLayout::advance(st, 0x2007, 1000);
-    check(std::fabs(w - 250 * st.scaleX) < 0.5, "a fixed-width space is a quarter of the font size wide");
+    check(std::fabs(w - 248) < 0.5, "a fixed-width space is a quarter of the font size wide, cut down to 4 HWPUNIT");
 }
 
 void testSpaceAndLetterSpacingWidths() {
@@ -3264,10 +3303,10 @@ void testSpaceAndLetterSpacingWidths() {
     check(font::HancomMetrics::width(malgun, ' ') == 351, "Malgun Gothic's own space is 0.351 em");
     check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(0, ' '), ' ') - 500) < 0.5,
           "a space is half an em without use-font-space");
-    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(1, ' '), ' ') - 351) < 0.5,
+    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(1, ' '), ' ') - 352) < 0.5,
           "use-font-space keeps the font's space");
     double digit = font::HancomMetrics::width(malgun, '0');
-    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) < 0.5,
+    check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(2, '0'), '0') - digit * 0.9) <= 4,
           "letter spacing is a share of the glyph's width");
     check(std::fabs(render::LineLayout::charWidth(ctx.styleFor(2, 0xAC00), 0xAC00) - 900) < 0.5,
           "letter spacing on a full-width glyph");
