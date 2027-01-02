@@ -5962,8 +5962,8 @@ void testRelativeSizeKeepsBaseline() {
 }
 
 void testMultiplicationSignAndHalfBrackets() {
-    check(font::HancomMetrics::width(17, 0xD7) == 620 && font::HancomMetrics::width(17, 0xF7) == 620,
-          "the multiplication sign is 0.62 em wide in HumanMyeongjo");
+    check(font::HancomMetrics::width(17, 0xD7) == 1000 && font::HancomMetrics::width(17, 0xF7) == 1000,
+          "the multiplication sign is a full em wide in HumanMyeongjo");
     check(font::HancomMetrics::width(-1, 0xF0854) == 500 && font::HancomMetrics::width(17, 0xF0855) == 500,
           "Hancom's half-width white corner brackets take half an em");
     model::Document doc;

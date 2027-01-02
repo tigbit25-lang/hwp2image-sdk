@@ -149,6 +149,13 @@ public:
     /// A spanning cell's stored height fixes the total of its rows: what a part used beyond its slice (its fill, or
     /// less when an empty rest is skipped) is taken from the last spanned row.
     static void settleSpans(RenderContext& ctx, const model::TableControl& table, double end, double next, double fill);
+    /// [한글] end 위에서 시작해 next 아래까지 걸친 칸이 있는지. / Whether a cell runs from above `end` past `next`.
+    static bool spansPast(RenderContext& ctx, const model::TableControl& table, double end, double next);
+    /// [한글] 빈 자리를 건너뛰어 다음 조각이 행 경계(next)에서 시작할 때, 여러 행에 걸친 칸의 남은 줄이 남은 행들에 들어가지
+    /// 않으면 걸친 마지막 행을 모자란 만큼 키운다.
+    /// When the next part starts at a row edge past an empty rest, the last row of a cell spanning rows grows until
+    /// the lines left in the cell fit.
+    static void growSpans(RenderContext& ctx, const model::TableControl& table, double end, double next, const std::vector<double>& carry);
     /// [한글] end 에서 끝난 조각 뒤에 next 에서 이어질 때, 나뉜 마지막 행에서 내용 말고 더 쓴 높이 (used 에 더할 값).
     /// What a part ending at `end` and going on at `next` adds to `used`; `fill` is partFill's.
     static double usedRest(RenderContext& ctx, const model::TableControl& table, double from, double end, double fill, double next);
@@ -159,7 +166,9 @@ public:
     /// is empty there. Returns `end` otherwise.
     /// [한글] `end` 에서 끝난 조각 다음 조각의 시작 위치. `end` 가 든 행에 그 아래로 남은 줄이나
     /// 개체가 없으면 그 행 아래 경계, 아니면 `end`.
-    static double nextPartTop(RenderContext& ctx, const model::TableControl& table, double end);
+    /// [한글] spansBlock: 여러 행에 걸친 칸에 그 행 안에 걸친 줄이 남았으면 건너뛰지 않는 것으로 본다 (그 행이 이 쪽에서 끝났는지 볼 때).
+    /// spansBlock: a line of a cell spanning rows left inside the row counts as rest (to tell whether the row is done).
+    static double nextPartTop(RenderContext& ctx, const model::TableControl& table, double end, bool spansBlock = false);
 
     /// [한글] 나뉜 조각이 쪽 끝(본문 아래에서 아래 바깥 여백을 뺀 곳)에서 더 띄우는 만큼: 1pt(100). 자동 조정을 끈 표
     /// (noAdjust)는 띄우지 않는다. 한컴 2024가 저장한 첫 조각 높이와 PDF 의 조각 아래 끝에서 확인했다.

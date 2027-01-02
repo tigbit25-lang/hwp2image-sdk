@@ -801,7 +801,7 @@ double Paginator::placePending(bool columnOnly) {
             // A cut inside a row whose rest is only empty padding counts as a cut at the row's bottom.
             double endRow = end;
             if (!std::binary_search(g.rowY.begin(), g.rowY.end(), end)) {
-                double next = render::TableRenderer::nextPartTop(ctx_, *p.table, end);
+                double next = render::TableRenderer::nextPartTop(ctx_, *p.table, end, true);
                 if (next > end && std::binary_search(g.rowY.begin(), g.rowY.end(), next)) endRow = next;
             }
             bool rowEdge = std::binary_search(g.rowY.begin(), g.rowY.end(), reduced) &&
@@ -870,6 +870,12 @@ double Paginator::placePending(bool columnOnly) {
         // [한글] 다음 조각은 이 조각이 끝난 행에 남은 내용이 없으면 그 행 아래 경계에서 시작한다.
         // The next part skips the empty rest of the row this part ends in.
         double nextTop = byLines ? lineTop : render::TableRenderer::nextPartTop(ctx_, *p.table, end);
+        // [한글] 다음 단으로 이어질 때, 그 행을 지나 아래로 걸친 칸은 남은 높이를 다음 단에서 그대로 쓴다 (n029 504쪽).
+        // In the next column a cell spanning past that row keeps its rest, so nothing is skipped.
+        if (!byLines && nextTop > end + 0.5 && p.columnOffset >= 0 && !parallel_ && column_ + 1 < columnCount_ &&
+            render::TableRenderer::spansPast(ctx_, *p.table, end, nextTop)) {
+            nextTop = end;
+        }
         // [한글] 밀려서 다음 조각으로 넘어가는 줄이 있는 칸이 이 행 안에서 끝나면, 남은 행이 저장 위치로는 비어 있어도
         // 건너뛰지 않는다. 건너뛰면 그 칸이 다음 조각에 없어 넘어간 줄이 어느 쪽에도 그려지지 않는다.
         // The rest of the row is not skipped when a cell ending in it carries a line to the next part.
@@ -896,6 +902,12 @@ double Paginator::placePending(bool columnOnly) {
             nextTop = render::TableRenderer::filledPartTop(ctx_, *p.table, end, fill, &carry);
             // [한글] 늘린 끝에서 시작해 건너뛴 줄은 다음 조각 맨 위에 내려 그린다.
             // Lines skipped by the filled start are drawn at the top of the next part.
+            render::TableRenderer::carryCrossing(ctx_, *p.table, end, nextTop, carry);
+        } else if (!byLines) {
+            if (pg.notes.empty()) {
+                spanFill = render::TableRenderer::partFill(ctx_, *p.table, end, b.y + header + end - std::max(0.0, p.sliceTop),
+                                                           pg.bodyY + pg.bodyHeight);
+            }
             render::TableRenderer::carryCrossing(ctx_, *p.table, end, nextTop, carry);
         }
         // [한글] 다음 조각 맨 위로 내려 그릴 줄들이 남은 행에 들어가지 않으면 다음 조각을 그만큼 위에서 시작한다
@@ -935,6 +947,7 @@ double Paginator::placePending(bool columnOnly) {
             // Spanning cells that drew more lines in the filled room go on at the line after them.
             if (!byLines && spanFill > 0) render::TableRenderer::carryFilled(ctx_, *p.table, p.sliceTop, end, spanFill, nextTop, carry);
             if (!byLines) render::TableRenderer::settleSpans(ctx_, *p.table, end, nextTop, spanFill);
+            if (!byLines) render::TableRenderer::growSpans(ctx_, *p.table, end, nextTop, carry);
             p.sliceTop = nextTop;
             p.carry = std::move(carry);
             pending_.insert(pending_.begin(), p);
@@ -3388,11 +3401,9 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     double lineTop = 0;
                     const bool byLines = render::TableRenderer::oneCellPart(ctx_, table, 0, b.sliceBottom, lineTop, p.carry);
                     p.sliceTop = byLines ? lineTop : b.sliceBottom;
-                    // [한글] 다음 쪽으로 이어질 때, 첫 조각이 끝난 행에 남은 것이 빈 자리뿐이고 그 빈 자리가 칸의
-                    // 아래 여백보다 크면 다음 조각은 그 행 아래 경계에서 시작한다 (이어지는 조각과 같은 규칙,
-                    // placePending). 아래 여백 안에서 끝났거나 다음 단으로 이어지면 한컴 2024처럼 그대로 둔다.
-                    // The next page skips the empty rest of the row the first part ends in, when that rest
-                    // is more than the cells' bottom padding (not for a continuation in the next column).
+                    // [한글] 첫 조각이 끝난 행에 남은 것이 빈 자리뿐이면 다음 조각은 그 행 아래 경계에서 시작한다
+                    // (이어지는 조각과 같은 규칙, placePending).
+                    // The next part skips the empty rest of the row the first part ends in, as in placePending.
                     double fillHere = 0;
                     bool nextColumn = columnCount_ > 1 && !parallel_ && pl->width <= columnWidth() + 300;
                     // [한글] 첫 조각을 쪽 끝까지 늘려 그렸으면 다음 조각은 늘린 끝에서 시작한다 (placePending 과 같은 규칙).
@@ -3405,22 +3416,13 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     }
                     if (!byLines && p.sliceTop <= b.sliceBottom + 0.5) {
                         double next = render::TableRenderer::nextPartTop(ctx_, table, b.sliceBottom);
-                        double padBottom = 0;
-                        bool keepsRest = false;
-                        const std::vector<double>& ry = render::TableRenderer::geometry(ctx_, table).rowY;
-                        const int32_t nr = static_cast<int32_t>(ry.size()) - 1;
-                        for (const model::TableCell& c : table.cells) {
-                            double t0 = ry[static_cast<size_t>(std::min(c.row, nr))];
-                            double t1 = ry[static_cast<size_t>(std::min(c.row + c.rowSpan, nr))];
-                            // [한글] 다음 단으로 이어질 때, 그 행을 지나 아래로 걸친 칸은 남은 높이를 다음 단에서 그대로 쓴다
-                            // (n029 504쪽). 걸친 칸이 없을 때만 건너뛴다.
-                            // In the next column a cell spanning past that row keeps its rest, so nothing is skipped.
-                            if (nextColumn && t0 < b.sliceBottom && t1 > next + 1) keepsRest = true;
-                            if (t0 < b.sliceBottom && t1 > b.sliceBottom && t1 <= next + 1) {
-                                padBottom = std::max(padBottom, static_cast<double>(render::TableRenderer::padding(table, c)[3]));
-                            }
+                        // [한글] 다음 단으로 이어질 때, 그 행을 지나 아래로 걸친 칸은 남은 높이를 다음 단에서 그대로 쓴다
+                        // (n029 504쪽). 걸친 칸이 없을 때만 건너뛴다.
+                        // In the next column a cell spanning past that row keeps its rest, so nothing is skipped.
+                        if (next > b.sliceBottom + 0.5 && (!nextColumn || !render::TableRenderer::spansPast(ctx_, table, b.sliceBottom, next))) {
+                            p.sliceTop = next;
+                            render::TableRenderer::carryCrossing(ctx_, table, b.sliceBottom, next, p.carry);
                         }
-                        if (!keepsRest && next - b.sliceBottom > padBottom) p.sliceTop = next;
                     }
                     // [한글] 마지막 행의 남은 부분이 비어 있어 건너뛸 때도, 다음 문단이 저장된 첫 조각을 뺀 나머지 바로 아래에 저장돼
                     // 있으면 그 빈 나머지는 다음 쪽에 있다 (한컴 2020 PDF: 37787 규제영향분석서).
@@ -3439,6 +3441,7 @@ void Paginator::placeFloats(const model::Paragraph& para, size_t pageIndex, doub
                     }
                     if (!byLines && fillHere > 0) render::TableRenderer::carryFilled(ctx_, table, 0, b.sliceBottom, fillHere, p.sliceTop, p.carry);
                     if (!byLines) render::TableRenderer::settleSpans(ctx_, table, b.sliceBottom, p.sliceTop, fillHere);
+                    if (!byLines) render::TableRenderer::growSpans(ctx_, table, b.sliceBottom, p.sliceTop, p.carry);
                     p.used = page.notes.empty()
                                  ? render::TableRenderer::usedRest(ctx_, table, 0, b.sliceBottom, fillHere, p.sliceTop)
                                  : 1e18;

@@ -226,7 +226,7 @@ bool CellPager::layInner(render::RenderContext& ctx, double top, double partTop,
         // Text goes down to the cell's bottom padding and the table's bottom margin above the part's end.
         to = room - padBottom - std::max(0, t.placement.outerMargin[3]);
         if (to <= at.innerFrom + 1) return false;
-        next = render::TableRenderer::nextPartTop(ctx, t, to);
+        next = render::TableRenderer::nextPartTop(ctx, t, to, true);
         const bool edge = next > to + 0.5 && std::any_of(rowY.begin(), rowY.end(), [next](double y) { return std::fabs(y - next) <= 0.5; });
         if (edge) {
             to = std::min(next, room);
@@ -262,7 +262,10 @@ bool CellPager::layInner(render::RenderContext& ctx, double top, double partTop,
     }
     parts[&t].push_back({top - at.innerY, at.innerFrom, to, at.carry});
     at.carry.clear();
-    if (!at.byLines && next > to + 1 && next < height - 1) render::TableRenderer::carryCrossing(ctx, t, to, next, at.carry);
+    if (!at.byLines && next > to + 1 && next < height - 1) {
+        render::TableRenderer::carryCrossing(ctx, t, to, next, at.carry);
+        render::TableRenderer::growSpans(ctx, t, to, next, at.carry);
+    }
     at.innerFrom = next;
     at.bottom = std::max(at.bottom, top + to - parts[&t].back().from);
     if (next >= height - 1) {

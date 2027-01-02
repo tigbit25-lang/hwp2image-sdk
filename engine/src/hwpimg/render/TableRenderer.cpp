@@ -1704,7 +1704,7 @@ bool blankRow(const model::TableControl& table, double rowTop, const TableGeomet
 }
 } // namespace
 
-double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl& table, double end) {
+double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl& table, double end, bool spansBlock) {
     // [한글] 조각이 행 안에서 끝났는데 그 행에 자르는 위치 아래로 남은 줄이나 개체가 없으면(저장된 행
     // 높이의 남는 자리뿐), 다음 조각은 그 행 아래 경계에서 시작한다. 한컴은 쪽에서 나눈 행을 앞 쪽의
     // 남는 자리까지 넣어 저장하므로 그 나머지는 비어 있다. 빈 자리를 다음 쪽(다음 단) 맨 위에 두면
@@ -1722,11 +1722,10 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
         double top = g.rowY[static_cast<size_t>(r0)];
         double bottom = g.rowY[static_cast<size_t>(r1)];
         if (!(top < end && bottom > end)) continue;
-        // [한글] 여러 행에 걸친 칸은 자르는 위치와 그 행 아래 경계 사이에 걸친 줄이나 개체가 있을 때만
-        // 빈 자리 건너뛰기를 막는다. 그 칸의 다른 줄(앞 행, 뒤 행)은 상관없다. 한컴 2024는 왼쪽에 긴 묶음
-        // 칸이 있는 표에서도 앞 쪽에서 끝난 행의 빈 나머지를 다음 쪽에 두지 않는다.
-        // A cell spanning rows only blocks the skip when a line or object of it lies between the cut
-        // and the row's bottom.
+        // [한글] 여러 행에 걸친 칸에 남은 줄은 빈 자리 건너뛰기를 막지 않는다. 한컴은 그 줄을 다음 조각 맨 위부터 놓고, 자리가
+        // 모자라면 걸친 마지막 행을 키운다 (growSpans, issue8141 37쪽). 자르는 위치에 걸친 개체가 있을 때만 막는다.
+        // Lines left in a cell spanning rows do not block the skip: they go on at the top of the next part, and the
+        // last spanned row grows when they need more room (growSpans). Only an object across the cut blocks it.
         const bool spans = bottom > rowBottom + 1 || top < rowTop - 1;
         if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
         const int32_t* pad = padding(table, c);
@@ -1742,7 +1741,7 @@ double TableRenderer::nextPartTop(RenderContext& ctx, const model::TableControl&
             for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
                 double a = contentTop + tops[k][i];
                 double b = a + segs[i].lineHeight;
-                if (spans ? (b > end && a < rowBottom) : b > end) return end;
+                if (spans ? (spansBlock && b > end && a < rowBottom) : b > end) return end;
             }
             for (const ParagraphRenderer::FloatSpot& f :
                  ParagraphRenderer::floatSpots(ctx, list[k], contentTop + anchors[k], 0, innerW)) {
@@ -2188,6 +2187,7 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
     int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
     if (top >= g.rowY.back() - 1 || end > top + 0.5) return top;
     double result = top;
+    const bool atEdge = top > end + 0.5 && std::any_of(g.rowY.begin(), g.rowY.end(), [top](double y) { return std::fabs(y - top) <= 0.5; });
     double grow = 0;        // 들어가지 않는 만큼 (한 행짜리 칸)
     bool cutText = false;   // 글이 있는 줄이 행 아래 경계에서 잘린다
     int32_t growRow = -1;
@@ -2231,6 +2231,9 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
         if (first < 0 || contentEnd < 0) continue;
         // 내려 그린 뒤 마지막 줄 아래 끝: contentEnd + (top + 위 여백 - first)
         double over = contentEnd + (top + pad[2] + lead - first) + std::max(0, pad[3]) - cellBottom;
+        // 빈 자리를 건너뛰어 행 경계에서 시작하면 여러 행에 걸친 칸은 걸친 마지막 행이 커진다 (growSpans).
+        // From a row edge below the cut a cell spanning rows makes its last row grow instead.
+        if (r1 - r0 > 1 && atEdge) continue;
         if (over > 0.5) result = std::min(result, top - over);
         const double hidden = textEnd + (top + pad[2] + lead - first) - cellBottom;
         // (시작에 걸쳤지만 넘어온 줄이 아니면 앞 조각에서 이미 그린 줄이므로 세지 않는다. 한 쪽을 넘게 남은 행도 다음 쪽에서 다시 본다)
@@ -2392,6 +2395,56 @@ void TableRenderer::carryFilled(RenderContext& ctx, const model::TableControl& t
         if (next < 0) continue;
         if (carry.size() < table.cells.size()) carry.resize(table.cells.size(), -1.0);
         carry[ci] = std::max(next, top);
+    }
+}
+
+bool TableRenderer::spansPast(RenderContext& ctx, const model::TableControl& table, double end, double next) {
+    const TableGeometry& g = geometry(ctx, table);
+    const int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    return std::any_of(table.cells.begin(), table.cells.end(), [&](const model::TableCell& c) {
+        return g.rowY[static_cast<size_t>(std::min(c.row, nRows))] < end && g.rowY[static_cast<size_t>(std::min(c.row + c.rowSpan, nRows))] > next + 1;
+    });
+}
+
+void TableRenderer::growSpans(RenderContext& ctx, const model::TableControl& table, double end, double next, const std::vector<double>& carry) {
+    // Java mapping: TableRenderer.growSpans (carry 는 double[]).
+    if (next <= end + 0.5) return;
+    geometry(ctx, table);
+    TableGeometry& g = ctx.tableGeometries.find(&table)->second;
+    const int32_t nRows = static_cast<int32_t>(g.rowY.size()) - 1;
+    const int32_t nCols = static_cast<int32_t>(g.colX.size()) - 1;
+    if (next >= g.rowY.back() - 1 || std::none_of(g.rowY.begin(), g.rowY.end(), [next](double y) { return std::fabs(y - next) <= 0.5; })) return;
+    for (size_t ci = 0; ci < table.cells.size(); ci++) {
+        const model::TableCell& c = table.cells[ci];
+        const int32_t r0 = std::min(c.row, nRows);
+        const int32_t r1 = std::min(c.row + c.rowSpan, nRows);
+        const double cellTop = g.rowY[static_cast<size_t>(r0)];
+        const double cellBottom = g.rowY[static_cast<size_t>(r1)];
+        if (r1 - r0 < 2 || cellTop >= end || cellBottom <= next + 1) continue;
+        if (c.listIndex < 0 || c.listIndex >= static_cast<int32_t>(table.lists.size())) continue;
+        const std::vector<model::Paragraph>& list = table.lists[static_cast<size_t>(c.listIndex)];
+        const int32_t* pad = padding(table, c);
+        const int32_t c0 = std::min(c.col, nCols);
+        const int32_t c1 = std::min(c.col + c.colSpan, nCols);
+        const double innerW = std::max(0.0, g.colX[static_cast<size_t>(c1)] - g.colX[static_cast<size_t>(c0)] - pad[0] - pad[1]);
+        const std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
+        double first = ci < carry.size() && carry[ci] >= 0 ? carry[ci] : -1;
+        double last = -1;
+        bool object = false;
+        for (size_t k = 0; k < list.size() && !object; k++) {
+            object = holdsFloat(list[k]);
+            const std::vector<model::LineSeg>& segs = ctx.lineSegs(list[k], innerW);
+            for (size_t i = 0; i < segs.size() && i < tops[k].size(); i++) {
+                const double a = cellTop + pad[2] + tops[k][i];
+                const double b = a + segs[i].lineHeight;
+                if (first < 0 && b > end + 0.5) first = a;
+                if (first >= 0) last = std::max(last, b);
+            }
+        }
+        if (object || first < 0) continue;
+        const double by = next + pad[2] + (last - first) + pad[3] - cellBottom;
+        if (by <= 1 || by > ctx.bodyHeight) continue;
+        for (int32_t r = r1; r <= nRows; r++) g.rowY[static_cast<size_t>(r)] += by;
     }
 }
 
