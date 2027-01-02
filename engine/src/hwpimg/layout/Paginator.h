@@ -63,6 +63,9 @@ private:
     double unusedTableOffset(const model::Paragraph& para) const;
     bool storedPageStart(const model::Paragraph& para) const;
     void startSection(int32_t index, const model::Section& section);
+    /// [한글] 여백을 바꾸기 전의 너비로 저장된 줄을 버린다. 버린 것이 있으면 true.
+    /// Drops lines stored for a wider margin than the present one; true when any were.
+    bool dropNarrowLines(const model::Section& section);
     void newPage();
     void nextColumn();
     bool nextColumnCovered(const model::Paragraph& para) const;

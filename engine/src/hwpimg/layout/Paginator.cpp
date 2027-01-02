@@ -281,12 +281,46 @@ bool Paginator::storedPageStart(const model::Paragraph& para) const {
     if (&para <= &sectionParas_->front() || &para > &sectionParas_->back()) return false;
     const model::Paragraph& before = *(&para - 1);
     if (para.lineSegs.empty() || before.lineSegs.empty() || !para.controls.empty()) return false;
+    // 너비가 바뀌어 버린 줄의 쪽 나눔은 낡은 것이다 (dropNarrowLines). / Lines dropped for their width paged differently.
+    if (ctx_.storedLinesDiscarded(before)) return false;
     if (para.text.find_first_not_of(u" \t\r\n") == std::u16string::npos) return false;
     const model::LineSeg& first = para.lineSegs.front();
     const model::LineSeg& last = before.lineSegs.back();
     if (first.vertPos != 0 || last.vertPos <= 0) return false;
     const double end = last.vertPos + last.lineHeight + std::max(0, last.lineSpacing);
     return last.vertPos < pages_.back().bodyHeight && end + first.lineHeight > pages_.back().bodyHeight;
+}
+
+// [한글] 단을 나누지 않은 구역에서 다른 문단은 지금 본문 너비로 저장돼 있는데 줄이 모두 그보다 훨씬 좁게 저장된 문단: 여백을 바꾸기 전의
+// 줄 정보가 남은 것이다. 한컴은 이런 문단의 줄을 지금 너비로 다시 나눈다 (한컴 2020 PDF: issue10032, 해양경찰 영문표기 규칙).
+// 옆에 글이 흐르는 개체가 있는 구역은 좁은 줄이 정상일 수 있어 보지 않는다.
+// Paragraphs of a one-column section whose lines were all stored far narrower than the body the others fit: lines
+// left from before the margins changed. Hancom breaks them again at the present width. Sections with an object that
+// text runs beside are left alone.
+bool Paginator::dropNarrowLines(const model::Section& section) {
+    const model::PageDef& pd = section.pageDef;
+    const double bodyW = pd.paperWidth() - pd.marginLeft - pd.marginRight - (pd.binding() == 2 ? 0 : pd.marginGutter);
+    std::vector<const model::Paragraph*> narrow;
+    int32_t fitting = 0;
+    for (const model::Paragraph& p : section.paragraphs) {
+        for (const auto& c : p.controls) {
+            const auto* g = c->kind() == model::ControlKind::ColumnDef ? dynamic_cast<const model::GenericControl*>(c.get()) : nullptr;
+            if (g != nullptr && g->columnCount > 1) return false;
+            const model::ObjectPlacement* pl = model::isObjectKind(c->kind()) ? render::LineLayout::placementOf(*c) : nullptr;
+            if (pl != nullptr && !pl->treatAsChar() && pl->textWrap() == 0) return false;
+        }
+        if (p.text.size() < 2 || p.lineSegs.empty()) continue;
+        const model::ParaShape& ps = ctx_.paraShape(p.paraShapeId);
+        const double width = bodyW - std::max(0, ps.leftMargin) - ps.rightMargin;
+        int32_t widest = 0;
+        for (const model::LineSeg& seg : p.lineSegs) widest = std::max(widest, seg.segmentWidth);
+        if (widest <= 0) continue;
+        if (std::abs(widest - width) < 400) fitting++;
+        else if (widest < width * 0.95 && p.controls.empty()) narrow.push_back(&p);
+    }
+    if (fitting == 0 || narrow.empty()) return false;
+    for (const model::Paragraph* p : narrow) ctx_.discardStoredLines(*p);
+    return true;
 }
 
 void Paginator::startSection(int32_t index, const model::Section& section) {
@@ -347,7 +381,7 @@ void Paginator::startSection(int32_t index, const model::Section& section) {
         }
         // [한글] 쪽 아래로 여러 줄이 이어지는 저장 위치는 쪽을 나눈 적이 없는 배치이므로 쓰지 않는다 (hwpx-02의 한컴 2024 PDF).
         // Positions that run on past the page were never paginated, so they are not used.
-        flowAll_ = restarts >= 3 || neverPaged_;
+        flowAll_ = restarts >= 3 || neverPaged_ || dropNarrowLines(section);
         flowRestarts_ = flowAll_;
         // [한글] 구역의 첫 줄은 언제나 쪽 맨 위에 온다. 저장된 첫 줄이 그보다 한참 아래인데 밀어낸 개체가 없으면 다른 문서에서
         // 잘라 온 낡은 배치이므로 여기서 다시 배치한다 (issue5872의 한컴 2024 PDF).
