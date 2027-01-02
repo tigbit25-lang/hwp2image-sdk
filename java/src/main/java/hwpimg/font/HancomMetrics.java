@@ -24,6 +24,23 @@ public final class HancomMetrics {
     private static final int HCI_POPPY = 7;  // HancomFaceWidthsData 의 표 번호
     private static final int HCI_HOLLYHOCK = 8;
 
+    // [한글] 폭 표마다 옛 한컴 글꼴인지. 글자 하나의 폭을 구할 때마다 보므로 이름 비교는 한 번만 해 둔다.
+    // Whether each width table belongs to an old Hancom face: asked for every character, so the names are
+    // compared once.
+    private static class OldFonts {
+        public boolean[] flags = new boolean[HancomMetricsData.FONT_COUNT];
+        public int first = -1; // the table the old faces share
+
+        public OldFonts() {
+            for (int i = 0; i < HancomMetricsData.FONT_COUNT; ++i) {
+                flags[i] = HancomMetricsData.FONT_NAMES[i].equals("HFT");
+                if (flags[i] && first < 0) first = i;
+            }
+        }
+    }
+
+    private static final OldFonts OLD_FONTS = new OldFonts();
+
     private static String compact(String s) {
         StringBuilder out = new StringBuilder();
         for (int k = 0; k < s.length(); k++) {
@@ -87,9 +104,7 @@ public final class HancomMetrics {
             return other >= 0 ? other : HAANSOFT_BATANG;
         }
         if (type == 2 && font == HAANSOFT_BATANG) {
-            for (int i = 0; i < HancomMetricsData.FONT_COUNT; ++i) {
-                if (oldHancomFont(i)) return i;
-            }
+            if (OLD_FONTS.first >= 0) return OLD_FONTS.first;
         }
         return font;
     }
@@ -145,7 +160,7 @@ public final class HancomMetrics {
     // [한글] 옛 한컴 HFT 글꼴의 폭 표인지 (공백 폭을 한글 쪽으로 잡는 글꼴).
     public static boolean oldHancomFont(int font) {
         return font >= HancomMetricsData.FONT_COUNT ||
-               (font >= 0 && HancomMetricsData.FONT_NAMES[font].equals("HFT"));
+               (font >= 0 && OLD_FONTS.flags[font]);
     }
 
     // [한글] 글자 폭 (1000 단위). 표에 없으면 -1 (그때는 내장 글꼴 폭을 씀).
@@ -178,9 +193,7 @@ public final class HancomMetrics {
             }
             if (w >= 0) return w;
         }
-        if (font >= HancomMetricsData.FONT_COUNT) {
-            for (font = 0; !oldHancomFont(font);) ++font;
-        }
+        if (font >= HancomMetricsData.FONT_COUNT) font = OLD_FONTS.first;
         // [한글] 옛 한컴 글꼴의 가운뎃점은 0.385 em, 다른 기호는 전각 한 칸, 반각 기호와 하이픈점(U+2027)은 반 칸.
         // Old faces: middle dot 0.385 em, other symbols a full cell, half-width ones half a cell.
         if (old && codePoint == 0xB7) return 385;
