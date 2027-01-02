@@ -209,8 +209,8 @@ int32_t HancomMetrics::width(int32_t font, int32_t codePoint) {
     if (old && codePoint == 0xB7) return 385;
     if (old && codePoint == 0x2027) return 500;
     if (old && codePoint >= 0xFF61 && codePoint <= 0xFF65) return 500;
-    if (old && (codePoint == 0x2022 || codePoint == 0x2024 || codePoint == 0x2026 || codePoint == 0x203B || (codePoint >= 0x2150 && codePoint < 0xE000) ||
-                (codePoint >= 0xF900 && codePoint < 0xFF61) || (codePoint >= 0xFFE0 && codePoint <= 0xFFE6))) {
+    if (old && (codePoint == 0x2022 || codePoint == 0x2023 || codePoint == 0x2024 || codePoint == 0x2032 || codePoint == 0x2033 || codePoint == 0x2026 || codePoint == 0x203B || (codePoint >= 0x2150 && codePoint < 0xE000) ||
+                (codePoint >= 0xF900 && codePoint < 0xFF61) || (codePoint >= 0xFFE0 && codePoint <= 0xFFEE))) {
         return 1000;
     }
     // [한글] 곱하기·나누기 표(× ÷)는 옛 한컴 글꼴에서 0.62 em 이다 (한컴 2024 PDF에서 잼). 휴먼명조는 PDF에 든 글꼴의 폭대로 한 칸.

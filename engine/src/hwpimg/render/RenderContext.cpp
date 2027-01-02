@@ -139,8 +139,9 @@ const CharStyle& RenderContext::style(int32_t charShapeId, int32_t lang, bool ow
         // 그 글꼴로 줄을 나누고 그린다 (한컴 2024 PDF에는 HCI 글꼴이 하나도 들어 있지 않고, 대체 글꼴
         // 너비로 글자 위치가 맞는다). 영문 갈래에만 쓴다(대체 글꼴은 한글이 없는 영문 글꼴일 수 있음).
         // 대체 글꼴이 없거나 너비 표에 없는 글꼴이면 전처럼 둔다.
-        // Old HCI faces missing from Hancom 2024 use the substitute the document names.
-        if (!ownFace && lang == model::LANG_LATIN && face.compare(0, 4, u"HCI ") == 0 &&
+        // 글꼴 종류가 한컴 글꼴(HFT)로 적혀 있으면 대체 글꼴이 있어도 HCI 글꼴의 폭 그대로다.
+        // Old HCI faces recorded as TrueType use the substitute the document names; HFT ones keep their own widths.
+        if (!ownFace && fn.type != 2 && lang == model::LANG_LATIN && face.compare(0, 4, u"HCI ") == 0 &&
             font::HancomMetrics::find(fn.substituteName) >= 0) {
             face = fn.substituteName;
             faceType = 0;
