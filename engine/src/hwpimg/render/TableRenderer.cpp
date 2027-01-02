@@ -910,9 +910,12 @@ TableRenderer::NestedHeader TableRenderer::nestedHeader(RenderContext& ctx, cons
 
 namespace {
 /// 표·그림 등 개체를 품은 문단인지 (그런 줄은 개체가 줄 밖으로 나올 수 있어 따로 다룬다).
+/// 글자처럼 놓인 수식은 줄 안에 있으므로 글로 본다. / An equation set in the line counts as text.
 bool holdsObjectPara(const model::Paragraph& para) {
     for (const auto& ctl : para.controls) {
-        if (ctl && model::isObjectKind(ctl->kind())) return true;
+        if (!ctl || !model::isObjectKind(ctl->kind())) continue;
+        const model::ObjectPlacement* pl = LineLayout::placementOf(*ctl);
+        if (ctl->kind() != model::ControlKind::Equation || pl == nullptr || !pl->treatAsChar()) return true;
     }
     return false;
 }
@@ -2195,7 +2198,6 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
     double result = top;
     const bool atEdge = top > end + 0.5 && std::any_of(g.rowY.begin(), g.rowY.end(), [top](double y) { return std::fabs(y - top) <= 0.5; });
     double grow = 0;        // 들어가지 않는 만큼 (한 행짜리 칸)
-    bool cutText = false;   // 글이 있는 줄이 행 아래 경계에서 잘린다
     int32_t growRow = -1;
     for (size_t ci = 0; ci < table.cells.size(); ci++) {
         const model::TableCell& c = table.cells[ci];
@@ -2213,7 +2215,6 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
         std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
         double first = ci < carry.size() && carry[ci] >= 0 && carry[ci] < top - 0.5 ? carry[ci] : -1;
         double contentEnd = -1;
-        double textEnd = -1;  // 글이나 개체가 있는 문단의 마지막 줄 아래 끝
         double lead = 0;  // 첫 줄이 문단의 첫 줄이면 그 문단 위 간격
         for (size_t k = 0; k < list.size(); k++) {
             if (holdsFloat(list[k])) return top;
@@ -2229,9 +2230,6 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
                     lead = i == 0 ? leadingSpace(ctx, list[k], segs[0]) : 0;
                 }
                 contentEnd = std::max(contentEnd, b);
-                if (!list[k].controls.empty() || std::any_of(list[k].text.begin(), list[k].text.end(), [](char16_t ch) { return ch > 32 && ch != 0x3000; })) {
-                    textEnd = std::max(textEnd, b);
-                }
             }
         }
         if (first < 0 || contentEnd < 0) continue;
@@ -2241,10 +2239,8 @@ double TableRenderer::carryFitTop(RenderContext& ctx, const model::TableControl&
         // From a row edge below the cut a cell spanning rows makes its last row grow instead.
         if (r1 - r0 > 1 && atEdge) continue;
         if (over > 0.5) result = std::min(result, top - over);
-        const double hidden = textEnd + (top + pad[2] + lead - first) - cellBottom;
         // (시작에 걸쳤지만 넘어온 줄이 아니면 앞 조각에서 이미 그린 줄이므로 세지 않는다. 한 쪽을 넘게 남은 행도 다음 쪽에서 다시 본다)
         const bool goesOn = (first >= top - 0.5 || (ci < carry.size() && carry[ci] >= 0)) && cellBottom - top <= ctx.bodyHeight;
-        if (goesOn && textEnd > 0 && hidden > 0.5) cutText = true;
         if (goesOn && over > grow && r1 - r0 == 1) {
             grow = over;
             growRow = r0;
@@ -2784,12 +2780,7 @@ void TableRenderer::drawSlice(RenderContext& ctx, Device& dev, const model::Tabl
         double nestedCentre = 0;  // 나뉜 칸 속 표를 조각 가운데로 내리는 양 (nestedCentreOffset)
         if (crossesCut && !planned) {
             // (개체를 품은 문단의 줄은 개체가 줄 밖으로 나올 수 있어 전처럼 자르기 영역으로만 다룬다.)
-            auto holdsObject = [](const model::Paragraph& para) {
-                for (const auto& ctl : para.controls) {
-                    if (ctl && model::isObjectKind(ctl->kind())) return true;
-                }
-                return false;
-            };
+            auto holdsObject = [](const model::Paragraph& para) { return holdsObjectPara(para); };
             std::vector<std::vector<double>> tops = ParagraphRenderer::lineTops(ctx, list, innerW);
             double contentTop = g.rowY[static_cast<size_t>(cr0)] + pad[2];
             double shift = 0;
