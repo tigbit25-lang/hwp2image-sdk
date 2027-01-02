@@ -116,6 +116,9 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
     size_t n = para.text.size();
     std::vector<double> widths(n, 0.0);
     std::vector<double> heights(n, 0.0);
+    // [한글] 글자마다 더해지는 자간. 줄 끝 글자의 자간은 줄에 들어가는지 볼 때 세지 않는다 (저장된 줄 약 5만 개에서 확인).
+    // Letter spacing of each character. That of a line's last character does not count when the line is filled.
+    std::vector<double> spacings(n, 0.0);
     // [한글] 줄 기준선은 글자와 개체의 기준선 위 높이 가운데 가장 큰 값이다 (수식이 든 저장된 줄 9,507개에서 확인).
     // The line's baseline lies below its top by the largest ascent of its characters and objects.
     std::vector<double> ascents(n, 0.0);
@@ -179,6 +182,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
             fieldIdx++;
         } else if (cp != '\n' && cp != '\r') {
             widths[k] = LineLayout::charWidth(st, cp);
+            spacings[k] = widths[k] - LineLayout::advance(st, cp, st.size);
             // [한글] 세로쓰기: 한중일 글자는 정사각 칸만큼 내려간다 (drawLineVertical 과 같은 규칙).
             if (ctx.verticalText && cp >= 0x2E80) widths[k] = std::max(widths[k], st.size);
         }
@@ -208,6 +212,7 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
         double w = 0;          // width of the line so far
         double shrink = 0;     // how much its inner spaces may shrink
         bool hasText = false;  // spaces before the first character never shrink
+        double textEnd = 0;    // where the last character that is no space ends
         size_t k = lineStart;
         size_t lastBreak = 0;  // index the line may end before, 0 = none
         // [한글] 정해진 줄 시작 위치가 있으면 다음 시작 위치(또는 강제 줄바꿈)까지가 한 줄이다.
@@ -244,7 +249,12 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
                 const double pen = indentOff + (first ? headWidth : 0.0) + w;
                 widths[k] = LineLayout::tabEnd(tabs, pen, tabLeft, segWidth, follow, j >= n || para.text[j] != '\t', leader) - pen;
             }
-            if (!oneLine && !space && k > lineStart && w + widths[k] - shrink > avail + 0.5) {
+            // [한글] 빈칸을 줄이지 않고 잰 글이 이미 줄 너비를 채웠으면 그 뒤로 새 낱말을 시작하지 않는다. 빈칸을 줄이는 것은 줄에
+            // 걸친 낱말을 마저 넣을 때뿐이다 (저장된 줄 약 2만 5천 개에서 확인).
+            // No new word starts once the text fills the line with its spaces at full width: shrinking them only makes
+            // room for the word that crosses the line's end.
+            if (!oneLine && !space && shrink > 0 && para.text[k - 1] == ' ' && textEnd >= avail) break;
+            if (!oneLine && !space && k > lineStart && w + widths[k] - spacings[k] - shrink > avail + 0.5) {
                 // [한글] 나눌 자리가 없어 글자 단위로 자를 때, 줄 맨 앞에 올 수 없는 글자(닫는 괄호 등)는
                 // 다음 줄로 넘기지 않고 이 줄 끝에 붙인다 (한컴 2024: 글자 사이를 좁혀 한 줄에 넣는다).
                 // Forced in-word breaks keep a closing mark on this line; the line is squeezed.
@@ -256,9 +266,10 @@ std::vector<model::LineSeg> LineBreaker::breakLines(RenderContext& ctx, const mo
             }
             w += widths[k];
             if (space) {
-                if (hasText) shrink += widths[k] * condense;
+                if (hasText) shrink += (widths[k] - spacings[k]) * condense;
             } else if (widths[k] > 0) {
                 hasText = true;
+                textEnd = w;
             }
             k++;
             if (space) lastBreak = k;
