@@ -24,6 +24,7 @@
 #include "hwpimg/render/VectorSink.h"
 #include "hwpimg/render/BorderPainter.h"
 #include "hwpimg/render/ShapeRenderer.h"
+#include "hwpimg/equation/EqSymbols.h"
 #include "hwpimg/equation/EqLayout.h"
 #include "hwpimg/equation/EqParser.h"
 #include "hwpimg/model/ShapeMath.h"
@@ -718,8 +719,8 @@ void testShapes() {
     check((bmp.get(10, 30) & 0xFF) < 60, "rectangle outline drawn on its left edge");
     check(bmp.get(60, 60) == raster::Bitmap::argb(255, 255, 255, 255), "nothing drawn outside the box");
 
-    // [한글] 파선은 한컴 2024처럼 짧은 토막(굵기의 1.5배)과 그보다 긴 간격(2.5배)으로 그린다.
-    // Dashed lines use short strokes with longer gaps, as Hancom 2024 draws them.
+    // [한글] 2번 선은 한컴처럼 긴 토막(굵기의 7.5배)과 그보다 짧은 간격(4.2배)으로 그린다.
+    // Line type 2 uses long strokes with shorter gaps, as Hancom draws it.
     {
         raster::Bitmap db(100, 10, raster::Bitmap::argb(255, 255, 255, 255));
         render::Device ddev(db, fonts.glyphCache(), 72);
@@ -732,16 +733,16 @@ void testShapes() {
             if (ink && !prev) runs++;
             prev = ink;
         }
-        check(runs >= 11 && runs <= 14 && inked < 50, "dashed line drawn as short strokes with longer gaps");
+        check(runs >= 4 && runs <= 5 && inked > 55 && inked < 75, "dashed line drawn as long strokes with shorter gaps");
     }
 
-    // [한글] 가는 파선은 토막을 1화소로 늘리지 않고, 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소
+    // [한글] 가는 점선은 토막을 1화소로 늘리지 않고, 한 주기가 몇 화소보다 짧으면 1화소 점과 1화소
     // 간격으로 촘촘하게 그린다 (한컴 PDF의 0.36pt 파선은 1.2pt 주기).
-    // A thin dashed line becomes dense one-pixel dots instead of widely spaced strokes.
+    // A thin dotted line becomes dense one-pixel dots instead of widely spaced strokes.
     {
         raster::Bitmap db(100, 10, raster::Bitmap::argb(255, 255, 255, 255));
         render::Device ddev(db, fonts.glyphCache(), 72);
-        ddev.drawLine(0, 500, 10000, 500, 36, raster::Bitmap::argb(255, 0, 0, 0), render::Device::LINE_DASH);
+        ddev.drawLine(0, 500, 10000, 500, 36, raster::Bitmap::argb(255, 0, 0, 0), render::Device::LINE_DOT);
         int32_t runs = 0, inked = 0;
         bool prev = false;
         for (int32_t x = 0; x < 100; x++) {
@@ -750,7 +751,7 @@ void testShapes() {
             if (ink && !prev) runs++;
             prev = ink;
         }
-        check(runs >= 45 && inked <= 55, "thin dashed line drawn as dense one-pixel dots");
+        check(runs >= 45 && inked <= 55, "thin dotted line drawn as dense one-pixel dots");
     }
 
     // Line with an arrowhead at its end: the head is wider than the line.
@@ -2354,9 +2355,9 @@ void testInlineObjectUnderline() {
 
 // [한글] 밑줄은 줄의 글 영역(줄 정보 폭) 오른쪽 끝을 넘지 않는다 (한컴 2024: 칸 끝을 넘는 빈칸 밑줄을 끊음).
 // An underline stops at the right end of the line's text area.
-// [한글] 파선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (한컴 2024).
-// Dash tab leaders are drawn as middle dots at mid height, not as a line near the baseline.
-void testDashLeaderDrawsMiddleDots() {
+// [한글] 점선 탭 채움은 밑줄 높이의 선이 아니라 글자 가운데 높이의 가운뎃점으로 그린다 (한컴 2024).
+// Dotted tab leaders are drawn as middle dots at mid height, not as a line near the baseline.
+void testDotLeaderDrawsMiddleDots() {
     model::Document doc;
     model::CharShape cs;
     cs.baseSize = 2000;
@@ -2367,7 +2368,7 @@ void testDashLeaderDrawsMiddleDots() {
     model::TabDef td;
     model::TabStop stop;
     stop.position = 18000;
-    stop.leader = 2;  // 파선
+    stop.leader = 3;  // 점선
     td.stops.push_back(stop);
     doc.docInfo.tabDefs.push_back(td);
     model::Paragraph para;
@@ -2392,8 +2393,65 @@ void testDashLeaderDrawsMiddleDots() {
         }
         return n;
     };
-    check(inkRows(15, 18) == 0, "no dash leader line near the baseline");
+    check(inkRows(15, 18) == 0, "no leader line near the baseline");
     check(inkRows(6, 15) > 10, "middle dots drawn at mid height");
+}
+
+// [한글] 줄 배치가 저장되지 않은 문단: 상대 크기는 줄 높이를 바꾸지 않고, 탭은 탭 자리까지의 너비로 세고, 엉뚱하게 적힌 수식 상자는
+// 조판한 크기로 바뀐다.
+// Paragraphs without stored lines: the relative size leaves the line height alone, tabs count with their real width,
+// and a wrong equation box is replaced by the laid-out size.
+void testUnstoredLines() {
+    model::Document doc;
+    model::CharShape cs;
+    cs.baseSize = 1000;
+    for (int32_t& v : cs.relSizes) v = 140;
+    doc.docInfo.charShapes.push_back(cs);
+    for (int32_t& v : cs.relSizes) v = 100;
+    doc.docInfo.charShapes.push_back(cs);
+    model::ParaShape ps;
+    ps.tabDefId = 0;
+    doc.docInfo.paraShapes.push_back(ps);
+    model::TabDef td;
+    for (int32_t k = 1; k <= 4; k++) {
+        model::TabStop stop;
+        stop.position = 6000 * k;
+        td.stops.push_back(stop);
+    }
+    doc.docInfo.tabDefs.push_back(td);
+    font::FontManager fonts;
+    render::RenderContext ctx(doc, fonts);
+
+    model::Paragraph para;
+    para.text = u"\uAC00\uB098";
+    std::vector<model::LineSeg> lines = render::LineBreaker::breakLines(ctx, para, 20000);
+    check(lines.size() == 1 && lines[0].lineHeight == 1000, "relative size does not change the line height");
+
+    model::Paragraph tabbed;
+    tabbed.charShapeRuns.push_back(model::CharShapeRun{0, 1});
+    tabbed.text = u"a\tb\tc\td";  // d ends near 18500
+    check(render::LineBreaker::breakLines(ctx, tabbed, 19500).size() == 1, "tabs up to their stops fit in the line");
+    check(render::LineBreaker::breakLines(ctx, tabbed, 18050).size() == 2, "tabs count with their real width");
+
+    model::Paragraph math;
+    math.charShapeRuns.push_back(model::CharShapeRun{0, 1});
+    math.text = std::u16string(1, model::OBJECT_CHAR);
+    auto eq = std::unique_ptr<model::EquationControl>(new model::EquationControl());
+    eq->script = u"x";
+    eq->fontSize = 1000;
+    eq->baseline = 85;
+    eq->placement.attr = 1;
+    eq->placement.width = 9000;
+    eq->placement.height = 5000;
+    const model::EquationControl* raw = eq.get();
+    math.controls.push_back(std::move(eq));
+    lines = render::LineBreaker::breakLines(ctx, math, 20000);
+    const model::ObjectPlacement* box = ctx.refitted(*raw);
+    check(box != nullptr && box->width < 2000 && box->height < 2000, "a wrong equation box is measured again");
+    check(lines.size() == 1 && lines[0].lineHeight < 2000, "the line takes the equation's own height");
+
+    check(equation::EqSymbols::upper(u"Over") == u"OVER" && equation::EqSymbols::upper(u"oVer") == u"oVer",
+          "equation commands in mixed case are plain letters");
 }
 
 void testUnderlineStopsAtLineEnd() {
@@ -8854,7 +8912,8 @@ int main(int argc, char** argv) {
     testInconsistentCellWidthsFollowTableWidth();
     testInlineObjectUnderline();
     testUnderlineStopsAtLineEnd();
-    testDashLeaderDrawsMiddleDots();
+    testDotLeaderDrawsMiddleDots();
+    testUnstoredLines();
     testRowSplitTableKeepsMergedCellWhole();
     testStaleSpanKeepsOneRowHeights();
     testLastEmptyParagraphOpensPage();
